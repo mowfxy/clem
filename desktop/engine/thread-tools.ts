@@ -23,6 +23,8 @@ export type ThreadVps = {
   copies(on: boolean): Promise<unknown>;
   /** Where one file is kept. */
   keep(file: string, where: "pc" | "vps" | "auto"): Promise<unknown>;
+  /** Clears the VPS's copies of CMS files (they stay on the CMS): vps.cleanup (desktop/engine/vps/cms-cache.ts). */
+  cleanup(o: { olderThanDays?: number }): Promise<unknown>;
 };
 export type ThreadToolCtx = {
   engine: Engine;
@@ -58,6 +60,7 @@ export async function runThreadTool(ctx: ThreadToolCtx, tool: Record<string, any
     try {
       if (action === "vps.waiting") return waitingText(await ctx.vps.waiting());
       if (action === "vps.copies") { if (typeof tool.on !== "boolean") return { error: 'vps.copies needs "on": true or false.' }; return await ctx.vps.copies(tool.on); }
+      if (action === "vps.cleanup") { const days = tool.olderThanDays; return await ctx.vps.cleanup(typeof days === "number" && Number.isFinite(days) && days >= 0 ? { olderThanDays: days } : {}); }
       if (action === "vps.keep") return await ctx.vps.keep(String(tool.file || ""), tool.where === "pc" || tool.where === "vps" ? tool.where : "auto");
       const r = await ctx.vps.run(tool) as { needsYes?: boolean; ask?: VpsAsk; question?: string };
       if (!r?.needsYes || !r.ask) return r;

@@ -14,6 +14,15 @@ export const roomOn = (d: DiskSize, share = DISK_SHARE) => Math.max(0, Math.floo
 /** Whether `bytes` more fit: at the limit exactly still fits; one byte over doesn't. */
 export const fits = (d: DiskSize, bytes: number, share = DISK_SHARE) => bytes <= roomOn(d, share);
 
+/** Past this share of the disk full, the worker clears copies of CMS files (they stay on the CMS) until it is back
+ *  under CLEAN_TO, so the VPS never fills up with files the CMS already keeps. */
+export const CLEAN_AT = 0.75, CLEAN_TO = 0.65;
+/** Bytes to clear now (0 while the disk is at or under CLEAN_AT). */
+export const cleanNeed = (d: DiskSize) => {
+  const used = d.total - d.free;
+  return d.total > 0 && used > CLEAN_AT * d.total ? Math.ceil(used - CLEAN_TO * d.total) : 0;
+};
+
 /** `df -Pk <path>`'s last line: total and available in KiB. Null when it can't be read. */
 export function parseDf(stdout: string): DiskSize | null {
   const line = stdout.trim().split("\n").filter((l) => /\d/.test(l)).pop() || "";

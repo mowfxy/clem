@@ -1,6 +1,6 @@
 // Clem's background engine for one signed-in owner: its database, jobs and the GUC connector.
 // Hosted in-process by desktop/main.ts; worker/ will host the same class headless.
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { gucNow, type FileText, type GucNow } from "../../core/guc/ai-tools.ts";
@@ -587,7 +587,7 @@ export class Engine {
    *  into memory only (never written, never recorded as saved), extracted, then dropped. The text stays in a small
    *  LRU for TEXT_TTL_MS, so reading on costs no second download. */
   async fileText(materialId: string): Promise<FileText & { stored: boolean; cached: boolean }> {
-    const [m] = await this.db.query<{ title: string; url: string; stored: boolean }>("select title, url, exists (select 1 from file_objects f where f.owner_id = $1 and f.file_id = 'guc:' || $2) as stored from guc_materials where owner_id = $1 and material_id = $2", [this.owner, materialId]);
+    const [m] = await this.db.query<{ title: string; url: string; stored: boolean }>("select title, url, exists (select 1 from file_objects f where f.owner_id = $1 and f.file_id = 'guc:' || $2 and f.location <> 'cms') as stored from guc_materials where owner_id = $1 and material_id = $2", [this.owner, materialId]);
     if (!m?.url) throw new GucError("unavailable", "no such file", "This file is no longer on the CMS.");
     const key = materialId + "\n" + m.url, hit = this.texts.get(key);
     if (hit) return { ...hit, stored: m.stored, cached: true };
@@ -655,6 +655,21 @@ export class Engine {
   async fileBytes(materialId: string) {
     const { path, ...f } = await this.file(materialId);
     return { ...f, data: (await readFile(path)).toString("base64") };
+  }
+  /** Copies fetched from the CMS to view or send (never saved) are removed once older than `maxAge`: a long-running
+   *  worker would otherwise keep every file it ever sent to Telegram (docs/GUC-VPS-ENGINE.md "Cleaning up the VPS"). */
+  async pruneTemp(maxAge = 60 * 60_000) {
+    const dir = this.tempDir(), now = Date.now();
+    const names = await readdir(dir).catch(() => [] as string[]);
+    let bytes = 0;
+    for (const name of names) {
+      const path = join(dir, name), st = await stat(path).catch(() => null);
+      if (!st?.isFile() || now - st.mtimeMs < maxAge) continue;
+      await rm(path, { force: true }).catch(() => {});
+      bytes += st.size;
+      for (const [id, job] of this.temp) void job.then((f) => { if (f.path === path) this.temp.delete(id); }, () => {});
+    }
+    return bytes;
   }
   private async dropTemp() { this.temp.clear(); this.texts.clear(); this.reader = undefined; await rm(this.tempDir(), { recursive: true, force: true }).catch(() => {}); }
 

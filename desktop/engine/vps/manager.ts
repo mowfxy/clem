@@ -539,6 +539,11 @@ export class VpsManager {
     const used = new Set(await c.call<string[]>("worker.blobs").catch(() => null) || []);
     return r.sweepDeletes((path) => used.has((path.split("/").pop() || "").split(".")[0]));
   }
+  /** vps.cleanup from the window's AI: the worker clears its copies of CMS files (desktop/engine/vps/cms-cache.ts). */
+  async cleanup(o: { olderThanDays?: number }) {
+    if (!(await this.vault()).worker?.enabled) return { cleared: 0, note: "Clem isn't running on the VPS, so it keeps no CMS files there. Say so plainly." };
+    return (await this.worker()).call<unknown>("worker.cleanup", [o]);
+  }
   /** vps.waiting from the window's AI: what the worker left off the VPS at its limit (information only). */
   async waiting() {
     const w = await (await this.worker()).call<{ items: { item: string; name: string; bytes: number }[] }>("worker.waiting");
