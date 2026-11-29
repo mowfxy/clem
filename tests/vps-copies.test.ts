@@ -97,7 +97,7 @@ test("said in words: in the app it is done at once; on Telegram with the PC off 
     assert.deepEqual(done, [true]);
     assert.match(((await runThreadTool(ctx, { action: "vps.copies" })) as { error: string }).error, /needs "on"/);
     const main = await readFile("desktop/main.ts", "utf8");
-    assert.match(main, /tool\.action === "vps\.waiting" \|\| tool\.action === "vps\.copies"\) return runThreadTool/, "the app's main thread reaches the same tool");
+    assert.match(main, /tool\.action === "vps\.waiting" \|\| tool\.action === "vps\.copies" \|\| tool\.action === "vps\.cleanup"\) return runThreadTool/, "the app's main thread reaches the same tool");
     assert.match(main, /copies: async \(on: boolean\) => \{ await m\.setCopies\(on\)/);
   } finally { await p.stop(); }
 });

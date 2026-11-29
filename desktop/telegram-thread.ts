@@ -148,6 +148,16 @@ export type OwnBrief = { key: string; brief: string };
  *  as a Telegram answer is) and returned, so the organizer can notify each one. None when it judged nothing worth
  *  saying. Throws when the AI couldn't answer: the organizer keeps the briefing for later. */
 export async function ownTurn<W extends ThreadState>(d: ThreadDeps<W>, own: OwnBrief): Promise<{ messages: { id: string; text: string }[] }> {
+  // One briefing at a time per key: a second ask while the first is still being written says nothing (it would be
+  // written and sent twice, seconds apart, before either was in the main thread).
+  const running = speaking.get(own.key);
+  if (running) { await running.catch(() => {}); return { messages: [] }; }
+  const job = ownTurnOnce(d, own);
+  speaking.set(own.key, job);
+  try { return await job; } finally { speaking.delete(own.key); }
+}
+const speaking = new Map<string, Promise<unknown>>();
+async function ownTurnOnce<W extends ThreadState>(d: ThreadDeps<W>, own: OwnBrief): Promise<{ messages: { id: string; text: string }[] }> {
   const clock = d.clock || Date.now;
   const s = await d.ws.state();
   if (!s) throw Error("The workspace isn't here yet.");

@@ -11,7 +11,9 @@ import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { antigravityModel, installedAgy } from "./antigravity.ts";
 
-export type Complete = (r: { system: string; user: string; model?: string }) => Promise<string>;
+/** `model` and `reasoning` are the person's main-thread choice (State.organizer, e.g. "antigravity:gemini-4-hydrogen" and
+ *  "medium"): an AI that offers that model answers with it, so the VPS answers as the PC's main thread would. */
+export type Complete = (r: { system: string; user: string; model?: string; reasoning?: string }) => Promise<string>;
 export type ModelKey = { provider: "anthropic"; key: string; model?: string };
 export const DEFAULT_MODEL = "claude-opus-5-5";
 /** One step of the agent on the server's CLI (a long answer, a deck from many pages). */

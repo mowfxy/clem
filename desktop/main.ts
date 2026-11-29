@@ -1422,6 +1422,7 @@ void app.whenReady().then(async () => {
         run: (tool: Record<string, unknown>) => m.wordTools.run(owner, tool),
         hold: (ask: VpsAsk) => vault.write("tg-vps-ask-" + owner, ask),
         waiting: () => m.waiting(),
+        cleanup: (o: { olderThanDays?: number }) => m.cleanup(o),
         copies: async (on: boolean) => { await m.setCopies(on); vpsModes.set(owner, on ? "vps" : "device"); return { ok: true, copies: on, note: on ? "Their files are copied to the VPS in the background, under its limit; the PC keeps everything. Say so in one plain sentence." : "The VPS copies are removed once this PC holds each file; the PC keeps everything. Say so in one plain sentence." }; },
         keep: async (file: string, where: "pc" | "vps" | "auto") => {
           const near = named(file);
@@ -2772,7 +2773,7 @@ void app.whenReady().then(async () => {
         if (isVpsAction(tool?.action)) {
           if (!(await vpsConfigured(user.id))) return { error: "No VPS is connected. The person can add one in Settings → Connectors → VPS." };
           // What was left off the VPS at its limit, and copies on or off: the same as on Telegram (thread-tools.ts).
-          if (tool.action === "vps.waiting" || tool.action === "vps.copies") return runThreadTool(await threadCtx(user.id, await engineFor(user.id)), tool);
+          if (tool.action === "vps.waiting" || tool.action === "vps.copies" || tool.action === "vps.cleanup") return runThreadTool(await threadCtx(user.id, await engineFor(user.id)), tool);
           // Where one file is kept, overriding the storage move (the router and the move to the VPS follow it).
           if (tool.action === "vps.keep") {
             const want = String(tool.file || "").trim().toLowerCase(), state = await disk.readState(user.id).catch(() => null) as { files?: { id: string; name: string }[] } | null;

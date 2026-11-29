@@ -17,7 +17,8 @@ import { VpsTools } from "../desktop/engine/vps/tools.ts";
 import { WorkerWorkspace, type WsState } from "../desktop/engine/vps/workspace.ts";
 import { WorkerState } from "../desktop/engine/vps/state.ts";
 import { FullNotice } from "../desktop/engine/vps/full.ts";
-import { roomOn } from "../core/vps/limit.ts";
+import { cleanNeed, roomOn } from "../core/vps/limit.ts";
+import { clearCmsCopies, clearedNote } from "../desktop/engine/vps/cms-cache.ts";
 import { DiskLimit, LimitedStore, Waiting, localDisk } from "../desktop/engine/vps/limit.ts";
 import type { DiskSize } from "../core/vps/limit.ts";
 import { callPath, serveWorker } from "../desktop/engine/vps/rpc.ts";
@@ -33,6 +34,9 @@ import type { ToolSubject } from "../core/guc/ai-tools.ts";
 export const WORKER_VERSION = WORKER_PROTOCOL;
 const here = typeof __filename === "string" ? dirname(__filename) : process.cwd();
 type Config = { owner: string; accountService: string; publicHost?: string };
+
+/** How often the worker checks whether to clean up (and how old a viewed or sent CMS copy may get). */
+const TIDY_MS = 10 * 60_000;
 
 export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: NodeJS.ProcessEnv; migrations?: string; backend?: Backend; beat?: number; /** Tests: the model. */ complete?: Complete; clock?: () => number; /** Tests: the disk's size. */ disk?: () => Promise<DiskSize> } = {}) {
   const env = o.env || process.env;
@@ -61,7 +65,8 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
   const hookPort = Number(env.CLEM_HOOK_PORT || 7718);
   // At most 82% of this server's disk full because of Clem (core/vps/limit.ts), measured on the files folder.
   await mkdir(files, { recursive: true });
-  const limit = new DiskLimit({ measure: o.disk || localDisk(files), clock: o.clock });
+  const measureDisk = o.disk || localDisk(files);
+  const limit = new DiskLimit({ measure: measureDisk, clock: o.clock });
   const plainDisk = new DeviceStore(files, { location: "vps", sub: "" });
   // "Keep a copy of my files on the VPS" (the PC sends the person's choice, sealed): off, the VPS keeps no file.
   let copiesOn = (await secrets.get<boolean>("copies")) !== false;
@@ -80,7 +85,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     changed: () => soon(),
     // The workspace copy (desktop/engine/vps/workspace.ts); before any desktop sent one, an older desktop's snapshot.
     workspace: async () => (await ws?.state()) ?? JSON.parse(await readFile(workspaceFile, "utf8").catch(() => "null")),
-    ...(complete ? { complete: ({ system, user, model: m }) => complete({ system, user, model: m }) } : {}),
+    ...(complete ? { complete: ({ system, user, model: m, reasoning }) => complete({ system, user, model: m, reasoning }) } : {}),
     account: async (path, init, signal, timeout = 30_000) => {
       const t = await secrets.get<string>("engine-token");
       if (!t) throw Error("No relay token yet.");
@@ -125,6 +130,20 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     limit.freed(blob.size);
     return blob.size;
   };
+  // Cleaning up (desktop/engine/vps/cms-cache.ts): the VPS's copies of CMS files go whenever room is needed (they stay
+  // on the CMS), and copies fetched only to view or send go after an hour, so the disk never fills with what the CMS keeps.
+  const inUse = async () => new Set((((await ws!.state())?.files || []) as { blob?: { sha256: string } }[]).map((f) => f.blob?.sha256).filter((x): x is string => !!x));
+  const cleanup = (c: { need?: number; olderThanDays?: number } = {}) => clearCmsCopies({ db: engine!.db, owner: config.owner, store: plainDisk, files, inUse, freed: (b) => limit.freed(b), ...c });
+  let tidiedAt = 0;
+  const tidy = async () => {
+    if (Date.now() - tidiedAt < TIDY_MS) return;
+    tidiedAt = Date.now();
+    const temp = await engine!.pruneTemp().catch(() => 0);
+    // Measured on its own: the storage limit keeps its own measurement (and what it reserved since).
+    const d = await measureDisk().catch(() => undefined), need = d ? cleanNeed(d) : 0;
+    const c = need > 0 ? await cleanup({ need }) : null;
+    if (temp || c?.files) log("info", `[worker] cleaned up: ${c?.files || 0} CMS copies, ${Math.round(((c?.bytes || 0) + temp) / 1048576)} MB`);
+  };
   // Telegram's main thread here (no study answers, no files: those are done in the app on the PC).
   if (complete) agent = new WorkerAgent({
     owner: config.owner, complete, engine: () => engine!, ws, files, clock: o.clock, log: (m) => log("warn", m),
@@ -132,6 +151,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     vpsPerform: (ask) => vpsTools.perform(config.owner, ask),
     state, waiting: () => waiting.items(),
     learned: () => secrets.get<string>(MAIN_MEMORY),
+    cleanup: async (c) => clearedNote(await cleanup(c)),
   });
   // The flashcards-due reminder (desktop/study-reminders.ts), as the laptop sends it, while this worker runs Clem's jobs:
   // to the PC as a notice and to Telegram when paired. The person's time and switch come from the PC (a sealed secret).
@@ -167,6 +187,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
       if (run) await work();
       // Without a model, Telegram messages stay with the desktop's window (it answers as before).
       if (run && !complete) await engine!.telegram.stop();
+      await tidy().catch((e) => log("warn", "[worker] cleanup: " + (e as Error).message));
     } catch (e) { log("warn", "[worker] heartbeat: " + (e as Error).message); }
   };
   await beat();
@@ -200,6 +221,8 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
           const ctx = (args[1] && typeof args[1] === "object" ? args[1] : {}) as { subjects?: ToolSubject[]; scope?: string; now?: number };
           return runGucTool({ engine: engine!, owner: config.owner, subjects: Array.isArray(ctx.subjects) ? ctx.subjects : [], scope: typeof ctx.scope === "string" ? ctx.scope : undefined, now: typeof ctx.now === "number" ? ctx.now : undefined, changed: () => {} }, request);
         }
+        // vps.cleanup from the PC's AI: the copies of CMS files here cleared (older than N days when given).
+        if (path === "worker.cleanup") { const days = (args[0] as { olderThanDays?: unknown } | undefined)?.olderThanDays; return clearedNote(await cleanup(typeof days === "number" && Number.isFinite(days) && days >= 0 ? { olderThanDays: days } : {})); }
         if (path === "worker.blobs") return (((await ws!.state())?.files || []) as { blob?: { sha256: string } }[]).map((f) => f.blob?.sha256).filter(Boolean);
         return callPath(engine!, path, args);
       },

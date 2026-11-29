@@ -17,7 +17,10 @@ import { rootCertificates } from "node:tls";
 import { pipeline } from "node:stream/promises";
 import { Unzip, UnzipInflate } from "fflate";
 import { AcpConnection } from "../../acp.ts";
-import { ANTIGRAVITY_REGISTRY, ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, replyProblem } from "../../antigravity-engine.ts";
+import { ANTIGRAVITY_REGISTRY, ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, replyProblem } from "../../antigravity-engine.ts";
+
+/** How the PC names a Gemini model (desktop/antigravity.ts ANTIGRAVITY_PREFIX). */
+const ANTIGRAVITY_PREFIX = "antigravity:";
 import type { Complete } from "./headless.ts";
 
 const PLATFORMS: Record<string, { key: string; file: string }> = { x64: { key: "linux-x86_64", file: "x86_64" }, arm64: { key: "linux-aarch64", file: "arm64" } };
@@ -293,7 +296,7 @@ export function antigravityModel(data: string, o: { start?: Parameters<typeof op
   const turn = async () => { if (active >= AT_ONCE) await new Promise<void>((r) => queue.push(r)); active++; };
   const done = () => { active--; queue.shift()?.(); };
   if (o.keep) warm()?.catch(() => {});
-  const complete: Complete = async ({ system, user }) => {
+  const complete: Complete = async ({ system, user, model, reasoning }) => {
     await turn();
     let l: Live | undefined;
     try {
@@ -304,6 +307,7 @@ export function antigravityModel(data: string, o: { start?: Parameters<typeof op
       const session = String(created?.sessionId || "");
       if (!session) throw Error("Gemini on your VPS didn't open a conversation.");
       l.sessions.push(session);
+      await chooseModel(l, session, created, model, reasoning);
       let text = "";
       l.text.set(session, (t) => { text += t; });
       try { await l.acp.request("session/prompt", { sessionId: session, prompt: [{ type: "text", text: user }] }, STEP_MS); }
@@ -337,6 +341,19 @@ export function antigravityModel(data: string, o: { start?: Parameters<typeof op
     },
     stop: async () => { stopped = true; const s = spare; spare = null; if (s) await s.live.then((l) => stopAgy(l, data), () => {}); },
   };
+}
+/** The person's main-thread model on the PC ("antigravity:<id>", State.organizer) and its thinking level, chosen on a new
+ *  conversation when this account offers it, as the PC's Gemini does (desktop/antigravity.ts). Without it the agent's
+ *  own default answered, so Telegram from the VPS read differently from the PC. Another provider's model (or one the
+ *  plan doesn't offer) leaves the default. */
+export async function chooseModel(l: Pick<Live, "acp">, session: string, created: any, model?: string, reasoning?: string) {
+  const id = model?.startsWith(ANTIGRAVITY_PREFIX) ? model.slice(ANTIGRAVITY_PREFIX.length) : undefined;
+  if (!id) return;
+  const { models, current } = parseAntigravityModels(created);
+  if (!models.some((m) => m.id === id)) return;
+  let options = created?.configOptions;
+  if (id !== current) options = (await l.acp.request("session/set_config_option", { sessionId: session, configId: "model", value: id }, 30_000).catch(() => null))?.configOptions;
+  if (reasoning && parseAntigravityLevels(options).levels.includes(reasoning)) await l.acp.request("session/set_config_option", { sessionId: session, configId: "thinking_level", value: reasoning }, 30_000).catch(() => {});
 }
 /** The model alone (see antigravityModel). */
 export function antigravityComplete(data: string, o: { start?: Parameters<typeof openAgy>[2]; keep?: boolean } = {}): Complete {

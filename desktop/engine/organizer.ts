@@ -521,7 +521,11 @@ export class Organizer {
     const s = await this.settings(), snap = await this.workspace();
     for (const r of due) {
       const at = ms(r.at), key = `reminder:${r.id}:${new Date(at).toISOString()}`;
-      {
+      // Claimed before the AI speaks: the reminder job and the ten-minute tick both ring, and while the AI wrote the
+      // first one (seconds) the other picked up the same row and said it again. Whoever claims it says it; the other
+      // only moves it on.
+      const mine = await this.record(key, "reminder", { type: "note", kind: "info", text: ("Reminded you: " + r.text).slice(0, 300) }, "Reminded you: " + r.text, "said");
+      if (mine) {
         // The AI says it (their own words are the fact). Only when no AI answers is a reminder they set said as they wrote
         // it, so something they asked for never stays silent.
         const late = now - at > 30 * 60_000;
@@ -531,7 +535,6 @@ export class Organizer {
           const postId = await this.post(text, key);
           if (postId) await this.push(key, "Clem", text, { chat: snap.mainId || "main", message: postId }, s, { channels: ASKED, loud: true });
         }
-        await this.record(key, "reminder", { type: "note", kind: "info", text: ("Reminded you: " + r.text).slice(0, 300) }, "Reminded you: " + r.text, "said");
       }
       if (r.repeat) {
         const step = (r.repeat === "daily" ? 1 : 7) * 864e5;

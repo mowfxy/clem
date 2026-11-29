@@ -6,7 +6,8 @@ import {extname, join, relative, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {AcpClosed, AcpConnection, AcpError} from './acp.ts';
 import {endTreeNow} from './agent-sweep.ts';
-import {ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, replyProblem, type AntigravityEngine} from './antigravity-engine.ts';
+import {ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, replyProblem, type AntigravityEngine} from './antigravity-engine.ts';
+export {parseAntigravityLevels, parseAntigravityModels} from './antigravity-engine.ts';
 import {inlinePictures, keepingAlive, kinetraMcp, NATIVE_NOTE, SERVER_NAME, type NativeEndpoint} from './kinetra-mcp.ts';
 import {SessionLost, Transient, UsageLimit} from './kinetra-turn.ts';
 import {describeTool, StepCounter} from './tool-status.ts';
@@ -28,37 +29,6 @@ type Model = {id: string; name: string; provider: string; connected: boolean; co
 /** One Kinetra request for the native tool: its result, and pictures (files on this PC) that go with it. */
 export type AntigravityNative = (request: Record<string, unknown>) => Promise<{result: unknown; pictures: {path: string; mime?: string}[]}>;
 
-/** The options of one of the agent's session settings ("model", "thinking_level"), with nested groups flattened. */
-type Choice = {value: string; name: string; description?: string};
-function selectOptions(configOptions: any, id: string, category: string): {options: Choice[]; current?: string} {
-  const option = (Array.isArray(configOptions) ? configOptions : []).find((o: any) => o?.id === id || o?.category === category);
-  if (option?.type !== 'select' || !Array.isArray(option.options)) return {options: []};
-  const flat: any[] = option.options.flatMap((o: any) => (Array.isArray(o?.options) ? o.options : [o]));
-  const seen = new Set<string>();
-  const options = flat.flatMap((o): Choice[] => {
-    const value = typeof o?.value === 'string' ? o.value : '';
-    if (!/^[A-Za-z0-9._:\/-]{1,120}$/.test(value) || seen.has(value)) return [];
-    seen.add(value);
-    const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 80) : value;
-    return [{value, name, ...(typeof o.description === 'string' && o.description.trim() ? {description: o.description.trim().slice(0, 200)} : {})}];
-  });
-  return {options, current: typeof option.currentValue === 'string' ? option.currentValue : undefined};
-}
-/** The models the agent offers this account, from session/new's `model` setting (or ACP's older `models` list). */
-export function parseAntigravityModels(setup: any): {models: AntigravityModel[]; current?: string} {
-  const {options, current} = selectOptions(setup?.configOptions, 'model', 'model');
-  if (options.length) return {models: options.map((o) => ({id: o.value, name: o.name, ...(o.description ? {description: o.description} : {})})), current};
-  const listed = Array.isArray(setup?.models?.availableModels) ? setup.models.availableModels : [];
-  const models = listed.filter((m: any) => typeof m?.modelId === 'string' && /^[A-Za-z0-9._:\/-]{1,120}$/.test(m.modelId)).map((m: any) => ({id: m.modelId, name: typeof m.name === 'string' && m.name.trim() ? m.name.trim() : m.modelId}));
-  return {models, current: typeof setup?.models?.currentModelId === 'string' ? setup.models.currentModelId : undefined};
-}
-/** The agent's thinking levels for the selected model, lowest first. */
-const LEVEL_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'extra_high', 'max'];
-export function parseAntigravityLevels(configOptions: any) {
-  const {options, current} = selectOptions(configOptions, 'thinking_level', 'thought_level');
-  const levels = options.map((o) => o.value).filter((v) => /^[a-z_]{2,16}$/.test(v)).sort((a, b) => LEVEL_ORDER.indexOf(a) - LEVEL_ORDER.indexOf(b));
-  return {levels, current: current && levels.includes(current) ? current : undefined};
-}
 /** The plan's name from the agent's `_meta.antigravity.tier` (e.g. "Google AI Pro"). */
 export function antigravityTier(result: any) {
   const name = result?._meta?.antigravity?.tier?.name;

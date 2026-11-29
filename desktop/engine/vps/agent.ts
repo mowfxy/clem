@@ -40,6 +40,8 @@ export type AgentDeps = {
   learned?: () => Promise<string | undefined>;
   /** What waits for the PC past the storage limit. */
   waiting?: () => Promise<{ item: string; name: string; bytes: number }[]>;
+  /** vps.cleanup here: the VPS's copies of CMS files cleared (desktop/engine/vps/cms-cache.ts). */
+  cleanup?: (o: { olderThanDays?: number }) => Promise<unknown>;
   log?: (m: string) => void;
   clock?: () => number;
   /** How long one answer may take (Telegram waits ten minutes). */
@@ -93,10 +95,12 @@ export class WorkerAgent {
       // With the PC off, copies on or off is a wish the PC carries out when it is next on (it holds the files).
       copies: async (on) => { await this.d.state?.set("copies-wish", on); return { ok: true, copies: on, note: "Done when their PC is next on: " + (on ? "it copies their files to the VPS." : "the VPS copies are removed once the PC has each file.") + " Say so in one plain sentence." }; },
       keep: (file, where) => this.keepFile(file, where),
+      cleanup: async (o) => this.d.cleanup ? this.d.cleanup(o) : { error: "Cleaning up isn't available on this worker." },
     } : undefined;
     return {
       ws: { state: () => this.d.ws.state(), change: async (fn) => { await this.d.ws.change(fn); } },
-      complete: ({ system, user }) => this.d.complete({ system, user }),
+      // The model the person's main thread uses on the PC (State.organizer), so Telegram from the VPS answers with it too.
+      complete: async ({ system, user }) => { const o = (await this.d.ws.state())?.organizer; return this.d.complete({ system, user, model: o?.model, reasoning: o?.reasoning }); },
       run: async (tool) => {
         const s = await this.d.ws.state();
         const subjects = (s?.spaces || []).filter((x) => x.kind === "subject").map((x) => ({ id: x.id, name: x.name, description: x.description, examDate: x.examDate }));
