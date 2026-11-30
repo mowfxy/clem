@@ -21,6 +21,9 @@ test("render: Markdown answers become escaped Telegram HTML, split under 4096 ch
   assert.equal(markdownHtml("Your Electric Circuits Quiz 2 covers **Lectures 1 to 7** [#/app/guc/deadlines/a6c506b9daded706]."), "Your Electric Circuits Quiz 2 covers <b>Lectures 1 to 7</b>.");
   assert.equal(markdownHtml("On Thursday in Hall H17 (#/app/guc/deadlines/a6c5), see #/app/guc/schedule too."), "On Thursday in Hall H17, see too.");
   assert.equal(plainMessage("Quiz 2 is Thursday [#/app/guc/deadlines/a6c5].").html, "Quiz 2 is Thursday.");
+  assert.equal(plainMessage("You hit your [last attendance warning](#/app/guc/attendance) in Electric Circuits.").html, "You hit your last attendance warning in Electric Circuits.");
+  assert.equal(plainMessage("Math 301 posted a [grading scheme PDF](#/app/guc/cms/45%3A70/288614) on CMS.").html, "Math 301 posted a grading scheme PDF on CMS.");
+  assert.equal(plainMessage("See [the page](https://example.com/a?b=1&c=2) & more").html, 'See <a href="https://example.com/a?b=1&amp;c=2">the page</a> &amp; more');
   assert.equal(markdownHtml("[Quiz 2](#/app/guc/deadlines/a6c5) is `#/app/x`"), "Quiz 2 is <code>#/app/x</code>", "proper links keep their words, code is untouched");
   assert.equal(markdownHtml("**Due** `x<y` and *soon* — [CMS](https://cms.guc.edu.eg/a?b=1&c=2) or [here](#/app/guc)"), '<b>Due</b> <code>x&lt;y</code> and <i>soon</i> — <a href="https://cms.guc.edu.eg/a?b=1&amp;c=2">CMS</a> or here');
   assert.equal(markdownHtml("## Plan\n- one\n- <script>"), "<b>Plan</b>\n• one\n• &lt;script&gt;");
