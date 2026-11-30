@@ -48,6 +48,10 @@ test('models, thinking levels, plan usage and failed turns are read from the age
   assert.equal(replyProblem('Agent execution error: 503 UNAVAILABLE')?.kind, 'transient');
   assert.equal(replyProblem('Agent connection was lost and could not be re-established: x')?.kind, 'transient');
   assert.equal(replyProblem('Here is your answer.'), null);
+  // An unknown model error is retried, and says the agent's own reason.
+  const odd = replyProblem('Agent execution error: MALFORMED_FUNCTION_CALL\nmore');
+  assert.equal(odd?.kind, 'transient');
+  assert.match(odd!.message, /\(MALFORMED_FUNCTION_CALL\)/);
   // Only Google's own sign-in page, returning to this PC, is ever opened.
   assert.ok(googleSignInUrl('https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A57464%2F&state=s'));
   assert.equal(googleSignInUrl('https://accounts.google.com.evil.example/o/oauth2/v2/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A57464%2F'), null);
@@ -171,7 +175,8 @@ test('pictures go as images and PDFs as attached files, each PDF once per sessio
     const [first, second] = await p.prompts();
     assert.deepEqual(first.blocks.map((b: any) => b.type), ['text', 'image', 'resource_link']);
     assert.equal(first.blocks[1].mimeType, 'image/png');
-    assert.match(first.blocks[2].uri, /^file:\/\/.*Week%203\.pdf$/);
+    // A plain path: the agent turns a file:// address into "\C:\…", which it cannot open.
+    assert.match(first.blocks[2].uri, /^[A-Z]:\\.*Week 3\.pdf$/i);
     assert.deepEqual(second.blocks.map((b: any) => b.type), ['text']);
   } finally { p.stop(); }
 });

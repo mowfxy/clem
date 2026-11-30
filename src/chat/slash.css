@@ -20,7 +20,7 @@ button.command-chip:hover>span::after{content:"\00a0\00d7"}
 .slash-menu .drawn-icon{flex:none;color:#d9d8d2}
 .slash-menu button.on .drawn-icon{color:#fff}
 .slash-name{flex:none;font:400 13px/1 var(--sans);color:#f5f4f0}
-.slash-desc{min-width:0;font:12px/1 var(--sans);color:#a9a8a1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slash-desc{min-width:0;font:12px/1.4 var(--sans);color:#a9a8a1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @keyframes slash-in{from{opacity:0;transform:translate(-50%,4px)}}
 @media (prefers-reduced-motion:reduce){.slash-menu{animation:none}}
 html[data-quiet=true] .slash-menu{animation:none}

@@ -44,10 +44,18 @@ export function replyProblem(text: string): {kind: 'limit' | 'error' | 'transien
     if (/UNAUTHENTICATED|\b401\b|invalid_grant|sign in|logged out/i.test(t)) return {kind: 'signed-out', message: 'Sign in to Gemini again in Settings → Models.'};
     if (/UNAVAILABLE|\b50[234]\b|overloaded|DEADLINE_EXCEEDED|timed? ?out|connection/i.test(t)) return {kind: 'transient', message: 'Gemini is busy right now. Try again in a moment.'};
     if (/SUBSCRIPTION_REQUIRED|not eligible|ineligible/i.test(t)) return {kind: 'error', message: 'Google says this account has no Gemini plan. Check your Google AI plan, or pick another model.'};
-    return {kind: 'error', message: 'Gemini could not complete this request. Check Gemini in Settings → Models.'};
+    // Anything else (an internal error, a malformed tool call) is usually Google's for a moment: tried again, with its reason.
+    return {kind: 'transient', message: couldNot(t.replace(/^Agent execution error:\s*/, ''))};
   }
   return null;
 }
+/** The failure with the agent's own reason (its first line, short), so a person can tell what went wrong. */
+export function couldNot(detail = '') {
+  const reason = detail.split(/\r?\n/).map((l) => l.trim()).find(Boolean)?.replace(/\s+/g, ' ').slice(0, 160).replace(/[.\s]+$/, '');
+  return reason ? `Gemini could not complete this request (${reason}). Try again, or pick another model.` : 'Gemini could not complete this request. Try again, or pick another model.';
+}
+/** Whether a failure is one a retry may fix: anything that is not the account, the plan or the model. */
+export const lasting = (message: string) => /^(Sign in|Google says|This Gemini model)/.test(message);
 
 /** The largest download accepted (Google's Windows archive is about 130 MB). */
 const MAX_ARCHIVE = 1_000_000_000;

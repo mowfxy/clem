@@ -154,7 +154,11 @@ const layoutFonts: Record<Layout, { body: string; head: string }> = {
   business: { body: georgia, head: arial },
   letter: { body: times, head: times },
 };
+/** Computer Modern as KaTeX embeds it, then the installed faces closest to it, for glyphs it lacks. */
+const computerModern = "KaTeX_Main,'Latin Modern Roman','CMU Serif','Computer Modern',Cambria,'Times New Roman',serif";
 export const fonts: Record<string, { body: string; head: string }> = {
+  "computer modern": { body: computerModern, head: computerModern },
+  "latin modern": { body: computerModern, head: computerModern },
   classic: { body: "Cambria,Georgia,'Times New Roman',serif", head: sansStack },
   serif: { body: times, head: times },
   sans: { body: arial, head: arial },
@@ -533,6 +537,35 @@ body.t-left.layout-technical .doc-summary .abstract{margin:0}
 body.ragged p,body.ragged li,body.ragged .env p,body.ragged figcaption{text-align:left;hyphens:manual}
 body.h-bar main h2{padding:1pt 0 1pt 8pt;border:0;border-left:2.5pt solid var(--accent)}
 body.h-bar main h2 .num{color:var(--accent)}
+/* The house style for study documents (desktop/pdf-design.ts studyDesign), as a LaTeX article: a centred title in the
+   accent, numbered headings in the accent, grey note boxes, method cards under an accent bar, tinted answers and steps
+   labelled in the accent. Text and maths share Computer Modern, at one size. */
+body.t-study .doc-head{margin:1mm 0 8mm;padding:0;border:0;background:none;text-align:center}
+body.t-study .doc-head h1{margin:0;font-size:17.5pt;font-weight:700;line-height:1.2;letter-spacing:0;color:var(--accent);text-align:center}
+body.t-study .doc-subtitle{margin:4pt 0 0;font-size:11pt;font-style:normal;color:#111;text-align:center}
+body.t-study .doc-meta{margin:4pt 0 0;font-size:9.8pt;color:#444;text-align:center}
+body.t-study .katex{font-size:1em}
+body.t-study main h2{margin:19pt 0 8pt;padding:0;border:0;font-size:14pt;line-height:1.25;color:var(--accent)}
+body.t-study main h3{margin:13pt 0 6pt;font-size:11.5pt;color:var(--accent)}
+body.t-study main h4{color:#111}
+body.t-study .num{min-width:0;margin-right:.5em}
+body.t-study main h2 .num::after,body.t-study main h3 .num::after{content:"."}
+body.t-study .toc-head{color:var(--accent);border:0}
+body.t-study .doc-toc{margin:0 0 14pt}
+body.t-study .doc-toc .toc-l2{font-weight:400;margin-top:1pt}
+body.t-study .doc-summary{margin:0 0 14pt;padding:8pt 12pt 3pt;border:.6pt solid #cfcfcc;border-radius:3pt;background:#f5f5f4;break-inside:avoid}
+body.t-study .step,body.t-study .runin{color:var(--accent)}
+body.t-study .env{margin:10pt 0 11pt;border-radius:3pt;break-inside:avoid}
+body.t-study .env-box,body.t-study .env-definition{padding:8pt 12pt 3pt;border:.6pt solid #cfcfcc;border-left-width:.6pt;background:#f5f5f4}
+body.t-study .env-definition{border-color:color-mix(in srgb,var(--accent) 45%,#fff);background:var(--tint)}
+body.t-study .env-warning,body.t-study .env-caution,body.t-study .env-mistake{border:.8pt solid var(--accent);background:#fff}
+body.t-study .env-answer{padding:8pt 12pt 3pt;border:.8pt solid var(--accent);background:var(--tint)}
+body.t-study .env-answer .env-head,body.t-study .env-answer .env-dot{font-style:normal;font-weight:700}
+body.t-study .env-example,body.t-study .env-exercise,body.t-study .env-problem,body.t-study .env-question{padding:0;border:0;background:none;break-inside:auto}
+body.t-study .env-plain{padding:8pt 12pt 3pt;border:.6pt solid var(--accent)}
+body.t-study .env-method{padding:0 12pt 3pt;border:.8pt solid var(--accent);background:#fff;overflow:hidden}
+.env-bar{margin:0 -12pt 7pt!important;padding:3.5pt 12pt;background:var(--accent);color:#fff;font-weight:700;text-align:left!important}
+.env-method:not(:has(.env-bar)){padding-top:8pt}
 `;
 
 const sectionWords = /\b(Figure|Fig\.|Table|Section|§)\s?(\d+(?:\.\d+)*)\b/g;
@@ -573,6 +606,8 @@ export function documentHtml(spec: DocumentSpec, figures: (string | undefined)[]
   const label = kindLabel[kind] ?? "";
   const author = spec.author ? escape(spec.author) : "";
   const date = escape(longDate(spec.date));
+  const title = design.titleStyle && titleStyles[layout].includes(design.titleStyle) ? design.titleStyle : titleStyles[layout][0];
+  const study = title === "study" && kind !== "memo";
   let head = "";
   if (layout === "technical")
     head = '<header class="doc-head"><div class="title-rule"><h1>' + escape(spec.title) + "</h1></div>" +
@@ -582,6 +617,11 @@ export function documentHtml(spec: DocumentSpec, figures: (string | undefined)[]
     head = '<header class="doc-head">' + (author ? '<p class="doc-author">' + author + "</p>" : "") + '<p class="doc-date">' + date + "</p><h1>" + escape(spec.title) + "</h1>" + (spec.subtitle ? '<p class="doc-subtitle">' + escape(spec.subtitle) + "</p>" : "") + "</header>";
   else if (kind === "memo")
     head = '<header class="doc-head"><p class="doc-kind">Memorandum</p><table class="memo-table"><tbody><tr><td>Subject</td><td><strong>' + escape(spec.title) + "</strong>" + (spec.subtitle ? " — " + escape(spec.subtitle) : "") + "</td></tr>" + (author ? "<tr><td>From</td><td>" + author + "</td></tr>" : "") + "<tr><td>Date</td><td>" + date + "</td></tr></tbody></table></header>";
+  else if (study)
+    // The house style: the title and what it covers, nothing else (a date or author only when the document has one).
+    head = '<header class="doc-head"><h1>' + escape(spec.title) + "</h1>" + (spec.subtitle ? '<p class="doc-subtitle">' + escape(spec.subtitle) + "</p>" : "") +
+      (author || spec.date ? '<p class="doc-meta">' + [author, spec.date ? date : ""].filter(Boolean).join(" · ") + "</p>" : "") +
+      (kind === "worksheet" ? '<div class="answer-line"><span>Name</span><span>Date</span></div>' : "") + "</header>";
   else
     head = '<header class="doc-head">' + (label ? '<p class="doc-kind">' + escape(label) + "</p>" : "") + "<h1>" + escape(spec.title) + "</h1>" +
       (spec.subtitle ? '<p class="doc-subtitle">' + escape(spec.subtitle) + "</p>" : "") +
@@ -677,31 +717,54 @@ export function documentHtml(spec: DocumentSpec, figures: (string | undefined)[]
   });
   const references = spec.references?.length || 0;
   let body = head;
-  if (spec.summary) body += '<aside class="doc-summary"><h2>' + summaryLabel(kind) + '</h2><div class="abstract">' + linkText(markdownHtml(String(spec.summary), { top: 4 }), targets, references) + "</div></aside>";
-  if (design.contents !== false && headed.length >= (design.contents ? 2 : 4) && (numbered || design.contents)) {
+  if (spec.summary) body += '<aside class="doc-summary">' + (study ? "" : "<h2>" + summaryLabel(kind) + "</h2>") + '<div class="abstract">' + linkText(markdownHtml(String(spec.summary), { top: 4 }), targets, references) + "</div></aside>";
+  // The house style lists contents only when asked, or for a long guide (ten sections or more), and never on a page of its own.
+  if (design.contents !== false && headed.length >= (design.contents ? 2 : study ? 10 : 4) && (numbered || design.contents)) {
     // A short contents for a short document; a long one (as in a book) gets its own page and only top-level entries
     // once it would run to several pages.
     const listed = numbered ? toc : headed.map((s, i) => ({ id: "sec-u" + sections.indexOf(s), num: "", text: cleanHeading(s.heading!), level: 2 as const }));
-    const entries = listed.length > 120 ? listed.filter((e) => e.level === 2) : listed;
+    const entries = listed.length > 120 || (study && !design.contents) ? listed.filter((e) => e.level === 2) : listed;
     // Its own page only when it is long: a short guide's contents stays under the title, so page 1 is not left blank.
-    const own = entries.length > 24;
+    const own = !study && entries.length > 24;
     const slot = (id: string) => '<span class="toc-page">' + (pages?.get(id) ?? "") + "</span>";
     body += '<nav class="doc-toc' + (own ? " page" : "") + '"><h2 class="toc-head">Contents</h2>' +
       entries.map((e) => `<a class="toc-row toc-l${e.level}" href="#${e.id}"><span class="toc-num">${e.num}</span><span class="toc-text">${e.level === 2 ? escape(e.text) : e.text}</span><span class="toc-fill"></span>${slot(e.id)}</a>`).join("") +
       (references ? `<a class="toc-row toc-l2" href="#references"><span class="toc-num"></span><span class="toc-text">References</span><span class="toc-fill"></span>${slot("references")}</a>` : "") +
       "</nav>";
   }
-  body += "<main>" + parts.map((part) => linkText(part, targets, references)).join("") + "</main>";
+  // "Step 1: …" written in bold at the start of a paragraph or list item is a step label, set in the accent in the house style.
+  body += "<main>" + parts.map((part) => linkText(part, targets, references)).join("").replace(/(<(?:p|li)>)<strong>(?=(?:Step|Part|Q|Question)\s*\d)/g, '$1<strong class="step">') + "</main>";
   if (references) body += '<section class="doc-references"><h2 id="references">References</h2><ol class="refs">' + spec.references!.map((r, i) => '<li id="ref-' + (i + 1) + '">' + markdownHtml(r.replace(/^\s*\[\d+\]\s*/, ""), { inline: true }) + "</li>").join("") + "</ol></section>";
-  const title = design.titleStyle && titleStyles[layout].includes(design.titleStyle) ? design.titleStyle : titleStyles[layout][0];
   const classes = ["layout-" + layout, numbered ? "numbered" : "plain", kind === "worksheet" ? "worksheet" : "", layout === "technical" && numbered ? "eqnum" : "", design.accent ? "accented" : "", design.columns === 2 ? "columns-2" : "", design.titleAlign ? "title-" + design.titleAlign : "", layout === "letter" ? "" : "t-" + title, layout === "letter" ? "" : "h-" + (design.headingStyle || "plain"), design.textAlign === "left" ? "ragged" : ""].filter(Boolean).join(" ");
   const custom = (design.accent ? `body{--accent:${design.accent}}` : "") +
     (design.fontSize || design.lineHeight ? `body{${design.fontSize ? `font-size:${design.fontSize}pt;` : ""}${design.lineHeight ? `line-height:${design.lineHeight}` : ""}}` : "") +
-    (design.css ? cleanCss(design.css) : "");
+    (design.css ? winning(cleanCss(design.css)) : "");
   return (
     '<!doctype html><html lang="en"><meta charset="utf-8"><title>' + escape(spec.title) + '</title><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\'"><style>' + katexPrintCss() +
-    pageCss(layout, type, spec.title, label, design) + ":root{--body:" + type.body + ";--head:" + type.head + "}" + documentCss + custom + '</style><body class="' + classes + '">' + body + "</body></html>"
+    pageCss(layout, type, spec.title, label, study && design.runningHead === undefined ? { ...design, runningHead: false } : design) + ":root{--body:" + type.body + ";--head:" + type.head + "}" + documentCss + custom + '</style><body class="' + classes + '">' + body + "</body></html>"
   );
+}
+
+/**
+ * The person's CSS made to win over the page design's own rules (the house style's are as specific as
+ * "body.t-study main h2"): each selector of a top-level rule is scoped to ":root:not(#clem)", which outranks any rule
+ * written with classes, so "h2{color:red}" turns every heading red. At-rules (@page, @media …) are kept as written.
+ */
+export function winning(css: string) {
+  let out = "", depth = 0, start = 0;
+  for (let i = 0; i < css.length; i++) {
+    if (css[i] === "{") {
+      if (depth++ === 0) {
+        const selector = css.slice(start, i).trim();
+        out += selector.startsWith("@") || !selector ? css.slice(start, i + 1)
+          : selector.split(",").map((s) => s.trim()).filter(Boolean).map((s) => /^(?:html|:root)\b/.test(s) ? s.replace(/^(?:html|:root)/, ":root:not(#clem)") : ":root:not(#clem) " + s).join(",") + "{";
+        start = i + 1;
+      }
+    } else if (css[i] === "}" && depth > 0) {
+      if (--depth === 0) { out += css.slice(start, i + 1); start = i + 1; }
+    }
+  }
+  return out + css.slice(start);
 }
 
 /** A specification with its design worked out (desktop/pdf-design.ts): what is printed, and what is kept with the file

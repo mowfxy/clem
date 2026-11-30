@@ -6,7 +6,7 @@ import {extname, join, relative, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {AcpClosed, AcpConnection, AcpError} from './acp.ts';
 import {endTreeNow} from './agent-sweep.ts';
-import {ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, replyProblem, type AntigravityEngine} from './antigravity-engine.ts';
+import {ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, replyProblem, couldNot, lasting, type AntigravityEngine} from './antigravity-engine.ts';
 export {parseAntigravityLevels, parseAntigravityModels} from './antigravity-engine.ts';
 import {inlinePictures, keepingAlive, kinetraMcp, NATIVE_NOTE, SERVER_NAME, type NativeEndpoint} from './kinetra-mcp.ts';
 import {SessionLost, Transient, UsageLimit} from './kinetra-turn.ts';
@@ -145,7 +145,7 @@ function friendly(detail: string) {
   if (signedOut.test(detail)) return 'Sign in to Gemini again in Settings → Models.';
   if (/SUBSCRIPTION_REQUIRED/.test(detail)) return 'Google says this account has no Gemini plan. Check your Google AI plan.';
   if (/model/i.test(detail) && /unavailable|not (found|available|supported)|unknown/i.test(detail)) return 'This Gemini model is not available on your plan. Pick another one.';
-  return 'Gemini could not complete this request. Check Gemini in Settings → Models.';
+  return couldNot(detail);
 }
 const MIME: Record<string, string> = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.bmp': 'image/bmp', '.gif': 'image/gif'};
 /** Where one turn's PDFs sit in the agent's working folder: kept for the whole turn, so a later step can open more pages. */
@@ -656,7 +656,8 @@ export class AntigravityProvider {
           const key = pdf.name + ':' + pdf.data.length;
           if (seen.has(key)) continue;
           seen.add(key);
-          blocks.push({type: 'resource_link', uri: pathToFileURL(path).href, name: pdf.name, mimeType: 'application/pdf'});
+          // A plain path: the agent turns a file:// address into "\C:\…", which it cannot open.
+          blocks.push({type: 'resource_link', uri: path, name: pdf.name, mimeType: 'application/pdf'});
         }
       }
       if (videos.length) {
@@ -685,18 +686,31 @@ export class AntigravityProvider {
         if (error instanceof AcpClosed) throw new Transient('Gemini stopped.');
         if (error instanceof AcpError && (error.code === -32000 || signedOut.test(error.message))) { this.statusCache = null; throw Error('Sign in to Gemini again in Settings → Models.'); }
         if (error instanceof AcpError && session?.resume && /session not found/i.test(error.message)) throw new SessionLost('Gemini no longer has this session.');
-        throw Error(friendly((error as Error).message || ''));
+        const message = friendly((error as Error).message || '');
+        console.warn('[antigravity] prompt failed:', (error as Error).message);
+        // Nothing shown yet: the step is tried again (main.ts steady) instead of ending the answer.
+        throw !wrote && !lasting(message) ? new Transient(message) : Error(message);
+      }
+      if (result?.stopReason === 'cancelled') throw Error('Request cancelled');
+      // A turn that ended on its tools without a word for the person (the model saw its work as done) is asked once for
+      // the reply, on the same session, instead of failing an answer whose work is done.
+      if (!segment.trim() && !last.trim() && counter.calls && result?.stopReason !== 'refusal') {
+        touch();
+        fresh = true;
+        try { result = await Promise.race([live.acp.request('session/prompt', {sessionId: agentSession, prompt: [{type: 'text', text: 'Now write your reply to the person: what you did and what you found, as your answer.'}]}), idle]); }
+        catch (error) { if (timedOut) throw error; if (error instanceof AcpClosed) throw new Transient('Gemini stopped.'); throw Error(friendly((error as Error).message || '')); }
+        if (result?.stopReason === 'cancelled') throw Error('Request cancelled');
       }
       if (counter.calls) emit({id, type: 'toolsteps', steps: counter.steps, calls: counter.calls});
-      if (result?.stopReason === 'cancelled') throw Error('Request cancelled');
       const reply = segment.trim() ? segment : last;
       const problem = replyProblem(reply);
+      if (problem) console.warn('[antigravity] turn ended with:', reply.slice(0, 300));
       if (problem?.kind === 'limit') throw new UsageLimit(problem.message, problem.resetsAt);
       if (problem?.kind === 'transient') throw new Transient(problem.message);
       if (problem?.kind === 'signed-out') { this.statusCache = null; throw Error(problem.message); }
       if (problem) throw Error(problem.message);
       if (result?.stopReason === 'refusal') throw Error('Gemini declined this request.');
-      if (!reply.trim()) throw Error('Gemini could not complete this request. Check Gemini in Settings → Models.');
+      if (!reply.trim()) throw counter.calls ? Error(couldNot('it ended without a reply')) : new Transient(couldNot('it ended without a reply'));
       this.usageStale = true;
       emit({id, type: 'delta', text: reply}); emit({id, type: 'done'});
     } finally {

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { designDocument } from "../../desktop/pdf-design.ts";
-import { documentHtml, cropPlacement, designProblems, withDesign, layoutFor } from "../../desktop/pdf-document.ts";
+import { documentHtml, cropPlacement, designProblems, withDesign, layoutFor, winning } from "../../desktop/pdf-document.ts";
 import { assetSvg, assetOf, type CropAsset } from "../../desktop/pdf-assets.ts";
 import { fitCrop, textColumn, editPdf } from "../../desktop/pdf-edit-tools.ts";
 import { opticalCentre } from "../../core/pdf-regions.ts";
@@ -10,14 +10,29 @@ import { opticalCentre } from "../../core/pdf-regions.ts";
 const sections = [{ heading: "Background", text: "Text." }, { heading: "Method", text: "Text." }];
 const spec = (over: any = {}) => ({ title: "Photosynthesis in C4 plants", kind: "notes", sections, ...over });
 
-test("documents on different subjects get different designs, each within its genre, and the same document always the same", () => {
+test("study documents share one house style; other genres get designs worked out per subject, the same document always the same", () => {
+  // Notes, guides, handouts and worksheets: one clean page, whatever the subject, so a set of them reads as one.
   const a = designDocument(spec(), "notes"), b = designDocument(spec({ title: "Interest rates and bank lending" }), "notes");
   assert.deepEqual(designDocument(spec(), "notes"), a, "deterministic");
-  assert.notEqual(a.design.accent, b.design.accent, "the subject sets the colour");
-  // A plant subject leans green, a banking one blue.
+  assert.deepEqual(a, { ...b }, "the house style does not follow the subject");
+  assert.equal(a.design.titleStyle, "study");
+  assert.equal(a.font, "Computer Modern");
+  assert.equal(a.design.accent, "#1d6b57");
+  const page = documentHtml(spec({ subtitle: "What each stage does", summary: "A short overview." }) as any, []);
+  assert.match(page, /<body class="[^"]*\bt-study\b/);
+  assert.match(page, /KaTeX_Main/, "typeset in Computer Modern");
+  assert.doesNotMatch(page, /class="doc-kind"|class="doc-meta"|<h2>Overview<\/h2>|class="doc-toc/, "no label, date, summary heading or contents");
+  assert.doesNotMatch(page, /@top-center\{content:"Photosynthesis/, "no running head");
+  // A step label in bold is set in the accent; a method prints as a card under its own bar.
+  const steps = documentHtml(spec({ sections: [{ heading: "Method", text: "> [!METHOD] separation of variables\n> 1. Separate.\n\n**Step 1: Separate.** Then integrate." }] }) as any, []);
+  assert.match(steps, /<strong class="step">Step 1: Separate\.<\/strong>/);
+  assert.match(steps, /<p class="env-bar">Method: separation of variables<\/p>/);
+  // What the person chose still wins: their colour, font or a title style of their own.
+  assert.equal(designDocument(spec({ design: { accent: "#aa0000" } }), "notes").design.accent, "#aa0000");
+  assert.notEqual(designDocument(spec({ design: { titleStyle: "band" } }), "notes").design.titleStyle, "study");
+  // Business documents still take their colour from the subject: banking leans blue.
   const hue = (hex: string) => { const [r, g, bl] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return g > r && g > bl ? "green" : bl > r && bl >= g ? "blue" : "other"; };
-  assert.equal(hue(a.design.accent), "green");
-  assert.equal(hue(b.design.accent), "blue");
+  assert.equal(hue(designDocument(spec({ title: "Interest rates and bank lending" }), "business").design.accent), "blue");
   // Across many titles a genre uses more than one pairing, title block and heading style.
   const many = Array.from({ length: 40 }, (_, i) => designDocument(spec({ title: "Topic " + i }), "business"));
   for (const key of ["font", "titleStyle", "headingStyle"] as const) assert.ok(new Set(many.map((d) => key === "font" ? d.font : d.design[key])).size > 1, key + " varies");
@@ -26,6 +41,18 @@ test("documents on different subjects get different designs, each within its gen
   for (const d of many) assert.ok(d.design.margin! >= 20 && d.design.margin! <= 28);
   // Every derived design passes the design checks.
   for (const d of many) assert.deepEqual(designProblems(d.design), []);
+});
+
+test("a look the person asks for wins over the house style, CSS included", () => {
+  assert.equal(winning("h2, .doc-head h1{color:red} html{font-size:12pt} @page{margin:10mm}"), ":root:not(#clem) h2,:root:not(#clem) .doc-head h1{color:red}:root:not(#clem){font-size:12pt} @page{margin:10mm}");
+  assert.equal(winning("@media print{h2{color:red}}"), "@media print{h2{color:red}}");
+  const asked = withDesign(spec({ font: "Arial", design: { accent: "#b00020", css: "h2{color:#222;border-bottom:1pt solid #b00020}" } }));
+  assert.equal(asked.font, "Arial");
+  assert.equal(asked.design!.accent, "#b00020");
+  const page = documentHtml(asked as any, []);
+  assert.match(page, /body\{--accent:#b00020\}/);
+  assert.match(page, /:root:not\(#clem\) h2\{color:#222/);
+  assert.match(page, /--body:'Arial'|--body:Arial/);
 });
 
 test("what the person set wins, field by field; a chosen colour shows in the headings", () => {
@@ -53,7 +80,7 @@ test("the page carries the title and heading styles; an unsuitable title style f
   assert.match(technical, /\bt-ruled\b/);
   assert.equal(layoutFor({ kind: "letter" }), "letter");
   assert.doesNotMatch(documentHtml({ title: "T", kind: "letter", sections } as any, []), /<body class="[^"]*\bt-\w+/);
-  assert.deepEqual(designProblems({ titleStyle: "wavy" }), ["design.titleStyle must be one of ruled, center, left, rule, bar, band, plain."]);
+  assert.deepEqual(designProblems({ titleStyle: "wavy" }), ["design.titleStyle must be one of study, ruled, center, left, rule, bar, band, plain."]);
 });
 
 test("the optical centre is the drawing's, not its box's: a thin label to one side does not move it", () => {

@@ -11,10 +11,11 @@ import type { Design, DocumentSpec, Layout } from "./pdf-document.ts";
  * (or the model, for them) set wins, field by field.
  */
 
-/** Title blocks: "ruled" (heavy rules above and below, centred), "center" (centred, a thin accent rule under it),
+/** Title blocks: "study" (Clem's house style for study documents: a centred title in the accent over a plain subtitle,
+ *  typeset like a LaTeX article, with the whole page following it; see .t-study in desktop/pdf-document.ts), "ruled" (heavy rules above and below, centred), "center" (centred, a thin accent rule under it),
  *  "left" (flush left over a rule), "rule" (flush left, a hairline under the block), "bar" (an accent rule and an
  *  uppercase label over the title), "band" (a tinted panel with an accent edge), "plain" (large and flush left, no rule). */
-export const TITLE_STYLES = ["ruled", "center", "left", "rule", "bar", "band", "plain"] as const;
+export const TITLE_STYLES = ["study", "ruled", "center", "left", "rule", "bar", "band", "plain"] as const;
 /** Section headings: "plain" (bold), "rule" (a hairline under each), "accent" (heading and number in the accent colour),
  *  "smallcaps", "bar" (an accent bar at the left). */
 export const HEADING_STYLES = ["plain", "rule", "accent", "smallcaps", "bar"] as const;
@@ -24,7 +25,7 @@ export type HeadingStyle = (typeof HEADING_STYLES)[number];
 /** Which title blocks suit each page design; the first is the design's own. */
 export const titleStyles: Record<Layout, TitleStyle[]> = {
   technical: ["ruled", "center", "left"],
-  notes: ["rule", "band", "plain", "center", "bar"],
+  notes: ["study", "rule", "band", "plain", "center", "bar"],
   business: ["bar", "band", "plain", "rule"],
   letter: ["plain"],
 };
@@ -59,6 +60,11 @@ function wordCount(spec: Pick<DocumentSpec, "summary" | "sections">) {
   return count(spec.summary) + (Array.isArray(spec.sections) ? spec.sections.reduce((n, s) => n + count(s?.text), 0) : 0);
 }
 
+/** The house style's accent: one deep teal, so every study document reads as one set (the person's colour still wins). */
+export const STUDY_ACCENT = "#1d6b57";
+/** Computer Modern, as KaTeX ships it (embedded in every PDF, desktop/katex-print.ts): text and maths in one face. */
+export const STUDY_FONT = "Computer Modern";
+
 export type Resolved = { font: string; headingFont: string; design: Design & { accent: string; titleStyle: TitleStyle; headingStyle: HeadingStyle; textAlign: "justify" | "left" } };
 
 /**
@@ -72,6 +78,9 @@ export function designDocument(spec: DocumentSpec, layout: Layout): Resolved {
   const rand = random(hash(`${spec.title}|${spec.kind || ""}|${layout}`));
   const pick = <T,>(list: readonly T[]) => list[Math.floor(rand() * list.length) % list.length];
   const forYoung = young.test(about) || young.test(String(spec.subtitle || ""));
+  // Study documents (notes, guides, handouts, worksheets) share one clean house style rather than a look drawn per
+  // subject: the same page every time, so a set of them reads as one. Only what the person set changes it.
+  if (layout === "notes" && !own.titleStyle) return studyDesign(spec, own, forYoung);
   // Type: a pairing for the genre (or a friendly sans for young readers); a face the person named replaces its part.
   const [body, head] = forYoung && layout !== "technical" ? pick(youngPairings) : pick(pairings[layout]);
   const named = (v: unknown) => typeof v === "string" && v.trim() && !brandFont.test(v) ? v.trim() : undefined;
@@ -100,4 +109,14 @@ export function designDocument(spec: DocumentSpec, layout: Layout): Resolved {
   // A colour the person chose for the document shows in its headings unless they said how headings look.
   const headingStyle = (own as any).headingStyle ?? (spec.design?.accent && layout !== "letter" ? "accent" : pick(headingStyles[layout]));
   return { font, headingFont, design: { ...own, accent, fontSize, lineHeight, margin, titleStyle, headingStyle, textAlign } };
+}
+
+/** The house style for study documents (desktop/pdf-document.ts .t-study): Computer Modern at 11 pt, a teal accent,
+ *  justified text, 22 mm margins, no running head and no contents unless asked. Young readers keep a friendly sans. */
+function studyDesign(spec: DocumentSpec, own: Design, forYoung: boolean): Resolved {
+  const named = (v: unknown) => typeof v === "string" && v.trim() && !brandFont.test(v) ? v.trim() : undefined;
+  const font = named(spec.font) ?? (forYoung ? "Segoe UI" : STUDY_FONT);
+  const headingFont = named(spec.headingFont) ?? (named(spec.font) ? named(spec.font)! : forYoung ? "Segoe UI Semibold" : STUDY_FONT);
+  const columns = own.columns ?? 1;
+  return { font, headingFont, design: { ...own, accent: own.accent ?? STUDY_ACCENT, fontSize: own.fontSize ?? (forYoung ? 12.5 : 11), lineHeight: own.lineHeight ?? (forYoung ? 1.5 : 1.4), margin: own.margin ?? (columns === 2 ? 18 : 22), titleStyle: "study", headingStyle: (own as any).headingStyle ?? "accent", textAlign: own.textAlign ?? (forYoung ? "left" : "justify") } };
 }
