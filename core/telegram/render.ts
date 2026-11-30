@@ -163,6 +163,11 @@ export function replyMessages(content: string, c: RenderContext = {}): TgMessage
 /** A single card from its JSON body (what the notifier hands over). */
 export const cardJson = (body: string, c: RenderContext = {}) => { const card = readCard(body); return card ? cardMessage(card, c) : null; };
 /** Something Clem says by itself: plain text, no title, no buttons (core/proactivity/sweep.ts sweepMessages). */
-export const plainMessage = (text: string): TgMessage => ({ html: esc(cut(withoutBareRoutes(text).trim(), CHUNK)), buttons: [] });
+export const plainMessage = (text: string): TgMessage => {
+  // Links inside Clem ([text](#/app/…)) keep only their text; web links ([text](https://…)) stay tappable.
+  const plain = cut(withoutBareRoutes(text.replace(/\[([^\]\n]{1,200})\]\(\s*#[^\s)]{0,300}\s*\)/g, "$1")).trim(), CHUNK);
+  const html = esc(plain).replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,500})\)/g, (_m, t, url) => `<a href="${attr(url.replace(/&amp;/g, "&"))}">${t}</a>`);
+  return { html, buttons: [] };
+};
 /** A notification without a card: its title and body. */
 export const noticeMessage = (title: string, body: string, buttons: Button[][] = []): TgMessage => ({ html: `<b>${esc(cut(title, 200))}</b>${body ? "\n" + esc(cut(body, 1500)) : ""}`, buttons });
