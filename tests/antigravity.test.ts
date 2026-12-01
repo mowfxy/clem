@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {existsSync, mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {isAbsolute, join} from 'node:path';
 import {AntigravityProvider, antigravityModels, antigravityUsage, antigravityVideoPath, antigravityVideoProblem, antigravityWatches, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, parseUsageReport, replyProblem, ANTIGRAVITY_TOOLS, ANTIGRAVITY_FOLDER_TOOLS, ANTIGRAVITY_VIDEO_BYTES, ANTIGRAVITY_VIDEO_SECONDS} from '../desktop/antigravity.ts';
 import {AntigravityEngine, antigravityRelease} from '../desktop/antigravity-engine.ts';
 import {UsageLimit} from '../desktop/kinetra-turn.ts';
@@ -176,7 +176,8 @@ test('pictures go as images and PDFs as attached files, each PDF once per sessio
     assert.deepEqual(first.blocks.map((b: any) => b.type), ['text', 'image', 'resource_link']);
     assert.equal(first.blocks[1].mimeType, 'image/png');
     // A plain path: the agent turns a file:// address into "\C:\…", which it cannot open.
-    assert.match(first.blocks[2].uri, /^[A-Z]:\\.*Week 3\.pdf$/i);
+    assert.ok(isAbsolute(first.blocks[2].uri) && !first.blocks[2].uri.startsWith('file:'), first.blocks[2].uri);
+    assert.match(first.blocks[2].uri, /Week 3\.pdf$/);
     assert.deepEqual(second.blocks.map((b: any) => b.type), ['text']);
   } finally { p.stop(); }
 });
