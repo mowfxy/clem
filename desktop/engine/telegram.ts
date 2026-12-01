@@ -163,12 +163,13 @@ export class TelegramRelay {
       if (!row) return this.say("That button is from an older message. Ask me again and I'll do it.");
       return this.tap(item.id, row.tap);
     }
-    if (item.text) return this.answer({ id: item.id, text: item.text });
+    if (item.text) return this.answer({ id: item.id, text: item.text }, item.at);
   }
   /** Clem's answer to a message (or a tap that needs the agent), with "typing…" shown until it comes. */
-  private async answer(turn: TelegramTurn) {
+  private async answer(turn: TelegramTurn, sentAt?: number) {
     if (!this.host.converse) return this.say("Clem can't answer here right now. Open Clem on your PC and try again.");
     let done = false, wake = () => {}, text = "", failed = "";
+    const began = Date.now();
     const typing = (async () => { while (!done) { await this.call("/telegram/typing", { hold: [...this.holding] }).catch(() => {}); if (!done) await new Promise<void>((r) => { wake = r; const t = setTimeout(r, TYPING_MS); t.unref?.(); }); } })();
     try {
       text = (await Promise.race([this.host.converse(turn), new Promise<never>((_, no) => { const t = setTimeout(() => no(Error("timeout")), ANSWER_MS); t.unref?.(); })])).text || "Done.";
@@ -177,6 +178,7 @@ export class TelegramRelay {
       failed = errorText(e) === "timeout" ? "This is taking longer than it should. You'll find the answer in Clem's main thread." : "Clem couldn't answer that just now. Try again in a moment.";
     } finally { done = true; wake(); await typing; }
     if (failed) return this.say(failed);
+    const answered = Date.now();
     // The answer is in the main thread already: a send that fails is tried once more, never dropped silently.
     try { await this.post(text); }
     catch (e) {
@@ -184,6 +186,9 @@ export class TelegramRelay {
       await new Promise<void>((r) => { const t = setTimeout(r, SEND_RETRY_MS); t.unref?.(); });
       await this.post(text);
     }
+    // Where the time went, in milliseconds only: waiting in the inbox (from when Clem's server got it), the answer, the send.
+    const sent = Date.now();
+    this.host.log("info", `[telegram] replied in ${sent - (sentAt && sentAt <= began ? sentAt : began)} ms: inbox ${sentAt && sentAt <= began ? began - sentAt : "?"} ms, answer ${answered - began} ms, send ${sent - answered} ms`);
   }
   /** A tap on an older message's button: the organizer's own buttons run here; Undo and Do it go to the main thread
    *  (the window or the worker, the same appliers as its buttons); Summarize and Make flashcards are declined there. */
@@ -210,7 +215,8 @@ export class TelegramRelay {
     return token;
   }
   async send(messages: TgMessage[]) {
-    if (messages.length) await this.db.query("delete from telegram_buttons where owner_id = $1 and created_at < now() - interval '30 days'", [this.owner]);
+    // Old buttons are cleared beside the send, never before it: the person waits for the message, not for this.
+    if (messages.length) void this.db.query("delete from telegram_buttons where owner_id = $1 and created_at < now() - interval '30 days'", [this.owner]).catch(() => {});
     for (const m of messages) {
       const buttons = await Promise.all(m.buttons.slice(0, 12).map((row) => Promise.all(row.slice(0, 4).map(async (b: Button) => ({ text: b.text.slice(0, 64), data: "b:" + await this.token(b.tap) })))));
       await this.call("/telegram/send", { html: m.html, ...(buttons.length ? { buttons } : {}) });

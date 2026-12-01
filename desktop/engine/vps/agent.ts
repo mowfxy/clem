@@ -43,10 +43,21 @@ export type AgentDeps = {
   /** vps.cleanup here: the VPS's copies of CMS files cleared (desktop/engine/vps/cms-cache.ts). */
   cleanup?: (o: { olderThanDays?: number }) => Promise<unknown>;
   log?: (m: string) => void;
+  /** Where a turn's timing goes (counts and milliseconds only, never what was said). */
+  info?: (m: string) => void;
   clock?: () => number;
   /** How long one answer may take (Telegram waits ten minutes). */
   deadline?: number;
 };
+
+/** Where one Telegram turn's time went (desktop/engine/vps/agent.ts): counts and milliseconds, never its words. */
+export type TurnMarks = { start: number; prep: number; steps: number; model: number; tools: number; toolMs: number; system: number; first: number; sent: number };
+export const turnMarks = (start = Date.now()): TurnMarks => ({ start, prep: 0, steps: 0, model: 0, tools: 0, toolMs: 0, system: 0, first: 0, sent: 0 });
+/** One log line: before the first model step, the model's steps, Clem's actions, the rest (saving, plans), and sizes. */
+export function marksLine(m: TurnMarks, end = Date.now()) {
+  const total = end - m.start, rest = Math.max(0, total - m.prep - m.model - m.toolMs);
+  return `[telegram] turn ${total} ms: prep ${m.prep} ms, ${m.steps} model step${m.steps === 1 ? "" : "s"} ${m.model} ms, ${m.tools} action${m.tools === 1 ? "" : "s"} ${m.toolMs} ms, rest ${rest} ms; prompt ${Math.round(m.system / 1000)}k+${Math.round(m.first / 1000)}k chars, ${Math.round(m.sent / 1000)}k sent in all`;
+}
 
 /** worker_state key: files asked for on Telegram while only on the PC (desktop/engine/vps/manager.ts sends them). */
 export const PENDING_SENDS = "tg-pending-sends";
@@ -86,7 +97,7 @@ export class WorkerAgent {
   // ---------- Telegram ----------
   /** The deps of the Telegram main thread on this side: the worker's copy of the workspace, the server's model, the
    *  worker's engine. The window's are src/telegram/thread.ts. */
-  deps(): ThreadDeps<WsState> {
+  deps(mark?: TurnMarks): ThreadDeps<WsState> {
     const engine = this.d.engine();
     const vps: ThreadVps | undefined = this.d.vps ? {
       run: (tool) => this.d.vps!(tool),
@@ -100,18 +111,16 @@ export class WorkerAgent {
     return {
       ws: { state: () => this.d.ws.state(), change: async (fn) => { await this.d.ws.change(fn); } },
       // The model the person's main thread uses on the PC (State.organizer), so Telegram from the VPS answers with it too.
-      complete: async ({ system, user }) => { const o = (await this.d.ws.state())?.organizer; return this.d.complete({ system, user, model: o?.model, reasoning: o?.reasoning }); },
+      complete: async ({ system, user }) => {
+        const o = (await this.d.ws.state())?.organizer, t = Date.now();
+        if (mark) { if (!mark.steps) { mark.prep = t - mark.start; mark.system = system.length; mark.first = user.length; } mark.steps++; mark.sent += system.length + user.length; }
+        try { return await this.d.complete({ system, user, model: o?.model, reasoning: o?.reasoning }); }
+        finally { if (mark) mark.model += Date.now() - t; }
+      },
       run: async (tool) => {
-        const s = await this.d.ws.state();
-        const subjects = (s?.spaces || []).filter((x) => x.kind === "subject").map((x) => ({ id: x.id, name: x.name, description: x.description, examDate: x.examDate }));
-        return runThreadTool({ engine, owner: this.d.owner, subjects, vps, now: this.clock(), changed: () => {},
-          workspaceFile: async (name) => {
-            const st = await this.d.ws.state(), f = st && this.fileNamed(st, name);
-            if (!f || "error" in f) return f || null;
-            // Only on the PC, which is off: the PC sends it by itself when it is next online (pendingSends).
-            if (!f.blob && !f.inline && !f.id.startsWith("guc_")) { await this.pendingSend(f); return { pending: f.name }; }
-            return { name: f.name, type: f.type || "application/octet-stream", bytes: await this.bytes(f) };
-          } }, tool);
+        if (!mark) return this.runTool(engine, vps, tool);
+        const t = Date.now(); mark.tools++;
+        try { return await this.runTool(engine, vps, tool); } finally { mark.toolMs += Date.now() - t; }
       },
       ...(this.d.state ? { asks: heldAsk({ get: async () => this.d.state!.get<VpsAsk>("vps-ask"), set: async (a) => { if (a) await this.d.state!.set("vps-ask", a); else await this.d.state!.delete("vps-ask"); } },
         async (ask) => this.d.vpsPerform ? this.d.vpsPerform(ask) : { error: "The VPS tools aren't available here." }, this.clock) } : {}),
@@ -120,11 +129,28 @@ export class WorkerAgent {
       model: "vps", clock: this.clock, deadline: this.d.deadline, log: (m) => this.log(m),
     };
   }
+  /** One of Clem's actions on this side (clem.*, guc.*, telegram.sendFile, vps.*). */
+  private async runTool(engine: Engine, vps: ThreadVps | undefined, tool: Record<string, unknown>) {
+    const s = await this.d.ws.state();
+    const subjects = (s?.spaces || []).filter((x) => x.kind === "subject").map((x) => ({ id: x.id, name: x.name, description: x.description, examDate: x.examDate }));
+    return runThreadTool({ engine, owner: this.d.owner, subjects, vps, now: this.clock(), changed: () => {},
+      workspaceFile: async (name) => {
+        const st = await this.d.ws.state(), f = st && this.fileNamed(st, name);
+        if (!f || "error" in f) return f || null;
+        // Only on the PC, which is off: the PC sends it by itself when it is next online (pendingSends).
+        if (!f.blob && !f.inline && !f.id.startsWith("guc_")) { await this.pendingSend(f); return { pending: f.name }; }
+        return { name: f.name, type: f.type || "application/octet-stream", bytes: await this.bytes(f) };
+      } }, tool);
+  }
   /** Clem speaking by itself on the VPS: the organizer's briefing, told by the server's AI (desktop/telegram-thread.ts). */
   speak(own: OwnBrief) { return ownTurn(this.deps(), own); }
   /** One Telegram message, or a tap on an older message's button, answered here as the window's main thread would. */
   async converse(turn: TelegramTurn): Promise<{ text: string }> {
-    if ("text" in turn) return telegramTurn(this.deps(), turn.text);
+    if ("text" in turn) {
+      const mark = turnMarks();
+      try { return await telegramTurn(this.deps(mark), turn.text); }
+      finally { this.d.info?.(marksLine(mark)); }
+    }
     if ("own" in turn) return { text: JSON.stringify(await this.speak(turn.own)) };
     const tap = turn.tap, o = this.d.engine().organizer;
     if (tap.t === "undo") { const u = await o.undo(tap.key); if (!u) return { text: "That can’t be undone any more." }; const { undoAction } = await import("../../../core/proactivity/actions.ts"); await this.d.ws.change((s) => undoAction(s, u, this.clock())); return { text: "Undone." }; }

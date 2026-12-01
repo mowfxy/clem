@@ -266,7 +266,7 @@ const AT_ONCE = 2;
 /** Free memory above which the next agent starts while an answer runs (one agent and its helper take about 550 MB), so
  *  the next step of a reply doesn't wait for it; below it, the next one starts once the answer's agent has ended. */
 const ROOM_FOR_TWO = 1.5 * 1024 ** 3;
-export type AgyModel = { complete: Complete; signedIn: () => Promise<boolean>; stop: () => Promise<void> };
+export type AgyModel = { complete: Complete; signedIn: () => Promise<boolean>; stop: () => Promise<void>; ended: () => Promise<void> };
 
 /** The worker's model through the agent: each answer is one conversation on an agent of its own (see "Processes"), its
  *  rules as the conversation's system prompt, no tools. `keep` (the worker): one agent, started and signed in ahead,
@@ -274,6 +274,8 @@ export type AgyModel = { complete: Complete; signedIn: () => Promise<boolean>; s
 export function antigravityModel(data: string, o: { start?: Parameters<typeof openAgy>[2]; keep?: boolean; /** Tests: free memory. */ free?: () => number } = {}): AgyModel {
   const free = o.free || freemem;
   let spare: { live: Promise<Live>; at: number } | null = null, active = 0, stopped = false;
+  /** Agents of answers already given, still being cleared away. */
+  const ends = new Set<Promise<void>>();
   const queue: (() => void)[] = [];
   const warm = () => {
     if (stopped || spare) return spare?.live;
@@ -324,8 +326,10 @@ export function antigravityModel(data: string, o: { start?: Parameters<typeof op
       if (!text.trim()) throw Error("Gemini on your VPS gave an empty answer.");
       return text.trim();
     } finally {
-      // The answer's agent goes with its helper; the next one is started now, while Clem uses this answer.
-      if (l) await stopAgy(l, data);
+      // The answer's agent goes with its helper: killed at once (stopAgy signals its group before anything else), its
+      // folders cleared after, while Clem already uses this answer (waiting for that held every step of a reply up to
+      // five seconds). The next one is started now.
+      if (l) { const ending = stopAgy(l, data).catch(() => {}); ending.finally(() => ends.delete(ending)); ends.add(ending); }
       done();
       if (o.keep) warm()?.catch(() => {});
     }
@@ -339,7 +343,9 @@ export function antigravityModel(data: string, o: { start?: Parameters<typeof op
       if (live) return live.then(() => true, () => false);
       return agySignedIn(data, o.start);
     },
-    stop: async () => { stopped = true; const s = spare; spare = null; if (s) await s.live.then((l) => stopAgy(l, data), () => {}); },
+    stop: async () => { stopped = true; const s = spare; spare = null; if (s) await s.live.then((l) => stopAgy(l, data), () => {}); await Promise.all([...ends]); },
+    /** Tests: the agents of answers already given are gone, with their folders. */
+    ended: () => Promise.all([...ends]).then(() => {}),
   };
 }
 /** The person's main-thread model on the PC ("antigravity:<id>", State.organizer) and its thinking level, chosen on a new

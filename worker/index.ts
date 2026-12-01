@@ -146,7 +146,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
   };
   // Telegram's main thread here (no study answers, no files: those are done in the app on the PC).
   if (complete) agent = new WorkerAgent({
-    owner: config.owner, complete, engine: () => engine!, ws, files, clock: o.clock, log: (m) => log("warn", m),
+    owner: config.owner, complete, engine: () => engine!, ws, files, clock: o.clock, log: (m) => log("warn", m), info: (m) => log("info", m),
     vps: (tool) => vpsTools.run(config.owner, tool),
     vpsPerform: (ask) => vpsTools.perform(config.owner, ask),
     state, waiting: () => waiting.items(),

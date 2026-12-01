@@ -49,15 +49,17 @@ export async function telegramTurn<W extends ThreadState>(d: ThreadDeps<W>, raw:
   if (!main) throw Error("Clem isn’t ready yet. Open Clem on your PC and try again.");
   const history = main.messages, now = clock();
   const asked: Message = { id: uid(), role: "user", content: text, at: now, via: "telegram" };
-  await d.ws.change((s) => putMessage(s, main.id, asked));
+  // The person's message is saved while what the prompt needs is read: none of it depends on the others.
+  const saving = d.ws.change((s) => putMessage(s, main.id, asked));
   const say = async (content: string, edits?: Record<string, EditOutcome>) => {
     await d.ws.change((s) => putMessage(s, main.id, { id: uid(), role: "assistant", content, at: Math.max(clock(), now + 1), ...(d.model ? { model: d.model } : {}), ...(edits && Object.keys(edits).length ? { edits } : {}) }));
   };
   // Everything goes to the model, a study question too: it declines those under the guide (nothing here can make a
   // file), and it reads whether this message answers the server change Clem asked about.
-  const waiting = await d.asks?.pending().catch((e: Error) => { d.log?.("[telegram] " + e.message); return null; }) ?? null;
+  const [, waiting, guc, learned] = await Promise.all([saving,
+    (d.asks?.pending().catch((e: Error) => { d.log?.("[telegram] " + e.message); return null; }) ?? null),
+    d.guc?.().catch(() => null) ?? null, d.learned?.(text).catch(() => "") ?? ""]);
   const s = (await d.ws.state())!;
-  const [guc, learned] = await Promise.all([d.guc?.().catch(() => null) ?? null, d.learned?.(text).catch(() => "") ?? ""]);
   const spaces = s.spaces.map(({ id, name, kind, description, examDate }): ThreadSpace => ({ id, name, kind, description, examDate }));
   const prompt = telegramPrompt({ spaces, plans: (s.plans || []) as SpacePlan[], memory: s.memory, learned, history, guc, now, text, waiting: waiting?.question });
   const system = telegramGuide();
