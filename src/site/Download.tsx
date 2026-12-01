@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SecuritySettings } from '../AccountSettings';
 import { getSupabase } from '../supabase';
-import { DownloadButton, SitePage, Window, megabytes, usePageTitle, useRelease } from './shell';
+import { Btn, DownloadButton, Label, SitePage, Window, megabytes, usePageTitle, useRelease } from './shell';
 
 /** The download page, shown for every route the site does not otherwise name. #/download?start starts the installer at
  *  once; #/desktop-return welcomes someone back from the browser sign-in; #/app adds account security for a signed-in
@@ -28,10 +28,11 @@ export function Download({ account, returning }: { account: boolean; returning: 
           <h1>Welcome back.</h1>
           <p className="cs-lede">You are signed in. Switch back to Clem on your PC to carry on; you can close this tab. If Clem isn’t on this PC yet, it is right here.</p>
         </> : <>
+          <Label>Download</Label>
           <h1>Clem for Windows.</h1>
           <p className="cs-lede">Free, open source, and running on the ChatGPT, Claude, Grok or Google AI plan you already have.</p>
         </>}
-        <div className="cs-actions"><DownloadButton /></div>
+        <div className="cs-actions"><DownloadButton /><Btn href="#/releases">Release notes</Btn></div>
         {started && <p className="cs-small" role="status">Your download should start in a moment. If it doesn’t, use the button.</p>}
       </header>
       {account && <section className="cs-account" aria-labelledby="h-account">
@@ -54,7 +55,7 @@ export function Download({ account, returning }: { account: boolean; returning: 
         </ol>
       </section>
       <Window shot="home" alt="Clem’s home screen: a greeting, a message box, study activity, recent chats, the next exam and what is up next." />
-      <p className="cs-small cs-older"><a href="https://github.com/mowfxy/clem-releases/releases">Release notes and earlier versions</a></p>
+      <p className="cs-small cs-older"><a href="#/releases">Release notes</a> · <a href="https://github.com/mowfxy/clem-releases/releases">Earlier versions</a></p>
     </SitePage>
   );
 }

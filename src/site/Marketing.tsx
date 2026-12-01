@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { FEATURES, featureById, type Feature } from './features-data';
-import { DownloadButton, SitePage, Window, usePageTitle } from './shell';
+import { DownloadButton, Label, SitePage, Window, usePageTitle } from './shell';
+import { Releases } from './Releases';
 
 /** #/features, #/features/<id>, #/about and #/support. #/pricing goes to support, where the price is answered. */
 export function Marketing({ route }: { route: string }) {
@@ -8,6 +9,7 @@ export function Marketing({ route }: { route: string }) {
   useEffect(() => { if (pricing) history.replaceState(null, '', location.pathname + location.search + '#/support'); }, [pricing]);
   if (pricing || route === '/support') return <Support />;
   if (route === '/about') return <About />;
+  if (route === '/releases') return <Releases />;
   const feature = featureById(route.replace(/^\/features\/?/, '').split(/[?#/]/)[0]);
   return feature ? <FeaturePage feature={feature} /> : <Features />;
 }
@@ -17,6 +19,7 @@ function Features() {
   return (
     <SitePage route="/features" className="cs-index">
       <header className="cs-page-head">
+        <Label>Features</Label>
         <h1>What Clem does.</h1>
         <p className="cs-lede">Clem keeps the plan. You bring the course, the research question, the report, the pile of PDFs.</p>
       </header>
@@ -24,7 +27,7 @@ function Features() {
         {FEATURES.map((f, i) => (
           <li key={f.id} data-arrive style={{ '--i': i } as React.CSSProperties}>
             <a href={`#/features/${f.id}`}>
-                            <span className="cs-list-name">{f.name}</span>
+              <span className="cs-list-name">{f.name}</span>
               <span className="cs-list-line">{f.line}</span>
             </a>
           </li>
@@ -42,7 +45,7 @@ function FeaturePage({ feature: f }: { feature: Feature }) {
     <SitePage route={`/features/${f.id}`} className="cs-feature">
       <header className="cs-page-head">
         <a className="cs-back" href="#/features">Features</a>
-        <p className="cs-kicker">{f.name}</p>
+        <Label>{f.name}</Label>
         <h1>{f.title}</h1>
         <p className="cs-lede">{f.line}</p>
       </header>
@@ -67,8 +70,9 @@ function About() {
   return (
     <SitePage route="/about" className="cs-about">
       <header className="cs-page-head">
+        <Label>About</Label>
         <h1>One quiet place for the work you bring to an AI.</h1>
-        <p className="cs-lede">Clem is the first app from <a href="https://m4labs.xyz">M4 Labs</a>, an AI research lab that also builds apps.</p>
+        <p className="cs-lede">Clem is the first app from <a href="https://m4labs.xyz">M4 Labs</a>, a small lab making AI actually useful, day to day.</p>
       </header>
       <section className="cs-prose-page">
         <h2>Why it exists</h2>
@@ -106,6 +110,7 @@ function Support() {
   return (
     <SitePage route="/support" className="cs-support">
       <header className="cs-page-head">
+        <Label>Support</Label>
         <h1>Ask, and someone from M4 Labs answers.</h1>
         <p className="cs-lede">Write to <a href="mailto:support@m4labs.xyz">support@m4labs.xyz</a>, or open Settings in Clem and choose Help &amp; support, where replies arrive in the app.</p>
       </header>

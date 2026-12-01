@@ -13,7 +13,7 @@
     "db:migrate": "node scripts/migrate.mjs",
     "typecheck:server": "tsc -p tsconfig.server.json",
     "deploy": "node scripts/sync-env.mjs && node scripts/prepare-deploy.mjs && npx vercel deploy .deploy/site --prod --yes --scope m4labs",
-    "build:vercel": "node scripts/build-api.mjs --root && npm run build",
+    "build:vercel": "node scripts/build-api.mjs --root && node scripts/site/releases.mjs && npm run build",
     "desktop:build": "npm run build && tsc -p desktop/tsconfig.json && node scripts/build-desktop.mjs",
     "desktop:dev": "npm run desktop:build && electron desktop-dist/main.cjs",
     "worker:build": "node scripts/build-worker.mjs",

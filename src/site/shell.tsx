@@ -1,10 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MARK_PATH } from '../../core/mark';
-import { Icon } from '../Icons';
-import { Horizon } from './Horizon';
 import './site.css';
 
-/** The public site's frame: the app's mark and lowercase serif wordmark, three links and the download. */
+/** The public site's frame, in M4 Labs' house style (m4labs.xyz): black panels, hairlines, Mowafy Sans, mono labels. */
 
 export type Release = { version: string; url: string; signed: boolean; sha256: string; size: number; released?: string };
 
@@ -48,20 +46,30 @@ export function Mark({ size = 22 }: { size?: number }) {
   return <svg className="cs-mark" width={size} height={size} viewBox="0 0 100 100" aria-hidden="true"><path d={MARK_PATH} fill="currentColor" fillRule="evenodd" /></svg>;
 }
 
-export function DownloadButton({ label = 'Download for Windows', small = false }: { label?: string; small?: boolean }) {
-  return <a className={'cs-get' + (small ? ' is-small' : '')} href="/download/windows"><Icon name="download" size={small ? 16 : 18} /><span>{label}</span></a>;
+export const Chev = () => <svg className="cs-chev" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3.5 1.5 7 5l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>;
+
+/** A labelled button with the chevron every M4 Labs button carries. */
+export function Btn({ href, children, kind = '', small = false }: { href: string; children: ReactNode; kind?: '' | 'primary'; small?: boolean }) {
+  return <a className={'cs-btn' + (kind ? ' is-' + kind : '') + (small ? ' is-small' : '')} href={href}><span>{children}</span><Chev /></a>;
 }
 
-const NAV: [string, string][] = [['#/features', 'Features'], ['#/about', 'About'], ['#/support', 'Support']];
+export function DownloadButton({ label = 'Download for Windows', small = false }: { label?: string; small?: boolean }) {
+  return <Btn href="/download/windows" kind="primary" small={small}>{label}</Btn>;
+}
+
+/** A small mono label above a heading, as on m4labs.xyz. */
+export const Label = ({ children }: { children: ReactNode }) => <p className="cs-label">{children}</p>;
+
+const NAV: [string, string][] = [['#/features', 'Features'], ['#/releases', 'Releases'], ['#/about', 'About'], ['#/support', 'Support']];
 
 function Top({ route }: { route: string }) {
   return (
     <header className="cs-top">
-      <a className="cs-brand" href="#/" aria-label="Clem, home"><Mark size={23} /><span className="cs-wordmark">clem</span></a>
+      <a className="cs-brand" href="#/" aria-label="Clem, home"><Mark size={20} /><span className="cs-wordmark">Clem</span></a>
       <nav aria-label="Site">
         {NAV.map(([href, label]) => <a key={href} href={href} className={'cs-nav' + (route.startsWith(href.slice(1)) ? ' is-here' : '')} aria-current={route.startsWith(href.slice(1)) ? 'page' : undefined}>{label}</a>)}
       </nav>
-      <DownloadButton label="Download" small />
+      <div className="cs-top-cta"><DownloadButton label="Download" small /></div>
     </header>
   );
 }
@@ -69,58 +77,52 @@ function Top({ route }: { route: string }) {
 function Foot() {
   return (
     <footer className="cs-foot">
-      <p>Made by <a href="https://m4labs.xyz">M4 Labs</a></p>
-      <nav aria-label="More">
-        <a href="https://github.com/mowfxy/clem">Source</a>
-        <a href="https://github.com/mowfxy/clem-releases/releases">Releases</a>
-        <a href="https://github.com/mowfxy/clem/issues">Report a problem</a>
-        <a href="https://m4labs.xyz/privacy">Privacy</a>
-        <a href="https://m4labs.xyz/terms">Terms</a>
-      </nav>
+      <div className="cs-foot-top">
+        <div className="cs-foot-brand">
+          <a className="cs-brand" href="#/" aria-label="Clem, home"><Mark size={20} /><span className="cs-wordmark">Clem</span></a>
+          <p>A study app for Windows that plans your day. Made by <a href="https://m4labs.xyz">M4 Labs</a>.</p>
+        </div>
+        <div className="cs-foot-cols">
+          <div><h2>Clem</h2><ul><li><a href="#/features">Features</a></li><li><a href="#/download">Download</a></li><li><a href="#/releases">Release notes</a></li></ul></div>
+          <div><h2>Help</h2><ul><li><a href="#/support">Support</a></li><li><a href="https://github.com/mowfxy/clem/issues">Report a problem</a></li><li><a href="mailto:support@m4labs.xyz">support@m4labs.xyz</a></li></ul></div>
+          <div><h2>Source</h2><ul><li><a href="https://github.com/mowfxy/clem">GitHub</a></li><li><a href="https://github.com/mowfxy/clem-releases/releases">Installers</a></li></ul></div>
+          <div><h2>M4 Labs</h2><ul><li><a href="https://m4labs.xyz">m4labs.xyz</a></li><li><a href="https://m4labs.xyz/projects">Products</a></li><li><a href="https://m4labs.xyz/updates">Updates</a></li></ul></div>
+        </div>
+      </div>
+      <div className="cs-foot-base"><span>© 2026 M4 Labs</span><span><a href="https://m4labs.xyz/privacy">Privacy Policy</a><a href="https://m4labs.xyz/terms">Terms of Service</a></span></div>
     </footer>
   );
 }
 
-/** Like the app, the site follows the system's light or dark setting. */
-function useNight() {
-  const [night, setNight] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
-  useEffect(() => {
-    const query = matchMedia('(prefers-color-scheme: dark)'), on = () => setNight(query.matches);
-    query.addEventListener('change', on);
-    return () => query.removeEventListener('change', on);
-  }, []);
-  return night;
-}
-const Night = createContext(false);
-
-/** Every public page sits in this frame: the app's sky behind the top of the page, the app's theme over it. */
+/** Every public page sits in this frame. Like m4labs.xyz, the site is always black. */
 export function SitePage({ route, children, className = '' }: { route: string; children: ReactNode; className?: string }) {
-  const ref = useRef<HTMLDivElement>(null), night = useNight();
+  const ref = useRef<HTMLDivElement>(null);
   useArrivals(ref, route);
+  const [solid, setSolid] = useState(false);
   useEffect(() => {
-    document.documentElement.dataset.theme = night ? 'dark' : 'light';
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', night ? '#05080f' : '#e9eff6');
-  }, [night]);
+    document.documentElement.dataset.theme = 'dark';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#000000');
+    const on = () => setSolid(scrollY > 8);
+    on(); addEventListener('scroll', on, { passive: true });
+    return () => removeEventListener('scroll', on);
+  }, []);
   return (
-    <Night.Provider value={night}>
-      <div className={'cs ' + (night ? 'is-night ' : '') + className} ref={ref}>
-        <Horizon day={!night} />
-        <a className="cs-skip" href="#cs-main" onClick={(e) => { e.preventDefault(); document.getElementById('cs-main')?.focus(); }}>Skip to content</a>
-        <Top route={route} />
-        <main id="cs-main" tabIndex={-1}>{children}</main>
-        <Foot />
-      </div>
-    </Night.Provider>
+    <div className={'cs ' + (solid ? 'is-scrolled ' : '') + className} ref={ref}>
+      <a className="cs-skip" href="#cs-main" onClick={(e) => { e.preventDefault(); document.getElementById('cs-main')?.focus(); }}>Skip to content</a>
+      <Top route={route} />
+      <main id="cs-main" tabIndex={-1}>{children}</main>
+      <Foot />
+    </div>
   );
 }
 
-/** Each is captured in the light theme (`-day`) and the dark one (scripts/site/capture.mjs). */
+/** Each is captured in the light theme (`-day`) and the dark one (scripts/site/capture.mjs); the site shows the dark ones. */
 export type Shot = 'home' | 'thread' | 'chat' | 'cited' | 'visual' | 'ringing' | 'subjects' | 'subject' | 'flashcards' | 'plan' | 'files' | 'models';
 
 /** A real capture of the desktop app: always the whole window, never cropped. */
 export function Window({ shot, alt, caption, eager = false, className = '' }: { shot: Shot; alt: string; caption?: ReactNode; eager?: boolean; className?: string }) {
   // On a phone the window keeps a readable size and slides; it starts on its content, not on the sidebar.
-  const file = `/shots/${shot}${useContext(Night) ? '' : '-day'}`, pane = useRef<HTMLDivElement>(null);
+  const file = `/shots/${shot}`, pane = useRef<HTMLDivElement>(null);
   useEffect(() => { const el = pane.current; if (el && el.scrollWidth > el.clientWidth + 8) el.scrollLeft = (el.scrollWidth - el.clientWidth) * 0.66; }, [shot]);
   return (
     <figure className={'cs-window ' + className} data-arrive>
@@ -131,3 +133,36 @@ export function Window({ shot, alt, caption, eager = false, className = '' }: { 
 }
 /** The captures' height at 1440 wide (all windows are captured at one size). */
 export const SHOT_HEIGHT = 853;
+
+/** One entry of Clem's release notes, as published on github.com/mowfxy/clem-releases. */
+export type ReleaseNote = { version: string; date: string; notes: string; url: string };
+
+const RELEASES_API = 'https://api.github.com/repos/mowfxy/clem-releases/releases?per_page=100';
+let notesOnce: Promise<ReleaseNote[] | null> | undefined;
+/** Clem's release notes, read live from GitHub, so they are never older than the newest release.
+ *  null while loading; [] when GitHub could not be reached. */
+export function useReleaseNotes() {
+  const [notes, setNotes] = useState<ReleaseNote[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    const get = (url: string) => fetch(url, { headers: { Accept: 'application/vnd.github+json' } }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))));
+    // GitHub first; the copy saved with the last deploy (scripts/site/releases.mjs) if GitHub can't be reached.
+    notesOnce ??= get(RELEASES_API).catch(() => get('/releases.json'))
+      .then((list: { tag_name?: string; published_at?: string; body?: string; html_url: string; draft?: boolean; prerelease?: boolean }[]) =>
+        list.filter((r) => !r.draft && !r.prerelease).map((r) => ({
+          version: String(r.tag_name || '').replace(/^v/, ''),
+          date: String(r.published_at || '').slice(0, 10),
+          notes: String(r.body || '').trim().replace(/^Clem [\d.]+( for Windows)?\.\s*/, ''),
+          url: r.html_url,
+        })))
+      .catch(() => { notesOnce = undefined; return []; });
+    void notesOnce.then((n) => { if (live) setNotes(n); });
+    return () => { live = false; };
+  }, []);
+  return notes;
+}
+
+/** A release's notes split into the changes they list (Clem's notes separate changes with semicolons). */
+export const changes = (notes: string) => notes.split(/;\s+/).map((c) => c.trim().replace(/\.$/, '')).filter(Boolean).map((c) => c[0].toUpperCase() + c.slice(1));
+
+export const longDate = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
