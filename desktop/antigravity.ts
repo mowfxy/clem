@@ -180,7 +180,9 @@ const inside = (root: string, path: string) => { const r = relative(resolve(root
  */
 type Held = {cwd: string; folder: boolean; endpoint?: NativeEndpoint; route?: {id: string; native: AntigravityNative}; ended?: boolean; model?: string; effort?: string};
 type Live = {acp: AcpConnection; child: ChildProcessWithoutNullStreams; tier?: string; version?: string;
-  sessions: Map<string, Held>; opened: number; idle?: ReturnType<typeof setTimeout>};
+  sessions: Map<string, Held>; opened: number; idle?: ReturnType<typeof setTimeout>;
+  /** Set when Clem ends the agent itself (idle, quitting, a failed start); otherwise it stopped on its own. */
+  killed?: boolean};
 /** What a session is opened with: its folder, Clem's rules for it, whether it may write there, and whether Kinetra is a tool. */
 export type AntigravitySpec = {cwd: string; system?: string; folder: boolean; native: boolean};
 const specKey = (spec: AntigravitySpec) => JSON.stringify([spec.cwd, spec.system || '', spec.folder, spec.native]);
@@ -213,6 +215,11 @@ export class AntigravityProvider {
    */
   private spare: {key: string; live: Live; session: Promise<string>} | null = null;
   private lastSpec: AntigravitySpec | undefined;
+  /** The model and thinking level the last answer used: the spare session is switched to them while it waits. */
+  private lastChoice: {model: string; effort?: string} | undefined;
+  /** When an answer last ran, and how many spares were refilled since, after an agent stopped on its own. */
+  private usedAt = 0;
+  private refills = 0;
   constructor(root: string, engine: AntigravityEngine) { this.root = root; this.engine = engine; this.home = join(root, 'home'); }
   private workspace() { return join(this.root, 'workspace'); }
   /** The agent's name for one of Clem's sessions, kept across a restart (desktop/chat-sessions.ts). */
@@ -285,8 +292,15 @@ export class AntigravityProvider {
     acp.onActivity = () => { for (const run of this.active.values()) run.touch(); };
     acp.onClose = () => {
       if (this.probe?.live === live) this.probe = null;
-      if (this.spare?.live === live) this.spare = null;
+      const hadSpare = this.spare?.live === live;
+      if (hadSpare) this.spare = null;
       for (const held of live.sessions.values()) held.endpoint?.close();
+      // An agent that stopped on its own (not closed by Clem) while it held the next message's session is started again
+      // with a new one, so that message does not wait for the start; at most a few times, in case it stops at every start.
+      if (hadSpare && !live.killed && this.lastSpec && Date.now() - this.usedAt < PROCESS_IDLE && this.refills++ < 3) {
+        const spec = this.lastSpec;
+        setTimeout(() => { if (!this.loginChild) this.fillSpare(spec); }, 1500).unref?.();
+      }
       // Once its harness has let go of the files too.
       setTimeout(() => void this.sweep(), 2000).unref?.();
     };
@@ -324,6 +338,7 @@ export class AntigravityProvider {
   }
   /** Ends the agent with everything it started (its harness and helpers), which a plain kill would leave running. */
   private kill(live: Live) {
+    live.killed = true;
     clearTimeout(live.idle);
     if (live.child.pid) spawn('taskkill.exe', ['/PID', String(live.child.pid), '/T', '/F'], {windowsHide: true, stdio: 'ignore'}).on('error', () => live.child.kill());
     else live.child.kill();
@@ -418,11 +433,25 @@ export class AntigravityProvider {
       // A spare opened for other rules (or in an agent that has since closed) is not used.
       const old = this.spare;
       if (old) void old.session.then((id) => { this.dropped.add(id); this.release(id); }, () => {});
-      const session = this.openSession(live, spec);
+      // Switched to the last answer's model while it waits: the message that takes it goes straight to its prompt.
+      const session = this.openSession(live, spec).then(async (id) => { await this.preset(live, id); return id; });
       const spare = {key, live, session};
       this.spare = spare;
       session.then(() => this.rest(live), () => { if (this.spare === spare) this.spare = null; });
     }).catch(() => {});
+  }
+  /** Sets a new session to the last answer's model and thinking level (best effort: the answer sets them otherwise). */
+  private async preset(live: Live, id: string) {
+    const choice = this.lastChoice, held = live.sessions.get(id);
+    if (!choice || !held || live.acp.closed) return;
+    try {
+      const chosen = await live.acp.request('session/set_config_option', {sessionId: id, configId: 'model', value: choice.model}, 30_000);
+      held.model = choice.model;
+      if (choice.effort && parseAntigravityLevels(chosen?.configOptions).levels.includes(choice.effort)) {
+        await live.acp.request('session/set_config_option', {sessionId: id, configId: 'thinking_level', value: choice.effort}, 30_000);
+        held.effort = choice.effort;
+      }
+    } catch { /* the answer that takes it sets them itself */ }
   }
   /** The spare session, when it was opened with these rules in this agent; the next one is opened at once. */
   private async takeSpare(live: Live, spec: AntigravitySpec) {
@@ -555,6 +584,7 @@ export class AntigravityProvider {
     if (!status.models.some((m) => m.id === slug)) throw Error('This Gemini model is not available on your plan. Pick another one.');
     if (effort && !status.efforts?.[slug]?.levels.includes(effort)) effort = undefined;
     const cwd = workspace?.root || this.workspace();
+    this.usedAt = Date.now();
     await mkdir(cwd, {recursive: true});
     let live: Live;
     try { live = await this.ready(); } catch (error) { this.statusCache = null; throw error instanceof SignedOut ? Error('Sign in to Gemini again in Settings → Models.') : error; }
@@ -640,6 +670,7 @@ export class AntigravityProvider {
           held.model = slug;
           if (effort && parseAntigravityLevels(chosen?.configOptions).levels.includes(effort)) { await live.acp.request('session/set_config_option', {sessionId: agentSession, configId: 'thinking_level', value: effort}, 30_000).catch(() => {}); held.effort = effort; }
         }
+        if (native && workspace) this.lastChoice = {model: slug, effort};
       } catch (error) {
         if (error instanceof AcpClosed) throw new Transient('Gemini stopped.');
         throw Error('This Gemini model is not available on your plan. Pick another one.');
@@ -710,6 +741,7 @@ export class AntigravityProvider {
       if (problem?.kind === 'signed-out') { this.statusCache = null; throw Error(problem.message); }
       if (problem) throw Error(problem.message);
       if (result?.stopReason === 'refusal') throw Error('Gemini declined this request.');
+      this.refills = 0;
       if (!reply.trim()) throw counter.calls ? Error(couldNot('it ended without a reply')) : new Transient(couldNot('it ended without a reply'));
       this.usageStale = true;
       emit({id, type: 'delta', text: reply}); emit({id, type: 'done'});
@@ -762,7 +794,7 @@ export class AntigravityProvider {
   /** Ends every agent of this account at once (Clem is quitting or signing out). taskkill must reach the launcher while
    *  it still runs: once Clem's pipes close it leaves on its own, and the agent it started would be left running. */
   stop() {
-    for (const live of this.processes) { clearTimeout(live.idle); endTreeNow(live.child); }
+    for (const live of this.processes) { live.killed = true; clearTimeout(live.idle); endTreeNow(live.child); }
     this.live = null; this.loginChild = null; this.probe = null;
   }
 }
