@@ -1,33 +1,33 @@
-/* clem.m4labs.xyz: Clem's own look. Warm paper and ink with one ember accent (the app's sunrise), Mowafy Serif
+/* clem.m4labs.xyz: Clem's own look. White and black, no colour accent, Mowafy Serif
    Display for headlines, Mowafy Serif for what you read, Mowafy Sans for names and controls. Rounded cards and pill
    buttons; a page from the planner is the home page's centre. Follows the system's light or dark setting.
    Kept at src/site/site.css: scripts/light-theme.mjs and scripts/glass-theme.mjs skip this path. */
 
 .cs{
-  --paper:#f4efe6;--card:#fbf8f2;--sunk:#ebe4d7;--ink:#1d1a15;--dim:#59534a;--faint:#8b8476;
-  --line:#1d1a1517;--line-hi:#1d1a1530;--ember:#b9501b;--ember-soft:#b9501b14;
-  --band:#1d1a15;--band-ink:#f4efe6;--band-dim:#b9b2a4;
-  --shadow:0 1px 0 #fff8 inset,0 24px 60px -34px #4a3a2259,0 2px 6px -2px #4a3a221a;
-  --pane:0 0 0 1px #1d1a1514,0 40px 80px -40px #4a3a2266,0 12px 30px -20px #4a3a2240;
+  --paper:#ffffff;--card:#ffffff;--sunk:#f2f2f2;--ink:#0a0a0a;--dim:#555555;--faint:#8a8a8a;
+  --line:#0a0a0a14;--line-hi:#0a0a0a2b;--accent:#0a0a0a;--tint:#0a0a0a0d;
+  --band:#0a0a0a;--band-ink:#ffffff;--band-dim:#a8a8a8;
+  --shadow:0 0 0 1px #0a0a0a12,0 20px 50px -30px #0000002e,0 2px 6px -2px #00000014;
+  --pane:0 0 0 1px #0a0a0a14,0 40px 80px -40px #00000047,0 12px 30px -20px #0000002e;
   --pad:clamp(18px,3.4vw,44px);--wide:1200px;--bar:68px;--r:20px;
   --quick:160ms;--slow:700ms;--ease:cubic-bezier(.2,.8,.2,1);
-  --soft:var(--dim);--muted:var(--dim);--sky:var(--ember);
+  --soft:var(--dim);--muted:var(--dim);--sky:var(--accent);
   position:relative;isolation:isolate;min-height:100vh;display:flex;flex-direction:column;background:var(--paper);color:var(--ink);
   font:400 16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip;color-scheme:light
 }
 .cs.is-night{
-  --paper:#14120f;--card:#1c1a16;--sunk:#24211c;--ink:#f1ebdf;--dim:#bdb5a5;--faint:#857e70;
-  --line:#f1ebdf14;--line-hi:#f1ebdf2b;--ember:#f08a51;--ember-soft:#f08a511a;
-  --band:#f1ebdf;--band-ink:#14120f;--band-dim:#5b554b;
-  --shadow:0 1px 0 #ffffff0a inset,0 30px 70px -36px #000,0 0 0 1px #f1ebdf0f;
-  --pane:0 0 0 1px #f1ebdf17,0 40px 90px -40px #000;color-scheme:dark
+  --paper:#000000;--card:#111111;--sunk:#1a1a1a;--ink:#ffffff;--dim:#b3b3b3;--faint:#777777;
+  --line:#ffffff14;--line-hi:#ffffff2e;--accent:#ffffff;--tint:#ffffff12;
+  --band:#ffffff;--band-ink:#000000;--band-dim:#555555;
+  --shadow:0 0 0 1px #ffffff14,0 30px 70px -36px #000;
+  --pane:0 0 0 1px #ffffff1c,0 40px 90px -40px #000;color-scheme:dark
 }
 .cs *,.cs *::before,.cs *::after{box-sizing:border-box}
 .cs main{display:block;outline:0;flex:1}
 .cs a{color:inherit;text-decoration:none}
 .cs a:hover{color:inherit}
-.cs :focus-visible{outline:2px solid var(--ember);outline-offset:3px;border-radius:8px}
-.cs ::selection{background:color-mix(in srgb,var(--ember) 30%,transparent)}
+.cs :focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:8px}
+.cs ::selection{background:var(--ink);color:var(--paper)}
 .cs h1,.cs h2,.cs h3,.cs h4{margin:0;font-weight:400}
 .cs p,.cs ul,.cs ol,.cs dl,.cs dd{margin:0}
 .cs ul,.cs ol{padding:0;list-style:none}
@@ -39,21 +39,21 @@
 .cs h2{font:400 clamp(30px,3.2vw,46px)/1.06 var(--serif-display);letter-spacing:-.02em;text-wrap:balance}
 .cs h3{font:400 22px/1.2 var(--serif-display);letter-spacing:-.01em}
 .cs-lede{font:400 clamp(18px,1.45vw,21px)/1.55 var(--serif);color:var(--dim);max-width:34em;text-wrap:pretty}
-.cs-label{display:inline-flex;align-items:center;gap:8px;font:600 13px/1 var(--sans);color:var(--ember);letter-spacing:.01em;margin-bottom:18px!important}
+.cs-label{display:inline-flex;align-items:center;gap:8px;font:600 13px/1 var(--sans);color:var(--accent);letter-spacing:.01em;margin-bottom:18px!important}
 .cs-label::before{content:'';width:18px;height:1.5px;background:currentColor;border-radius:2px}
 .cs-small{font:400 14px/1.55 var(--sans);color:var(--dim)}
 .cs-fine{color:var(--faint)}
 .cs-meta{display:flex;gap:10px;font:500 13px/1.3 var(--sans);color:var(--faint)}
-.cs-meta span{color:var(--ember)}
+.cs-meta span{color:var(--accent)}
 .cs-small a,.cs-lede a,.cs-prose-page a,.cs-faq a,.cs-card a:not(.cs-btn),.cs-foot-brand a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--line-hi);text-underline-offset:4px;text-decoration-thickness:1px;transition:text-decoration-color var(--quick)}
-.cs-small a:hover,.cs-lede a:hover,.cs-prose-page a:hover,.cs-faq a:hover,.cs-card a:not(.cs-btn):hover,.cs-foot-brand a:hover{text-decoration-color:var(--ember)}
+.cs-small a:hover,.cs-lede a:hover,.cs-prose-page a:hover,.cs-faq a:hover,.cs-card a:not(.cs-btn):hover,.cs-foot-brand a:hover{text-decoration-color:var(--accent)}
 
 /* ---------- Buttons: pills ---------- */
 .cs-btn{display:inline-flex;align-items:center;gap:8px;height:46px;padding:0 20px 0 22px;border-radius:999px;background:transparent;box-shadow:inset 0 0 0 1px var(--line-hi);color:var(--ink)!important;font:500 15px/1 var(--sans);white-space:nowrap;text-decoration:none!important;transition:background-color var(--quick),box-shadow var(--quick),transform var(--quick)}
 .cs-btn:hover{background:var(--sunk)}
 .cs-btn:active{transform:scale(.97)}
 .cs-btn.is-primary{background:var(--ink);box-shadow:none;color:var(--paper)!important}
-.cs-btn.is-primary:hover{background:var(--ember)}
+.cs-btn.is-primary:hover{background:var(--dim)}
 .cs-btn.is-small{height:38px;padding:0 15px 0 17px;font-size:14px}
 .cs-chev{flex:none;transition:transform var(--quick) var(--ease)}
 .cs-btn:hover .cs-chev{transform:translateX(3px)}
@@ -63,7 +63,7 @@
 .cs-top{position:sticky;top:0;z-index:50;height:var(--bar);display:flex;align-items:center;gap:28px;padding:0 max(var(--pad),calc((100% - var(--wide)) / 2 + var(--pad)));background:color-mix(in srgb,var(--paper) 86%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid transparent;transition:border-color .25s}
 .cs.is-scrolled .cs-top{border-color:var(--line)}
 .cs-brand{display:inline-flex;align-items:center;gap:9px;color:var(--ink)!important}
-.cs-mark{flex:none;display:block;color:var(--ember)}
+.cs-mark{flex:none;display:block;color:var(--accent)}
 .cs-wordmark{font:400 27px/1 var(--serif-display);letter-spacing:-.02em;margin-top:-4px}
 .cs-top nav{display:flex;gap:2px;padding:4px;border-radius:999px;background:var(--sunk)}
 .cs-nav{padding:8px 14px;border-radius:999px;font:500 14px/1 var(--sans);color:var(--dim)!important;transition:color var(--quick),background-color var(--quick)}
@@ -80,7 +80,7 @@
 .cs-card{background:var(--card);border-radius:var(--r);padding:clamp(22px,2.4vw,32px);box-shadow:var(--shadow);min-width:0}
 .cs-card h3{margin-top:10px}
 .cs-card>p:not(.cs-card-label):not(.cs-small){color:var(--dim);margin-top:10px;font:400 16.5px/1.55 var(--serif)}
-.cs-card-label{font:600 13px/1 var(--sans);color:var(--ember)}
+.cs-card-label{font:600 13px/1 var(--sans);color:var(--accent)}
 
 /* ---------- Home: hero and the planner page ---------- */
 .cs-hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(36px,6vw,90px);align-items:center;padding-top:clamp(48px,8vw,110px)}
@@ -90,15 +90,15 @@
 .cs-today{margin:0;background:var(--card);border-radius:24px;box-shadow:var(--shadow);padding:22px 22px 18px;position:relative;transform:rotate(1.2deg)}
 .cs-today header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:0 4px 14px;border-bottom:1.5px solid var(--ink)}
 .cs-today-date{font:400 24px/1.1 var(--serif-display)}
-.cs-today-tag{font:600 12px/1 var(--sans);color:var(--ember);white-space:nowrap}
+.cs-today-tag{font:600 12px/1 var(--sans);color:var(--accent);white-space:nowrap}
 .cs-today ol{display:grid}
 .cs-today li{display:grid;grid-template-columns:58px 1fr;gap:12px;align-items:center;min-height:58px;padding:8px 4px;border-bottom:1px solid var(--line);position:relative;opacity:0;transform:translateX(-10px);animation:cs-in .6s var(--ease) forwards;animation-delay:calc(.25s + var(--i) * .14s)}
 .cs-today time{font:500 14px/1 var(--sans);color:var(--faint);font-variant-numeric:tabular-nums}
 .cs-today b{display:block;font:500 15.5px/1.3 var(--sans)}
 .cs-today small{display:block;font:400 13.5px/1.3 var(--serif);color:var(--dim);margin-top:2px}
 .cs-today li.is-done b{color:var(--faint);text-decoration:line-through;text-decoration-color:var(--faint)}
-.cs-today li.is-moved::before{content:'';position:absolute;inset:4px -8px;border-radius:12px;background:var(--ember-soft);z-index:-1}
-.cs-today li.is-moved small{color:var(--ember)}
+.cs-today li.is-moved::before{content:'';position:absolute;inset:4px -8px;border-radius:12px;background:var(--tint);z-index:-1}
+.cs-today li.is-moved small{color:var(--accent)}
 .cs-today-note{display:flex;gap:10px;align-items:flex-start;margin:14px 0 0;padding:14px 16px;border-radius:16px;background:var(--sunk);opacity:0;animation:cs-in .6s var(--ease) forwards;animation-delay:calc(.35s + var(--i) * .14s)}
 .cs-today-note .cs-mark{margin-top:3px}
 .cs-today-note p{font:400 15px/1.5 var(--serif);color:var(--ink)}
@@ -112,7 +112,7 @@
 .cs-tabs button span{font:400 14.5px/1.45 var(--serif);display:none}
 .cs-tabs button:hover{background:var(--sunk)}
 .cs-tabs button[aria-selected=true]{background:var(--card);box-shadow:var(--shadow)}
-.cs-tabs button[aria-selected=true] b{color:var(--ember)}
+.cs-tabs button[aria-selected=true] b{color:var(--accent)}
 .cs-tabs button[aria-selected=true] span{display:block}
 .cs-stack{display:grid;min-width:0}
 .cs-stack>div{grid-area:1/1;min-width:0;visibility:hidden;opacity:0;transition:opacity .35s var(--ease)}
@@ -125,13 +125,13 @@
 .cs-new{display:grid;gap:6px;max-width:760px}
 .cs-changes{display:grid;gap:2px;margin-top:6px!important}
 .cs-changes li{position:relative;padding:5px 0 5px 22px;font:400 17px/1.5 var(--serif);color:var(--ink)}
-.cs-changes li::before{content:'';position:absolute;left:2px;top:15px;width:8px;height:8px;border-radius:50%;background:var(--ember)}
+.cs-changes li::before{content:'';position:absolute;left:2px;top:15px;width:8px;height:8px;border-radius:50%;background:var(--accent)}
 .cs-band{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:28px 48px;padding:clamp(34px,5vw,64px);border-radius:28px;background:var(--band);color:var(--band-ink)}
 .cs-band h2{color:var(--band-ink);max-width:14ch}
 .cs-band p{color:var(--band-dim);margin-top:14px;font:400 18px/1.55 var(--serif);max-width:30em}
 .cs-band-cta{display:grid;gap:14px;justify-items:start}
-.cs-band .cs-btn.is-primary{background:var(--ember);color:#fff!important}
-.cs-band .cs-btn.is-primary:hover{background:var(--band-ink);color:var(--band)!important}
+.cs-band .cs-btn.is-primary{background:var(--band-ink);color:var(--band)!important}
+.cs-band .cs-btn.is-primary:hover{background:var(--band-dim)}
 .cs-band .cs-small,.cs .cs-band .cs-small a{color:var(--band-dim)!important;font-size:14px;margin:0}
 
 /* ---------- Windows: real captures, always whole. On a phone they keep a readable size and slide sideways. ---------- */
@@ -150,14 +150,14 @@
 .cs-page-head .cs-lede{margin-top:22px}
 .cs-back{display:inline-flex;align-items:center;gap:8px;font:500 14px/1 var(--sans);color:var(--dim)!important;margin-bottom:22px}
 .cs-back::before{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 0 1.5px 1.5px;transform:rotate(45deg)}
-.cs-back:hover{color:var(--ember)!important}
+.cs-back:hover{color:var(--accent)!important}
 .cs-index>main>.cs-window,.cs-feature>main>.cs-window,.cs-about>main>.cs-window,.cs-download>main>.cs-window{max-width:var(--wide);margin:0 auto;padding:0 var(--pad)}
 
 /* ---------- Features list: cards in a grid ---------- */
 .cs .cs-list{width:100%;max-width:var(--wide);margin:0 auto clamp(80px,10vw,130px);padding:0 var(--pad);display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .cs-list a{display:grid;align-content:start;gap:10px;height:100%;padding:24px 26px 26px;border-radius:var(--r);background:var(--card);box-shadow:var(--shadow);transition:transform var(--quick) var(--ease)}
 .cs-list a:hover{transform:translateY(-3px)}
-.cs-list a:hover .cs-list-name{color:var(--ember)}
+.cs-list a:hover .cs-list-name{color:var(--accent)}
 .cs-list-name{font:400 24px/1.15 var(--serif-display);color:var(--ink);transition:color var(--quick)}
 .cs-list-line{font:400 16px/1.5 var(--serif);color:var(--dim)}
 
@@ -173,7 +173,7 @@
 .cs-next a{display:grid;gap:8px;padding:24px 28px;border-radius:var(--r);box-shadow:inset 0 0 0 1px var(--line-hi);font:400 clamp(24px,2.4vw,32px)/1.1 var(--serif-display);color:var(--ink)!important;transition:background var(--quick)}
 .cs-next a:last-child{text-align:right}
 .cs-next a:hover{background:var(--card)}
-.cs-next small{font:600 13px/1 var(--sans);color:var(--ember)}
+.cs-next small{font:600 13px/1 var(--sans);color:var(--accent)}
 
 /* ---------- About ---------- */
 .cs-prose-page{padding-bottom:clamp(70px,9vw,120px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);column-gap:clamp(30px,6vw,96px);row-gap:18px}
@@ -184,14 +184,14 @@
 .cs-steps{display:grid;counter-reset:step}
 .cs-steps li{display:grid;grid-template-columns:34px minmax(120px,auto) 1fr;gap:4px 16px;padding:14px 0;border-top:1px solid var(--line);counter-increment:step;align-items:baseline}
 .cs-steps li:first-child{border-top:0}
-.cs-steps li::before{content:counter(step);display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--ember-soft);color:var(--ember);font:600 13px/1 var(--sans);align-self:center}
+.cs-steps li::before{content:counter(step);display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--tint);color:var(--accent);font:600 13px/1 var(--sans);align-self:center}
 .cs-steps b{font:500 15.5px/1.4 var(--sans)}
 .cs-steps span{font:400 17px/1.55 var(--serif);color:var(--dim)}
 
 /* ---------- Support ---------- */
 .cs-ways{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .cs-ways>*{display:grid;gap:8px;padding:24px 26px;border-radius:var(--r);background:var(--card);box-shadow:var(--shadow);transition:transform var(--quick) var(--ease)}
-.cs-ways b{font:600 13px/1 var(--sans);color:var(--ember)}
+.cs-ways b{font:600 13px/1 var(--sans);color:var(--accent)}
 .cs-ways span{font:400 clamp(20px,1.9vw,26px)/1.2 var(--serif-display);color:var(--ink)}
 .cs-ways a:hover{transform:translateY(-3px)}
 .cs-faq{padding-top:clamp(60px,8vw,110px);display:grid;grid-template-columns:repeat(2,1fr);gap:40px clamp(30px,5vw,80px)}
@@ -203,7 +203,7 @@
 .cs-install{padding-bottom:clamp(60px,8vw,100px);display:grid;gap:22px}
 .cs-facts{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
 .cs-facts div{display:grid;gap:6px;padding:18px 22px;border-radius:16px;background:var(--card);box-shadow:var(--shadow)}
-.cs-facts dt{font:600 13px/1.3 var(--sans);color:var(--ember)}
+.cs-facts dt{font:600 13px/1.3 var(--sans);color:var(--accent)}
 .cs-facts dd{margin:0;font:400 20px/1.3 var(--serif-display);color:var(--ink)}
 .cs-sum{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;font:600 13px/1.5 var(--sans);color:var(--faint)}
 .cs-sum code{font:400 13px/1.5 var(--mono);color:var(--dim);word-break:break-all}
@@ -216,10 +216,10 @@
 /* ---------- Release notes ---------- */
 .cs-log{display:grid;gap:14px}
 .cs-log>li{display:grid;grid-template-columns:200px minmax(0,1fr);gap:24px;padding:24px 28px;border-radius:var(--r);background:var(--card);box-shadow:var(--shadow);scroll-margin-top:calc(var(--bar) + 16px)}
-.cs-log>li:target{box-shadow:var(--shadow),inset 0 0 0 1.5px var(--ember)}
+.cs-log>li:target{box-shadow:var(--shadow),inset 0 0 0 1.5px var(--accent)}
 .cs-log .cs-meta{flex-direction:column;gap:6px;padding-top:8px}
 .cs-log h2{font-size:28px}
-.cs-log h2 a:hover{color:var(--ember)}
+.cs-log h2 a:hover{color:var(--accent)}
 .cs-log .cs-changes{margin-top:8px!important}
 
 /* ---------- Foot ---------- */
@@ -230,10 +230,10 @@
 .cs-foot-cols h2{font:600 13px/1 var(--sans);color:var(--ink);margin-bottom:14px;letter-spacing:0}
 .cs-foot-cols li+li{margin-top:9px}
 .cs-foot-cols a{color:var(--dim);font-size:15px;transition:color var(--quick);overflow-wrap:anywhere}
-.cs-foot-cols a:hover{color:var(--ember)}
+.cs-foot-cols a:hover{color:var(--accent)}
 .cs-foot-base{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:56px;padding:20px 0 30px;border-top:1px solid var(--line-hi);font-size:13.5px;color:var(--faint)}
 .cs-foot-base a{margin-left:20px}
-.cs-foot-base a:hover{color:var(--ember)}
+.cs-foot-base a:hover{color:var(--accent)}
 
 /* ---------- Narrower windows: recomposed, not shrunk ---------- */
 @media (max-width:1000px){

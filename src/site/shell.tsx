@@ -3,7 +3,7 @@ import { MARK_PATH } from '../../core/mark';
 import { BUGS, SUMMARIES } from './release-summaries';
 import './site.css';
 
-/** The public site's frame. Clem's own look: warm paper and ink with an ember accent from the app's sunrise, Mowafy
+/** The public site's frame. Clem's own look: white and black, Mowafy
  *  Serif Display headlines, rounded cards and pill buttons. It follows the system's light or dark setting. */
 
 export type Release = { version: string; url: string; signed: boolean; sha256: string; size: number; released?: string };
@@ -115,7 +115,7 @@ export function SitePage({ route, children, className = '' }: { route: string; c
   const [solid, setSolid] = useState(false);
   useEffect(() => {
     document.documentElement.dataset.theme = night ? 'dark' : 'light';
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', night ? '#14120f' : '#f4efe6');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', night ? '#000000' : '#ffffff');
   }, [night]);
   useEffect(() => {
     const on = () => setSolid(scrollY > 8);
