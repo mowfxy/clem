@@ -76,7 +76,8 @@ export async function markAllRead(db: Db, owner: string, courseKey?: string) {
   return { marked: rows.length };
 }
 
-const weekDate = (w: string) => /(\d{4}-\d{2}-\d{2})/.exec(w)?.[1];
+/** A week's date as YYYY-MM-DD: the CMS writes "Week: 2026-11-2" for 2 November, which must sort before "2026-11-23". */
+export const weekDate = (w: string) => { const m = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(w); return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : undefined; };
 /** One course's files by week, newest week first, in the CMS's own order inside a week. */
 export async function materials(db: Db, owner: string, courseKey: string): Promise<HubMaterials> {
   const rows = await db.query<{ material_id: string; week: string; title: string; kind: string; url: string; first_seen: Date; stored: boolean }>(`select m.material_id, m.week, m.title, m.kind, m.url, m.first_seen,

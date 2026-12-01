@@ -87,7 +87,7 @@ test("each tool answers from the fixture GUC in compact text with links to cite"
     assert.doesNotMatch(due, /Lab report/, "beyond 14 days");
     assert.doesNotMatch(due, /Quiz 0/, "past");
     assert.match(await t.run({ action: "guc.deadlines", range: "past" }) as string, /Quiz 0/);
-    assert.match(await t.run({ action: "guc.deadlines", range: "month", subject: "Micro" }) as string, /^Deadlines for Micro · CSEN 702[^]*Lab report/);
+    assert.match(await t.run({ action: "guc.deadlines", range: "month", subject: "Micro" }) as string, /^\[GUC synced [^\n]*\]\nDeadlines for Micro · CSEN 702[^]*Lab report/);
 
     const news = await t.run({ action: "guc.announcements", subject: "Embedded" }) as string;
     assert.match(news, /CSEN 701 .*unread.*#\/app\/guc\/announcements\//);
@@ -95,7 +95,7 @@ test("each tool answers from the fixture GUC in compact text with links to cite"
     assert.match(await t.run({ action: "guc.announcements", since: "2099-01-01" }) as string, /No announcements/);
 
     const files = await t.run({ action: "guc.materials" }, { scope: "subj-emb" }) as string;
-    assert.match(files, /^Embedded · CSEN 701 Embedded Systems Architecture: 4 files, 0 saved/);
+    assert.match(files, /^\[GUC synced [^\n]*\]\nEmbedded · CSEN 701 Embedded Systems Architecture: 4 files, 0 saved/);
     assert.match(files, /900301 · Lecture 3\.pdf .*#\/app\/guc\/cms\/1201%3A64\/900301/);
     assert.ok("error" in (await t.run({ action: "guc.materials" }) as object), "no subject and no chat subject");
 
