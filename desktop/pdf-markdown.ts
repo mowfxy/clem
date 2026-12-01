@@ -19,6 +19,7 @@ export const environments: Record<string, { label: string; style: "plain" | "def
   principle: { label: "Principle", style: "plain" },
   rule: { label: "Rule", style: "definition" },
   formula: { label: "Formula", style: "definition" },
+  method: { label: "Method", style: "box" },
   example: { label: "Example", style: "definition" },
   exercise: { label: "Exercise", style: "definition" },
   problem: { label: "Problem", style: "definition" },
@@ -37,7 +38,7 @@ export const environments: Record<string, { label: string; style: "plain" | "def
   mistake: { label: "Common mistake", style: "box" },
 };
 /** Proofs and solutions are not numbered; everything else counts within its section (Definition 2.1, Example 2.2). */
-export const unnumbered = new Set(["proof", "solution", "answer", "note", "tip", "important", "key", "summary", "warning", "caution", "mistake", "remark"]);
+export const unnumbered = new Set(["method", "proof", "solution", "answer", "note", "tip", "important", "key", "summary", "warning", "caution", "mistake", "remark"]);
 
 /**
  * Section text for generated PDFs: GitHub Markdown and LaTeX math ($…$, $$…$$, \(…\), \[…\], bare environments,
@@ -123,10 +124,13 @@ function typeset(html: string) {
     if (!env) return whole;
     const name = title.replace(/^[(\s]+|[)\s.:]+$/g, "").trim();
     const classes = env.style === kind ? `env env-${kind}` : `env env-${env.style} env-${kind}`;
+    // A method is a card under a bar that names it ("Method: separation of variables"), as a textbook sets a procedure.
+    if (kind === "method") return `<blockquote class="${classes}"><p class="env-bar">${env.label}${name ? ": " + name : ""}</p><p>`;
     return `<blockquote class="${classes}"><p><span class="env-head">${env.label}${unnumbered.has(kind) ? "" : "<!--env-n-->"}</span>${name ? ` <span class="env-title">(${name})</span>` : ""}<span class="env-dot">.</span> `;
   });
   // An environment whose title line was its only line leaves an empty first paragraph: let the head run into the next one.
   html = html.replace(/(<span class="env-dot">\.<\/span> )<\/p>\s*<p>/g, "$1");
+  html = html.replace(/(<p class="env-bar">[^]*?<\/p>)<p>\s*<\/p>/g, "$1");
   // Tables: "Table: caption" just before (or after) a table is its caption, as in Pandoc.
   html = html.replace(/<p>Table:\s*([\s\S]*?)<\/p>\s*<table>/g, (_, caption) => `<table><caption>${caption.trim()}</caption>`);
   html = html.replace(/<table>((?:(?!<\/table>)[\s\S])*)<\/table>\s*<p>Table:\s*([\s\S]*?)<\/p>/g, (_, inner, caption) => `<table><caption>${caption.trim()}</caption>${inner}</table>`);
