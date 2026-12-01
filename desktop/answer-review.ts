@@ -2,6 +2,7 @@ import { checkBlocks, checkProblems } from "../core/checks.ts";
 import { parseVisual } from "../core/visual-spec.ts";
 import { parseModelJson } from "../core/model-json.ts";
 import reference from "./generated/kinetra.json" with { type: "json" };
+import { moduleName } from "./kinetra-call-shape.ts";
 
 /** A result worked through to a number (V/R = 12/4 = 3, ≈ 3.2), or a value given after "=" (I = 3 A). */
 const CHAIN = /=[^=\n]*=\s*\$?\s*-?\d|(?:≈|\\approx)\s*\$?\s*-?\d/;
@@ -27,17 +28,22 @@ export function visualProblems(answer: string) {
   return problems;
 }
 
-/** Each ```kinetra block the chat could not draw for its shape alone: not JSON, no module, fn or args, or a module Kinetra does not have. */
+/**
+ * Each ```kinetra block the chat could not draw for its shape alone: not JSON, no module, fn or args, or a module Kinetra
+ * does not have. It is read as the chat reads it (src/chat/KinetraFigure.tsx parseModelJson, and the worker's mending of a
+ * module's source path): a block with a raw line break or a LaTeX backslash in its caption draws, so it is not sent back
+ * for the whole answer to be written again.
+ */
 export function figureProblems(answer: string) {
   const problems: string[] = [];
   let n = 0;
   for (const [, body] of answer.matchAll(/^[ \t]*```kinetra[^\n]*\n([\s\S]*?)\n[ \t]*```/gm)) {
     n++;
     let value: any;
-    try { value = JSON.parse(body); } catch { problems.push(`Figure ${n} is not strict JSON.`); continue; }
+    try { value = parseModelJson(body); } catch { problems.push(`Figure ${n} is not valid JSON.`); continue; }
     const figure = value?.figure && typeof value.figure === "object" ? value.figure : value;
     if (typeof figure?.module !== "string" || typeof figure?.fn !== "string" || !Array.isArray(figure?.args)) problems.push(`Figure ${n} needs "module", "fn" and "args" from a Kinetra figure recipe.`);
-    else if (!reference.modules.includes(figure.module)) problems.push(`Figure ${n}: Kinetra has no module "${figure.module}" (modules: ${reference.modules.join(", ")}).`);
+    else if (!moduleName(figure.module, reference.modules)) problems.push(`Figure ${n}: Kinetra has no module "${figure.module}" (modules: ${reference.modules.join(", ")}).`);
   }
   return problems;
 }

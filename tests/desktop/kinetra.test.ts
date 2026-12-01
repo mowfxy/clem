@@ -132,7 +132,7 @@ test("all six complete skill guides are available on demand", async () => {
   }
   await assert.rejects(
     () => kinetraTool({ action: "api", module: "__proto__" }),
-    /Unsupported/,
+    /There is no module named "__proto__"[\s\S]*diagram\/pulley/,
   );
 });
 test("real worker calculates projectile, integrates expressions and retrieves sources", async () => {
@@ -212,9 +212,12 @@ test("worker renders textbook SVG and expression-based fields, rejects arbitrary
   );
   // A call the model got wrong says what to change and lists the choices, so it is fixed without reading the whole guide.
   await assert.rejects(() => kinetraCall({ module: "clem", args: [{}] }), (e: Error) => /no "fn"/.test(e.message) && /solveCircuit/.test(e.message));
-  await assert.rejects(() => kinetraCall({ fn: "solveCircuit", args: [{}] }), (e: Error) => /no "module"/.test(e.message) && /\bclem\b/.test(e.message));
+  // A function only one module has finds its module, and one argument sent bare is that argument: both reach the function.
+  await assert.rejects(() => kinetraCall({ fn: "solveCircuit", args: [{}] }), /needs "elements"/);
+  await assert.rejects(() => kinetraCall({ fn: "noSuchFunction", args: [{}] }), (e: Error) => /no "module"/.test(e.message) && /\bclem\b/.test(e.message));
   await assert.rejects(() => kinetraCall({ module: "clem", fn: "solveCircuits", args: [{}] }), /has no function "solveCircuits"[\s\S]*solveCircuit/);
-  await assert.rejects(() => kinetraCall({ module: "clem", fn: "solveCircuit", args: {} }), /"args" must be the list/);
+  await assert.rejects(() => kinetraCall({ module: "clem", fn: "solveCircuit", args: {} }), /needs "elements"/);
+  await assert.rejects(() => kinetraCall({ module: "clem", fn: "solveCircuit" }), /"args" must be the list/);
   await assert.rejects(() =>
     kinetraCall({
       module: "clem",
@@ -336,6 +339,24 @@ test("a chat visual goes into a PDF unchanged: through clem.visual, and in an ex
   const bad = markdownDocument("Text\n```visual\n" + JSON.stringify({ kind: "chart", title: "x" }) + "\n```");
   assert.equal((await renderFigures(bad, { checkVoice: false })).filter(Boolean).length, 0);
   await assert.rejects(renderFigures({ title: "T", sections: [{ text: "This report shows a chart.", figure: { module: "clem", fn: "visual", args: [{ kind: "chart", title: "x" }] } }] }), /needs labels and series/);
+});
+
+test("a figure that keeps failing goes back twice, then the document is made without it and says so", async () => {
+  const { renderFigures, FIGURE_ATTEMPTS } = await import("../../desktop/pdf-document.ts");
+  const spec = { title: "Stubborn figure " + Date.now(), sections: [
+    { heading: "Results", text: "The chart summarises the data.", figure: { module: "clem", fn: "visual", args: [{ kind: "chart", title: "x" }] } },
+    { heading: "Discussion", text: "The trend is upward." },
+  ] };
+  let failed: string[] = [];
+  const leaveOut = (f: string[]) => { failed = f; };
+  for (let attempt = 1; attempt < FIGURE_ATTEMPTS; attempt++)
+    await assert.rejects(renderFigures(spec, { leaveOut }), attempt === FIGURE_ATTEMPTS - 1 ? /after 1 more attempt, the document is made without them/ : /the document is made without them/);
+  const figures = await renderFigures(spec, { leaveOut });
+  assert.deepEqual(figures, [undefined, undefined]);
+  assert.match(failed.join(" "), /Section 1 figure \(clem\.visual\) failed: .*needs labels and series/);
+  // Without someone to tell (no leaveOut), and with any other problem, it still goes back every time.
+  await assert.rejects(renderFigures(spec), /No PDF was created/);
+  await assert.rejects(renderFigures({ ...spec, sections: [...spec.sections, { heading: 5 } as any] }, { leaveOut }), /must be strings/);
 });
 
 test("a lost provider session falls back to resending everything, and a session saves most of what a long document task sends", async () => {

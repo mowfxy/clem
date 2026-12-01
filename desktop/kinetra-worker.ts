@@ -26,6 +26,7 @@ import * as m23 from "../vendor/kinetra/packages/core/src/math/calculus";
 import * as m24 from "../vendor/kinetra/packages/core/src/math/linear";
 
 import * as adapters from "./kinetra-adapters";
+import { normalizeCall } from "./kinetra-call-shape";
 import * as expression from "../vendor/kinetra/packages/core/src/math/expression";
 import * as symbolic from "../vendor/kinetra/packages/core/src/math/symbolic";
 import * as numeric from "../vendor/kinetra/packages/core/src/math/eval";
@@ -61,13 +62,16 @@ const modules: Record<string, any> = {
   "math/linear": m24,
 };
 /** One call. Async so a lazily loaded function (clem.visual) can be awaited; every other function returns at once. */
-async function execute({ module: moduleName, fn, args }: { module: string; fn: string; args: any[] }) {
+const functionsOf = (name: string) => Object.keys(modules[name] || {}).filter((key) => typeof modules[name][key] === "function");
+async function execute(request: { module: string; fn: string; args: any[] }) {
+  // Near-misses (a source path for the module, "clem.fn", a bare argument instead of a list) are mended first.
+  const { module: moduleName, fn, args } = normalizeCall(request, Object.keys(modules), functionsOf) as { module: string; fn: string; args: any[] };
   // A call the model got wrong says exactly what to change, so it is corrected in one step rather than after reading
   // the whole guide ({"action":"help"}), which every later step would re-read.
   const shape = 'A call is {"action":"call","module":M,"fn":F,"args":[…]}.';
   if (typeof moduleName !== "string" || !Object.hasOwn(modules, moduleName))
     throw Error(`Unknown Kinetra operation: ${typeof moduleName === "string" && moduleName ? `no module "${moduleName}"` : 'the call has no "module"'}. ${shape} Modules: ${Object.keys(modules).join(", ")}.`);
-  const functions = Object.keys(modules[moduleName]).filter((name) => typeof modules[moduleName][name] === "function");
+  const functions = functionsOf(moduleName);
   if (typeof fn !== "string" || !Object.hasOwn(modules[moduleName], fn) || typeof modules[moduleName][fn] !== "function")
     throw Error(`Unknown Kinetra operation: ${typeof fn === "string" && fn ? `module "${moduleName}" has no function "${fn}"` : 'the call has no "fn"'}. ${shape} Functions in ${moduleName}: ${functions.join(", ")}.`);
   if (!Array.isArray(args))
@@ -94,10 +98,13 @@ async function execute({ module: moduleName, fn, args }: { module: string; fn: s
   if (json && json.length > 2000000) throw Error("Kinetra result is too large");
   return json ? JSON.parse(json) : null;
 }
+/** What a failed call says: a function may throw a string or an object rather than an Error, and an empty message
+ *  would otherwise make the call look like it succeeded with no result. */
+const failure = (e: unknown) => String((e as Error)?.message || e || "The Kinetra call failed without a message.");
 // Started with a request (workerData), the worker answers it once. Without one it stays warm and answers each
 // {id, request} it is sent (desktop/kinetra-runtime.ts keeps a few of these), one at a time.
 if (workerData)
-  execute(workerData).then((result) => parentPort!.postMessage({ result }), (e) => parentPort!.postMessage({ error: (e as Error).message }));
+  execute(workerData).then((result) => parentPort!.postMessage({ result }), (e) => parentPort!.postMessage({ error: failure(e) }));
 else
   parentPort!.on("message", ({ id, request }) =>
-    execute(request).then((result) => parentPort!.postMessage({ id, result }), (e) => parentPort!.postMessage({ id, error: (e as Error).message })));
+    execute(request).then((result) => parentPort!.postMessage({ id, result }), (e) => parentPort!.postMessage({ id, error: failure(e) })));

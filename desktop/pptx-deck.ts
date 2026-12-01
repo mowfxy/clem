@@ -1,5 +1,6 @@
 import PptxGenJS from "pptxgenjs";
 import { kinetraCall } from "./kinetra-runtime.ts";
+import { figureRetries, withoutFigure, FIGURE_ATTEMPTS } from "./figure-retry.ts";
 import type { DrawnFigure } from "./figure-review.ts";
 import { rasterizer, svgSize } from "./rasterize.ts";
 import { unsafeSvg } from "./svg-safety.ts";
@@ -188,10 +189,16 @@ export type DeckResult = { bytes: Uint8Array; slides: number; review: string[]; 
  *  and PowerPoint then refuses the whole file. A vertical tab or form feed (a line or page break) becomes a new line. */
 const xmlSafe = (v: any): any => typeof v === "string" ? v.replace(/[\x0b\x0c]/g, "\n").replace(/[\x00-\x08\x0e-\x1f￾￿]/g, "") : Array.isArray(v) ? v.map(xmlSafe) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, xmlSafe(x)])) : v;
 
-/** `preview`: also photograph the slides (contact sheets) for the model to check. */
-export async function powerpointDeck(input: DeckSpec, { preview = false }: { preview?: boolean } = {}): Promise<DeckResult> {
+/** Decks whose figures keep failing are made with plain slides in their place after a few attempts (desktop/figure-retry.ts). */
+const deckFigures = figureRetries(FIGURE_ATTEMPTS, "deck");
+
+/** `preview`: also photograph the slides (contact sheets) for the model to check. `leaveOut`: when only figures fail and
+ *  the deck already went back FIGURE_ATTEMPTS − 1 times for them, those slides are made as plain slides and
+ *  `leaveOut` receives what failed, to be told with the result. */
+export async function powerpointDeck(input: DeckSpec, { preview = false, leaveOut }: { preview?: boolean; leaveOut?: (failed: string[]) => void } = {}): Promise<DeckResult> {
   input = xmlSafe(input);
   const problems = deckProblems(input);
+  const figureFaults: string[] = [], failedSlides = new Set<number>();
   // Figures are drawn first, so every problem (structure and figures) is reported at once.
   const figures = new Map<number, string>();
   await Promise.all(input.slides?.map(async (s, i) => {
@@ -209,9 +216,15 @@ export async function powerpointDeck(input: DeckSpec, { preview = false }: { pre
       if (unsafeSvg.test(svg)) throw Error("the figure contained unsupported content");
       figures.set(i, svg);
     } catch (error) {
-      problems.push(`Slide ${i + 1} figure failed: ${(error as Error).message}.`);
+      figureFaults.push(`Slide ${i + 1} figure failed: ${String((error as Error)?.message || error)}.`);
+      failedSlides.add(i);
     }
   }) || []);
+  const retry = deckFigures.settle(input.title, figureFaults.length, problems.length, !!leaveOut);
+  if (retry.leaveOut) {
+    leaveOut!(figureFaults);
+    input = { ...input, slides: input.slides.map((s, i) => (failedSlides.has(i) ? withoutFigure(s) : s)) };
+  } else if (figureFaults.length) throw Error([...problems, ...figureFaults].join(" ") + ` No deck was created. Fix these and send the pptx action again${retry.note}.`);
   if (problems.length) throw Error(problems.join(" ") + " No deck was created. Fix these and send the pptx action again.");
   // A dense bullet slide may become two; each figure follows its own slide.
   const slides: Slide[] = [], drawn = new Map<number, string>();

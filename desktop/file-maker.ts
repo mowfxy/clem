@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { illustratedPdf } from "./illustrated-pdf.ts";
 import { wordDocument } from "./docx-document.ts";
 import { powerpointDeck } from "./pptx-deck.ts";
-import { excelWorkbook } from "./xlsx-workbook.ts";
+import { excelWorkbook, mendWorkbook } from "./xlsx-workbook.ts";
 import { kinetraCall } from "./kinetra-runtime.ts";
 import { rasterizer } from "./rasterize.ts";
 import { unsafeSvg } from "./svg-safety.ts";
@@ -44,20 +44,31 @@ function placementCheck(spots: CropSpot[], shown: number[]) {
   return `Pictures of page${shown.length === 1 ? "" : "s"} ${shown.join(", ")}, where the figures printed, are attached (${where}). Judge each figure's place as a book designer would, on the page as a whole, and change what does not look right: does it sit well with the text around it (a small figure beside its paragraph with the text wrapping round it, "align":"wrap-right" or "wrap-left"; a large or detailed one across the column; flush "left" or "right" where that suits the page better; "center" centres the drawing as the eye sees it, "box" its picture box); is it the right size next to the text, its labels about the size of the body text ("width": 0.2–1 of the column); is it on the same page as, or right after, the paragraph that discusses it (a figure is placed after its section's text, or before it when beside the text: give it to a section without a heading that splits the text where it belongs); has it been pushed to the next page, leaving an empty gap (make it smaller, put it beside the text, or move it); is its crop clean (nothing from around the original, no old caption or number). Revise the file until every page looks designed ("patch" may carry just the sections that change).`;
 }
 
-/** Pictures of the figures the model has not seen yet in this answer, and the note asking it to check them against their source. */
+/** What the model is told about figures a document was made without, so it says so rather than claiming them. */
+export function figuresLeftOutNote(count: number) {
+  return `The file was made without ${count === 1 ? "this figure" : `these ${count} figures`}, which still failed after several attempts; every other part is in it. Tell the person in one sentence which figure${count === 1 ? " is" : "s are"} missing and why, never claim ${count === 1 ? "it is" : "they are"} there. Fix ${count === 1 ? "it" : "them"} later with "revise" only if the person asks.`;
+}
+
+/** Pictures of the figures the model has not seen yet in this answer, and the note asking it to check them against their source.
+ *  The pictures are a check, not part of the file: when they cannot be made (the picture window fails), the file made
+ *  stays made and goes back without them, rather than turning a finished document into an error. */
 async function withFigures(made: Made, figures: DrawnFigure[], seen: Set<string>, limit: number): Promise<Made> {
   // Crops were shown to the model when it cut them.
   figures = figures.filter((f) => typeof (f.figure as any)?.asset !== "string");
   if (!figures.length || limit <= 0) return made;
-  const raster = await rasterizer();
+  let window: Raster;
+  try { window = await rasterizer(); } catch { return made; }
   try {
-    const { pictures, more } = await figurePictures(figures, seen, raster, limit);
+    const { pictures, more } = await figurePictures(figures, seen, window, limit);
     const check = figureCheck(pictures.map((p) => p.name), more);
     return { ...made, previews: [...(made.previews || []), ...pictures], ...(check ? { info: { ...made.info, figureCheck: check } } : {}) };
+  } catch {
+    return made;
   } finally {
-    raster.close();
+    try { window.close(); } catch { /* already closed */ }
   }
 }
+type Raster = Awaited<ReturnType<typeof rasterizer>>;
 
 /** Whether this picture is new to the model in this answer (and marks it seen): the same picture is never sent twice. */
 function fresh(seen: Set<string>, kind: string, image: Uint8Array) {
@@ -99,14 +110,18 @@ export async function makeFile(action: string, spec: any, { preview = false, see
     case "docx": {
       let drawn: (string | undefined)[] = [], spots: CropSpot[] = [];
       const keep = (figures: (string | undefined)[]) => { drawn = figures; };
+      // Figures that kept failing (desktop/pdf-document.ts renderFigures) or could not be printed: the file is made without them.
+      const leftOut: string[] = [];
+      const leaveOut = (failed: string[]) => { leftOut.push(...failed); };
       const made: Made = action === "pdf"
-        ? { bytes: await illustratedPdf(spec, { drawn: keep, vectors, placed: (s) => { spots = s; } }), name: fileName("pdf", spec), type: MIME.pdf }
-        : { bytes: await wordDocument(spec, { drawn: keep }), name: fileName("docx", spec), type: MIME.docx };
+        ? { bytes: await illustratedPdf(spec, { drawn: keep, vectors, placed: (s) => { spots = s; }, leaveOut }), name: fileName("pdf", spec), type: MIME.pdf }
+        : { bytes: await wordDocument(spec, { drawn: keep, leaveOut }), name: fileName("docx", spec), type: MIME.docx };
       if (designed) {
         const { css: _css, ...design } = designed.design;
         made.spec = designed;
         made.info = { design: { font: designed.font, headingFont: designed.headingFont, ...design }, designNote: 'Worked out for this document from its subject, kind and length where not given, and kept with the file. Change any part with "font", "headingFont" or "design" only when the person asks for a different look.' };
       }
+      if (leftOut.length) made.info = { ...made.info, figuresLeftOut: leftOut, figuresNote: figuresLeftOutNote(leftOut.length) };
       // The pages the figures printed on, so the model sees how each sits in the document, not only the figure itself.
       // Sent with every result, at full size: text appended or reflowed round a figure changes how its page looks even
       // when the figure itself has not moved.
@@ -127,7 +142,8 @@ export async function makeFile(action: string, spec: any, { preview = false, see
       return preview ? withFigures(made, documentFigures(spec, drawn), seen, FIGURES_PER_RESULT) : made;
     }
     case "pptx": {
-      const deck = await powerpointDeck(spec, { preview });
+      const leftOut: string[] = [];
+      const deck = await powerpointDeck(spec, { preview, leaveOut: (failed) => { leftOut.push(...failed); } });
       const sheets = preview && deck.sheets.length ? deckSheets(deck, seen) : { shown: deck.sheets, note: "" };
       const made: Made = {
         bytes: deck.bytes, name: fileName("pptx", spec), type: MIME.pptx,
@@ -136,6 +152,7 @@ export async function makeFile(action: string, spec: any, { preview = false, see
         previews: sheets.shown.map((s) => ({ name: `${fileName("pptx", spec)} — ${s.name}`, image: s.jpeg })),
       };
       if (sheets.note) made.info = { ...made.info, sheets: sheets.note };
+      if (leftOut.length) made.info = { ...made.info, figuresLeftOut: leftOut, figuresNote: figuresLeftOutNote(leftOut.length).replace("The file was made without", "The deck was made with plain slides in place of") };
       // The contact sheets show every slide small; the figures come close up as well, within the same picture budget.
       return preview ? withFigures(made, deck.figures, seen, Math.max(2, FIGURES_PER_RESULT + 2 - Math.min(4, deck.sheets.length))) : made;
     }
@@ -152,7 +169,15 @@ export async function makeFile(action: string, spec: any, { preview = false, see
         info: { pages: result.pages, edits: result.done, ...(result.changed.length ? { changedPages: result.changed.slice(0, 200) } : {}), ...(previews.length ? { check: `Pictures of ${result.changed.length ? "the changed" : "the first"} pages are attached${more > 0 ? ` (${more} more changed page${more === 1 ? "" : "s"} not shown)` : ""}. Look at them: every edit where it should be and nothing else changed; if not, send the edits again with "revise".` } : {}) },
       };
     }
-    case "xlsx": return { bytes: excelWorkbook(spec), name: fileName("xlsx", { title: spec?.title || spec?.sheets?.[0]?.name }), type: MIME.xlsx, info: { sheets: spec.sheets.map((s: any) => ({ name: s.name, rows: s.rows.length, headerRow: s.title ? 3 : 1, firstDataRow: s.title ? 4 : 2 })) } };
+    case "xlsx": {
+      // Slips whose intent is clear (a sheet name Excel refuses, rows as objects) are mended and said, not sent back.
+      const { spec: book, changes } = mendWorkbook(spec);
+      return {
+        bytes: excelWorkbook(book), name: fileName("xlsx", { title: book?.title || book?.sheets?.[0]?.name }), type: MIME.xlsx,
+        ...(changes.length ? { spec: book } : {}),
+        info: { sheets: book.sheets.map((s: any) => ({ name: s.name, rows: s.rows.length, headerRow: s.title ? 3 : 1, firstDataRow: s.title ? 4 : 2 })), ...(changes.length ? { adjusted: changes } : {}) },
+      };
+    }
     case "file": {
       const name = fileName("file", spec);
       if (/\.jse?$/i.test(name)) throw Error('Windows runs a .js file as a program when it is opened, so Clem does not make them: name JavaScript .mjs (a module) or .cjs, which open as text.');

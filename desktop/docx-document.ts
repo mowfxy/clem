@@ -49,22 +49,25 @@ const designs: Record<Layout, { accent: string; size: number; line: number; just
 const xmlSafe = (v: any): any => typeof v === "string" ? v.replace(/[\x0b\x0c]/g, "\n").replace(/[\x00-\x08\x0e-\x1f￾￿]/g, "") : Array.isArray(v) ? v.map(xmlSafe) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, xmlSafe(x)])) : v;
 
 /** `drawn` receives the figures as placed in the document. */
-export async function wordDocument(spec: DocumentSpec, { checkVoice = true, drawn }: { checkVoice?: boolean; drawn?: (figures: (string | undefined)[]) => void } = {}) {
+export async function wordDocument(spec: DocumentSpec, { checkVoice = true, drawn, leaveOut }: { checkVoice?: boolean; drawn?: (figures: (string | undefined)[]) => void; leaveOut?: (failed: string[]) => void } = {}) {
   spec = xmlSafe(spec);
   // The checks are the PDF's; the message names this file type.
-  const figures = await renderFigures(spec, { checkVoice }).catch((error: Error) => {
-    throw Error(error.message.replace("No PDF was created. Fix these problems and send the pdf action again.", "No Word document was created. Fix these problems and send the docx action again.").replace("Invalid PDF specification", "Invalid document specification"));
+  const figures = await renderFigures(spec, { checkVoice, leaveOut }).catch((error: Error) => {
+    throw Error(error.message.replace("No PDF was created. Fix these problems and send the pdf action again", "No Word document was created. Fix these problems and send the docx action again").replace("Invalid PDF specification", "Invalid document specification"));
   });
   drawn?.(figures);
   const raster = await rasterizer();
   try {
-    return await build(spec, figures, raster);
+    const lost: string[] = [];
+    const bytes = await build(spec, figures, raster, lost);
+    if (lost.length) leaveOut?.(lost);
+    return bytes;
   } finally {
     raster.close();
   }
 }
 
-async function build(spec: DocumentSpec, figures: (string | undefined)[], raster: Raster) {
+async function build(spec: DocumentSpec, figures: (string | undefined)[], raster: Raster, lost: string[] = []) {
   const layout = layoutFor(spec);
   const base = designs[layout];
   const design = spec.design || {};
@@ -362,8 +365,10 @@ async function build(spec: DocumentSpec, figures: (string | undefined)[], raster
     }
     if (section.text?.trim()) body.push(...(await blocks(section.text, current)));
     const svg = figures[i];
-    if (svg) {
-      const shot = await raster.svg(svg);
+    // A drawing that cannot be turned into a picture (too large, the picture window failed) is left out of the document,
+    // and said so with the result, rather than losing every other page of it.
+    const shot = svg ? await raster.svg(svg).catch((error: unknown) => { lost.push(`Section ${i + 1} figure could not be printed: ${String((error as Error)?.message || error)}`); return undefined; }) : undefined;
+    if (shot) {
       // Wide enough to read, but never so tall that a figure fills the page and strands the text before it.
       const maxHeight = Math.round(((page.height - 2 * margin) / 1440) * 96 * 0.5);
       const fit = Math.min(textWidthPx / shot.width, maxHeight / shot.height, 1.25);

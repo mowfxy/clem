@@ -12,8 +12,8 @@ import { randomUUID } from "node:crypto";
  *  `checkVoice` is off only for exports of text the person already has. `drawn` receives the figures as printed.
  *  `vectors`: the vector crops of the spec's crop figures, by id (desktop/pdf-assets.ts resolveAssets). `placed`
  *  receives where each crop printed, so its pages can be shown to the model. */
-export async function illustratedPdf(spec: any, { checkVoice = true, drawn, vectors = new Map(), placed }: { checkVoice?: boolean; drawn?: (figures: (string | undefined)[]) => void; vectors?: Map<string, Uint8Array>; placed?: (spots: CropSpot[]) => void } = {}) {
-  const figures = await renderFigures(spec, { checkVoice });
+export async function illustratedPdf(spec: any, { checkVoice = true, drawn, vectors = new Map(), placed, leaveOut }: { checkVoice?: boolean; drawn?: (figures: (string | undefined)[]) => void; vectors?: Map<string, Uint8Array>; placed?: (spots: CropSpot[]) => void; leaveOut?: (failed: string[]) => void } = {}) {
+  const figures = await renderFigures(spec, { checkVoice, leaveOut });
   drawn?.(figures);
   const page = new BrowserWindow({
     show: false,

@@ -34,6 +34,62 @@ const formats: Record<string, string> = {
 };
 const fontOk = (v: unknown) => typeof v === "string" && /^[\p{L}\p{N} -]{2,48}$/u.test(v) && !/mowafy|\bclem\b|kindred/i.test(v);
 
+/**
+ * The workbook a model meant when it wrote one slightly wrong, with what was changed: a sheet name Excel refuses (too long,
+ * with / or :, used twice, "History"), columns written as plain headers (["Name","Price"]), rows written as objects keyed by
+ * header ({"Name":"Pen","Price":2}), or one sheet sent without "sheets". Each used to fail the whole file and cost a round
+ * trip; the intent is clear, so the file is made and the change is said with the result. Anything else is left for
+ * workbookProblems to report.
+ */
+export function mendWorkbook(input: any): { spec: any; changes: string[] } {
+  const changes: string[] = [];
+  if (!input || typeof input !== "object") return { spec: input, changes };
+  let spec = input;
+  if (!Array.isArray(spec.sheets) && Array.isArray(spec.columns) && Array.isArray(spec.rows)) {
+    const { title, theme, ...sheet } = spec;
+    spec = { title, theme, sheets: [{ name: typeof sheet.name === "string" ? sheet.name : typeof title === "string" && title.trim() ? title : "Sheet1", ...sheet }] };
+    changes.push('The sheet was sent without "sheets"; it was made as the only sheet.');
+  }
+  if (!Array.isArray(spec.sheets)) return { spec, changes };
+  const used = new Set<string>();
+  const sheets = spec.sheets.map((s: any, i: number) => {
+    if (!s || typeof s !== "object") return s;
+    const at = `Sheet ${i + 1}`;
+    let sheet = s;
+    // Columns as plain header strings.
+    if (Array.isArray(sheet.columns) && sheet.columns.some((c: any) => typeof c === "string")) {
+      sheet = { ...sheet, columns: sheet.columns.map((c: any) => (typeof c === "string" ? { header: c } : c)) };
+    }
+    // Rows as objects keyed by header, or a cell given as {"value":…}.
+    const headers: string[] = Array.isArray(sheet.columns) ? sheet.columns.map((c: any) => String(c?.header ?? "")) : [];
+    if (Array.isArray(sheet.rows) && headers.length && sheet.rows.some((r: any) => r && typeof r === "object" && !Array.isArray(r))) {
+      const find = (row: Record<string, unknown>, header: string) => {
+        const key = Object.keys(row).find((k) => k === header) ?? Object.keys(row).find((k) => k.trim().toLowerCase() === header.trim().toLowerCase());
+        return key === undefined ? null : row[key];
+      };
+      sheet = { ...sheet, rows: sheet.rows.map((r: any) => (r && typeof r === "object" && !Array.isArray(r) ? headers.map((h) => find(r, h) ?? null) : r)) };
+      changes.push(`${at}: rows written as objects were laid out by column header.`);
+    }
+    if (Array.isArray(sheet.rows) && sheet.rows.some((r: any) => Array.isArray(r) && r.some((v: any) => v && typeof v === "object" && !Array.isArray(v) && "value" in v)))
+      sheet = { ...sheet, rows: sheet.rows.map((r: any) => (Array.isArray(r) ? r.map((v: any) => (v && typeof v === "object" && !Array.isArray(v) && "value" in v ? v.value : v)) : r)) };
+    // A name Excel would refuse or repair.
+    if (typeof sheet.name === "string" || sheet.name === undefined) {
+      const asked = typeof sheet.name === "string" ? sheet.name : "";
+      let name = asked.replace(/[\\/?*[\]:]/g, "-").replace(/^'+|'+$/g, "").trim().slice(0, 31).trim() || `Sheet${i + 1}`;
+      if (name.toLowerCase() === "history") name = "History 1";
+      const base = name;
+      for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base.slice(0, 31 - String(n).length - 3).trim()} (${n})`;
+      used.add(name.toLowerCase());
+      if (name !== asked) {
+        if (asked) changes.push(`${at}: renamed "${asked}" to "${name}" (Excel sheet names are 1–31 characters, unique, without \\ / ? * [ ] :).`);
+        sheet = { ...sheet, name };
+      }
+    }
+    return sheet;
+  });
+  return { spec: { ...spec, sheets }, changes };
+}
+
 export function workbookProblems(spec: any): string[] {
   const problems: string[] = [];
   if (!spec || !Array.isArray(spec.sheets) || !spec.sheets.length) return ['A workbook needs "sheets": [{"name","columns":[{"header"}],"rows":[[…]]}].'];
