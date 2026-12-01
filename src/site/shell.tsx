@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MARK_PATH } from '../../core/mark';
+import { BUGS, SUMMARIES } from './release-summaries';
 import './site.css';
 
 /** The public site's frame, in M4 Labs' house style (m4labs.xyz): black panels, hairlines, Mowafy Sans, mono labels. */
@@ -162,7 +163,17 @@ export function useReleaseNotes() {
   return notes;
 }
 
-/** A release's notes split into the changes they list (Clem's notes separate changes with semicolons). */
-export const changes = (notes: string) => notes.split(/;\s+/).map((c) => c.trim().replace(/\.$/, '')).filter(Boolean).map((c) => c[0].toUpperCase() + c.slice(1));
+/** A release's notes, short: a line per new feature and "Squashed some bugs" for everything else.
+ *  Releases worded by hand in release-summaries.ts use that wording. For any other release, a change the GitHub
+ *  notes start with "New:" becomes a feature line (its first clause); the rest is bugs (docs/SHIPPING.md). */
+export function shortNotes(version: string, notes: string): string[] {
+  if (SUMMARIES[version]) return SUMMARIES[version];
+  const items = notes.split(/;\s+|\n+\s*-\s*|\.\s+(?=[A-Z-])/).map((c) => c.trim().replace(/^-\s*/, ''));
+  const features = items.filter((c) => /^new:/i.test(c)).map((c) => {
+    const line = c.replace(/^new:\s*/i, '').replace(/\s*\([^)]*\)/g, '').split(/[,:.;]\s+|\s+—\s+/)[0].replace(/\.$/, '');
+    return line[0].toUpperCase() + line.slice(1);
+  });
+  return features.length < items.filter(Boolean).length ? [...features, BUGS] : features;
+}
 
 export const longDate = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });

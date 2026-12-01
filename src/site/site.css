@@ -254,3 +254,6 @@
 /* The app's sheets restyle bare links; the site's keep their ink and underline. */
 .cs .cs-small a,.cs .cs-lede a,.cs .cs-prose-page a,.cs .cs-faq a{color:var(--ink)!important;text-decoration:underline!important;text-decoration-color:var(--line-hi)!important;text-underline-offset:4px;text-decoration-thickness:1px!important}
 .cs p.cs-older{margin:0 auto}
+.cs-log .cs-changes li{padding:3px 0 3px 20px;border-top:0}
+.cs-log .cs-changes li::before{top:3px}
+.cs-log>li{padding:24px 0}

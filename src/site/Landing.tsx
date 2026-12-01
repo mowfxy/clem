@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Btn, DownloadButton, Label, SitePage, Window, changes, longDate, megabytes, usePageTitle, useRelease, useReleaseNotes, type Shot } from './shell';
+import { Btn, DownloadButton, Label, SitePage, Window, shortNotes, longDate, megabytes, usePageTitle, useRelease, useReleaseNotes, type Shot } from './shell';
 
 /** The home page, in M4 Labs' panel style: one sentence and the download, the real app in a panel you can switch
  *  between views, three plain facts, and the newest release notes. Every picture is a whole window of the real
@@ -61,7 +61,7 @@ export function Landing() {
           <article className="cs-tile cs-new" data-arrive>
             <p className="cs-meta"><span>Release</span>{latest ? <time dateTime={latest.date}>{longDate(latest.date)}</time> : release?.released ? <time dateTime={release.released}>{longDate(release.released)}</time> : null}</p>
             <h3>Clem {latest?.version ?? release?.version ?? ''} for Windows</h3>
-            {latest ? <ul className="cs-changes">{changes(latest.notes).map((c) => <li key={c}>{c}</li>)}</ul> : <p className="cs-small">{notes ? 'The release notes are on GitHub.' : 'Loading the release notes…'}</p>}
+            {latest ? <ul className="cs-changes">{shortNotes(latest.version, latest.notes).map((c) => <li key={c}>{c}</li>)}</ul> : <p className="cs-small">{notes ? 'The release notes are on GitHub.' : 'Loading the release notes…'}</p>}
           </article>
           <div className="cs-tile cs-get-tile" data-arrive>
             <p className="cs-tlabel">Download</p>
