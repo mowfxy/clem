@@ -36,7 +36,8 @@ const TYPES: Record<string, string> = { pdf: "application/pdf", pptx: "applicati
 /** A material's file name from its download URL (the title when the URL has none), and its media type. */
 /** "Week: 2026-11-07" → "Week of November 7" (in the person's locale); the hub and the file_saved card both say it so. */
 export function weekLabel(week: string, month: "long" | "short" = "long") {
-  const d = /(\d{4}-\d{2}-\d{2})/.exec(week)?.[1];
+  // The CMS writes single-digit months and days ("Week: 2026-11-2").
+  const m = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(week), d = m && `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
   return d ? "Week of " + new Date(d + "T12:00:00Z").toLocaleDateString([], { day: "numeric", month, timeZone: "UTC" }) : week;
 }
 
