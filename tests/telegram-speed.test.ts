@@ -59,7 +59,7 @@ test("relay: each reply logs its time (inbox, answer, send) in milliseconds, nev
 test("a turn's time is counted: before the model, each model step, actions, and prompt sizes", () => {
   const m = turnMarks(1000);
   Object.assign(m, { prep: 40, steps: 2, model: 3000, tools: 1, toolMs: 200, system: 29_400, first: 6_200, sent: 72_000 });
-  assert.equal(marksLine(m, 4500), "[telegram] turn 3500 ms: prep 40 ms, 2 model steps 3000 ms, 1 action 200 ms, rest 260 ms; prompt 29k+6k chars, 72k sent in all");
+  assert.equal(marksLine(m, 4500), "[telegram] turn 3500 ms: prep 40 ms, 2 model steps (0 continued) 3000 ms, 1 action 200 ms, rest 260 ms; prompt 29k+6k chars, 72k sent in all");
 });
 
 test("the VPS agent logs one timing line per Telegram turn, and the turn reads what it needs while the message is saved", async () => {
@@ -79,7 +79,7 @@ test("the VPS agent logs one timing line per Telegram turn, and the turn reads w
     assert.ok(order.indexOf("guc") < order.indexOf("saved") && order.indexOf("learned") < order.indexOf("saved"), "read while saving: " + order.join(","));
     assert.ok(order.indexOf("model") > order.indexOf("saved"), "the model runs once the message is saved");
     assert.equal(info.length, 1);
-    assert.match(info[0], /^\[telegram\] turn \d+ ms: prep \d+ ms, 1 model step \d+ ms, 0 actions 0 ms, rest \d+ ms; prompt \d+k\+\d+k chars, \d+k sent in all$/);
+    assert.match(info[0], /^\[telegram\] turn \d+ ms: prep \d+ ms, 1 model step \(0 continued\) \d+ ms, 0 actions 0 ms, rest \d+ ms; prompt \d+k\+\d+k chars, \d+k sent in all$/);
     assert.ok(!/hi|Nothing/i.test(info[0].replace(/chars|in all/g, "")), "no words");
     const s = state as ThreadState;
     assert.deepEqual(s.chats[0].messages.map((x) => x.role), ["user", "assistant"]);
