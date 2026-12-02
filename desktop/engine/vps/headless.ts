@@ -6,24 +6,69 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { AppServer } from "../../app-server.ts";
-import { streamTurn } from "../../codex-stream.ts";
+import { streamTurn, type TurnSession } from "../../codex-stream.ts";
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { antigravityModel, installedAgy } from "./antigravity.ts";
+import { Chat, ChatLost } from "./chat.ts";
+export { Chat, ChatLost };
 
 /** `model` and `reasoning` are the person's main-thread choice (State.organizer, e.g. "antigravity:gemini-4-hydrogen" and
  *  "medium"): an AI that offers that model answers with it, so the VPS answers as the PC's main thread would. */
-export type Complete = (r: { system: string; user: string; model?: string; reasoning?: string }) => Promise<string>;
+export type Complete = (r: CompleteRequest) => Promise<string>;
+export type CompleteRequest = { system: string; user: string; model?: string; reasoning?: string; /** A conversation kept with the model (desktop/engine/vps/agent.ts): `chat.followUp` sends only what is new on it. */ chat?: Chat };
+
+// ---------- The person's model on the server's CLIs ----------
+// The person's main-thread model and thinking level (State.organizer): "claude:<id>" runs Claude Code with it, a Codex
+// model id runs Codex with it (Gemini's are chosen in ./antigravity.ts). One the server's CLI can't run (not on its plan, a
+// level it lacks) is logged and the CLI's own default answers instead: never a failed answer over the choice.
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}(?:\[[a-z0-9]{1,8}\])?$/, LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
+export type Choice = { model?: string; effort?: string };
+const OTHER = /^(antigravity|grok|claude|openai|gemini)[:\/]/i;
+/** What `cli` should run with for the person's choice ({} for its default). */
+export function choiceFor(cli: "claude" | "codex", model?: string, reasoning?: string): Choice {
+  const id = cli === "claude" ? (model?.startsWith("claude:") ? model.slice(7) : undefined) : (model && !OTHER.test(model) ? model : undefined);
+  if (!id || !NAME.test(id)) return {};
+  return { model: id, ...(reasoning && LEVELS.has(reasoning) ? { effort: reasoning } : {}) };
+}
+/** The CLI that offers the person's model, if any. */
+export const cliOf = (model?: string) => (model?.startsWith("claude:") ? "claude" : model?.startsWith("antigravity:") ? "antigravity" : model && !OTHER.test(model) && NAME.test(model) ? "codex" : undefined);
+const choiceKey = (c: Choice) => (c.model ? c.model + "/" + (c.effort || "") : "");
+const describe = (c: Choice) => c.model + (c.effort ? " (" + c.effort + " thinking)" : "");
+/** Choices that couldn't run on this server, so later steps go straight to the default (for an hour). */
+class Refused {
+  private at = new Map<string, number>();
+  has(c: Choice) { const t = this.at.get(choiceKey(c)); return t !== undefined && Date.now() - t < 3600_000; }
+  add(c: Choice) { this.at.set(choiceKey(c), Date.now()); }
+}
+/** Runs `go` with the person's choice; when that fails for anything but time, once more with the CLI's default. */
+async function withChoice<T>(cli: string, choice: Choice, refused: Refused, log: ((m: string) => void) | undefined, go: (c: Choice) => Promise<T>): Promise<T> {
+  if (!choice.model || refused.has(choice)) return go({});
+  try { return await go(choice); }
+  catch (e) {
+    if (e instanceof ChatLost || /took too long|timed out/i.test(String((e as Error)?.message))) throw e;
+    refused.add(choice);
+    log?.(`[worker] ai: ${cli} couldn't answer with ${describe(choice)} here (${aiReason((e as Error)?.message)}); answering with its default model`);
+    return go({});
+  }
+}
 export type ModelKey = { provider: "anthropic"; key: string; model?: string };
 export const DEFAULT_MODEL = "claude-opus-5-5";
 /** One step of the agent on the server's CLI (a long answer, a deck from many pages). */
 const STEP_MS = 300_000;
 
 export function apiComplete(k: ModelKey, client = new Anthropic({ apiKey: k.key })): Complete {
-  return async ({ system, user }) => {
-    const r = await client.messages.create({ model: k.model || DEFAULT_MODEL, max_tokens: 16000, output_config: { effort: "low" }, system, messages: [{ role: "user", content: user }] } as Anthropic.MessageCreateParamsNonStreaming);
+  const me = {};
+  type Kept = { system: string; messages: { role: "user" | "assistant"; content: string }[] };
+  return async ({ system, user, chat }) => {
+    const kept: Kept = chat?.followUp ? chat.heldBy<Kept>(me) : { system, messages: [] };
+    const messages = [...kept.messages, { role: "user" as const, content: user }];
+    // The rules are the same bytes every time: cached by the API, so a step after the first reads them for a tenth.
+    const r = await client.messages.create({ model: k.model || DEFAULT_MODEL, max_tokens: 16000, output_config: { effort: "low" }, system: [{ type: "text", text: kept.system, cache_control: { type: "ephemeral" } }], messages } as Anthropic.MessageCreateParamsNonStreaming);
     if (r.stop_reason === "refusal") throw Error("The model declined this request.");
-    return r.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+    const text = r.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+    if (chat) { const next: Kept = { system: kept.system, messages: [...messages, { role: "assistant", content: text }] }; if (chat.followUp) kept.messages = next.messages; else chat.hold(me, next, () => {}); }
+    return text;
   };
 }
 
@@ -71,16 +116,19 @@ export function watchedComplete(base: Complete, log?: (m: string) => void): { co
 const SEND_MS = STEP_MS;
 /** A spare process older than this is replaced (it only ever waits, so nothing is lost). */
 const SPARE_AGE = 60 * 60_000;
-/** Instructions go in the message: a process started ahead of time can't be given them on its command line. */
+/** Instructions go in the message: a process started ahead of time can't be given them on its command line. They come
+ *  first and are the same bytes every time, so the provider caches them. */
 const withRules = (system: string, user: string) => (system ? `<instructions>\n${system}\n</instructions>\n\n` : "") + user;
 // Claude Code on stream-json, as the desktop runs it: no built-in tools or MCP servers (the agent asks for Clem's actions
 // in text), and no session files left behind.
 export const CLAUDE_WARM_ARGS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--tools", "", "--strict-mcp-config", "--no-session-persistence"];
+/** Claude Code's arguments for the person's model and thinking level ({}: its default). */
+export const claudeWarmArgs = (c: Choice) => [...CLAUDE_WARM_ARGS, ...(c.model ? ["--model", c.model] : []), ...(c.model && c.effort ? ["--effort", c.effort] : [])];
 
 type Proc = { stdin: NodeJS.WritableStream; stdout: NodeJS.ReadableStream; stderr: NodeJS.ReadableStream; kill(): unknown; on(e: "close" | "error", f: (x?: unknown) => void): unknown };
-/** One open Claude Code: each `send` is one message, answered by its `result` event. */
 /** The kept process ended before it answered (it couldn't start, or crashed): the caller runs the request the old way. */
 export class WarmStopped extends Error {}
+/** One open Claude Code: each `send` is one message, answered by its `result` event. A kept conversation sends more. */
 class ClaudeProcess {
   dead = false;
   private buffer = ""; private err = ""; private out = "";
@@ -123,60 +171,102 @@ class ClaudeProcess {
   close() { if (this.dead) return; this.dead = true; try { this.child.kill(); } catch { /* gone */ } }
 }
 
-/** Claude Code started ahead of time: one spare is always waiting, and each request takes it (a new spare starts at once). */
+/** Claude Code started ahead of time: one spare is always waiting, with the person's model (the last one asked for), and
+ *  each request takes it (a new spare starts at once). A kept conversation (`chat`) keeps its process for the next step. */
 export class WarmClaude {
-  private spare?: { p: ClaudeProcess; at: number };
+  private spare?: { p: ClaudeProcess; at: number; key: string };
   private refresh?: ReturnType<typeof setInterval>;
-  private start: () => Proc;
-  constructor(env: NodeJS.ProcessEnv, start?: () => Proc) {
-    this.start = start || (() => spawn("claude", CLAUDE_WARM_ARGS, { stdio: ["pipe", "pipe", "pipe"], env: { ...env } }) as unknown as Proc);
+  private start: (args: string[]) => Proc;
+  private want: Choice = {};
+  private refused = new Refused();
+  private log?: (m: string) => void;
+  constructor(env: NodeJS.ProcessEnv, start?: (args: string[]) => Proc, log?: (m: string) => void) {
+    this.start = start || ((args) => spawn("claude", args, { stdio: ["pipe", "pipe", "pipe"], env: { ...env } }) as unknown as Proc);
+    this.log = log;
   }
-  /** Keeps one spare ready (replaced when it died or has waited too long). */
+  private process(c: Choice) { return new ClaudeProcess(() => this.start(claudeWarmArgs(c))); }
+  /** Keeps one spare ready for the person's model (replaced when it died, waited too long, or the model changed). */
   warm() {
-    if (this.spare && !this.spare.p.dead && Date.now() - this.spare.at < SPARE_AGE) return;
+    const key = choiceKey(this.want);
+    if (this.spare && !this.spare.p.dead && Date.now() - this.spare.at < SPARE_AGE && this.spare.key === key) return;
     this.spare?.p.close();
-    try { this.spare = { p: new ClaudeProcess(this.start), at: Date.now() }; } catch { this.spare = undefined; }
+    try { this.spare = { p: this.process(this.want), at: Date.now(), key }; } catch { this.spare = undefined; }
     if (!this.refresh) { this.refresh = setInterval(() => this.warm(), 10 * 60_000); this.refresh.unref?.(); }
   }
-  complete: Complete = async ({ system, user }) => {
-    this.warm();
-    const p = this.spare?.p || new ClaudeProcess(this.start);
-    this.spare = undefined;
-    setImmediate(() => this.warm());
-    try { return await p.send(withRules(system, user)); } finally { p.close(); }
+  complete: Complete = async ({ system, user, model, reasoning, chat }) => {
+    if (chat?.followUp) {
+      const p = chat.heldBy<ClaudeProcess>(this);
+      if (p.dead) { chat.end(); throw new ChatLost("Claude Code's conversation ended."); }
+      return p.send(user);
+    }
+    return withChoice("Claude Code", choiceFor("claude", model, reasoning), this.refused, this.log, async (c) => {
+      this.want = c;
+      this.warm();
+      const spare = this.spare && this.spare.key === choiceKey(c) && !this.spare.p.dead ? this.spare.p : undefined;
+      const p = spare || this.process(c);
+      if (spare) this.spare = undefined;
+      setImmediate(() => this.warm());
+      if (!chat) { try { return await p.send(withRules(system, user)); } finally { p.close(); } }
+      chat.hold(this, p, () => p.close());
+      try { return await p.send(withRules(system, user)); } catch (e) { chat.end(); throw e; }
+    });
   };
   stop() { clearInterval(this.refresh); this.refresh = undefined; this.spare?.p.close(); this.spare = undefined; }
 }
 
 /** Codex kept open as `codex app-server` (the connection the desktop keeps warm, desktop/codex.ts): each request is its
- *  own ephemeral, read-only thread on it, with no shell. */
+ *  own ephemeral, read-only thread on it, with no shell; a kept conversation goes on with its thread. */
 export class WarmCodex {
   private server?: AppServer;
   private start: () => ChildProcessWithoutNullStreams;
-  constructor(env: NodeJS.ProcessEnv, start?: () => ChildProcessWithoutNullStreams) {
+  private refused = new Refused();
+  private log?: (m: string) => void;
+  constructor(env: NodeJS.ProcessEnv, start?: () => ChildProcessWithoutNullStreams, log?: (m: string) => void) {
     this.start = start || (() => spawn("codex", ["app-server", "-c", 'cli_auth_credentials_store="file"', "-c", "features.shell_tool=false", "-c", "features.unified_exec=false"], { stdio: ["pipe", "pipe", "pipe"], env: { ...env } }));
+    this.log = log;
   }
   /** The open connection (a new one when there is none or it closed). */
   warm(): AppServer {
     if (!this.server || this.server.dead) this.server = new AppServer(this.start());
     return this.server;
   }
-  complete: Complete = async ({ system, user }) => {
+  complete: Complete = async ({ system, user, model, reasoning, chat }) => {
+    if (chat?.followUp) {
+      const k = chat.heldBy<CodexKept>(this);
+      if (k.server.dead) { chat.end(); throw new ChatLost("Codex's conversation ended."); }
+      return this.turn(k.server, k.session, user, k.choice, chat);
+    }
     let server: AppServer;
     try { server = this.warm(); await server.ready; } catch (e) { this.server = undefined; throw new WarmStopped((e as Error)?.message || "Codex couldn't start."); }
+    return withChoice("Codex", choiceFor("codex", model, reasoning), this.refused, this.log, async (c) => {
+      const session: TurnSession = {};
+      if (chat) chat.hold(this, { server, session, choice: c } satisfies CodexKept, () => {});
+      return this.turn(server, session, withRules(system, user), c, chat);
+    });
+  };
+  private async turn(server: AppServer, session: TurnSession, text: string, c: Choice, chat?: Chat) {
     let out = "";
-    try { await streamTurn(server, {}, withRules(system, user), undefined, [], (t) => { out += t; }, () => false, {}, SEND_MS); }
-    // A connection that died mid-answer runs it again the old way; one that ran out of time doesn't wait twice.
-    catch (e) { if (server.dead && !/timed out/i.test(String((e as Error)?.message))) throw new WarmStopped((e as Error)?.message || "Codex stopped."); throw e; }
+    try { await streamTurn(server, session, text, c.model ? { model: c.model, reasoning: c.effort } : undefined, [], (t) => { out += t; }, () => false, {}, SEND_MS); }
+    catch (e) {
+      // A connection that died mid-answer runs it again the old way; one that ran out of time doesn't wait twice.
+      const lost = server.dead && !/timed out/i.test(String((e as Error)?.message));
+      const followUp = !!chat?.followUp;
+      if (chat && (lost || !followUp)) chat.end();
+      if (lost) throw followUp ? new ChatLost("Codex stopped.") : new WarmStopped((e as Error)?.message || "Codex stopped.");
+      throw e;
+    }
     if (!out.trim()) throw Error("Codex gave an empty answer.");
     return out.trim();
-  };
+  }
   stop() { this.server?.close(); this.server = undefined; }
 }
+type CodexKept = { server: AppServer; session: TurnSession; choice: Choice };
+
 /** A CLI that answers one prompt on stdin: Claude Code (`claude -p`) or Codex (`codex exec -`), and Gemini through the
  *  Antigravity agent Clem installed (./antigravity.ts). The ones Clem installed under `data` (and signed in to from
  *  Settings) first, else one the person put on the server's PATH. */
-export async function cliComplete(o: { data?: string; /** The worker: keep Claude Code and Codex open between requests (WarmClaude, WarmCodex). */ warm?: boolean; probe?: (cmd: string, env: NodeJS.ProcessEnv) => Promise<boolean>; signedIn?: (cmd: string, env: NodeJS.ProcessEnv) => Promise<boolean>; /** Tests: Gemini's agent. */ agy?: { installed: () => boolean; signedIn: () => Promise<boolean>; complete: Complete } } = {}): Promise<{ name: string; names: string[]; complete: Complete } | undefined> {
+export async function cliComplete(o: { data?: string; /** The worker: keep Claude Code and Codex open between requests (WarmClaude, WarmCodex). */ warm?: boolean; probe?: (cmd: string, env: NodeJS.ProcessEnv) => Promise<boolean>; signedIn?: (cmd: string, env: NodeJS.ProcessEnv) => Promise<boolean>; /** Tests: Gemini's agent. */ agy?: { installed: () => boolean; signedIn: () => Promise<boolean>; complete: Complete }; /** Where a model choice that couldn't run is told. */ log?: (m: string) => void; /** Tests: what runs a CLI once. */ runner?: typeof run } = {}): Promise<{ name: string; names: string[]; complete: Complete } | undefined> {
+  const exec = o.runner || run;
   const probe = o.probe || ((cmd: string, env: NodeJS.ProcessEnv) => run(cmd, ["--version"], "", 10_000, env).then(() => true, () => false));
   // Installed is not enough: a CLI that isn't signed in answers every prompt with "Not logged in", after which the
   // next one is tried, so each step pays for it and Settings shows a reason that isn't the real one.
@@ -196,25 +286,36 @@ export async function cliComplete(o: { data?: string; /** The worker: keep Claud
   for (const name of order) {
     const env = has(name) ? own! : process.env;
     if (!(await probe(name, env)) || !(await signedIn(name, env).catch(() => false))) continue;
-    // A long system prompt (the agent's guides) goes on stdin with the message: one argument may not pass 128 KB on Linux.
-    const at = found.length;
-    if (name === "claude") found.push({ name, complete: ({ system, user }) => Buffer.byteLength(system) > 60_000 ? run("claude", ["-p", "--output-format", "text"], `<instructions>\n${system}\n</instructions>\n\n${user}`, STEP_MS, env) : run("claude", ["-p", "--output-format", "text", "--append-system-prompt", system], user, STEP_MS, env) });
-    else found.push({ name, complete: ({ system, user }) => run("codex", ["exec", "--skip-git-repo-check", "-"], system + "\n\n" + user, STEP_MS, env) });
+    const at = found.length, refused = new Refused(), label = name === "claude" ? "Claude Code" : "Codex";
+    const pick = (c: Choice, args: string[]) => (!c.model ? args : name === "claude" ? [...args, "--model", c.model, ...(c.effort ? ["--effort", c.effort] : [])] : [...args, "-m", c.model, ...(c.effort ? ["-c", `model_reasoning_effort="${c.effort}"`] : [])]);
+    // Run once per request (no conversation is kept this way, so a step that continues one is sent whole instead). A long
+    // system prompt (the agent's guides) goes on stdin with the message: one argument may not pass 128 KB on Linux.
+    const once: Complete = ({ system, user, model: m, reasoning, chat }) => {
+      if (chat?.followUp) return Promise.reject(new ChatLost("No conversation is kept this way."));
+      return withChoice(label, choiceFor(name, m, reasoning), refused, o.log, (c) => name === "claude"
+        ? (Buffer.byteLength(system) > 60_000 ? exec("claude", pick(c, ["-p", "--output-format", "text"]), `<instructions>\n${system}\n</instructions>\n\n${user}`, STEP_MS, env) : exec("claude", pick(c, ["-p", "--output-format", "text", "--append-system-prompt", system]), user, STEP_MS, env))
+        : exec("codex", [...pick(c, ["exec", "--skip-git-repo-check"]), "-"], system + "\n\n" + user, STEP_MS, env));
+    };
+    found.push({ name, complete: once });
     if (o.warm) {
       // Kept open; a process that can't start, or crashes, runs that request the old way instead.
-      const once = found[at].complete, w = name === "claude" ? new WarmClaude(env) : new WarmCodex(env);
+      const w = name === "claude" ? new WarmClaude(env, undefined, o.log) : new WarmCodex(env, undefined, o.log);
       if (at === 0) try { w.warm(); } catch { /* started on first use */ }
       found[at] = { name, complete: (r) => w.complete(r).catch((e) => { if (e instanceof WarmStopped) return once(r); throw e; }) };
     }
   }
   if (!found.length) return undefined;
   // More than one on the server: one that fails (signed out, out of quota) hands the step to the next, and the one that
-  // answered is asked first from then on. The first one's reason is what Settings shows when none can answer.
+  // answered is asked first from then on. A new conversation goes first to the one that offers the person's model; a step
+  // that continues one goes only to the one that answered last (which holds it). The first one's reason is what Settings
+  // shows when none can answer.
   let first = 0;
   return { name: found[0].name, names: found.map((f) => f.name), complete: async (r) => {
+    const mine = r.chat?.followUp ? -1 : found.findIndex((f) => f.name === cliOf(r.model));
+    const rest = found.map((_, k) => (first + k) % found.length).filter((i) => i !== mine);
+    const tries = r.chat?.followUp ? [first] : [...(mine >= 0 ? [mine] : []), ...rest];
     let reason: unknown;
-    for (let k = 0; k < found.length; k++) {
-      const i = (first + k) % found.length;
+    for (const i of tries) {
       try { const out = await found[i].complete(r); first = i; return out; }
       catch (e) { reason ??= e; }
     }

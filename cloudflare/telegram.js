@@ -18,6 +18,9 @@ const OFFLINE_AFTER = 120_000, LEASE_MS = 120_000;
 // D1's free plan allows 100k row writes a day, and an engine pulls around the clock: "seen" is written only when it is
 // a minute old (well inside OFFLINE_AFTER) or an offline note needs clearing, and a token's last_used once an hour.
 const SEEN_EVERY = 60_000, USED_EVERY = 3600_000;
+/** How often a waiting pull looks at the inbox (a read of an index that is empty while nothing waits), and how often
+ *  it checks "seen" meanwhile (well inside OFFLINE_AFTER with SEEN_EVERY). */
+export const LOOK_MS = 1000, SEEN_CHECK = 20_000;
 // Both are bookkeeping: a write D1 refuses (its daily limit) never stops the inbox or the engine's sign-in.
 const seen = (env, userId) => env.DB.prepare("UPDATE telegram_links SET last_seen=?,offline_noted=0 WHERE user_id=? AND (last_seen<? OR offline_noted<>0)").bind(now(), userId, now() - SEEN_EVERY).run().catch((e) => console.error("Seen not recorded", e?.message));
 
@@ -132,9 +135,10 @@ export async function handleTelegram(request, env, user, path, o = {}) {
       if (!(await linkOf(env, user.id))) return json({ paired: false, items: [] });
       const wait = Math.min(50, Math.max(0, Number(new URL(request.url).searchParams.get("wait")) || 0)) * 1000;
       const sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
-      for (const end = t + wait; ;) {
-        // Checked on every look (a pull can last 50 s), written at most once a minute (SEEN_EVERY).
-        await seen(env, user.id);
+      for (const end = t + wait, seenAt = { t: -Infinity }; ;) {
+        // Checked every SEEN_CHECK of a pull (one can last 50 s), written at most once a minute (SEEN_EVERY): the inbox
+        // itself is looked at every LOOK_MS, so a message waits about half a second for its engine, not one and a half.
+        if (now() - seenAt.t >= SEEN_CHECK) { seenAt.t = now(); await seen(env, user.id); }
         const { results } = await env.DB.prepare("SELECT id,kind,sealed,created_at FROM telegram_inbox WHERE user_id=? AND lease_until<? ORDER BY created_at,id LIMIT 20").bind(user.id, now()).all();
         if (results.length || now() >= end) {
           const k = await vaultKey(env), items = [];
@@ -145,7 +149,7 @@ export async function handleTelegram(request, env, user, path, o = {}) {
           }
           return json({ paired: true, items });
         }
-        await sleep(3000);
+        await sleep(LOOK_MS);
       }
     }
     if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
