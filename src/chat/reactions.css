@@ -21,10 +21,11 @@
 .cr-pick button:hover,.cr-pick button:focus-visible{background:#ffffff12;transform:translateY(-2px) scale(1.12)}
 .cr-pick button.on{background:#ffffff16}
 @keyframes cr-rise{from{opacity:0;transform:translateY(4px)}}
-/* In the tools row: the button is one of the row's icons, and the picker floats above it instead of pushing the row. */
-.cr-inline{position:relative;display:inline-flex}
+/* In the tools row: the button is one of the row's icons, and the picker opens in the row beside it, on the same line,
+   so it never lands on the message text above. */
+.cr-inline{position:relative;display:inline-flex;align-items:center;gap:4px}
 .cr-inline .cr-add{width:30px;height:30px;border-radius:8px;opacity:1}
-.cr-inline .cr-pick{position:absolute;z-index:6;bottom:calc(100% + 6px);left:0}
-.cr-inline.user .cr-pick{left:auto;right:0}
+.cr-inline .cr-pick{flex:none;margin-right:2px}
+.cr-inline.user .cr-pick{order:-1;margin:0 0 0 2px}
 @media (hover:none){.chat-reactions.has .cr-add{opacity:1}}
 @media (prefers-reduced-motion:reduce){.cr-chip,.cr-pick{animation:none}}
