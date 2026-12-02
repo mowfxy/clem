@@ -171,6 +171,16 @@ export function pageScores(text: string, query: string): { page: number; score: 
 
 /** One call for every file action; undefined for actions that are not about files. */
 export function fileTool(files: LibraryFile[], request: any) {
+  // The file named as "name", "path" or "filename" instead of "file", or a search's words as "q" or "text": the meaning is
+  // clear, so the request runs rather than going back as "No file named …".
+  if (request && typeof request === "object" && request.file === undefined) {
+    const named = [request.name, request.path, request.filename].find((v) => typeof v === "string" && v.trim());
+    if (named !== undefined && (request.action === "read" || request.action === "search")) request = { ...request, file: named };
+  }
+  if (request?.action === "search" && request.query === undefined) {
+    const words = [request.q, request.text, request.terms].find((v) => typeof v === "string" && v.trim());
+    if (words !== undefined) request = { ...request, query: words };
+  }
   if (request?.action === "files") return listFiles(files);
   if (request?.action === "read") return readFile(files, request);
   if (request?.action === "search") return searchFiles(files, request);

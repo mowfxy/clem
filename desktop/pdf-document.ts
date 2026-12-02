@@ -1,3 +1,4 @@
+import { figureRetries, FIGURE_ATTEMPTS } from "./figure-retry.ts";
 import { textProblems } from "./figure-audit.ts";
 import { kinetraCall } from "./kinetra-runtime.ts";
 import { markdownHtml } from "./pdf-markdown.ts";
@@ -227,9 +228,15 @@ export const cleanHeading = (heading: string) => heading.replace(/^\s*(?:(?:\d+(
 /** How long a specification is as written: a crop's picture (added for drawing, desktop/pdf-assets.ts) does not count. */
 export const specSize = (spec: unknown) => JSON.stringify(spec, (k, v) => (k === "svg" && typeof v === "string" && v.includes("data-clem-asset") ? "" : v)).length;
 
+/** Documents whose figures keep failing are made without them after a few attempts (desktop/figure-retry.ts). */
+const documentFigures = figureRetries(FIGURE_ATTEMPTS, "document");
+export { FIGURE_ATTEMPTS };
+
 /** Checks the whole specification and renders every figure before any page is laid out.
- *  All problems (structure, voice and figures) are reported together, so the model can correct them in one pass. */
-export async function renderFigures(spec: any, { checkVoice = true }: { checkVoice?: boolean } = {}) {
+ *  All problems (structure, voice and figures) are reported together, so the model can correct them in one pass.
+ *  `leaveOut`: when only figures fail and this document already went back FIGURE_ATTEMPTS − 1 times for its figures, it is
+ *  made without them (their sections keep their text) and `leaveOut` receives what failed, to be told with the result. */
+export async function renderFigures(spec: any, { checkVoice = true, leaveOut }: { checkVoice?: boolean; leaveOut?: (failed: string[]) => void } = {}) {
   if (!spec || typeof spec.title !== "string" || !spec.title.trim() || !Array.isArray(spec.sections) || spec.sections.length < 1)
     throw Error('Invalid PDF specification: expected {"title":string,"sections":[at least one section]}.');
   if (spec.sections.length > MAX_SECTIONS)
@@ -275,6 +282,7 @@ export async function renderFigures(spec: any, { checkVoice = true }: { checkVoi
     if (voice.length)
       problems.push(`The text does not meet the document standard (formal, impersonal, written as the document itself): ${voice.slice(0, 8).join("; ")}. Rewrite these passages impersonally, about the subject itself (for example "Kinetic friction opposes…", "This guide covers…").`);
   }
+  const figureFaults: string[] = [];
   const figures = await inTurns(sections, 4, async (s, i) => {
       if (!s.figure) return undefined;
       if (typeof (s.figure as any).asset === "string") return (s.figure as any).svg as string;
@@ -295,11 +303,13 @@ export async function renderFigures(spec: any, { checkVoice = true }: { checkVoi
       } catch (error) {
         // An export of an answer the person already has prints without a visual that cannot be drawn, rather than not at all.
         if (!checkVoice) return undefined;
-        problems.push(`Section ${i + 1} figure (${s.figure.module}.${s.figure.fn}) failed: ${(error as Error).message}`);
+        figureFaults.push(`Section ${i + 1} figure (${s.figure.module}.${s.figure.fn}) failed: ${String((error as Error)?.message || error)}`);
         return undefined;
       }
     });
-  if (problems.length) throw Error(problems.join(" ") + " No PDF was created. Fix these problems and send the pdf action again.");
+  const retry = documentFigures.settle(spec.title, figureFaults.length, problems.length, !!leaveOut);
+  if (retry.leaveOut) { leaveOut!(figureFaults); return figures; }
+  if (problems.length || figureFaults.length) throw Error([...problems, ...figureFaults].join(" ") + ` No PDF was created. Fix these problems and send the pdf action again${retry.note}.`);
   return figures;
 }
 

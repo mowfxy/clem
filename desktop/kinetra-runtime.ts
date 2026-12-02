@@ -198,7 +198,7 @@ function runOn(entry: PoolWorker, request: any) {
     const error = (e: Error) => { end(true); reject(e); };
     const exit = () => { end(true); reject(Error("Kinetra worker stopped without a result")); };
     // A call that never returns cannot be interrupted inside the worker, so the worker itself is replaced.
-    const timer = setTimeout(() => { end(true); reject(Error("Kinetra calculation timed out")); }, kinetraPool.callMs);
+    const timer = setTimeout(() => { end(true); reject(Error(`Kinetra calculation timed out after ${Math.round(kinetraPool.callMs / 1000)} s and was stopped. Make it smaller (fewer points or elements, a larger time step, a shorter range) or split it into several calls`)); }, kinetraPool.callMs);
     worker.on("message", message);
     worker.on("error", error);
     worker.on("exit", exit);
@@ -242,12 +242,21 @@ Rules:
 Quick reference: model {"canvas":{"width","height","world":{"xMin","xMax","yMin","yMax"},"worldUnit"?},"title"?,"caption"?,"vars","scales"?,"elements","checks"}; world +y is up. Points: {"x","y"}, "id", "id.anchor", "id.anchor(arg)", {"ref":"id.anchor","dx","dy"}. Checks read vars, part refs (F.magnitude, s.area, p.dataY, V.re) and anchor coordinates (T.surface.y). Let the placer choose label positions; labels and captions take F_N, V_{CC}, x^2, \\theta as real scripts (prefer that to Unicode scripts); titles are plain text (Unicode T₁, x²). End reaction arrows at <support>.under, clear of the hatching. The spring part is coilSpring. Units include kN, MPa, litre, eV and nm.
 
 ${reference.composeRules}`;
+/** Kinetra's own actions, as kinetraTool runs them (file actions come from file-guides.ts). */
+const KNOWN_ACTIONS = new Set(["call", "open", "recipes", "api", "skill", "help", ...FILE_ACTIONS]);
+/** Every guide {"action":"skill"} returns. */
+const skillNames = () => [...new Set(["figures", "kinetra-compose", ...Object.keys(reference.skills), ...Object.keys(fileGuides)])];
 export async function kinetraTool(
   request: any,
   pdf?: (spec: any) => Promise<any>,
 ) {
-  if (!request || typeof request !== "object")
-    throw Error("Invalid Kinetra request");
+  if (!request || typeof request !== "object" || Array.isArray(request))
+    throw Error('A Kinetra request is one object with an "action", such as {"action":"call","module":"clem","fn":"solveCircuit","args":[netlist]}.');
+  // "PDF", " call" or "Call": the action meant is clear, so it runs rather than costing a round trip.
+  if (typeof request.action === "string" && request.action !== request.action.trim().toLowerCase() && KNOWN_ACTIONS.has(request.action.trim().toLowerCase()))
+    request = { ...request, action: request.action.trim().toLowerCase() };
+  // A call without "action" ({"module":…,"fn":…,"args":…}) is a call.
+  if (request.action === undefined && typeof request.fn === "string") request = { ...request, action: "call" };
   if (typeof request.action !== "string")
     throw Error(`The request has no "action", so nothing ran. Send it again with "action" set to call, pdf, docx, pptx, xlsx, file, image, open, recipes, api, skill or help (and its other fields).`);
   if (request.action === "help") return kinetraInstructions;
@@ -267,6 +276,14 @@ export async function kinetraTool(
     return (reference.api as Record<string, string>)[request.module];
   if (request.action === "call") return kinetraCall(request);
   if (request.action === "skill" && Object.hasOwn(fileGuides, request.name)) return fileGuides[request.name as keyof typeof fileGuides];
+  // A guide or module that does not exist says which ones do, rather than "Unsupported Kinetra action".
+  if (request.action === "skill")
+    throw Error(`There is no skill named ${JSON.stringify(request.name ?? "")}. Skills: ${skillNames().join(", ")}.`);
+  if (request.action === "api") {
+    const near = typeof request.module === "string" ? Object.keys(reference.api).find((m) => m.toLowerCase() === request.module.trim().replace(/^(?:core\/)?(?:src\/)?/i, "").replace(/\.[jt]s$/i, "").toLowerCase()) : undefined;
+    if (near) return (reference.api as Record<string, string>)[near];
+    throw Error(`There is no module named ${JSON.stringify(request.module ?? "")}. Send {"action":"api","module":M} with M one of: ${reference.modules.join(", ")}.`);
+  }
   if (FILE_ACTIONS.has(request.action) && pdf) return pdf(request);
   if (FILE_ACTIONS.has(request.action)) throw Error("Making files is not available in this conversation.");
   if (request.action === "open") throw Error("There are no Clem-made files to open in this conversation.");

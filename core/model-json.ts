@@ -56,12 +56,39 @@ export function parseModelJson<T = any>(raw: string, missing = 'The reply held n
   throw failure;
 }
 
+/** Drops the commas models leave before a closing } or ] ({"a":1,} or [1,2,]), outside strings only. */
+export function dropTrailingCommas(text: string) {
+  let out = '', inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inString) { out += c; if (c === '\\') { out += text[i + 1] ?? ''; i++; } else if (c === '"') inString = false; continue; }
+    if (c === '"') { inString = true; out += c; continue; }
+    if (c === ',' && /^\s*[}\]]/.test(text.slice(i + 1, i + 200))) continue;
+    out += c;
+  }
+  return out;
+}
+
+/**
+ * One JSON value exactly as given (no searching for the outermost object), read the way parseModelJson reads one: raw
+ * line breaks and tabs inside strings, LaTeX backslashes, unescaped quotes and trailing commas are mended. For a tool
+ * request ({"kinetra":…}), where each of those used to cost the answer a round trip to have the model send it again.
+ */
+export function parseLenientJson<T = any>(text: string): T {
+  return readBody(text.trim());
+}
+
 function readBody(body: string) {
   // A strict parse would accept "\frac" as a form feed followed by "rac", so mend first whenever such an escape is there.
   if (!/\\[bfnrt]/.test(body)) { try { return JSON.parse(body); } catch { /* mend below */ } }
   try { return JSON.parse(mendJsonStrings(body)); }
   catch (error) {
-    // Last, quotes the model left unescaped inside strings; the first error is kept when even that does not help.
-    try { return JSON.parse(mendJsonStrings(body, { quotes: true })); } catch { throw error; }
+    // Then trailing commas ({"a":1,}), which are never meant; then quotes the model left unescaped inside strings, with and
+    // without those commas. The first error is kept when nothing helps, since it points at the real fault.
+    const commas = dropTrailingCommas(mendJsonStrings(body));
+    for (const attempt of [() => commas, () => mendJsonStrings(body, { quotes: true }), () => dropTrailingCommas(mendJsonStrings(body, { quotes: true }))]) {
+      try { return JSON.parse(attempt()); } catch { /* next */ }
+    }
+    throw error;
   }
 }

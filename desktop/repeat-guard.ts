@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 
-/** Errors that can pass on their own (a slow window, a stopped answer): the same request may run again after them. */
-const PASSING = /took too long|timed out|cancelled/i;
+/** Errors that can pass on their own (a slow window, a stopped answer), or that say the same request sent again will be
+ *  made without what failed (desktop/pdf-document.ts renderFigures): the same request may run again after them. Blocking
+ *  that resend would leave the answer with no file at all. */
+const PASSING = /took too long|timed out|cancelled|is made without them/i;
 
 /**
  * File requests that failed, so the same failure is never run twice (desktop/main.ts makeOrReviseNow). A request is

@@ -201,8 +201,9 @@ test("a broken request is told exactly what is wrong and where, so one retry fix
   assert.match(brokenToolRequest('{"kinetra":{"action":"pdf","sections":[{"text":"Line one\nLine two"}]}}')!, /raw line break/);
   assert.match(brokenToolRequest('Drawing it now.\n{"kinetra":{"action":"draw","fn":"x"}}')!, /Unknown action "draw"\. Use one of: call, pdf/);
   assert.match(brokenToolRequest('Plotting it.\n{"kinetra":{"module":"clem","fn":"plot"}}')!, /no "action"/);
-  // A lone request without an action runs, and the tool itself says what is missing.
-  await assert.rejects(kinetraTool({ module: "clem", fn: "plot" }), /no "action", so nothing ran/);
+  // A lone request without an action runs, and the tool itself says what is missing (one with a "fn" is a call: kinetra.test.ts).
+  await assert.rejects(kinetraTool({ title: "Notes" }), /no "action", so nothing ran/);
+  await assert.rejects(kinetraTool({ module: "clem", fn: 5 }), /no "action", so nothing ran/);
   assert.match(brokenToolRequest('{"kinetra":{"action":"call"},"note":"then a PDF"}')!, /"note" beside "kinetra"/);
   // Of several requests, the one that cannot run is named, not the first.
   assert.match(brokenToolRequest('{"kinetra":{"action":"help"}}\n{"kinetra":{"action":"pfd"}}')!, /Unknown action "pfd"/);
