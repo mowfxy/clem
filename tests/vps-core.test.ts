@@ -28,6 +28,10 @@ test("keys: ed25519 made here, a pasted key's public line, and its passphrase", 
   assert.ok(!authorizeLine("ssh-ed25519 AAA x'; rm -rf ~; echo '").includes("'; rm"), "a quote can't break out of the line");
 });
 
+test("keys: every key made here reads back, even the ones ssh2 sometimes writes malformed", () => {
+  for (let i = 0; i < 2000; i++) { const k = generateKey("clem-test"); assert.match(publicOf(k.privateKey), /^ssh-ed25519 /); }
+});
+
 test("the Vault record holds the key; the window only ever gets the public line", async () => {
   const kept = new Map<string, unknown>();
   const m = new VpsManager({ owner: "o1", secrets: { get: async <T,>(k: string) => kept.get(k) as T, set: async (k, v) => { kept.set(k, v); }, delete: async (k) => { kept.delete(k); } }, local: new FakeLocal(), files: tmpdir(), engine: async () => { throw Error("no engine"); }, bundle: "", accountService: "" });

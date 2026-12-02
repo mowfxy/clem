@@ -7,8 +7,13 @@ export type KeyPair = { privateKey: string; publicKey: string };
 
 /** A new ed25519 key, comment "clem". */
 export function generateKey(comment = "clem"): KeyPair {
-  const k = ssh2.utils.generateKeyPairSync("ed25519", { comment });
-  return { privateKey: k.private, publicKey: k.public.trim() };
+  // ssh2 writes a key its own parser rejects ("Malformed OpenSSH private key") about 3 times in 1,000: a key that can't
+  // be read back would break the connection later, so a new one is made until it reads.
+  for (let attempt = 0; ; attempt++) {
+    const k = ssh2.utils.generateKeyPairSync("ed25519", { comment });
+    const parsed = ssh2.utils.parseKey(k.private);
+    if ((parsed && !(parsed instanceof Error)) || attempt >= 20) return { privateKey: k.private, publicKey: k.public.trim() };
+  }
 }
 
 /** The public key line of a pasted private key; throws a plain error when it can't be read. */
