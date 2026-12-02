@@ -1371,6 +1371,8 @@ void app.whenReady().then(async () => {
     return vpsSet.get(owner)!;
   };
   routerFor = async (owner) => (await vpsConfigured(owner) ? vpsFor(owner).router() : undefined);
+  /** CMS files brought from the VPS worker for viewing, per owner and file (see engineFor's `file`). */
+  const remoteFiles = new Map<string, Promise<import("../core/guc/hub").HubFile & { path: string }>>();
   /** The engine the window's requests reach: the worker's (through the tunnel) while it runs Clem's jobs, else this
    *  one. Only RPC_METHODS go over; everything else is local. */
   const engineFor = async (owner: string): Promise<Engine> => {
@@ -1385,10 +1387,27 @@ void app.whenReady().then(async () => {
         if (path === "file") return async (id: string) => {
           const remote = await vpsManagers.get(owner)?.remote();
           if (!remote) return v.call(t, id);
-          const f = await remote.call<{ id: string; name: string; type: string; size: number; stored: boolean; data: string }>("fileBytes", [id]);
-          const dir = join(app.getPath("temp"), "clem-guc", owner); await mkdir(dir, { recursive: true });
-          const p = join(dir, id.replace(/[^\w-]/g, "_") + extname(f.name)); await writeFile(p, Buffer.from(f.data, "base64"));
-          const { data: _data, ...rest } = f; return { ...rest, path: p };
+          // Brought over the tunnel once per file: the hover's warm-up and the click share one transfer, and the copy
+          // is reused while it is still in the temp folder.
+          const key = owner + "\n" + id, held = remoteFiles.get(key);
+          if (held) {
+            const ready = await held.then((f) => statFile(f.path).then(() => f, () => null), () => null);
+            if (ready) return ready;
+            if (remoteFiles.get(key) === held) remoteFiles.delete(key);
+          }
+          let job = remoteFiles.get(key);
+          if (!job) {
+            job = (async () => {
+              const f = await remote.call<{ id: string; name: string; type: string; size: number; stored: boolean; data: string }>("fileBytes", [id]);
+              const dir = join(app.getPath("temp"), "clem-guc", owner); await mkdir(dir, { recursive: true });
+              const p = join(dir, id.replace(/[^\w-]/g, "_") + extname(f.name)); await writeFile(p, Buffer.from(f.data, "base64"));
+              const { data: _data, ...rest } = f; return { ...rest, path: p };
+            })();
+            remoteFiles.set(key, job);
+            const mine = job; mine.catch(() => { if (remoteFiles.get(key) === mine) remoteFiles.delete(key); });
+            if (remoteFiles.size > 200) remoteFiles.delete(remoteFiles.keys().next().value!);
+          }
+          return job;
         };
         if (typeof v !== "function" || !RPC_METHODS.has(path)) return typeof v === "function" ? v.bind(t) : v;
         return async (...args: unknown[]) => { const remote = await vpsManagers.get(owner)?.remote(); return remote ? remote.call(path, args) : v.apply(t, args); };

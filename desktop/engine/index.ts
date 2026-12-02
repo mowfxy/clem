@@ -59,6 +59,8 @@ export class Engine {
   /** When the sync or light sync now running began (STUCK_MS). */
   private busySince = 0;
   private reader?: GucClient;
+  /** Its own GUC connection for opening files, so a file the person opens never waits behind background reads. */
+  private viewer?: GucClient;
   /** CMS files fetched for viewing: kept in a temp folder for this session only, never in the workspace. */
   private temp = new Map<string, Promise<HubFile & { path: string }>>();
   /** Where newly saved CMS files go: the VPS when the host says files live there (and it is reachable), else this PC. */
@@ -179,6 +181,15 @@ export class Engine {
   /** A request on the reader client (a message or a file read now). GUC can refuse one NTLM exchange of a live client
    *  (a dropped connection reads as 401) or the client may hold a password since changed: one refusal is tried again
    *  on a new client before it counts. */
+  /** As withReader, on the viewer's own connection (opening a file to look at it). */
+  private async withViewer<T>(run: (viewer: GucClient) => Promise<T>): Promise<T> {
+    this.viewer ||= new GucClient(await this.signIn(), this.http, this.sleep);
+    try { return await run(this.viewer); } catch (e) {
+      if (!(e instanceof GucError && e.kind === "auth")) throw e;
+      this.viewer = new GucClient(await this.signIn(), this.http, this.sleep);
+      return run(this.viewer);
+    }
+  }
   private async withReader<T>(run: (reader: GucClient) => Promise<T>): Promise<T> {
     this.reader ||= new GucClient(await this.signIn(), this.http, this.sleep);
     try { return await run(this.reader); } catch (e) {
@@ -235,7 +246,7 @@ export class Engine {
   private async resume(client?: GucClient, progress?: (p: GucProgress) => void) {
     await this.db.query("update guc_account set password_needed = null, last_error = null where owner_id = $1", [this.owner]);
     await this.db.query("delete from notify_queue where owner_id = $1 and event_key like 'guc-auth%'", [this.owner]);
-    this.reader = undefined;
+    this.reader = undefined; this.viewer = undefined;
     await this.jobs?.schedule("guc.sync", GUC_SYNC_CRON);
     const linked = await this.links();
     for (const l of linked) await this.reschedule(l.subjectId);
@@ -636,28 +647,34 @@ export class Engine {
     const { name, type } = materialFile(m.url, m.title);
     const [saved] = await this.db.query<{ path: string; size: string; location: "device" | "vps" | "drive" }>("select path, size, location from file_objects where owner_id = $1 and file_id = $2", [this.owner, "guc:" + materialId]);
     if (saved?.location === "device" && await stat(saved.path).then(() => true, () => false)) return { id: materialId, name, type, size: Number(saved.size), stored: true, path: saved.path };
-    // Saved on the VPS: its checked bytes into this session's temp folder (the viewer reads a path).
-    const elsewhere = saved && saved.location !== "device" && this.stores()[saved.location];
-    if (elsewhere) {
-      const bytes = await elsewhere.read(saved.path).catch(() => null);
-      if (bytes) {
-        await mkdir(this.tempDir(), { recursive: true });
-        const path = join(this.tempDir(), materialId.replace(/[^\w-]/g, "_") + extname(name));
-        await writeFile(path, bytes);
-        return { id: materialId, name, type, size: bytes.length, stored: true, path };
-      }
+    // Fetched once per file per session (a hover warms it, the click then waits on the same fetch), and the temp copy
+    // is reused while it is still on disk.
+    const held = this.temp.get(materialId);
+    if (held) {
+      const ready = await held.then((f) => stat(f.path).then(() => f, () => null), () => null);
+      if (ready) return ready;
+      if (this.temp.get(materialId) === held) this.temp.delete(materialId);
     }
     let job = this.temp.get(materialId);
     if (!job) {
       job = (async () => {
-        const file = await this.withReader((reader) => fetchFile(reader, m.url));
-        await mkdir(this.tempDir(), { recursive: true });
         const path = join(this.tempDir(), materialId.replace(/[^\w-]/g, "_") + extname(name));
+        // Saved on the VPS: its checked bytes into this session's temp folder (the viewer reads a path).
+        const elsewhere = saved && saved.location !== "device" && this.stores()[saved.location];
+        const kept = elsewhere ? await elsewhere.read(saved.path).catch(() => null) : null;
+        if (kept) {
+          await mkdir(this.tempDir(), { recursive: true });
+          await writeFile(path, kept);
+          return { id: materialId, name, type, size: kept.length, stored: true, path };
+        }
+        const file = await this.withViewer((viewer) => fetchFile(viewer, m.url));
+        await mkdir(this.tempDir(), { recursive: true });
         await writeFile(path, file.bytes);
         return { id: materialId, name, type: type === "application/octet-stream" && file.type ? file.type : type, size: file.bytes.length, stored: false, path };
       })();
       this.temp.set(materialId, job);
-      job.catch(() => this.temp.delete(materialId));
+      const mine = job;
+      mine.catch(() => { if (this.temp.get(materialId) === mine) this.temp.delete(materialId); });
     }
     return job;
   }
@@ -681,7 +698,7 @@ export class Engine {
     }
     return bytes;
   }
-  private async dropTemp() { this.temp.clear(); this.texts.clear(); this.reader = undefined; await rm(this.tempDir(), { recursive: true, force: true }).catch(() => {}); }
+  private async dropTemp() { this.temp.clear(); this.texts.clear(); this.reader = undefined; this.viewer = undefined; await rm(this.tempDir(), { recursive: true, force: true }).catch(() => {}); }
 
   /** Forgets the password and every GUC row of this owner. */
   async disconnect() {

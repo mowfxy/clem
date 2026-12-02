@@ -48,6 +48,8 @@ export async function extractAttachment(
       0,
       limit,
     );
+  const documents = await import("../documents");
+  if (documents.isZip({ name, type: mime })) return (await documents.zipText(blob, name)).slice(0, limit);
   if (mime.startsWith("text/") || /^application\/(json|xml|javascript)/.test(mime) || (await import("../documents")).textFile.test(name)) {
     if (bytes.length > limit) throw Error("Text exceeds context budget.");
     return new TextDecoder().decode(bytes);

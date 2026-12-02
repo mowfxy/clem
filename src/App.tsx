@@ -106,6 +106,7 @@ import type {PlanDraftView,PlanActions} from './space/PlanView';
 import type {PlanCardInfo} from './chat/PlanProposal';
 import {boundedConversation,compressReply,SOURCE_PREFIX} from '../core/chat-context';
 import {SavedFilePicker} from './files/SavedFilePicker';
+import {CmsFilePicker} from './guc/CmsFilePicker';
 import {Toast} from './Toast';
 import {RenameField,PencilIcon} from './files/RenameField';
 const REPLY_SOURCE = "reply";
@@ -2695,6 +2696,21 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       :`Saved ${kept.length} video${kept.length===1?"":"s"}${playlist?` from “${playlist.title}”`:""}${skipped?`; ${skipped} ${skipped===1?"was":"were"} already here`:""}.`);
   }
   /** A new chat in the file's subject or project with the file attached, ready for a question about it. */
+  /** A GUC CMS file into the chat box, as if uploaded: the AI then reads it like any sent file. Its bytes come from the
+   *  viewer when it has them, else from the engine (the saved copy, or CMS). Sending the same file again reuses it. */
+  const [cmsAdding,setCmsAdding]=useState('');
+  async function attachCms(pick:{id:string;name:string;type:string},blob?:Blob){
+    setCmsAdding(pick.id);
+    try{
+      const bytes=blob||await getBlob('guc_'+pick.id);if(!bytes)throw Error('This CMS file could not be read.');
+      const added=await upload([new File([bytes],pick.name,{type:pick.type||bytes.type||'application/octet-stream'})],true);
+      if(!added.length)return false;
+      if(workspaceRoute()!=='/app')navigate('/app');
+      setTimeout(()=>composer.current?.focus(),80);
+      return true;
+    }catch(e){setToast(cleanError(e)||'This CMS file could not be added to the chat.');return false;}
+    finally{setCmsAdding('');}
+  }
   const askAboutFile=(file:StoredFile)=>{setViewer(null);newChat(file.spaceId);setAttachments([file.id]);navigate('/app');setTimeout(()=>composer.current?.focus(),80);};
   async function deleteStoredFile(file:StoredFile){
     if(!await confirmDialog({title:`Delete ${file.name}?`,message:'The file and its earlier versions are removed from this PC.',confirm:'Delete',danger:true}))return false;
@@ -3232,6 +3248,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                 >
                   Add from Drive
                 </button>
+                {desktop&&gucConnected&&<button type="button" onClick={()=>{setModal("cms-attach");setAttach(false);}}>Add from GUC CMS</button>}
                 {desktop&&<button type="button" onClick={()=>{setAttach(false);void desktop!.invoke({action:"captureScreen"}).catch(e=>setToast(cleanError(e)));}}>Capture screen<span className="popover-hint">Ctrl Shift Space</span></button>}
                 <button
                   type="button"
@@ -3726,6 +3743,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                                 ? "Add files from Google Drive"
                                 : modal === "attach-existing"
                                     ? "Choose a saved file"
+                                : modal === "cms-attach"
+                                    ? "Add from GUC CMS"
                                     : "A thought for later"
           }
           onClose={() => { setModal(null); setSpacePreset(null); }}
@@ -3980,6 +3999,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
             <Suspense fallback={<div className="gd-picker gd-connect" aria-busy="true"><div className="gd-skeleton" /><div className="gd-skeleton" /></div>}><VpsManage files={state.files} /></Suspense>
           ) : modal === "guc" ? (
             <Suspense fallback={<div className="gd-picker gd-connect" aria-busy="true"><div className="gd-skeleton" /><div className="gd-skeleton" /></div>}><GucManage /></Suspense>
+          ) : modal === "cms-attach" ? (
+            <CmsFilePicker subjectId={activeSpace?.kind === "subject" ? activeSpace.id : null} busy={cmsAdding} onPick={(f) => void attachCms(f).then((ok) => { if (ok) setModal(null); })} />
           ) : modal === "attach-existing" ? (
             <SavedFilePicker files={state.files} spaceId={spaceId} attached={attachments} onPick={(f) => { setAttachments((a) => (a.includes(f.id) ? a : [...a, f.id])); setModal(null); }} />
           ) : null}
@@ -3998,7 +4019,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         onClose={() => setViewer(null)} onOpenExternally={(f) => void openExternally(f)} onPoint={(p) => { const f = viewer; setViewer(null); if (remoteFile(f.id)) { setPointers([p]); return; } newChat(f.spaceId); openInPanel(f); setPointers([p]); }}
         onChange={(next) => { if (remoteFile(next.id)) return; changedFile(next); setViewer(next); }}
         onApproved={(f) => { if (!remoteFile(f.id)) void syncToDrive(f); }} sync={syncOf(viewer.id)}
-        onEditInChat={remoteFile(viewer.id) ? undefined : (f) => { setViewer(null); newChat(f.spaceId); openInPanel(f); }} />}
+        onEditInChat={remoteFile(viewer.id) ? undefined : (f) => { setViewer(null); newChat(f.spaceId); openInPanel(f); }}
+        onMention={viewer.id.startsWith("guc_") && !cmsAdding ? (f, blob) => { setViewer(null); void attachCms({ id: f.id.slice(4), name: f.name, type: f.type }, blob); } : undefined} />}
       <Toast message={toast} onDismiss={() => setToast("")} />
     </>
   );

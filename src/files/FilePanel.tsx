@@ -67,11 +67,13 @@ export const FilePanel = forwardRef<FilePanelHandle, {
   onClose: () => void; onChange: (file: StoredFile) => void; onOpenExternally: (file: StoredFile) => void; onPoint: (pointer: FilePointer) => void;
   /** "modal": a centred viewer over the app (from Files pages); "panel" sits beside a chat. */
   variant?: "panel" | "modal"; onEditInChat?: (file: StoredFile) => void;
+  /** A file from elsewhere (GUC's CMS): add it to the chat box, with the bytes already read here, so the AI can read it. */
+  onMention?: (file: StoredFile, blob?: Blob) => void;
   /** The person approved a change (Keep, Done, Approve or Undo): the file's copy in a linked Drive folder is brought up to date. */
   onApproved?: (file: StoredFile) => void;
   /** Where that Drive copy stands: uploading shows a turning ring, synced a check; pending is a change waiting for approval. */
   sync?: "uploading" | "synced" | "failed" | "pending";
-}>(function FilePanel({ file, scope, selection, focus, onClose, onChange, onOpenExternally, onPoint, variant = "panel", onEditInChat, onApproved, sync }, ref) {
+}>(function FilePanel({ file, scope, selection, focus, onClose, onChange, onOpenExternally, onPoint, variant = "panel", onEditInChat, onMention, onApproved, sync }, ref) {
   const kind = kindOf(file.name, file.type);
   const [blob, setBlob] = useState<Blob>();
   const [view, setView] = useState<View>();
@@ -429,6 +431,7 @@ export const FilePanel = forwardRef<FilePanelHandle, {
       {(kind !== "pdf" || !!current.versions?.length) && <small className="fp-meta">{[kind === "pdf" ? "" : detail, current.versions?.length ? `edited ${current.versions.length}×` : ""].filter(Boolean).join(" · ")}</small>}
       {!!current.versions?.length && !proposal && !working && <button className="fp-icon" aria-description="Undo last edit" aria-label="Undo last edit" onClick={() => void undo()}><Icon name="undo" size={16} /></button>}
       {onEditInChat && <button className="fp-edit" onClick={() => onEditInChat(current)}><Icon name="chat" size={15} />Ask or edit with Clem</button>}
+      {onMention && <button className="fp-edit" aria-description="Add this file to the chat so Clem can read it" onClick={() => onMention(current, blob)}><Icon name="chat" size={15} />Mention in chat</button>}
       <button className="fp-icon" aria-description="Open in browser" aria-label="Open in browser" onClick={() => onOpenExternally(current)}><Icon name="arrow" size={16} /></button>
       <button className="fp-icon" aria-description="Download" aria-label="Download" disabled={!blob} onClick={() => blob && download(blob, file.name)}><Icon name="download" size={16} /></button>
       <button className="fp-icon" aria-description="Close" aria-label="Close file" onClick={() => { abort.current?.abort(); onClose(); }}><Icon name="close" size={16} /></button>
