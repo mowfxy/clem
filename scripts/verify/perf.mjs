@@ -102,7 +102,7 @@ try {
   record("Sidebar: expand a subject (80 subjects)", side.ms, 150, side.long);
 
   // Home → main thread with 2,000 messages.
-  const toMain = await time(`[...document.querySelectorAll(".suggestions button")].find((b) => b.textContent.includes("Research a question")).click()`, ".chat-view.main-thread .main-thread-list .mt-row");
+  const toMain = await time(`[...document.querySelectorAll(".nav-item")].find((b) => b.textContent.trim() === "Clem").click()`, ".chat-view.main-thread .main-thread-list .mt-row");
   record("Home → main thread (2,000 messages)", toMain.ms, 300, toMain.long);
   await page.waitForTimeout(1500);
   const rows = await page.locator(".main-thread-list .mt-row").count();

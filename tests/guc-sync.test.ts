@@ -84,6 +84,16 @@ test("a full sync reads every current course's page (files listed, none download
     assert.equal(status.stats!.events, 0);
     assert.equal((await engine.db.query("select * from guc_events")).length, 10);
     assert.equal((await engine.db.query("select * from guc_snapshots")).length, 4, "the latest snapshots are kept, older ones pruned at 5");
+
+    // New grades stay new until the person looks at Grades, then stop being new, also after the next sync.
+    assert.ok((await engine.term()).midterms.some((m) => m.fresh), "the new midterm mark is new");
+    assert.ok((await engine.grades()).some((g) => g.fresh), "the new transcript grade is new");
+    assert.ok(await engine.markGradesSeen() > 0);
+    assert.ok(!(await engine.term()).midterms.some((m) => m.fresh), "seen: the midterm is no longer new");
+    assert.ok(!(await engine.grades()).some((g) => g.fresh), "seen: the grade is no longer new");
+    assert.equal(await engine.markGradesSeen(), 0, "nothing left to mark");
+    await engine.sync();
+    assert.ok(!(await engine.term()).midterms.some((m) => m.fresh), "a sync keeps them seen");
   } finally { await engine.close(); }
 });
 

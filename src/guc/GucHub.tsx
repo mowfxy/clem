@@ -72,6 +72,14 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
     setSyncing(true);
     try { await gucAsk({ action: "gucSync" }); } catch {} finally { setSyncing(false); setProgress(""); void gucCache.revalidateAll(); }
   };
+  // Looking at Grades for a moment marks its new grades seen: they keep their New tag for this visit, and drop it
+  // (here, on Home and in the counts) from the next one.
+  useEffect(() => {
+    if (route.tab !== "grades" || !desktop) return;
+    let marked = false;
+    const t = setTimeout(() => { marked = true; void gucAsk({ action: "gucGradesSeen" }).catch(() => {}); }, 1500);
+    return () => { clearTimeout(t); if (marked) void gucCache.revalidateAll(); };
+  }, [route.tab]);
   const tabBar = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const bar = tabBar.current, b = bar?.querySelector<HTMLElement>("[aria-selected=true]");

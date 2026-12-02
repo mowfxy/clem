@@ -56,12 +56,11 @@ try {
       check(await page.evaluate(() => JSON.parse(localStorage.getItem("clem-sidebar-open") || "[]").includes("bio")), `${theme}: open subjects are remembered`);
       await page.locator(".sidebar").screenshot({ path: `${out}/main-sidebar-${theme}.png` });
 
-      // Home's box → the main thread, with the text carried and the caret kept.
-      await page.locator(".suggestions button", { hasText: "Research a question" }).click();
+      // The sidebar's Clem opens the main thread (Home has no box of its own).
+      await page.locator(".nav-item", { hasText: "Clem" }).first().click();
       await page.locator(".chat-view.main-thread").waitFor({ timeout: 3000 });
       const box = page.locator(".composer textarea");
-      check(await box.inputValue() === "Help me research ", `${theme}: typed text carries into the main thread`);
-      check(await box.evaluate((el) => el === document.activeElement), `${theme}: the box keeps the caret`);
+      check(await page.locator(".long-toggle").count() === 0, `${theme}: no Long task in the main thread`);
       const rows = await page.locator(".main-thread-list .mt-row").count();
       const older = Number(await page.locator(".main-thread-list").getAttribute("data-older"));
       check(rows > 0 && rows < 30 && older === 60, `${theme}: newest page first, virtualized (${rows} rows drawn, ${older} older not loaded)`);

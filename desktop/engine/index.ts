@@ -361,6 +361,8 @@ export class Engine {
   announcements(o: { courseKey?: string; cursor?: string } = {}) { return read.announcements(this.db, this.owner, o); }
   markRead(ids: string[]) { this.version++; return read.markRead(this.db, this.owner, ids); }
   markAllRead(courseKey?: string) { this.version++; return read.markAllRead(this.db, this.owner, courseKey); }
+  /** The Grades tab was looked at: grades new until now stop showing as new (read.markGradesSeen). */
+  async markGradesSeen() { const n = await read.markGradesSeen(this.db, this.owner); if (n) this.version++; return n; }
   materials(courseKey: string) { return read.materials(this.db, this.owner, courseKey); }
   search(query: string) { return read.search(this.db, this.owner, query); }
   grades(courseKey?: string) { return read.grades(this.db, this.owner, courseKey); }
