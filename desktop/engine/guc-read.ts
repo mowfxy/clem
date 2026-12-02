@@ -124,16 +124,39 @@ export async function search(db: Db, owner: string, query: string, limit = 40): 
   ];
 }
 
-/** Newest semester first; `fresh` when a grade came out in the last two weeks. `courseKey` keeps one course's code. */
+/** Grade and exam-seat events from the last two weeks that the person hasn't seen in the Grades tab yet. */
+async function unseenGradeEvents(db: Db, owner: string) {
+  const [events, row] = await Promise.all([
+    db.query<{ event_key: string }>("select event_key from guc_events where owner_id = $1 and kind in ('new_grade', 'exam_posted') and created_at > now() - interval '14 days'", [owner]),
+    latest(db, owner),
+  ]);
+  const seen = new Set(row?.seen?.gradesSeen || []);
+  return events.map((e) => e.event_key).filter((k) => !seen.has(k));
+}
+/** The person looked at their grades: every grade new until now stops showing as new. Kept in the latest snapshot's
+ *  `seen`, which each sync carries forward. */
+export const KEEP_GRADES_SEEN = 500;
+export async function markGradesSeen(db: Db, owner: string) {
+  const unseen = await unseenGradeEvents(db, owner);
+  if (!unseen.length) return 0;
+  await db.tx(async (t) => {
+    const [row] = await t.query<{ id: number; seen: { gradesSeen?: string[] } | null }>("select id, seen from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
+    if (!row) return;
+    const all = [...new Set([...(row.seen?.gradesSeen || []), ...unseen])].slice(-KEEP_GRADES_SEEN);
+    await t.query("update guc_snapshots set seen = $2 where id = $1", [row.id, { ...row.seen, gradesSeen: all }]);
+  });
+  return unseen.length;
+}
+/** Newest semester first; `fresh` when a grade came out in the last two weeks and hasn't been seen in the Grades tab. `courseKey` keeps one course's code. */
 export async function grades(db: Db, owner: string, courseKey?: string): Promise<HubGrade[]> {
   const params: unknown[] = [owner];
   let where = "g.owner_id = $1";
   if (courseKey) { params.push(courseKey); where += ` and replace(g.code, ' ', '') = (select replace(code, ' ', '') from guc_courses where owner_id = $1 and course_key = $2)`; }
   const [rows, events] = await Promise.all([
     db.query<{ grade_id: string; semester: string; code: string; name: string; hours: number | null; numeric_grade: number | null; letter: string }>(`select * from guc_grades g where ${where}`, params),
-    db.query<{ event_key: string }>("select event_key from guc_events where owner_id = $1 and kind = 'new_grade' and created_at > now() - interval '14 days'", [owner]),
+    unseenGradeEvents(db, owner),
   ]);
-  const fresh = new Set(events.map((e) => e.event_key.split(":")[1]));
+  const fresh = new Set(events.filter((k) => k.startsWith("grade:")).map((k) => k.split(":")[1]));
   const latest = Math.max(0, ...rows.map((r) => semesterOrder(r.semester)));
   const fixes = await loadCorrections(db, owner);
   return applyRecordCorrections(rows.map((r): HubGrade => ({ id: r.grade_id, semester: r.semester, code: canon(r.code), name: r.name, hours: r.hours, numeric: r.numeric_grade, letter: r.letter, latest: semesterOrder(r.semester) === latest, fresh: fresh.has(r.grade_id) })), fixes, "grade")
@@ -142,7 +165,7 @@ export async function grades(db: Db, owner: string, courseKey?: string): Promise
 
 /** The latest snapshot's portal parts and Inbox (kept in the snapshot, not in tables of their own). */
 async function latest(db: Db, owner: string) {
-  const [row] = await db.query<{ data: Partial<GucSnapshot>; stats: { missed?: string[] } | null; seen: { mailRead?: string[]; attendance?: boolean } | null }>("select data, stats, seen from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
+  const [row] = await db.query<{ data: Partial<GucSnapshot>; stats: { missed?: string[] } | null; seen: { mailRead?: string[]; attendance?: boolean; gradesSeen?: string[] } | null }>("select data, stats, seen from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
   return row;
 }
 
@@ -162,7 +185,7 @@ export async function markMailOpened(db: Db, owner: string, id: string) {
 }
 export async function term(db: Db, owner: string): Promise<HubTerm> {
   const row = await latest(db, owner), d = row?.data || {};
-  const fresh = new Set((await db.query<{ event_key: string }>("select event_key from guc_events where owner_id = $1 and kind in ('new_grade', 'exam_posted') and created_at > now() - interval '7 days'", [owner])).map((e) => e.event_key));
+  const fresh = new Set(await unseenGradeEvents(db, owner));
   const freshMid = new Set([...fresh].filter((k) => k.startsWith("mid:")).map((k) => k.split(":")[1]));
   return { midterms: applyRecordCorrections((d.midterms || []).map((m) => ({ ...m, fresh: freshMid.has(m.id) })), await loadCorrections(db, owner), "midterm"), coursework: d.coursework || [], exams: d.exams || [], attendance: d.attendance || [], attendanceRead: !!row?.seen?.attendance };
 }

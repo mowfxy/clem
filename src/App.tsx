@@ -77,7 +77,6 @@ import {createPro} from './proactivity/pro';
 import type {ProActions} from './proactivity/ProCards';
 import {MainThread} from './main-thread/MainThread';
 import {morph} from './main-thread/morph';
-import {HomePicker} from './main-thread/HomePicker';
 import {SidebarSpaces} from './main-thread/SidebarSpaces';
 import {EarlierChats,MoveToSpace} from './main-thread/EarlierChats';
 import {useFolding} from './main-thread/useFolding';
@@ -396,6 +395,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const savedSelection=state.chats.find(c=>c.id===chatId);
   // The main thread runs on Clem's organizer (Settings → Proactivity), or the default model until one is picked.
   const inMain=savedSelection?.kind==='main';
+  useEffect(()=>{if(inMain)setLong(false);},[inMain]);
   const organizerModel=state.organizer?.model&&models.some(m=>m.id===state.organizer!.model&&m.connected)?state.organizer.model:undefined;
   const model=inMain?organizerModel||defaultModel:savedSelection?.model ?? defaultModel;
   // Typing a message gets the chosen AI ready (its program started, its next session opened), so the answer starts sooner.
@@ -733,8 +733,6 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const isMain = activeChat?.kind === "main";
   // Where the window is, for the morph between home and the main thread (read by handlers bound once per route).
   const placeRef = useRef<"home" | "main" | "other">("other");
-  /** Ctrl J: home's picker opens on Find (src/main-thread/HomePicker.tsx). */
-  const [homePick, setHomePick] = useState(0);
   placeRef.current = route !== "/app" || temporaryNext ? "other" : isMain ? "main" : !activeChat && !spaceId ? "home" : "other";
   const isTemporary = activeChat ? !!activeChat.temporary : temporaryNext;
   // Leaving a temporary chat deletes it without a word; nothing was ever written to disk.
@@ -3042,7 +3040,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       else if(key==='f'){if(document.querySelector('dialog[open]'))return;e.preventDefault();setFinding(n=>n+1);}
       else if(key==='n'){e.preventDefault();setSettingsOpen(false);setPalette(false);newChat(e.shiftKey?null:spaceKeyRef.current);if(e.shiftKey)setTemporaryNext(true);}
       else if(key===','){e.preventDefault();openSettings();}
-      else if(key==='j'&&!e.shiftKey){e.preventDefault();setPalette(false);setSettingsOpen(false);if(placeRef.current!=='home')goHome();setHomePick(n=>n+1);}
+      else if(key==='j'&&!e.shiftKey){e.preventDefault();setSettingsOpen(false);setPalette(true);}
       else if(key==='/'){e.preventDefault();setPalette(false);setShortcuts(open=>!open);}
       else if(key==='b'&&!e.shiftKey){e.preventDefault();setSideClosed(closed=>!closed);}
       else if(key==='='||key==='+'){e.preventDefault();setTextSize(size=>size==='small'?'default':'large');}
@@ -3241,7 +3239,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
               </div>
             )}
           </div>
-          <button
+          {/* Long tasks run in subject and project chats; the main thread hands work off instead. */}
+          {!inMain && <button
             type="button"
             className={`mode-button long-toggle ${long ? "selected" : ""}`}
             aria-pressed={long}
@@ -3252,7 +3251,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
             <Icon name="long" size={16} />
             <span className="long-label">Long task</span>
             <span className="long-state" aria-hidden="true" />
-          </button>
+          </button>}
         </div>
         <div className="composer-tools">
           {/* The main thread runs on Clem's organizer model, chosen only in Settings → Proactivity. */}
@@ -3495,15 +3494,14 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                       {/* The mark leads the heading's first line, so it stays beside the first word when the heading wraps. */}
                       <h1>
                         <Logo size={47} />
-                        {temporaryNext ? "Temporary chat." : activeSpace
+                        <span className="greeting-text">{temporaryNext ? "Temporary chat." : activeSpace
                           ? `Let’s think about ${activeSpace.name}.`
-                          : `${greeting(new Date().getHours())}, ${state.name === "Thinker" ? "thinker" : state.name}.`}
+                          : `${greeting(new Date().getHours())}, ${state.name === "Thinker" ? "thinker" : state.name}.`}</span>
                       </h1>
                     </div>
                     {temporaryNext && <p className="temp-note">Not saved and never remembered. Clem can still use your files and memory.</p>}
-                    {composerUI}
-                    {!activeSpace && !temporaryNext && <HomePicker spaces={state.spaces} chats={spaceChats} onPick={(id) => newChat(id)} openSignal={homePick} onOpened={() => setHomePick(0)} />}
-                    <div className="suggestions">
+                    {(activeSpace || temporaryNext) && composerUI}
+                    {(activeSpace || temporaryNext) && <div className="suggestions">
                       {[
                         [
                           "research",
@@ -3529,8 +3527,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                           {label}
                         </button>
                       ))}
-                    </div>
-                    {!activeSpace && !temporaryNext && <StudyHome chats={spaceChats} spaces={state.spaces} studySets={state.studySets} plans={state.plans || []} onChat={(c) => { setChatId(c.id); setSpaceId(c.spaceId); navigate("/app"); }} onSpace={openSpace} onSubjects={() => navigate("/app/subjects")} onSearch={() => setEverything("")} />}
+                    </div>}
+                    {!activeSpace && !temporaryNext && <StudyHome chats={spaceChats} spaces={state.spaces} studySets={state.studySets} plans={state.plans || []} onChat={(c) => { setChatId(c.id); setSpaceId(c.spaceId); navigate("/app"); }} onSpace={openSpace} onSubjects={() => navigate("/app/subjects")} onSearch={() => setEverything("")}  onGuc={navigate} onConnectGuc={() => setModal("guc")} />}
                   </div>
                 ) : (
                   <>
