@@ -65,8 +65,8 @@ const bareEnvironment = new RegExp(`(^|\\n)[ \\t]*(\\\\begin\\{(${ENVIRONMENTS})
  *  at column 0 it ended the list, and the item's next indented line was then shown as a code block. */
 const display = (m: string, indent = '') => `\n${indent}$$\n${m.trim().split('\n').map((l) => indent + l.trim()).join('\n')}\n${indent}$$\n`;
 /** How far the text of the line that `at` falls on is indented: its leading spaces, plus a list marker's width
- *  when the line opens an item ("- ", "2. "), since that is where the item's own lines start. */
-/** A line that began before a code span (the stretch starts with \u0000) has no indentation of its own here. */
+ *  when the line opens an item ("- ", "2. "), since that is where the item's own lines start. A line that
+ *  began before a code span (the stretch starts with \u0000) has no indentation of its own here. */
 const indentAt = (all: string, at: number) => {
   const line = all.slice(all.lastIndexOf('\n', at - 1) + 1);
   return line.startsWith('\u0000') ? '' : /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?/.exec(line)![0].replace(/[^\t]/g, ' ');
