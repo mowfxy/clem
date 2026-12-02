@@ -132,6 +132,8 @@ html:root[data-theme=light] .mw-switch input:checked+span{background:#2f6fe0}
 /* ---------- Home ---------- */
 html:root body .desktop-content .chat-view:not(.has-messages){overflow:auto;scrollbar-width:thin;scrollbar-color:#ffffff24 transparent}
 html:root body .chat-view .new-chat-content{width:min(1000px,calc(100% - 48px));margin:0 auto;padding:clamp(40px,9vh,104px) 0 28px;transform:none;text-align:left}
+/* A new chat in a subject or project (no study home below it): the greeting and box sit in the middle of the window, a touch above true centre. */
+html:root body .chat-view .new-chat-content:not(:has(.study-home)){margin:auto;padding:28px 0 6vh}
 html:root body .new-chat-content>*:not(.study-home){width:min(720px,100%);margin-left:auto;margin-right:auto}
 body .new-chat-content .greeting-row{justify-content:flex-start;margin-bottom:16px}
 body .desktop-content .new-chat-content .greeting-row h1,body .new-chat-content .greeting-row h1{font-size:34px;text-align:left;color:#fff;text-shadow:0 0 22px #000,0 1px 6px #000c}
