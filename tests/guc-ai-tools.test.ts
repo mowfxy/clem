@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deadlineWindow, fileTextPage, GUC_GUIDE, gradesText, gucAction, gucNow, resolveSubject, scheduleDays } from "../core/guc/ai-tools.ts";
+import { deadlineWindow, fileTextPage, GUC_GUIDE, gradesText, gucAction, gucNow, resolveSubject, scheduleDays, schemeFiles, schemePages } from "../core/guc/ai-tools.ts";
 import { clemSkillsFor } from "../core/clem-skills.ts";
 import { localNowCard, renderNow, withGuc } from "../core/main-thread/context.ts";
 import { Engine } from "../desktop/engine/index.ts";
@@ -126,6 +126,32 @@ test("grades: this term's midterm and coursework marks come first, what isn't po
   assert.match(all, /Final grades \(transcript\).*\n- Summer 2026 · CSEN 202/);
   assert.ok(all.indexOf("CSEN 301") < all.indexOf("CSEN 202"));
   assert.match(gradesText([], { ...csen, code: "DE 303" }, term), /^No grades/);
+});
+
+test("grading: the outline and first lecture are read first, and only pages that read like a scheme come back", () => {
+  const f = (id: string, name: string, type = "pdf") => ({ id, courseKey: "c", week: "w", title: name, kind: "Lecture slides", name: `${name}.${type}`, type, firstSeen: 0, stored: false });
+  const m = { courseKey: "c", weeks: [
+    { week: "Week 3", items: [f("l3", "Lecture 3"), f("ol", "Course Outline")] },
+    { week: "Week 1", items: [f("v1", "Intro video", "mp4"), f("l1", "Lecture 1"), f("t1", "Tutorial 1")] },
+  ] };
+  assert.deepEqual(schemeFiles(m).map((x) => x.id), ["ol", "l1", "t1"], "outline first, then the first lecture, then the oldest week; never a video");
+  const pages = schemePages({ name: "Lecture 1.pdf", unit: "slide", parts: ["Welcome to Data Structures", "Grading: Quizzes 15%, Assignments 10%, Midterm 25%, Final exam 50%", "Big-O is 100% fun"] });
+  assert.deepEqual(pages.map((p) => p.page), [2]);
+  assert.match(pages[0].text, /Midterm 25%/);
+  assert.deepEqual(schemePages({ name: "x", unit: "page", parts: ["no weights here"] }), []);
+});
+
+test("grading: one request reads every linked course, and says where it found nothing", async () => {
+  const t = await open();
+  try {
+    const all = await t.run({ action: "guc.grading" }) as string;
+    assert.match(all, /^How each course is graded/);
+    assert.match(all, /Embedded/);
+    assert.match(all, /Micro/);
+    assert.match(all, /no (grading scheme in|outline or lecture files)/);
+    const one = await t.run({ action: "guc_grading", subject: "Embedded" }) as string;
+    assert.doesNotMatch(one, /Micro/);
+  } finally { await t.close(); }
 });
 
 test("read_file: an unsaved file is read from CMS into memory only, cached, and the cache expires", async () => {
