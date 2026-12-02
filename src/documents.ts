@@ -8,13 +8,14 @@ export async function extractFiles(files:StoredFile[],signal?:AbortSignal){
  let total='';
  for(const file of files){signal?.throwIfAborted();
  // The type and size are checked before the file is read, so an unsupported or oversized one is never loaded.
- const kind=file.type==='application/pdf'||/\.pdf$/i.test(file.name)?'pdf':/\.(docx|pptx|xlsx)$/i.test(file.name)?'office':file.type.startsWith('text/')||/^application\/(json|xml|javascript|x-sh|x-python|sql)/.test(file.type)||textFile.test(file.name)||/^(dockerfile|makefile|readme|license)$/i.test(file.name)?'text':null;
+ const kind=file.type==='application/pdf'||/\.pdf$/i.test(file.name)?'pdf':/\.(docx|pptx|xlsx)$/i.test(file.name)?'office':isZip(file)?'zip':file.type.startsWith('text/')||/^application\/(json|xml|javascript|x-sh|x-python|sql)/.test(file.type)||textFile.test(file.name)||/^(dockerfile|makefile|readme|license)$/i.test(file.name)?'text':null;
  if(!kind)throw new Error(`${file.name} is stored, but this file type cannot be analyzed yet. Use a PDF or text excerpt.`);
- const tooBig=(size:number)=>kind==='pdf'&&size>MAX_PDF_BYTES?'The local PDF processor supports files up to 200 MB. Split this document into smaller parts.':kind==='text'&&size>MAX_TEXT_BYTES?'This text file is over 20 MB. Use a shorter excerpt.':'';
+ const tooBig=(size:number)=>kind==='pdf'&&size>MAX_PDF_BYTES?'The local PDF processor supports files up to 200 MB. Split this document into smaller parts.':kind==='text'&&size>MAX_TEXT_BYTES?'This text file is over 20 MB. Use a shorter excerpt.':kind==='zip'&&size>MAX_ZIP_BYTES?'This ZIP is over 200 MB. Unzip it and send the files you need.':'';
  if(tooBig(file.size||0))throw new Error(tooBig(file.size));
  const blob=await getBlob(file.id);if(!blob)throw new Error(`${file.name} is missing from this device.`);let text='';
  if(tooBig(blob.size))throw new Error(tooBig(blob.size));
- if(kind==='pdf'){
+ if(kind==='zip')text=await zipText(blob,file.name,signal);
+ else if(kind==='pdf'){
   const pdfjs=await import('pdfjs-dist');pdfjs.GlobalWorkerOptions.workerSrc=new URL('pdfjs-dist/build/pdf.worker.min.mjs',import.meta.url).href;
   const loading=pdfjs.getDocument({data:new Uint8Array(await blob.arrayBuffer()),useSystemFonts:false});const pdf=await loading.promise;
   try{const pages:string[]=[];let chars=0;
@@ -36,6 +37,50 @@ export async function extractFiles(files:StoredFile[],signal?:AbortSignal){
  const saved=await (await import('./document-state')).loadEdits(file);if(saved.content?.office?.length&&/\.(docx|pptx|xlsx)$/i.test(file.name)){const office=await import('./office');text=office.applyOfficePatches(await office.readOffice(blob),saved.content.office).map(b=>b.label+': '+b.text).join('\n');}else if(saved.content?.text!==undefined)text=saved.content.text;if(saved.content?.notes?.length)text+='\nSaved annotations:\n'+saved.content.notes.map(n=>'Page '+n.page+': '+n.text).join('\n');
  total+=`\nSource: ${file.name}\n${text}\n`;if(total.length>MAX_CHARS)throw new Error('Selected sources exceed the local context limit. Select fewer documents.');
  }return total;
+}
+const MAX_ZIP_BYTES=200_000_000,MAX_ZIP_EXPANDED=400_000_000,MAX_ZIP_ENTRIES=2000;
+export const isZip=(f:{name:string;type:string})=>/\.zip$/i.test(f.name)||/^application\/(x-)?zip(-compressed)?$/.test(f.type);
+/** A ZIP's contents: the list of what is in it, then the text of each file Clem can read (text and code, PDFs, Word,
+ *  PowerPoint and Excel, and ZIPs inside it), each headed by its path. Read in this window; nothing is written to disk. */
+export async function zipText(blob:Blob,name:string,signal?:AbortSignal,depth=0):Promise<string>{
+ const {unzipSync}=await import('fflate');
+ let expanded=0,count=0;
+ const readable=(path:string)=>/\.(pdf|docx|pptx|xlsx|zip)$/i.test(path)||textFile.test(path)||/(^|\/)(dockerfile|makefile|readme|license)$/i.test(path);
+ const skip=(path:string)=>/(^|\/)(__MACOSX|\.git|node_modules)\//.test(path)||/(^|\/)\.DS_Store$/.test(path);
+ const all:{name:string;size:number}[]=[];
+ const entries=unzipSync(new Uint8Array(await blob.arrayBuffer()),{filter:e=>{
+  if(e.name.endsWith('/')||skip(e.name))return false;
+  if(++count>MAX_ZIP_ENTRIES)throw Error(`${name} holds more than ${MAX_ZIP_ENTRIES} files. Unzip it and send the files you need.`);
+  all.push({name:e.name,size:e.originalSize});
+  if(!readable(e.name))return false;
+  expanded+=e.originalSize;if(expanded>MAX_ZIP_EXPANDED)throw Error(`${name} is too large once unzipped. Unzip it and send the files you need.`);
+  return true;}});
+ const kb=(n:number)=>n<1024?n+' B':n<1048576?Math.round(n/1024)+' KB':(n/1048576).toFixed(1)+' MB';
+ let text=`\n[${name}: a ZIP of ${all.length} file${all.length===1?'':'s'}]\n${all.map(e=>`- ${e.name} (${kb(e.size)})`).join('\n')}\n`;
+ const unread:string[]=[];
+ for(const [path,bytes] of Object.entries(entries)){
+  signal?.throwIfAborted();
+  const label=`${name}/${path}`;
+  try{
+   let part='';
+   if(/\.pdf$/i.test(path)){
+    const pdfjs=await import('pdfjs-dist');pdfjs.GlobalWorkerOptions.workerSrc=new URL('pdfjs-dist/build/pdf.worker.min.mjs',import.meta.url).href;
+    const loading=pdfjs.getDocument({data:bytes.slice(),useSystemFonts:false});const pdf=await loading.promise;
+    try{for(let p=1;p<=Math.min(pdf.numPages,MAX_PDF_PAGES);p++){signal?.throwIfAborted();const page=await pdf.getPage(p);const c=await page.getTextContent();page.cleanup();part+=`\n[${label}, page ${p}]\n${c.items.map(i=>'str' in i?i.str:'').join(' ')}\n`;if(text.length+part.length>MAX_CHARS)break;}}finally{await loading.destroy();}
+    if(!part.replace(/\[[^\n]*?, page \d+\]/g,'').trim()){unread.push(path+' (scanned)');continue;}
+   }else if(/\.(docx|pptx|xlsx)$/i.test(path))part=await (await import('./office')).officeText(new Blob([bytes.slice()]),path);
+   else if(/\.zip$/i.test(path)){if(depth>=2){unread.push(path);continue;}part=await zipText(new Blob([bytes.slice()]),label,signal,depth+1);}
+   else{if(bytes.length>MAX_TEXT_BYTES){unread.push(path+' (over 20 MB)');continue;}part=new TextDecoder().decode(bytes);if(/\.ipynb$/i.test(path))part=notebookText(part);}
+   if(!part.trim())continue;
+   const block=/\.(pdf|zip)$/i.test(path)?part:`\n[${label}]\n${part}\n`;
+   if(text.length+block.length>MAX_CHARS){unread.push(path+' (past the text limit)');continue;}
+   text+=block;
+  }catch(e){if(signal?.aborted)throw e;unread.push(path);}
+ }
+ const others=all.length-Object.keys(entries).length;
+ if(others)text+=`\n[${name}: ${others} other file${others===1?' is':'s are'} listed above but not read (images, binaries or formats Clem can't read as text).]\n`;
+ if(unread.length)text+=`\n[${name}: could not read ${unread.slice(0,40).join(', ')}${unread.length>40?` and ${unread.length-40} more`:''}.]\n`;
+ return text;
 }
 /** A PDF's bookmarks as an indented list with their pages (at most 400), or "" when it has none. */
 async function pdfOutline(pdf:any){
