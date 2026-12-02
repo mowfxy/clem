@@ -71,7 +71,7 @@ import {useSizeCap} from './main-thread/useSizeCap';
 import {cardBlock} from '../core/guc/cards';
 import {MAIN_THREAD_NOTE} from '../core/main-thread/guide';
 import {windowTelegram} from './telegram/thread';
-import {ChatReactions} from './chat/Reactions';
+import {ChatReactions, ReactButton} from './chat/Reactions';
 import {canReact,feedback as reactionFeedback,reactIn,reactionOnly,REACT_NOTE,settleReactionOnly,turnNote,withoutReact} from '../core/reactions';
 import {createPro} from './proactivity/pro';
 import type {ProActions} from './proactivity/ProCards';
@@ -3109,6 +3109,11 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     // One mark per chat, like Claude: beside "Thinking…" while Clem starts, then under the latest answer.
     const waiting = latest && !m.content && !m.limit;
     const mark = latest && <div className="message-mark" key="mark"><Logo size={waiting ? 30 : 26} thinking={streaming}/></div>;
+    // React sits in the tools row beside copy, retry and edit; a message without that row keeps it under its chips.
+    const assistantTools = !chat.archived && m.role === "assistant" && !!m.content && !onlyCard(m.content) && !streaming && !m.plan && !m.visual && m.review?.status !== "running" && m.verify?.status !== "running";
+    const userTools = !chat.archived && m.role === "user" && !!m.content && editingMessage !== m.id;
+    const reactable = !chat.archived && canReact(m, streaming);
+    const react = (emoji: string) => updateChat(chat.id, (c) => ({ ...c, messages: reactIn(c.messages, m.id, emoji, "you") }));
     return (
     <article key={m.id} data-message-id={m.id} className={`message ${m.role} ${latest ? "latest" : ""} ${waiting ? "waiting" : ""}`}>
       {waiting && mark}
@@ -3154,12 +3159,12 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       )}
       {m.review && <ReviewPanel review={m.review} models={models}/>}
       {m.verify && <VerifyPanel verify={m.verify} onCite={openCitation} canCite={canCite}/>}
-      {!chat.archived && m.role === "assistant" && m.content && !onlyCard(m.content) && !streaming && !m.plan && !m.visual && m.review?.status !== "running" && m.verify?.status !== "running" && (
-        <MessageTools content={m.content} title={chat.title} onExport={exportAnswer} models={models} model={m.model || model} busy={chat.id in runs} canVerify={sources.length > 0} at={m.at} onReview={(reviewer) => void secondOpinion(chat, m.id, reviewer)} onVerify={() => void verifySources(chat, m.id)} />
+      {assistantTools && (
+        <MessageTools react={reactable && <ReactButton reactions={m.reactions} side="assistant" onToggle={react} />} content={m.content} title={chat.title} onExport={exportAnswer} models={models} model={m.model || model} busy={chat.id in runs} canVerify={sources.length > 0} at={m.at} onReview={(reviewer) => void secondOpinion(chat, m.id, reviewer)} onVerify={() => void verifySources(chat, m.id)} />
       )}
-      {!chat.archived && canReact(m, streaming) && <ChatReactions reactions={m.reactions} side={m.role} onToggle={(emoji) => updateChat(chat.id, (c) => ({ ...c, messages: reactIn(c.messages, m.id, emoji, "you") }))} />}
+      {reactable && <ChatReactions reactions={m.reactions} side={m.role} onToggle={react} button={!assistantTools && !userTools} />}
       {!waiting && mark}
-      {!chat.archived && m.role === "user" && m.content && editingMessage !== m.id && <UserMessageTools at={m.at} content={m.content} onRetry={() => resend(chat.id, m.id, m.content)} onEdit={() => setEditingMessage(m.id)} />}
+      {userTools && <UserMessageTools react={reactable && <ReactButton reactions={m.reactions} side="user" onToggle={react} />} at={m.at} content={m.content} onRetry={() => resend(chat.id, m.id, m.content)} onEdit={() => setEditingMessage(m.id)} />}
     </article>
     );
   };

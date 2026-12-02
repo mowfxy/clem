@@ -1,7 +1,7 @@
 // The AI's GUC tools, run for one owner (docs/GUC-VPS-ENGINE.md → AI tools): each kinetra "guc.*" request becomes
 // owner-scoped engine reads, and the result is compact text with #/app/guc links to cite. The engine is per owner;
 // a request is refused when the engine is not the signed-in owner's.
-import { announcementsText, correctionsText, courseFamily, deadlinesText, deadlineWindow, fileTextPage, findItem, freshnessLine, GUC_ACTIONS, GUC_GUIDE, gradesText, attendanceText, gucAction, label, link, mailListText, mailText, materialsText, readArgs, resolveSubject, scheduleDays, scheduleText, searchText, since, STALE_MS, type GucAction, type MailLine, type Resolved, type ToolSubject } from "../../core/guc/ai-tools.ts";
+import { announcementsText, correctionsText, courseFamily, deadlinesText, deadlineWindow, fileTextPage, findItem, freshnessLine, GUC_ACTIONS, GUC_GUIDE, gradesText, attendanceText, gucAction, label, link, mailListText, mailText, materialsText, readArgs, resolveSubject, scheduleDays, scheduleText, schemeFiles, schemePages, searchText, since, STALE_MS, type GucAction, type MailLine, type Resolved, type ToolSubject } from "../../core/guc/ai-tools.ts";
 import type { GucStatus } from "../../core/guc/types.ts";
 import { applyCorrections, fingerprint, matches, ruleSentence, staleRule, type Correction, type RecordTarget, type Rule } from "../../core/guc/corrections.ts";
 import { mailTextId } from "../../core/guc/deadline-ai.ts";
@@ -42,7 +42,7 @@ const READS = new Set<GucAction>(["guc.schedule", "guc.deadlines", "guc.announce
  *  slow request (a file or a message read from GUC now) may take, half that for the rest; the turn never hangs on GUC.
  *  `remoteRead`: the VPS's answer to a read; past it, the read is answered from this PC's copy, saying so. */
 export const GUC_TOOL_LIMITS = { fresh: 20_000, resync: 60_000, tool: 120_000, remoteRead: 45_000 };
-const SLOW: GucAction[] = ["guc.read", "guc.save", "guc.resync", "guc.reread", "guc.rebuild"];
+const SLOW: GucAction[] = ["guc.read", "guc.grading", "guc.save", "guc.resync", "guc.reread", "guc.rebuild"];
 class TimedOut extends Error { constructor() { super("timed out"); this.name = "TimedOut"; } }
 /** `p`, or TimedOut after `ms` (p keeps running: a sync still finishes and is kept). */
 export function within<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -159,6 +159,12 @@ async function act(ctx: GucToolContext, action: GucAction, a: Record<string, any
     case "guc.grades": return gradesText(await e.grades(), course, await e.term());
     case "guc.attendance": return attendanceText((await e.term()).attendance, course);
     case "guc.read": return readFile(ctx, a.file, a.from, course);
+    case "guc.grading": {
+      // Every linked course when none is named; it stops inside the tool limit so what was found still comes back.
+      if (course) return grading(ctx, [course], GUC_TOOL_LIMITS.tool - 10_000);
+      const [links, courses] = await Promise.all([e.links(), e.courses()]);
+      return grading(ctx, links.length ? links.map((l) => ({ courseKey: l.courseKey, code: l.code, name: l.name, subjectId: l.subjectId, subjectName: ctx.subjects.find((x) => x.id === l.subjectId)?.name })) : courses.filter((c) => c.active).map((c) => ({ courseKey: c.key, code: c.code, name: c.name })), GUC_TOOL_LIMITS.tool - 10_000);
+    }
     case "guc.mail": {
       // The AI reading a message for the person never marks it read; only their own open in the hub does.
       if (a.id) return openMail(e, a.id);
@@ -249,6 +255,37 @@ async function readFile(ctx: GucToolContext, file: string, from: number | undefi
   const head = `${t.name} · ${m.week} · ${t.stored ? "saved" : "read from CMS (not saved)"} · ${page.total} ${t.unit}${page.total === 1 ? "" : "s"} ${link("cms", m.course_key, id)}`;
   const tail = page.next ? `\n\n[Continues at ${t.unit} ${page.next} of ${page.total}: {"action":"guc.read","file":"${id}","from":${page.next}}]` : "";
   return `${head}\n${page.text}${tail}`;
+}
+
+/** guc.grading: each course's grading scheme, from the pages of its outline or first lecture that read like one. All the
+ *  courses in one request, a few files at a time, within one budget: a question about every course took a step per file
+ *  and ran past Telegram's ten minutes. A file read once stays in memory (Engine.fileText), so asking again is quick. */
+async function grading(ctx: GucToolContext, list: Resolved[], budget = 150_000) {
+  if (!list.length) return { error: "No GUC courses are linked to their subjects yet." };
+  const e = ctx.engine, until = Date.now() + budget;
+  const timed = <T,>(p: Promise<T>) => Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(Error("timeout")), Math.max(1, until - Date.now())).unref?.())]);
+  const one = async (c: Resolved) => {
+    const files = schemeFiles(await e.materials(c.courseKey));
+    if (!files.length) return `${label(c)}: no outline or lecture files on CMS yet.`;
+    const tried: string[] = [];
+    for (const f of files) {
+      if (Date.now() >= until) return `${label(c)}: ran out of time before reading ${f.name}${tried.length ? ` (looked in ${tried.join(", ")})` : ""}. Asking again continues from where it stopped.`;
+      try {
+        const t = await timed(e.fileText(f.id));
+        const pages = schemePages(t);
+        if (pages.length) return `${label(c)}, from ${t.name} ${link("cms", c.courseKey, f.id)}:\n` + pages.map((p) => `[${t.unit} ${p.page}]\n${p.text}`).join("\n\n");
+        tried.push(t.name);
+      } catch (err) {
+        tried.push(`${f.name} (couldn't be read${(err as Error)?.message === "timeout" ? " in time" : ""})`);
+      }
+    }
+    return `${label(c)}: no grading scheme in ${tried.join(", ")}. Another file may have it (guc.materials, then guc.read).`;
+  };
+  // Three courses at a time: each is a CMS download and a text extraction.
+  const out: string[] = new Array(list.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(3, list.length) }, async () => { while (next < list.length) { const i = next++; out[i] = await one(list[i]).catch((err) => `${label(list[i])}: couldn't be read (${String((err as Error)?.message || err).slice(0, 100)}).`); } }));
+  return `How each course is graded, as its own files say (quote the weights as written; say plainly for a course where none was found):\n\n${out.join("\n\n---\n\n")}`;
 }
 
 /** guc.settings: the same converters and checks as a settings_update block (core/guc/setup-flow.ts updatePatch) and the

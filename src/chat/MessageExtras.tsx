@@ -1,5 +1,5 @@
 import { parseModelJson } from '../../core/model-json';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Model, Review, Verification } from '../../core/types';
 import type { Citation } from '../../core/citations';
 import { Icon } from '../Icons';
@@ -19,7 +19,7 @@ export function exportTitle(content: string, fallback: string) {
   return (heading || fallback || 'Clem document').replace(/[*_`#]/g, '').trim().slice(0, 120);
 }
 
-export function MessageTools({ content, models, model, onReview, onVerify, canVerify, busy, title = '', onExport, at }: { at?: number; content: string; models: Model[]; model?: string; onReview: (model: string) => void; onVerify?: () => void; canVerify: boolean; busy: boolean; title?: string; onExport?: (format: 'pdf' | 'docx' | 'pptx', content: string, title: string) => Promise<void> }) {
+export function MessageTools({ content, models, model, onReview, onVerify, canVerify, busy, title = '', onExport, at, react }: { at?: number; react?: ReactNode; content: string; models: Model[]; model?: string; onReview: (model: string) => void; onVerify?: () => void; canVerify: boolean; busy: boolean; title?: string; onExport?: (format: 'pdf' | 'docx' | 'pptx', content: string, title: string) => Promise<void> }) {
   const [copied, setCopied] = useState(false), [menu, setMenu] = useState(false), [exporting, setExporting] = useState<'menu' | 'pdf' | 'docx' | 'pptx' | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   // Menus open upward when the answer sits low in the window, so they are never hidden under the composer.
@@ -31,6 +31,7 @@ export function MessageTools({ content, models, model, onReview, onVerify, canVe
   const plain = content.replace(/```(?:visual|check|edit)[\s\S]*?(?:```|$)/g, '').trim();
   return <div className="message-tools" ref={wrap}>
     <button type="button" aria-label={copied ? 'Copied' : 'Copy answer'} aria-description="Copy" onClick={() => void copyText(plain).then(ok => { if (!ok) return; setCopied(true); setTimeout(() => setCopied(false), 1400); })}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
+    {react}
     {reviewers.length > 0 && <button type="button" aria-label="Second opinion" aria-description="Second opinion" aria-expanded={menu} disabled={busy} onClick={() => { place(); setMenu(!menu); }}><Icon name="compare" size={16} /><span>Second opinion</span></button>}
     {canVerify && onVerify && <button type="button" aria-label="Check against sources" aria-description="Check against your sources" disabled={busy} onClick={onVerify}><Icon name="verify" size={16} /><span>Check sources</span></button>}
     {onExport && <button type="button" aria-label="Export" aria-description="Export as a document" aria-expanded={exporting === 'menu'} disabled={busy || (!!exporting && exporting !== 'menu')} onClick={() => { place(); setMenu(false); setExporting(exporting === 'menu' ? null : 'menu'); }}><Icon name="download" size={16} /><span>{exporting && exporting !== 'menu' ? 'Exporting…' : 'Export'}</span></button>}
@@ -105,13 +106,14 @@ export function MessageTime({ at }: { at?: number }) {
 }
 
 /** Copy, retry and edit under a message the person sent. Retry and Edit answer it again, interrupting a running answer. */
-export function UserMessageTools({ content, onRetry, onEdit, at }: { content: string; onRetry: () => void; onEdit: () => void; at?: number }) {
+export function UserMessageTools({ content, onRetry, onEdit, at, react }: { content: string; onRetry: () => void; onEdit: () => void; at?: number; react?: ReactNode }) {
   const [copied, setCopied] = useState(false);
   return <div className="message-tools user-tools">
     <MessageTime at={at} />
     <button type="button" aria-label={copied ? 'Copied' : 'Copy message'} aria-description="Copy" onClick={() => void copyText(content).then(ok => { if (!ok) return; setCopied(true); setTimeout(() => setCopied(false), 1400); })}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
     <button type="button" aria-label="Retry" aria-description="Answer this again" onClick={onRetry}><Icon name="refresh" size={16} /></button>
     <button type="button" aria-label="Edit" aria-description="Edit and send again" onClick={onEdit}><Icon name="rename" size={16} /></button>
+    {react}
   </div>;
 }
 
