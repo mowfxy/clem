@@ -47,7 +47,11 @@ function counting(engine: Engine) {
   let n = 0;
   db.query = (...a: unknown[]) => { n++; return q(...a); };
   db.tx = (fn: (d: unknown) => unknown) => tx((inner: any) => { const iq = inner.query.bind(inner); return fn({ ...inner, query: (...a: unknown[]) => { n++; return iq(...a); } }); });
-  return () => { const v = n; n = 0; return v; };
+  const take = () => { const v = n; n = 0; return v; };
+  /** Waits until the work an operation left running by itself (the organizer told of saved files, links read again) has
+   *  stopped writing, then starts counting afresh: on a busy machine that work runs late, into the next window. */
+  const quiet = async () => { for (let before = -1; before !== n;) { before = n; await new Promise((r) => setTimeout(r, 150)); } take(); };
+  return Object.assign(take, { quiet });
 }
 
 export async function bench() {
@@ -68,24 +72,24 @@ export async function bench() {
     await (engine as any).light;
     out.initialSyncMs = Math.round(performance.now() - t); out.initialSyncRequests = log().length; out.initialSyncStatements = statements();
 
-    log = since(); t = performance.now();
+    await statements.quiet(); log = since(); t = performance.now();
     await engine.sync();
     out.resyncMs = Math.round(performance.now() - t); out.resyncRequests = log().length; out.resyncStatements = statements();
 
     // First check saves every file (168 × 40 KB), then the page gains one file.
     await engine.setSettings("s1", { save: { kinds: { slides: true, assignments: true, sheets: true, other: true } } });
-    statements(); log = since(); t = performance.now();
+    await statements.quiet(); log = since(); t = performance.now();
     const first = await engine.check("s1", "now");
     out.firstCheckMs = Math.round(performance.now() - t); out.firstCheckRequests = log().length; out.firstCheckBytes = first?.bytes || 0; out.firstCheckStatements = statements();
     pages = bigSite({ extra: true }); files = bigFiles({ extra: true });
-    log = since(); t = performance.now();
+    await statements.quiet(); log = since(); t = performance.now();
     const one = await engine.check("s1", "schedule");
     out.oneNewFileMs = Math.round(performance.now() - t); out.oneNewFileRequests = log().length; out.oneNewFileBytes = one?.bytes || 0; out.oneNewFileSaved = one?.saved || 0; out.oneNewFileStatements = statements();
-    log = since(); t = performance.now();
+    await statements.quiet(); log = since(); t = performance.now();
     await engine.check("s1", "schedule");
     out.unchangedCheckMs = Math.round(performance.now() - t); out.unchangedCheckRequests = log().length; out.unchangedCheckStatements = statements();
 
-    const inbox = await engine.inbox(); statements();
+    const inbox = await engine.inbox(); await statements.quiet();
     await engine.ackInbox(inbox.map((i) => i.key));
     out.ackInboxItems = inbox.length; out.ackInboxStatements = statements();
 

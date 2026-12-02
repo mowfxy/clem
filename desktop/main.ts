@@ -592,12 +592,14 @@ void app.whenReady().then(async () => {
     let context: number | undefined;
     // Grok's and Antigravity's token counts, read after the answer is shown (below).
     let accounting: Promise<void> = Promise.resolve();
-    // Their text streams as it is written; tool requests never show, and nothing shows twice (desktop/live-reply.ts).
-    // A text-only request (no Kinetra tools, so nothing to note before) streams from its first word.
-    const screen = new LiveScreen((text) => emit({ id, type: "delta", text }), pdf || tools ? NOTE_HOLD : 0);
     // Claude Code and Grok get Kinetra as a native tool (desktop/kinetra-mcp.ts) whenever the answer may use tools; the text
     // protocol stays as the fallback (a CLI without the tool, or a model that writes {"kinetra":…} anyway).
     const native = !!(pdf || tools);
+    // Their text streams as it is written; tool requests never show, and nothing shows twice (desktop/live-reply.ts).
+    // It streams from the first word: with no tools nothing is a note, and a note before a native call shows and is
+    // folded under "Task completed" when the call starts ("worked" below). Only once a step asks in the text protocol
+    // are notes held back (NOTE_HOLD), as a {"kinetra":…} request may then follow what is being written.
+    const screen = new LiveScreen((text) => emit({ id, type: "delta", text }), 0, native ? NOTE_HOLD : 0);
     const answer = await runKinetraTurn<Picture>(kept ? keep!.continuation(kept.sent) : prompt, notes.trim(), async (input, followUp, looked, call) => {
       // A first step (or a resend after a lost session) starts a new session; the others continue the latest one.
       if (!followUp) sessions.push({ id: randomUUID(), provider: current.provider });

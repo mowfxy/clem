@@ -122,3 +122,65 @@ test("a short reply that is clearly not a note streams before its step ends; a o
   stream(plain.s, "Hi!");
   assert.equal(plain.out.join(""), "Hi!");
 });
+
+/** The screen as answerTimed (desktop/main.ts) makes it when Kinetra is a native tool, with the chat's "worked" fold. */
+const nativeScreen = () => {
+  const events: ({ delta: string } | "worked")[] = [];
+  const s = new LiveScreen((text) => events.push({ delta: text }), 0, NOTE_HOLD);
+  /** What the window shows (src/desktop/bridge.ts): the text, and how much of it is folded under "Task completed". */
+  const view = () => {
+    let text = "", work: number | undefined;
+    for (const e of events) if (e === "worked") work = text.length; else text += text ? e.delta : e.delta.trimStart();
+    return { text, notes: text.slice(0, work ?? 0), reply: text.slice(work ?? 0).trim() };
+  };
+  return { s, events, view, worked: () => events.push("worked") };
+};
+
+test("with Kinetra as a native tool a short reply streams from its first word", () => {
+  const { s, events, view } = nativeScreen();
+  s.step();
+  s.partial("Hi", true);
+  assert.deepEqual(events, [{ delta: "Hi" }], "shown before the reply is finished");
+  s.partial("! How can I help?");
+  s.reply("Hi! How can I help?");
+  s.answer("Hi! How can I help?");
+  assert.equal(view().text, "Hi! How can I help?");
+});
+
+test("a note before a native tool call shows, folds under Task completed, and nothing shows twice", () => {
+  const { s, view, worked } = nativeScreen();
+  s.step();
+  // Claude Code: a note in one message, the native call (main.ts emits "worked" as it starts), then the reply.
+  stream(s, "I'll search for that.");
+  assert.equal(view().text, "I'll search for that.");
+  worked();
+  stream(s, "Paris is the capital of France.");
+  s.reply("Paris is the capital of France.");
+  s.answer("Paris is the capital of France.");
+  assert.equal(view().notes.trim(), "I'll search for that.");
+  assert.equal(view().reply, "Paris is the capital of France.");
+});
+
+test("a CLI that writes {\"kinetra\":…} instead of the native tool shows its lead-in once and holds notes after that", () => {
+  const { s, view, worked } = nativeScreen();
+  s.step();
+  const request = 'Let me calculate that.\n{"kinetra":{"action":"call","module":"clem","fn":"integrateExpression","args":["x"]}}';
+  stream(s, request);
+  s.reply(request);
+  assert.equal(view().text, "Let me calculate that.", "the request itself never shows");
+  worked();
+  // The next step: a short note before another text request stays hidden, as with the text protocol alone.
+  s.step();
+  stream(s, "One more check.");
+  assert.equal(view().reply, "");
+  const again = 'One more check.\n{"kinetra":{"action":"help"}}';
+  stream(s, again.slice("One more check.".length), true);
+  s.reply(again);
+  worked();
+  s.step();
+  stream(s, "The integral is x²/2.");
+  s.reply("The integral is x²/2.");
+  s.answer("The integral is x²/2.");
+  assert.equal(view().reply, "The integral is x²/2.");
+  assert.equal((view().text.match(/Let me calculate that\./g) || []).length, 1);
+});
