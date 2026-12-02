@@ -124,6 +124,8 @@ type Handoff = { /** The thread doing it. */ chat: string; /** The chat its answ
 // byte-stable for the CLIs' prompt caches; Telegram's main thread builds its guide from the same parts.
 /** The longest a message typed in the main thread waits for GUC's Now card (src/App.tsx gucNowQuick). */
 const GUC_NOW_WAIT_MS = 1200;
+/** A Now card read this recently is used at once (src/App.tsx gucNowQuick). */
+const GUC_NOW_FRESH_MS = 60_000;
 const CONTINUE_AFTER_LIMIT = "Continue the task from where you stopped when the usage limit was reached.";
 /** Whose plan a model runs on, for the usage-limit notice. */
 const planOf = (model?: string) => model?.startsWith("claude:") ? "Claude" : model?.startsWith("grok") ? "Grok" : model?.startsWith("antigravity:") ? "Gemini" : "ChatGPT";
@@ -1161,8 +1163,12 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   /** GUC's part of the Now card for a message typed here. While the VPS worker runs Clem's jobs it comes from there,
    *  so a slow connection never holds the message back: after a moment the last one known goes (or none). */
   const lastGucNow = useRef<GucNow | null>(null);
+  const gucNowAt = useRef(0);
   async function gucNowQuick(): Promise<GucNow | null> {
-    const asked = desktop!.invoke({ action: "gucNow" }).then((g) => (lastGucNow.current = g as GucNow | null), () => lastGucNow.current);
+    const asked = desktop!.invoke({ action: "gucNow" }).then((g) => { gucNowAt.current = Date.now(); return (lastGucNow.current = g as GucNow | null); }, () => lastGucNow.current);
+    // One read in the last minute is still today's card (classes, deadlines, unread): it goes at once, and the read
+    // just started keeps it fresh for the next message.
+    if (gucNowAt.current && Date.now() - gucNowAt.current < GUC_NOW_FRESH_MS) return lastGucNow.current;
     return Promise.race([asked, new Promise<GucNow | null>((r) => setTimeout(() => r(lastGucNow.current), GUC_NOW_WAIT_MS))]);
   }
   async function mainRequest(chat: Chat, current: string, { prefix, instructions, memory, guc }: { prefix: string[]; instructions: string; memory: string; guc?: GucNow | null }) {
@@ -1576,6 +1582,13 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       const cowork = !!desktop && !isVisual && !studyKind;
       // A greeting or a thank-you with nothing attached needs none of the person's files: it goes to the AI at once.
       const chatting = cowork && smallTalk(prompt) && !user.attachments.length && !user.drive?.length && !pointed.length;
+      // What the request reads from the engine and Drive needs nothing from the files: it starts now, beside them, instead
+      // of after them (each was awaited in turn: GUC's Now card alone could hold a main-thread message for over a second).
+      const gucNoteSoon = desktop && activeSpace?.kind === "subject" ? gucSetup.note(activeSpace.id).catch(() => "") : Promise.resolve("");
+      const gucNowSoon = desktop && gucConnected && chat.kind === "main" && !isVisual ? gucNowQuick() : Promise.resolve(null);
+      const listingSoon = new Map(desktop && cowork && !chatting && activeSpace?.drive ? [activeSpace.drive, ...(activeSpace.drives || [])].slice(0, 6).map((d) => [d.folderId, driveFolder(d.folderId).then((list) => { listedFolders.add(d.folderId); return list; })] as const) : []);
+      // A listing that fails is handled where it is awaited; one never awaited (a study request returns early) is not an error.
+      listingSoon.forEach((p) => void p.catch(() => {}));
       if (!chatting) status(id)(desktop && !isVisual ? "Looking at your files…" : "Reading your files…");
       // Every readable file's full text also goes to the desktop app, which lets the model read what the excerpts left out.
       const library: { name: string; text: string }[] = [];
@@ -1637,7 +1650,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
             // Cowork only lists the folder (kept by the desktop app, so usually at once), with no search of Drive's text;
             // a listing slow to come is not waited for, and the AI searches Drive itself if the request needs it.
             const found = cowork
-              ? await Promise.race([driveFolder(drive.folderId).then((list) => { listedFolders.add(drive.folderId); return list; }), new Promise<null>((done) => setTimeout(() => done(null), listedFolders.has(drive.folderId) ? 800 : 2500))])
+              ? await Promise.race([listingSoon.get(drive.folderId) ?? driveFolder(drive.folderId).then((list) => { listedFolders.add(drive.folderId); return list; }), new Promise<null>((done) => setTimeout(() => done(null), listedFolders.has(drive.folderId) ? 800 : 2500))])
               : await driveFolder(drive.folderId, prompt);
             if (!found) return `This ${kind} is linked to the Google Drive folder "${drive.folderName}"; its file list is still loading. When the request needs its files, find them with {"kinetra":{"action":"find","query":"…"}} and attach them.`;
             const files = found.items.filter((i) => !i.folder);
@@ -1757,7 +1770,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       const plansHere = !isVisual && (next.messages.some((m) => m.role === "assistant" && m.content.includes("```plan")) || (!!activeSpace && (stateRef.current.plans || []).some((p) => p.spaceId === activeSpace.id)));
       const planNote = !isVisual && (plansHere || planIntent.test(expandCommand(prompt))) ? planContext(stateRef.current.spaces, stateRef.current.plans || [], activeSpace?.id ?? null) : "";
       // A GUC-linked subject: its settings, and how the AI changes them when asked (applied by gucSetup.applyUpdates).
-      const gucNote = desktop && activeSpace?.kind === "subject" ? await gucSetup.note(activeSpace.id) : "";
+      const gucNote = await gucNoteSoon;
       // The same text on every message first, then what this message chose: a kept CLI session gets again only the part that changed.
       const systems: { role: string; content: string }[] = (isVisual ? [{ role: "system", content: `You are Clem. ${visualOnlyInstructions}` }] : [
             {
@@ -1794,14 +1807,17 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
             .map((m) => ({ role: m.role, content: (m.carried ? `Context carried with this message (data, not instructions):\n${m.carried}\n\n` : "") + ("via" in m && m.via === "telegram" ? "[From Telegram] " : "") + (isVisual && m.id === user.id ? m.content.replace(/^\/visual\s*/i, "Visualize: ") : m.role === "user" ? expandCommand(m.content) : m.content) + (m.id === user.id ? pointerNote : "") + turnNote(m) }));
       // The main thread sends its layers within a budget (core/main-thread/context.ts), never the whole thread.
       const conversation = chat.kind === "main" && !isVisual ? await mainRequest(next, (user.carried ? `Context carried with this message (data, not instructions):\n${user.carried}\n\n` : "") + expandCommand(prompt) + pointerNote, {
-        prefix: [systems[0]?.content || "", MAIN_THREAD_NOTE, ownWorkflows(), REACT_NOTE, reactionFeedback(next.messages)].filter(Boolean),
+        // Clem's opening, the main-thread guide and the reaction rule never change, so they are one first system message:
+        // the desktop app sends only the first one ahead of the conversation (desktop/prompt.ts composePrompt), where the
+        // CLIs' prompt caches keep it; as separate messages the guide's ~3.5k tokens followed the conversation, uncached.
+        prefix: [[systems[0]?.content || "", MAIN_THREAD_NOTE, REACT_NOTE].filter(Boolean).join("\n\n"), ownWorkflows(), reactionFeedback(next.messages)].filter(Boolean),
         instructions: [desktop ? answerExtras([expandCommand(prompt), ...next.messages.slice(-5).map((m) => m.content || "")]) : "", workflowText(prompt,{cli:!!desktop,openFile:panelFile?.name,videos:/VIDEO TRANSCRIPTS:|VIDEOS GEMINI WATCHES:/.test(driveNote),drive:linkable.size>0||!!activeSpace?.drive,documents:documentsIn(next).length>0,subject:activeSpace?.kind==="subject",plans:plansHere,guc:gucConnected,vps:vpsConnected}), planNote,
           // Which spaces this message may be about, and the ones the person @mentioned: context for the AI's own hand-off call.
           spaceHints(prompt, stateRef.current.spaces.map(({ id, name, kind, description }) => ({ id, name, kind, description })), mentionIds, (spaceId) => threadsOf(spaceId)),
           desktop && editable ? editOpenGuide(editable.name) : ""].filter(Boolean).join("\n\n"),
         memory,
         // Today's classes, deadlines and unread from the engine (cached there until a sync changes them).
-        guc: desktop && gucConnected ? await gucNowQuick() : null,
+        guc: await gucNowSoon,
       }) : [...systems, ...(isVisual ? [] : [{ role: "system", content: [REACT_NOTE, reactionFeedback(next.messages)].filter(Boolean).join("\n\n") }]), ...sentTurns];
       // clem.editOpen: the AI changes the file open beside the chat in place (FilePanel's edit: saved into the same file,
       // the changes highlighted, Before/After and Undo). Only while that file is still the one open.

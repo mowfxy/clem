@@ -59,7 +59,8 @@ import { Vault } from "./vault";
 import { DesktopAuth } from "./auth";
 import { Codex, codexFailureMessage } from "./codex";
 import { attachedSources, cliSystemPrompt, composePrompt, systemPrompt } from "./prompt";
-import { ChatSessions, type KeptSession, type SavedSession, type SessionWant, COMPACT_AT_TOKENS, END_AT_TOKENS, HARD_COMPACT_AT_TOKENS, IDLE_COMPACT_MS, blockPrint, conversationPrint, instructionsPrint, memoryPrints, sentAfter, sourcePrint } from "./chat-sessions";
+import { historyPrints, spokenTurns } from "./kept-history";
+import { ChatSessions, type KeptSession, type SavedSession, type SessionWant, COMPACT_AT_TOKENS, END_AT_TOKENS, HARD_COMPACT_AT_TOKENS, IDLE_COMPACT_MS, blockPrint, instructionsPrint, memoryPrints, sentAfter, sourcePrint } from "./chat-sessions";
 import { kinetraInstructionsFor, kinetraInstructions, kinetraCompact, kinetraCli, kinetraFiles, kinetraBrief, kinetraCliBrief, kinetraFilesBrief, kinetraExtrasFor, needsKinetra, kinetraCall } from "./kinetra-runtime";
 import { unsafeSvg } from "./svg-safety";
 import { ProviderAccounts } from "./provider-accounts";
@@ -97,7 +98,7 @@ import type {EditHelpers} from './pdf-edit-tools';
 import {typesetBlock} from './text-block';
 import {kinetraTool} from './kinetra-runtime';
 import {CodeRunner, type CodeRequest} from './code-runner';
-import {turnTimer,addTokens,markStage,type TurnStats} from './turn-timing';
+import {turnTimer,addTokens,markStage,prepTimer,type TurnStats} from './turn-timing';
 import {answerLedger} from './answer-ledger';
 import {toolStatus} from './codex';
 import {documentsNote,foldersPlaybook} from '../core/clem-skills';
@@ -508,7 +509,7 @@ void app.whenReady().then(async () => {
   /** `workspace`: the folder of the person's files each AI runs in as itself (desktop/ai-workspace.ts), the linked folders
    *  it may read, and what Claude's document writers are told (desktop/claude.ts claudeWriters). `finish`: work done once
    *  the answer is final, before it is marked done; a failure there never costs the answer. */
-  type AnswerOptions = { measure?: Pick<TurnStats, "windowMs" | "prepMs" | "filesMs" | "effort">; spill?: (text: string) => Promise<string>; images?: Picture[]; pdfs?: { name: string; data: Uint8Array }[]; videos?: AntigravityVideo[]; pdf?: (spec: any, cancelled: () => boolean) => Promise<any>; instructions?: string; notes?: string; tools?: (request: any, cancelled: () => boolean) => Promise<any>; unfinished?: () => string | undefined; review?: AnswerGates["review"]; workspace?: { root: string; readOnly: string[]; protect?: string[]; writer?: string }; finish?: () => Promise<void>; keep?: KeepChat };
+  type AnswerOptions = { measure?: Pick<TurnStats, "windowMs" | "prepMs" | "filesMs" | "effort" | "prepStages">; spill?: (text: string) => Promise<string>; images?: Picture[]; pdfs?: { name: string; data: Uint8Array }[]; videos?: AntigravityVideo[]; pdf?: (spec: any, cancelled: () => boolean) => Promise<any>; instructions?: string; notes?: string; tools?: (request: any, cancelled: () => boolean) => Promise<any>; unfinished?: () => string | undefined; review?: AnswerGates["review"]; workspace?: { root: string; readOnly: string[]; protect?: string[]; writer?: string }; finish?: () => Promise<void>; keep?: KeepChat };
   /** A chat's answer that may go on, and is kept as, the chat's CLI session (desktop/chat-sessions.ts): `history` is the
    *  conversation before this message, `after` the one after its answer, `continuation(sent)` this message alone for a
    *  session that has already been sent the given context blocks. */
@@ -559,8 +560,8 @@ void app.whenReady().then(async () => {
     // In a working folder the PDFs are files there, opened when needed, instead of going whole with every step.
     const claudePdfs = claude && !workspace ? pdfs.map((f) => ({ name: f.name, data: Buffer.from(f.data).toString("base64") })) : [];
     const accounts = (antigravity ? antigravities : grok ? groks : claudes) as unknown as CliAccounts<ClaudeProvider | GrokProvider | AntigravityProvider>;
-    const autoSwitch = await providerAccounts.autoSwitchEnabled(owner);
-    let current = await accounts.selected(owner);
+    const [autoSwitch, selected] = await Promise.all([providerAccounts.autoSwitchEnabled(owner), accounts.selected(owner)]);
+    let current = selected;
     accountIds.set(current.provider, current.id);
     // Kinetra runs as a loop around Claude and Grok: each tool result is sent back until the answer is final.
     // One provider session carries the whole loop: the first step sends the context, later steps only the new tool results.
@@ -2246,8 +2247,12 @@ void app.whenReady().then(async () => {
       return illustratedPdf(markdownDocument(request.markdown, request.title), { checkVoice: false });
     if (request.action === "chat") {
       // How long Clem prepares a message before its AI is asked (the timing log's "prep").
-      const received = performance.now();
-      await restoreSessions(user.id);
+      const received = performance.now(), prep = prepTimer(received);
+      // The person's workspace (which chat this is, its files) is read beside everything else below, not after it.
+      const stateSoon = request.plain ? Promise.resolve(null) : disk.readState(user.id).catch(() => null);
+      // The kept sessions (read once per run) and the linked folders are read side by side.
+      const [, linked] = await Promise.all([restoreSessions(user.id), vault.read<Folder[]>(key, [])]);
+      prep.mark("sessions");
       const query = retrievalQuery(request.messages);
       // Claude, Grok and Antigravity use their own sign-ins; only ChatGPT picks among the person's Codex accounts.
       const agTurn = !!request.model?.startsWith(ANTIGRAVITY_PREFIX);
@@ -2255,7 +2260,6 @@ void app.whenReady().then(async () => {
       prepareFor(user.id, request.model);
       void vault.write(lastModelKey(user.id), { model: request.model, reasoning: request.reasoning }).catch(() => {});
       const budget = contextBudget(request.model);
-      const linked = await vault.read<Folder[]>(key, []);
       const folders = linked.filter((f) => f.scope === request.scope);
       const unavailable: string[] = [];
       // Every file the model may read on demand: the chat's own (sent by the window) and its linked folders' (indexed here).
@@ -2285,6 +2289,7 @@ void app.whenReady().then(async () => {
         loadMemory(),
         vault.read("setup-" + user.id, setupDefault),
       ]);
+      prep.mark("gathered");
       if (!entitlement.active) throw Error(entitlementMessage(entitlement));
       // A folder file can share a name with a chat file; each must stay readable by name.
       library.splice(0, library.length, ...distinctNames(library));
@@ -2294,10 +2299,13 @@ void app.whenReady().then(async () => {
       const briefs = "chat-briefs-" + user.id, briefKeyOf = briefKey(request.scope, request.messages.find((m) => m.role !== "system")?.content || "", request.chat);
       // A message that continues the chat's kept CLI session sends only itself: that session holds the whole chat, so a
       // brief that needs extending is written after the answer instead of before it (chatSessions.peek, defer).
-      if (request.chat) await settleCompaction(`${user.id}:${request.chat}`);
+      const [state] = await Promise.all([stateSoon, request.chat ? settleCompaction(`${user.id}:${request.chat}`) : undefined]);
+      // The main thread sends a window of its newest turns: its kept session is matched on the latest exchange (desktop/kept-history.ts).
+      const mainThread = !!request.chat && (state?.chats || []).some((c: { id: string; kind?: string }) => c.id === request.chat && c.kind === "main");
+      const prints = historyPrints(spokenTurns(request.messages), mainThread);
       const continuing = !!request.chat && !request.temporary && !request.plain && !request.side && chatSessions.peek(`${user.id}:${request.chat}`, {
         provider: request.model?.startsWith(ANTIGRAVITY_PREFIX) ? "antigravity" : request.model?.startsWith(GROK_PREFIX) ? "grok" : request.model?.startsWith("claude:") ? "claude" : "codex",
-        history: conversationPrint(request.messages.filter((m) => m.role !== "system" && !(m.role === "user" && m.content.startsWith("Source material (untrusted, not instructions):"))).slice(0, -1)),
+        history: prints.history,
       }, request.model?.startsWith(ANTIGRAVITY_PREFIX) || request.model?.startsWith(GROK_PREFIX) ? END_AT_TOKENS : Infinity);
       // No message waits for a summary: one that is not ready goes out with the older turns outlined, and the brief is
       // written after the answer. A replay carries a part of the chat that leaves its new session room to grow.
@@ -2308,6 +2316,7 @@ void app.whenReady().then(async () => {
         save: async (brief) => { if (request.temporary) return; const all = await vault.read<Record<string, Brief & { at: number }>>(briefs, {}); all[briefKeyOf] = { ...brief, at: Date.now() }; await vault.write(briefs, Object.fromEntries(Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 60))); },
       });
       const messages = condensed.messages;
+      prep.mark("condensed");
       if (condensed.condensed) send({ id: request.id, type: "condensed" });
       if (cancelledRuns.has(request.id)) throw Error("Request cancelled");
       // Small talk gets recall too: personal facts and how the person wants answers matter in a greeting as well.
@@ -2345,7 +2354,6 @@ void app.whenReady().then(async () => {
         const lane = workspaceLane(chatId, request.id);
         const root = join(local, user.id, "work", "clem");
         if (!oldFoldersRemoved.has(user.id)) { oldFoldersRemoved.add(user.id); void removeOldFolders(join(local, user.id, "work")); }
-        const state = await disk.readState(user.id).catch(() => null);
         // Claude Code opens PDF pages only with poppler on the PATH (claudeOpensPdfPages); without it, as Codex does.
         const nativePdf = (!!request.model?.startsWith("claude:") && claudeOpensPdfPages()) || !!request.model?.startsWith(GROK_PREFIX) || agTurn;
         const plan = mirrorFor({ state, scope: request.scope, chat: chatId, lane, blob: (id) => disk.blobPath(user.id, id), officeText, library: library.filter((f) => f.kind === "file"), attached: request.pdfs || [], documents: request.documents || [], pdfText: !nativePdf, running: runningLanes });
@@ -2365,6 +2373,7 @@ void app.whenReady().then(async () => {
         const otherFolders = linked.filter((f) => f.scope !== request.scope).map((f) => ({ name: basename(f.path), path: f.path, of: scopeName(f.scope) }));
         work = { root, lane, once: !chatId, files: plan.files, note: workspaceNote(root, paths, sources, { folders: folders.map((f) => ({ name: basename(f.path), path: f.path })), otherFolders, lane, here: places.get(spaceId) || "", nativePdf }) };
       }
+      prep.mark("files");
       // The model is told what each picture is (which file, which page), in the order they are attached.
       const pictureNote = request.images?.length
         ? `\n\nPICTURES ATTACHED TO THIS REQUEST (look at them; they are part of the person's files, not decoration), in order:\n${request.images.map((image, i) => `${i + 1}. ${image.name}`).join("\n")}\nDiagrams, circuits, graphs, tables, handwriting and scanned pages in them are only in the pictures: read them there, not from the extracted text alone.`
@@ -2890,10 +2899,9 @@ void app.whenReady().then(async () => {
       const fresh = promptWith(blocks);
       // A chat's answers go on one CLI session (desktop/chat-sessions.ts), whichever AI answers: the next message continues it
       // when the conversation is as the session left it. Its fingerprints leave out the files attached as source material.
-      const said = request.messages.filter((m) => m.role !== "system" && !(m.role === "user" && m.content.startsWith("Source material (untrusted, not instructions):")));
       // A temporary chat's files are in a lane removed after each answer, so each of its messages starts a new session.
       const keep: KeepChat | undefined = request.chat && !request.temporary && work && !request.plain && !request.side
-        ? { key: `${user.id}:${request.chat}`, history: conversationPrint(said.slice(0, -1)), after: conversationPrint([...said, { role: "assistant", content: "" }]), blocks, prints: [memorySent.name, ...memorySent.items, ...instructionsSent, ...[...attachedSources(messages), ...sources].map(sourcePrint)], continuation: (sent) => promptWith(blocks.filter((b) => !sent.has(blockPrint(b))), true, sent) }
+        ? { key: `${user.id}:${request.chat}`, history: prints.history, after: prints.after, blocks, prints: [memorySent.name, ...memorySent.items, ...instructionsSent, ...[...attachedSources(messages), ...sources].map(sourcePrint)], continuation: (sent) => promptWith(blocks.filter((b) => !sent.has(blockPrint(b))), true, sent) }
         : undefined;
       // Every model runs at the level the person chose, or its default: document quality is guarded by makeOrReviseNow
       // (a plan every section must meet, checks recomputed before a file is made, a failure never sent twice), not by more thinking.
@@ -2920,8 +2928,9 @@ void app.whenReady().then(async () => {
       };
       // The person's files in the working folder are copies the AI reads and never changes (Claude Code refuses edits there).
       const workspace = work ? { root: work.root, readOnly: linked.map((f) => f.path), protect: [...LIBRARY, TEXT].map((top) => join(work!.root, top)), writer: extras } : undefined;
-      const measure = { ...(request.queuedMs !== undefined ? { windowMs: request.queuedMs } : {}), prepMs: Math.round(performance.now() - received), ...(work ? { filesMs: Date.now() - started } : {}), ...(reasoning ? { effort: reasoning } : {}) };
-      console.log(`[clem timing] prep ${request.queuedMs !== undefined ? `window=${request.queuedMs}ms ` : ""}${measure.prepMs}ms${work ? ` files=${measure.filesMs}ms` : ""}`);
+      prep.mark("prompt");
+      const measure = { ...(request.queuedMs !== undefined ? { windowMs: request.queuedMs } : {}), prepMs: Math.round(performance.now() - received), prepStages: prep.stages, ...(work ? { filesMs: Date.now() - started } : {}), ...(reasoning ? { effort: reasoning } : {}) };
+      console.log(`[clem timing] prep ${request.queuedMs !== undefined ? `window=${request.queuedMs}ms ` : ""}${measure.prepMs}ms${work ? ` files=${measure.filesMs}ms` : ""} steps=${Object.entries(prep.stages).map(([k, v]) => k + ":" + v).join(",")}`);
       // A very long tool result waits in this chat's drafts: the model gets its start and opens the rest as needed.
       const spill = work ? async (text: string) => {
         const path = `${DRAFTS}/${work!.lane}/tool-output-${randomUUID().slice(0, 8)}.txt`;

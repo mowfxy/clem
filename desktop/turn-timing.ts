@@ -5,6 +5,8 @@
 export type TurnStats = { steps: number; calls: number; broken: number; cliSteps?: number; cliCalls?: number; continued?: boolean; compacted?: boolean; tokens?: TokenTally;
   /** Before the AI was asked: the window's own wait, Clem's preparation, and the thinking level chosen. */
   windowMs?: number; prepMs?: number; filesMs?: number; effort?: string;
+  /** Milliseconds from the message's arrival to the end of each step of Clem's preparation (prepTimer): which one took the prep time. */
+  prepStages?: Record<string, number>;
   /** Milliseconds from the answer's start to each stage reached (session, prompt, thought, text, screen): the first of each.
    *  `spare`: the answer took a session opened ahead. `clock` is when the answer started; it never reaches the ledger. */
   stages?: Record<string, number>; spare?: boolean; clock?: number };
@@ -21,6 +23,11 @@ export function addTokens(stats: TurnStats, t: Partial<TokenTally>) {
 export function markStage(stats: TurnStats, stage: string, at = performance.now()) {
   const stages = stats.stages ??= {};
   if (stages[stage] === undefined) stages[stage] = Math.round(at - (stats.clock ?? at));
+}
+/** The steps of preparing one message, each noted once as the milliseconds since it arrived. */
+export function prepTimer(started = performance.now(), now = () => performance.now()) {
+  const stages: Record<string, number> = {};
+  return { stages, mark(stage: string) { if (stages[stage] === undefined) stages[stage] = Math.round(now() - started); } };
 }
 /** One answer as the ledger keeps it (desktop/answer-ledger.ts): counts and milliseconds only. */
 export type AnswerEntry = { at: number; provider: string; model?: string; outcome: "ok" | "failed"; firstTextMs?: number; totalMs: number } & TurnStats;
