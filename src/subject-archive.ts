@@ -1,6 +1,7 @@
 import { readPlanBlock, newPlan, type SpacePlan } from "../core/plans";
 import { set } from "idb-keyval";
 import {
+  onlyArchived,
   packSubject,
   unpackSubject,
   type SubjectArchive,
@@ -25,12 +26,13 @@ export async function exportSubject(state: State, space: Space) {
     blobs[file.id] = new Uint8Array(await blob.arrayBuffer());
     edits[file.id] = await loadEdits(file);
   }
+  const kept = onlyArchived(space, chats, (id) => id in blobs);
   const manifest: SubjectArchive = {
     format: "clem-subject",
     version: 1,
-    space: { ...space, kind: "subject" },
+    space: { ...kept.space, kind: "subject" },
     files: files.map((f) => ({ ...f, size: blobs[f.id].length })),
-    chats,
+    chats: kept.chats,
     studySets: state.studySets.filter((s) => s.spaceId === space.id),
     spacePlan: planForArchive((state.plans || []).find((p) => p.spaceId === space.id)),
     edits,

@@ -37,6 +37,10 @@ export type ProInbox = { posts: { id: string; content: string; at: number }[]; a
 
 /** Event sweeps wait a minute for more changes, and run at most every 10 minutes. */
 export const EVENT_DEBOUNCE_S = 60, EVENT_GAP_S = 600;
+/** A thing the organizer model was already asked about is not asked about again for this long, unless something new
+ *  comes with it: what it left alone (a proposal, an unfiled file, a post it judged silent) used to go back to it on
+ *  every sweep, about every 10 minutes for hours. */
+export const ASKED_FOR_MS = 24 * 3600_000;
 const ms = (t: Date | string | null | undefined) => (t ? new Date(t).getTime() : 0);
 /** Channels that reach the person away from the window. */
 export type Outward = Exclude<Channel, "app">;
@@ -56,6 +60,8 @@ export class Organizer {
   corrections?: { recent(since: number): Promise<{ id: string; label: string; at: number }[]>; undo(id: string): Promise<unknown> };
   private timer?: ReturnType<typeof setTimeout>;
   private running?: Promise<unknown>;
+  /** What the organizer model was asked about, by key (SweepPlan.asking), and when. */
+  private asked = new Map<string, number>();
   constructor(o: { db: Db; owner: string; host: EngineHost; guc: () => Promise<GucFacts>; clock?: () => number }) {
     this.db = o.db; this.owner = o.owner; this.host = o.host; this.guc = o.guc; this.clock = o.clock || Date.now;
   }
@@ -74,6 +80,9 @@ export class Organizer {
   async start(jobs: Jobs) {
     this.jobs = jobs;
     await jobs.queue("organizer.sweep", async ({ kind }: { kind: SweepKind }) => { await this.sweep(kind); }, { retries: 1, delay: 120 });
+    // Event sweeps have a queue of their own where one waits at a time: every change used to queue another, and they
+    // ran back to back (twelve model calls in four minutes after one chat).
+    await jobs.queue("organizer.event", async () => { await this.sweep("event"); }, { retries: 1, delay: 120, policy: "short" });
     await jobs.queue("organizer.tick", async () => { await this.tick(); }, { retries: 0 });
     // A reminder rings on its minute (each sends one of these when it is set); the tick catches any that slipped.
     await jobs.queue("organizer.remind", async () => { await this.ring(); }, { retries: 1, delay: 30 });
@@ -112,7 +121,7 @@ export class Organizer {
     const [row] = await this.db.query<{ last_at: Date | null }>("select last_at from organizer_sweeps where owner_id = $1 and kind = 'event'", [this.owner]);
     const wait = Math.max(EVENT_DEBOUNCE_S, Math.ceil((ms(row?.last_at) + EVENT_GAP_S * 1000 - this.clock()) / 1000));
     this.host.log("info", `[organizer] ${reason}: event sweep in ${wait}s`);
-    if (this.jobs) { await this.jobs.send("organizer.sweep", { kind: "event" }, { singletonKey: "organizer-event", startAfter: wait }); return wait; }
+    if (this.jobs) { await this.jobs.send("organizer.event", {}, { singletonKey: "organizer-event", startAfter: wait }); return wait; }
     if (!this.timer) { this.timer = setTimeout(() => { this.timer = undefined; void this.sweep("event").catch(() => {}); }, wait * 1000); this.timer.unref?.(); }
     return wait;
   }
@@ -125,6 +134,20 @@ export class Organizer {
     if (!this.host.complete) return null;
     const snap = await this.workspace();
     return this.host.complete({ system, user, model: snap.organizer?.model, reasoning: snap.organizer?.reasoning });
+  }
+
+  /** Only an ask with something in it the model hasn't seen in the last day is made; the rest is the rules' (as
+   *  without a model). An ask with no keys is always made. */
+  private worthAsking(keys?: string[]) {
+    if (!keys?.length) return true;
+    const now = this.clock();
+    for (const [k, at] of this.asked) if (now - at > ASKED_FOR_MS) this.asked.delete(k);
+    return keys.some((k) => !this.asked.has(k));
+  }
+  private noteAsked(keys?: string[]) {
+    const now = this.clock();
+    for (const k of keys || []) this.asked.set(k, now);
+    while (this.asked.size > 2000) this.asked.delete(this.asked.keys().next().value!);
   }
 
   // ---------- A sweep ----------
@@ -211,9 +234,10 @@ export class Organizer {
     // answers, nothing proposed is taken (owner, 2026-11-27: no automated function overrides the AI).
     let plan = planSweep(kind, facts, { done, lastDay: last?.last_day || undefined, now: nowCard, mutes, watches, voice: s.level !== "quiet" });
     let called = false;
-    if (plan.ask && this.host.complete) {
+    if (plan.ask && this.host.complete && this.worthAsking(plan.asking)) {
       try {
         const reply = await this.host.complete({ ...plan.ask, model: snap.organizer?.model, reasoning: snap.organizer?.reasoning }); called = true; plan = readReply(reply, plan, snap, done);
+        this.noteAsked(plan.asking);
       }
       catch (e) { this.host.log("warn", "[organizer] model: " + (e as Error).message); }
     }

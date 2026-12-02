@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { parseStudy, studyRequest } from "../core/study.ts";
 import {
   archiveLimits,
+  onlyArchived,
   packSubject,
   unpackSubject,
   type SubjectArchive,
@@ -71,4 +72,17 @@ test("subject archive includes source bytes and rejects missing files and unsafe
   } finally {
     Object.assign(archiveLimits, saved);
   }
+});
+
+test("a subject with Google Drive links not brought in yet still exports: the ZIP names only its own files", async () => {
+  // The owner's Data Structures subject (2026-12-03): four "drive:<id>" sources failed the whole export.
+  const space = { id: "subject", kind: "subject" as const, name: "DSA", description: "", memory: "", sources: ["file", "drive:1955rmE5FQv3787gECfsxiTuc-cwO6AC3", "gone"] };
+  const chats = [{ id: "c", title: "t", spaceId: "subject", updated: 1, messages: [{ id: "m", role: "user" as const, content: "hi", attachments: ["file", "drive:abc"] }, { id: "n", role: "assistant" as const, content: "ok" }] }];
+  const kept = onlyArchived(space, chats, (id) => id === "file");
+  assert.deepEqual(kept.space.sources, ["file"]);
+  assert.deepEqual(kept.chats[0].messages[0].attachments, ["file"]);
+  assert.equal("attachments" in kept.chats[0].messages[1], false, "a message without attachments stays without");
+  const files = [{ id: "file", name: "notes.txt", size: 5, type: "text/plain", created: 1, spaceId: "subject" }];
+  const packed = await packSubject({ format: "clem-subject", version: 1, space: kept.space, files, chats: kept.chats, studySets: [], edits: {} }, { file: strToU8("hello") });
+  assert.deepEqual((await unpackSubject(packed)).manifest.space.sources, ["file"]);
 });

@@ -20,9 +20,11 @@ export class Jobs {
   }
   start() { return this.boss.start(); }
   stop() { return this.boss.stop({ graceful: true, timeout: 5000, close: false }); }
-  /** A queue whose failed jobs retry up to `retries` times, with exponential backoff from `delay` seconds. */
-  async queue(name: string, handler: JobHandler, o: { retries?: number; delay?: number; poll?: number } = {}) {
-    await this.boss.createQueue(name, { retryLimit: o.retries ?? 3, retryDelay: o.delay ?? 60, retryBackoff: true });
+  /** A queue whose failed jobs retry up to `retries` times, with exponential backoff from `delay` seconds. `policy`
+   *  "short": at most one job waits in it per singleton key, so sending again while one waits adds nothing (pg-boss
+   *  ignores `singletonKey` on a standard queue: every send was another job). */
+  async queue(name: string, handler: JobHandler, o: { retries?: number; delay?: number; poll?: number; policy?: "standard" | "short" } = {}) {
+    await this.boss.createQueue(name, { retryLimit: o.retries ?? 3, retryDelay: o.delay ?? 60, retryBackoff: true, ...(o.policy ? { policy: o.policy } : {}) });
     await this.boss.work(name, { pollingIntervalSeconds: o.poll ?? 15 }, async ([job]) => handler(job.data));
   }
   send(name: string, data: object = {}, o: { singletonKey?: string; startAfter?: number } = {}) { return this.boss.send(name, data, o); }

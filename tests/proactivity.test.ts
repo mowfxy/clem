@@ -300,6 +300,32 @@ test("engine: no change, no model call; new words in the main thread ask once", 
   } finally { await engine.close(); }
 });
 
+test("engine: what the model already saw and left is not asked again; something new is", async () => {
+  // The owner's VPS (2026-11-29..12-02): a file the model left unfiled went back to it on every sweep, every ten
+  // minutes for hours, whenever anything else in the workspace changed.
+  const clock = { t: T(SUN, "13:00") }, ws = empty();
+  ws.files.push({ id: "f1", name: "scan 0042.pdf", created: clock.t });
+  const { engine, h, o } = await engineWith(ws, clock);
+  try {
+    await o.sweep("event");
+    ws.chats[0].messages.push({ id: "u1", role: "user", content: "hi", at: clock.t });
+    clock.t += 600_000;
+    assert.equal((await o.sweep("event")).called, true);
+    assert.ok(h.calls[0].user.includes("scan 0042.pdf"));
+    for (const date of ["2026-12-20", "2026-12-21", "2026-12-22"]) {
+      ws.spaces[0].examDate = date; clock.t += 600_000;
+      const r = await o.sweep("event");
+      assert.equal(r.changed, true); assert.equal(r.called, false, "nothing new to ask about on " + date);
+    }
+    assert.equal(h.calls.length, 1);
+    ws.chats[0].messages.push({ id: "u2", role: "user", content: "When is the physics quiz?", at: clock.t });
+    clock.t += 600_000;
+    assert.equal((await o.sweep("event")).called, true, "new words from the person ask again");
+    ws.spaces[0].examDate = "2026-12-23"; clock.t += 25 * 3600_000;
+    assert.equal((await o.sweep("event")).called, true, "a day later the file is asked about again");
+  } finally { await engine.close(); }
+});
+
 test("engine: Clem judges all the news in one call and says each thing in its own message; urgent first, deduped; no cards", async () => {
   const clock = { t: T(SUN, "13:00") };
   const { engine, h, o } = await engineWith(empty(), clock, () => '{"levels":[{"i":0,"level":"notify","why":"Reading for the quiz","say":"Read chapter 3 before Thursday."},{"i":1,"level":"silent","why":"Nothing to do"},{"i":3,"level":"digest","why":"Routine"}]}');
@@ -433,6 +459,17 @@ test("engine: the timed jobs' schedules follow settings and survive a restart", 
     assert.equal((await jobs.schedules("organizer.tick")).length, 1);
     await engine.close();
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("engine: many changes queue one event sweep, not one each", async () => {
+  // The owner's VPS (2026-12-02): eight workspace pushes queued eight sweeps, and each asked the model.
+  const dir = await mkdtemp(join(tmpdir(), "clem-pro-"));
+  const engine = await Engine.open("pro-owner", { ...fakeHost(), paths: { data: dir, migrations } }, { jobs: true });
+  try {
+    for (let i = 0; i < 5; i++) await engine.organizer.poke("workspace");
+    const [row] = await engine.db.query<{ n: number }>("select count(*)::int as n from pgboss.job where name = 'organizer.event' and state = 'created'");
+    assert.equal(row.n, 1);
+  } finally { await engine.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
 test("engine: news is never lost to the level: balanced says it at midday, quiet keeps it for the next card", async () => {
