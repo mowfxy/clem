@@ -52,7 +52,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
 
   // The model: an API key typed for the worker, else a CLI signed in on this server, else rules only.
   const modelKey = o.complete ? undefined : await secrets.get<ModelKey>("model");
-  const cli = modelKey || o.complete ? undefined : await cliComplete({ data, warm: true });
+  const cli = modelKey || o.complete ? undefined : await cliComplete({ data, warm: true, log: (m) => log("warn", m) });
   const base: Complete | undefined = o.complete || (modelKey ? apiComplete(modelKey) : cli?.complete);
   const model = modelKey ? "api" : cli || o.complete ? "cli" : "none";
   log("info", `[worker] model: ${model}${cli ? " (" + cli.name + ")" : ""}`);
@@ -146,7 +146,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
   };
   // Telegram's main thread here (no study answers, no files: those are done in the app on the PC).
   if (complete) agent = new WorkerAgent({
-    owner: config.owner, complete, engine: () => engine!, ws, files, clock: o.clock, log: (m) => log("warn", m),
+    owner: config.owner, complete, engine: () => engine!, ws, files, clock: o.clock, log: (m) => log("warn", m), info: (m) => log("info", m),
     vps: (tool) => vpsTools.run(config.owner, tool),
     vpsPerform: (ask) => vpsTools.perform(config.owner, ask),
     state, waiting: () => waiting.items(),

@@ -106,15 +106,17 @@ test("the agent always has certificates to check Google's servers, even in an im
 test("the worker answers through the agent: the rules as its system prompt, the message as the prompt, no tools", async () => {
   const data = await fakeInstall(), seen: string[][] = [];
   try {
-    const complete = antigravityComplete(data, { start: fake("ok", seen) });
+    const model = antigravityModel(data, { start: fake("ok", seen) }), complete = model.complete;
     const out = await complete({ system: "You are Clem.", user: "What's due tomorrow?" });
     assert.ok(out.length > 0);
     assert.deepEqual(seen[0], ["--uid="], "the registry's arguments");
     // Each answer is an agent of its own, ended with its helper once the answer is in (the agent can't close a
     // conversation, and every conversation keeps a helper of about 150 MB).
+    await model.ended();
     assert.equal(running[0].exitCode !== null || running[0].signalCode !== null, true, "the answer's agent ended");
     await complete({ system: "You are Clem.", user: "And Friday?" });
     assert.equal(seen.length, 2);
+    await model.ended();
     assert.deepEqual(await readdir(join(data, "tmp", "agy")), [], "each agent's temporary folder goes with it");
   } finally { await cleanup(data); }
 });
@@ -129,6 +131,7 @@ test("the worker keeps one signed-in agent ready: it is the sign-in check, an an
     assert.match(await model.complete({ system: "s", user: "u" }), /^Hello from/);
     for (let i = 0; i < 100 && seen.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
     assert.equal(seen.length, 2, "the next agent started once the answer was in");
+    await model.ended();
     assert.ok(ended(0), "the answer's agent ended");
     for (let i = 0; i < 100 && ended(1); i++) await new Promise((r) => setTimeout(r, 20));
     assert.ok(!ended(1), "the next one waits");
@@ -159,6 +162,20 @@ test("with memory to spare, the next agent gets ready while an answer runs, so a
     assert.equal(during, 2, "the next agent started while the answer ran");
     await model.complete({ system: "s", user: "u" });
     assert.ok(seen.length <= 4, "never more than one waiting");
+    await model.stop();
+  } finally { await cleanup(data); }
+});
+
+test("the answer comes back as soon as it is in: the agent is killed at once, its folders cleared after", async () => {
+  const data = await fakeInstall(), seen: string[][] = [];
+  try {
+    const model = antigravityModel(data, { start: fake("ok", seen) });
+    assert.match(await model.complete({ system: "s", user: "u" }), /^Hello from/);
+    // Before: the answer waited for the agent to exit and its folders to be removed (up to five seconds a step).
+    assert.equal((await readdir(join(data, "tmp", "agy"))).length, 1, "returned before the agent's folder was cleared");
+    await model.ended();
+    assert.ok(running[0].exitCode !== null || running[0].signalCode !== null, "the agent ended");
+    assert.deepEqual(await readdir(join(data, "tmp", "agy")), [], "its folder still goes");
     await model.stop();
   } finally { await cleanup(data); }
 });

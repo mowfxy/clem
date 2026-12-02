@@ -22,6 +22,7 @@ import { ANTIGRAVITY_REGISTRY, ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, 
 /** How the PC names a Gemini model (desktop/antigravity.ts ANTIGRAVITY_PREFIX). */
 const ANTIGRAVITY_PREFIX = "antigravity:";
 import type { Complete } from "./headless.ts";
+import { ChatLost } from "./chat.ts";
 
 const PLATFORMS: Record<string, { key: string; file: string }> = { x64: { key: "linux-x86_64", file: "x86_64" }, arm64: { key: "linux-aarch64", file: "arm64" } };
 /** The largest download accepted (Google's archives are a few hundred MB at most). */
@@ -266,7 +267,7 @@ const AT_ONCE = 2;
 /** Free memory above which the next agent starts while an answer runs (one agent and its helper take about 550 MB), so
  *  the next step of a reply doesn't wait for it; below it, the next one starts once the answer's agent has ended. */
 const ROOM_FOR_TWO = 1.5 * 1024 ** 3;
-export type AgyModel = { complete: Complete; signedIn: () => Promise<boolean>; stop: () => Promise<void> };
+export type AgyModel = { complete: Complete; signedIn: () => Promise<boolean>; stop: () => Promise<void>; ended: () => Promise<void> };
 
 /** The worker's model through the agent: each answer is one conversation on an agent of its own (see "Processes"), its
  *  rules as the conversation's system prompt, no tools. `keep` (the worker): one agent, started and signed in ahead,
@@ -274,6 +275,8 @@ export type AgyModel = { complete: Complete; signedIn: () => Promise<boolean>; s
 export function antigravityModel(data: string, o: { start?: Parameters<typeof openAgy>[2]; keep?: boolean; /** Tests: free memory. */ free?: () => number } = {}): AgyModel {
   const free = o.free || freemem;
   let spare: { live: Promise<Live>; at: number } | null = null, active = 0, stopped = false;
+  /** Agents of answers already given, still being cleared away. */
+  const ends = new Set<Promise<void>>();
   const queue: (() => void)[] = [];
   const warm = () => {
     if (stopped || spare) return spare?.live;
@@ -296,9 +299,42 @@ export function antigravityModel(data: string, o: { start?: Parameters<typeof op
   const turn = async () => { if (active >= AT_ONCE) await new Promise<void>((r) => queue.push(r)); active++; };
   const done = () => { active--; queue.shift()?.(); };
   if (o.keep) warm()?.catch(() => {});
-  const complete: Complete = async ({ system, user, model, reasoning }) => {
+  const me = {};
+  type Kept = { l: Live; session: string };
+  /** One message on a conversation of the agent, its text when it answered. */
+  const ask = async (l: Live, session: string, text: string) => {
+    let out = "";
+    l.text.set(session, (t) => { out += t; });
+    try { await l.acp.request("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, STEP_MS); }
+    catch (e) {
+      l.acp.notify("session/cancel", { sessionId: session });
+      const m = reason(e);
+      if (/authentication required|not authenticated|unauthenticated|invalid_grant/i.test(m)) throw new SignedOutAgy("Gemini on your VPS is signed out. Set up the AI again in Settings.");
+      throw Error(/SUBSCRIPTION_REQUIRED/.test(m) ? "Google says this account has no Gemini plan." : /timed out/.test(m) ? "Gemini on your VPS took too long to answer." : m || "Gemini on your VPS couldn't answer.");
+    } finally { l.text.delete(session); }
+    // A turn that failed comes back as a message of its own ("Usage Limit Reached", "Agent execution error: …"): it is
+    // an error, never an answer handed on as if Gemini had said it.
+    const problem = replyProblem(out);
+    if (problem) throw problem.kind === "signed-out" ? new SignedOutAgy("Gemini on your VPS is signed out. Set up the AI again in Settings.") : Error(problem.message.replace(/ Try again later or pick another model\.| Check Gemini in Settings → Models\.| Check your Google AI plan, or pick another model\./, ""));
+    if (!out.trim()) throw Error("Gemini on your VPS gave an empty answer.");
+    return out.trim();
+  };
+  /** The answer's agent goes with its helper: killed at once (stopAgy signals its group before anything else), its
+   *  folders cleared after, while Clem already uses this answer (waiting for that held every step of a reply up to five
+   *  seconds). */
+  const end = (l: Live) => { const ending = stopAgy(l, data).catch(() => {}); ending.finally(() => ends.delete(ending)); ends.add(ending); };
+  const complete: Complete = async ({ system, user, model, reasoning, chat }) => {
+    // A kept conversation (a reply's next step, or the next Telegram message): the same agent and session, only what is new.
+    if (chat?.followUp) {
+      const k = chat.heldBy<Kept>(me);
+      if (k.l.acp.closed) { chat.end(); throw new ChatLost("Gemini's conversation ended."); }
+      await turn();
+      try { return await ask(k.l, k.session, user); }
+      catch (e) { chat.end(); throw e; }
+      finally { done(); }
+    }
     await turn();
-    let l: Live | undefined;
+    let l: Live | undefined, kept = false;
     try {
       l = await take();
       // Room for two: the next agent gets ready while this one answers.
@@ -308,26 +344,19 @@ export function antigravityModel(data: string, o: { start?: Parameters<typeof op
       if (!session) throw Error("Gemini on your VPS didn't open a conversation.");
       l.sessions.push(session);
       await chooseModel(l, session, created, model, reasoning);
-      let text = "";
-      l.text.set(session, (t) => { text += t; });
-      try { await l.acp.request("session/prompt", { sessionId: session, prompt: [{ type: "text", text: user }] }, STEP_MS); }
-      catch (e) {
-        l.acp.notify("session/cancel", { sessionId: session });
-        const m = reason(e);
-        if (/authentication required|not authenticated|unauthenticated|invalid_grant/i.test(m)) throw new SignedOutAgy("Gemini on your VPS is signed out. Set up the AI again in Settings.");
-        throw Error(/SUBSCRIPTION_REQUIRED/.test(m) ? "Google says this account has no Gemini plan." : /timed out/.test(m) ? "Gemini on your VPS took too long to answer." : m || "Gemini on your VPS couldn't answer.");
-      } finally { l.text.delete(session); }
-      // A turn that failed comes back as a message of its own ("Usage Limit Reached", "Agent execution error: …"): it is
-      // an error, never an answer handed on as if Gemini had said it.
-      const problem = replyProblem(text);
-      if (problem) throw problem.kind === "signed-out" ? new SignedOutAgy("Gemini on your VPS is signed out. Set up the AI again in Settings.") : Error(problem.message.replace(/ Try again later or pick another model\.| Check Gemini in Settings → Models\.| Check your Google AI plan, or pick another model\./, ""));
-      if (!text.trim()) throw Error("Gemini on your VPS gave an empty answer.");
-      return text.trim();
+      const text = await ask(l, session, user);
+      if (chat) {
+        // Kept for the conversation's next step; let go when it ends, and between Telegram messages when memory is short.
+        const live = l;
+        chat.hold(me, { l: live, session } satisfies Kept, () => { end(live); if (o.keep) warm()?.catch(() => {}); }, () => { if (free() <= ROOM_FOR_TWO) chat.end(); });
+        kept = true;
+      }
+      return text;
     } finally {
-      // The answer's agent goes with its helper; the next one is started now, while Clem uses this answer.
-      if (l) await stopAgy(l, data);
+      if (l && !kept) end(l);
       done();
-      if (o.keep) warm()?.catch(() => {});
+      // The next one is started now (while a conversation keeps its agent, only with room for two).
+      if (o.keep && (!kept || free() > ROOM_FOR_TWO)) warm()?.catch(() => {});
     }
   };
   return {
@@ -339,7 +368,9 @@ export function antigravityModel(data: string, o: { start?: Parameters<typeof op
       if (live) return live.then(() => true, () => false);
       return agySignedIn(data, o.start);
     },
-    stop: async () => { stopped = true; const s = spare; spare = null; if (s) await s.live.then((l) => stopAgy(l, data), () => {}); },
+    stop: async () => { stopped = true; const s = spare; spare = null; if (s) await s.live.then((l) => stopAgy(l, data), () => {}); await Promise.all([...ends]); },
+    /** Tests: the agents of answers already given are gone, with their folders. */
+    ended: () => Promise.all([...ends]).then(() => {}),
   };
 }
 /** The person's main-thread model on the PC ("antigravity:<id>", State.organizer) and its thinking level, chosen on a new
