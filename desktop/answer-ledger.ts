@@ -43,6 +43,20 @@ const median = (values: number[]) => {
   return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 };
 
+/** The median milliseconds to each stage, of the answers that reached it: the answer's own (`stages`: session, prompt,
+ *  thought, text, screen) and, prefixed "prep.", Clem's preparation before it (`prepStages`), with the window's wait. */
+export function stageMedians(entries: AnswerEntry[]) {
+  const seen = new Map<string, number[]>();
+  const add = (name: string, ms: unknown) => { if (typeof ms === "number" && Number.isFinite(ms)) seen.set(name, [...(seen.get(name) || []), ms]); };
+  for (const e of entries) {
+    add("window", e.windowMs);
+    for (const [name, ms] of Object.entries(e.prepStages || {})) add("prep." + name, ms);
+    add("prep", e.prepMs);
+    for (const [name, ms] of Object.entries(e.stages || {})) add(name, ms);
+  }
+  return Object.fromEntries([...seen].map(([name, list]) => [name, { answers: list.length, medianMs: median(list) }]));
+}
+
 /** Per provider: answers, failures, medians of time, steps and calls, the share on a kept session, and tokens per answer. */
 export function summarizeLedger(entries: AnswerEntry[]) {
   const by = new Map<string, AnswerEntry[]>();

@@ -284,7 +284,9 @@ test("chats typed in the app run on the laptop: nothing in their path waits for 
   assert.ok(send.length > 1000 && !/vpsRunsJobs|onTelegram|tgComplete/.test(send));
   assert.equal((app.match(/vpsRunsJobs/g) || []).length, 1, "only the scheduled routines defer to the worker");
   // GUC's Now card never holds a message back for long while it comes from the worker.
-  assert.match(send, /await gucNowQuick\(\)/);
+  // (It starts beside file reading and is awaited when the request is built.)
+  assert.match(send, /gucNowSoon = [^;]*gucNowQuick\(\)/);
+  assert.match(send, /guc: await gucNowSoon/);
   assert.match(app, /GUC_NOW_WAIT_MS = 1200/);
   // A routine run by hand from a chat here is thought by the laptop's AI even while the worker keeps the routines.
   assert.match(main, /clem\.run_routine" && typeof tool\.id === "string" && await vpsManagers\.get\(user\.id\)\?\.remote\(\)/);

@@ -43,9 +43,14 @@ export class LiveScreen {
   /** What the last finished step showed of its reply. */
   private last = "";
   private put: (text: string) => void;
-  /** How much of a message is held: NOTE_HOLD, or 0 on a request where no tool can follow (nothing is a note). */
+  /** How much of a message is held: NOTE_HOLD, or 0 where nothing written can turn out to be a note before a
+   *  {"kinetra":…} request: a request with no tools, or one whose tools are native (a native call shows no text, and
+   *  the note before it is folded under "Task completed" when the call starts). */
   private hold: number;
-  constructor(put: (text: string) => void, hold = NOTE_HOLD) { this.put = put; this.hold = hold; }
+  /** The hold from the first text-protocol request on: a CLI offered the native tool that writes {"kinetra":…}
+   *  instead (one without MCP support) is holding its notes back again for the rest of the answer. */
+  private fallback: number;
+  constructor(put: (text: string) => void, hold = NOTE_HOLD, fallback = hold) { this.put = put; this.hold = hold; this.fallback = fallback; }
   private show(end: number) {
     // Trailing blank space waits for the text after it; a message's leading blank lines never show.
     end = this.text.slice(0, end).trimEnd().length;
@@ -71,7 +76,9 @@ export class LiveScreen {
     // Text shown from an earlier message of this step (a long note before a web search) stays as its own paragraph.
     if (!reply.startsWith(this.text.slice(0, this.delivered))) this.step();
     this.text = reply;
-    const lead = toolRequests(reply) || brokenToolRequest(reply) ? requestLead(reply) : reply;
+    const request = !!(toolRequests(reply) || brokenToolRequest(reply));
+    if (request) this.hold = Math.max(this.hold, this.fallback);
+    const lead = request ? requestLead(reply) : reply;
     this.show(lead ? reply.indexOf(lead) + lead.length : 0);
     this.last = reply.slice(0, this.delivered);
     this.step();

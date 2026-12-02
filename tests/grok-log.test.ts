@@ -27,17 +27,23 @@ test('the follower reads only lines written after it starts, across partial writ
   const seen:GrokLogEvent[]=[];
   const follow=await followGrokLog(home,7,event=>seen.push(event),20);
   const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
-  const retry=line(7,'shell.turn.inference_retry',{attempt:1,max_retries:15});
-  appendFileSync(file,retry.slice(0,30));
-  await wait(80);
-  assert.deepEqual(seen,[],'a half-written line waits for its end');
-  appendFileSync(file,retry.slice(30)+'\n'+line(9,'shell.turn.inference_done')+'\n');
-  await wait(80);
-  assert.deepEqual(seen,[{kind:'retry',attempt:1,max:15,reason:undefined}]);
-  writeFileSync(file,line(7,'shell.turn.inference_done')+'\n');
-  await wait(80);
-  assert.deepEqual(seen.at(-1),{kind:'done'});
-  follow.stop();
+  // Waits for what should arrive instead of a fixed time: next to the rest of the suite a poll can come late.
+  const until=async(ready:()=>boolean,what:string)=>{for(const end=Date.now()+10_000;!ready();await wait(20))if(Date.now()>end)assert.fail(`${what} never arrived: ${JSON.stringify(seen)}`);};
+  // The follower polls on a timer: it is stopped even when an assertion fails, or this file's process never exits
+  // and the whole `npm test` run waits for it forever.
+  try{
+    const retry=line(7,'shell.turn.inference_retry',{attempt:1,max_retries:15});
+    appendFileSync(file,retry.slice(0,30));
+    await wait(80);
+    assert.deepEqual(seen,[],'a half-written line waits for its end');
+    appendFileSync(file,retry.slice(30)+'\n'+line(9,'shell.turn.inference_done')+'\n');
+    await until(()=>seen.length>0,'the retry');
+    await wait(60);
+    assert.deepEqual(seen,[{kind:'retry',attempt:1,max:15,reason:undefined}]);
+    writeFileSync(file,line(7,'shell.turn.inference_done')+'\n');
+    await until(()=>seen.length>1,'the line after rotation');
+    assert.deepEqual(seen.at(-1),{kind:'done'});
+  }finally{follow.stop();}
   appendFileSync(file,line(7,'shell.turn.inference_start')+'\n');
   await wait(80);
   assert.equal(seen.length,2,'nothing arrives after stop');
