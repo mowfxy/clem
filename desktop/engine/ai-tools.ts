@@ -1,7 +1,8 @@
 // The AI's GUC tools, run for one owner (docs/GUC-VPS-ENGINE.md → AI tools): each kinetra "guc.*" request becomes
 // owner-scoped engine reads, and the result is compact text with #/app/guc links to cite. The engine is per owner;
 // a request is refused when the engine is not the signed-in owner's.
-import { announcementsText, correctionsText, deadlinesText, deadlineWindow, fileTextPage, findItem, GUC_GUIDE, gradesText, attendanceText, gucAction, label, link, mailListText, mailText, materialsText, readArgs, resolveSubject, scheduleDays, scheduleText, searchText, since, type Resolved, type ToolSubject } from "../../core/guc/ai-tools.ts";
+import { announcementsText, correctionsText, courseFamily, deadlinesText, deadlineWindow, fileTextPage, findItem, freshnessLine, GUC_ACTIONS, GUC_GUIDE, gradesText, attendanceText, gucAction, label, link, mailListText, mailText, materialsText, readArgs, resolveSubject, scheduleDays, scheduleText, searchText, since, STALE_MS, type GucAction, type MailLine, type Resolved, type ToolSubject } from "../../core/guc/ai-tools.ts";
+import type { GucStatus } from "../../core/guc/types.ts";
 import { applyCorrections, fingerprint, matches, ruleSentence, staleRule, type Correction, type RecordTarget, type Rule } from "../../core/guc/corrections.ts";
 import { mailTextId } from "../../core/guc/deadline-ai.ts";
 import { cairoInstant, nameOnly, whenText } from "../../core/guc/deadlines.ts";
@@ -29,116 +30,199 @@ export type GucToolContext = {
   /** The VPS worker, while it runs Clem's jobs: its database is the one the hub shows, so every guc.* request (reads,
    *  corrections, re-reads) runs there. A worker too old for it says "Not allowed" and the request runs here. */
   remote?: (request: Record<string, unknown>, ctx: { subjects: ToolSubject[]; scope?: string; now?: number }) => Promise<string | { error: string }>;
+  /** false: a stale copy is never read from GUC first (the VPS's fallback here, where the VPS is the one that reads GUC). */
+  refresh?: false;
 };
+
+/** The reads: answered from what Clem synced, each headed with how fresh it is (core/guc/ai-tools.ts freshnessLine). */
+const READS = new Set<GucAction>(["guc.schedule", "guc.deadlines", "guc.announcements", "guc.materials", "guc.grades", "guc.attendance", "guc.search", "guc.mail"]);
+/** How long the GUC tools wait, in ms (tests shorten them). `fresh`: a read waits this long for GUC to be read again when
+ *  Clem's copy is stale (STALE_MS), then answers from the copy, saying how old it is; the sync goes on either way.
+ *  `resync`: guc.resync, guc.reread and guc.rebuild wait this long, then say GUC is still being read. `tool`: the most a
+ *  slow request (a file or a message read from GUC now) may take, half that for the rest; the turn never hangs on GUC.
+ *  `remoteRead`: the VPS's answer to a read; past it, the read is answered from this PC's copy, saying so. */
+export const GUC_TOOL_LIMITS = { fresh: 20_000, resync: 60_000, tool: 120_000, remoteRead: 45_000 };
+const SLOW: GucAction[] = ["guc.read", "guc.save", "guc.resync", "guc.reread", "guc.rebuild"];
+class TimedOut extends Error { constructor() { super("timed out"); this.name = "TimedOut"; } }
+/** `p`, or TimedOut after `ms` (p keeps running: a sync still finishes and is kept). */
+export function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new TimedOut()), ms); (timer as { unref?: () => void }).unref?.(); })]).finally(() => clearTimeout(timer));
+}
 
 /** One guc.* request's result: text for the model, or { error }. */
 export async function runGucTool(ctx: GucToolContext, request: Record<string, unknown>): Promise<string | { error: string }> {
   if (ctx.engine.owner !== ctx.owner) throw Error("GUC tools: the engine is not this owner's.");
-  if (ctx.remote && gucAction(request.action)) {
+  const action = gucAction(request.action);
+  if (ctx.remote && action) {
+    const read = READS.has(action);
     try {
-      const out = await ctx.remote(request, { subjects: ctx.subjects, scope: ctx.scope, now: ctx.now });
+      const out = await within(ctx.remote(request, { subjects: ctx.subjects, scope: ctx.scope, now: ctx.now }), read ? GUC_TOOL_LIMITS.remoteRead : GUC_TOOL_LIMITS.tool + 30_000);
       ctx.changed?.();
       return out;
     } catch (e) {
-      if (!/Not allowed|No such method/.test(String((e as Error)?.message))) return { error: "Your VPS couldn't do that just now: " + String((e as Error)?.message || "no answer").slice(0, 200) };
+      const said = String((e as Error)?.message || "no answer");
+      if (!/Not allowed|No such method/.test(said)) {
+        // A read can still be answered from this PC's copy of GUC (its header says how old it is); a change can't.
+        if (read && (await ctx.engine.status().catch(() => undefined))?.lastSync) {
+          const local = await runGucTool({ ...ctx, remote: undefined, refresh: false }, request);
+          return typeof local === "string" ? `[Your VPS ${e instanceof TimedOut ? "didn't answer in time" : "couldn't answer"}: this is from this PC's own copy of GUC.]\n${local}` : local;
+        }
+        return { error: e instanceof TimedOut ? "Your VPS didn't answer in time. Say so and offer to try again in a minute." : "Your VPS couldn't do that just now: " + said.slice(0, 200) };
+      }
     }
   }
-  const action = gucAction(request.action);
-  if (!action) return { error: `Unknown GUC action "${String(request.action)}". ${GUC_GUIDE}` };
+  if (!action) return { error: `Unknown GUC action "${String(request.action)}". The actions are ${GUC_ACTIONS.join(", ")}; {"action":"guc.help"} explains each.` };
   if (action === "guc.help") return GUC_GUIDE;
   const parsed = readArgs(action, request);
   if (!parsed.ok) return { error: parsed.error };
   const a = parsed.args as Record<string, any>, e = ctx.engine, now = ctx.now ?? Date.now();
   try {
-    if (!(await e.status()).connected) return { error: "GUC isn't connected. The person can connect it in Settings → Connectors → GUC." };
+    let status = await e.status();
+    if (!status.connected) return { error: "GUC isn't connected. The person can connect it in Settings → Connectors → GUC." };
+    if (READS.has(action) && ctx.refresh !== false) status = await freshen(e, status, now);
     const [links, courses] = await Promise.all([e.links(), e.courses()]);
     const course = resolveSubject(a.subject, { links, courses, subjects: ctx.subjects, scope: ctx.scope });
-    if (course && "error" in course) return course;
-    const need = (): Resolved | { error: string } => course || { error: `${action} needs "subject" (a subject's name, @mention or course code).${links.length ? " Linked: " + links.map((l) => `${ctx.subjects.find((s) => s.id === l.subjectId)?.name || l.name} (${l.code})`).join(", ") + "." : ""}` };
-    switch (action) {
-      case "guc.schedule": {
-        const days = scheduleDays(a.range, now);
-        if ("error" in days) return days;
-        return scheduleText((await e.schedule(days.days[0])).slots, days.days, course || undefined);
-      }
-      case "guc.deadlines": {
-        const w = deadlineWindow(a.range, now);
-        if ("error" in w) return w;
-        return deadlinesText(await e.deadlines(), w, now, course || undefined);
-      }
-      case "guc.announcements": {
-        const from = since(a.since, now);
-        if (Number.isNaN(from)) return { error: `"since" is a date (YYYY-MM-DD) or a number of days ("7d").` };
-        const limit = a.limit ?? 15, items = [];
-        let cursor: string | undefined, more = false;
-        // Newest first, a page at a time, until the window or the limit ends it.
-        for (let page = 0; page < 4; page++) {
-          const p = await e.announcements({ courseKey: course?.courseKey, cursor });
-          for (const x of p.items) if ((from === undefined || x.firstSeen >= from) && (!a.unread || !x.read)) items.push(x);
-          cursor = p.next;
-          if (!cursor || items.length >= limit || (from !== undefined && (p.items.at(-1)?.firstSeen ?? 0) < from)) { more = !!cursor && from === undefined; break; }
-        }
-        return announcementsText(items.slice(0, limit), { more: more || items.length > limit }, course || undefined);
-      }
-      case "guc.materials": {
-        const c = need();
-        if ("error" in c) return c;
-        return materialsText(await e.materials(c.courseKey), c);
-      }
-      case "guc.search": {
-        const hits = await e.search(a.query);
-        return searchText(hits, a.query, course || undefined);
-      }
-      case "guc.grades": return gradesText(await e.grades(), course || undefined, await e.term());
-      case "guc.attendance": return attendanceText((await e.term()).attendance, course || undefined);
-      case "guc.read": return readFile(ctx, a.file, a.from, course || undefined);
-      case "guc.mail": {
-        // The AI reading a message for the person never marks it read; only their own open in the hub does.
-        if (a.id) return mailText(await e.mailMessage(a.id, { markRead: false }));
-        const m = await e.mail();
-        return mailListText(m.items, { limit: a.limit ?? 20, query: a.query, missed: m.missed });
-      }
-      case "guc.save": {
-        const id = await findMaterial(e, a.file, course || undefined);
-        if (!id) return { error: `No CMS file "${a.file}". List a subject's files with {"action":"guc.materials","subject":…}.` };
-        if (typeof id === "object") return id;
-        const r = await e.saveFile(id, a.drive !== undefined ? { drive: a.drive } : {});
-        ctx.changed?.();
-        return `${r.already ? "Already saved" : "Saved"} ${r.name} to their files${r.subjectId ? " (under its subject)" : ""}${r.drive ? `, and uploaded it to Google Drive → ${r.drive.folder}` : ""}. Say so in one short sentence.`;
-      }
-      case "guc.settings": return settings(ctx, a, a.everywhere ? "all" : need());
-      case "guc.correct": return correctItem(ctx, a, course || undefined, now);
-      case "guc.learn": {
-        const rule = toRule(a.rule);
-        const c = await e.correct({ kind: "rule", ...(course && rule.type !== "max_age" ? { courseKey: course.courseKey } : {}), patch: { rule, text: a.text }, label: a.text });
-        return `Learned${course ? ` for ${label(course)}` : ""}: ${c.label} Clem's deadline reader follows it from the next sync on${rule.type === "note" ? "" : ", and the code enforces it"}. Say so in one plain sentence.`;
-      }
-      case "guc.corrections": return correctionsText(await e.corrections(), course || undefined);
-      case "guc.uncorrect": {
-        const c = await e.uncorrect(a.id);
-        return c ? `Lifted: ${c.label}. ${c.kind === "rule" ? "Clem no longer follows that rule." : "It is back as Clem read it."} Say so in one plain sentence.` : { error: "No correction in force has that id. guc.corrections lists them." };
-      }
-      case "guc.resync": {
-        const r = await e.resync(course?.courseKey);
-        return `Read GUC again${course ? ` for ${label(course)}` : ""}: ${r.events ? `${r.events} new thing${r.events === 1 ? "" : "s"} found` : "nothing new"}${r.missed.length ? `; couldn't read ${r.missed.join(", ")} this time` : ""}. Corrections still hold. Say so plainly.`;
-      }
-      case "guc.reread": return reread(ctx, a.message, course || undefined, need);
-      case "guc.rebuild": {
-        const c = need();
-        if ("error" in c) return c;
-        const count = async () => (await e.deadlines()).filter((d) => d.courseKey === c.courseKey && !d.done && d.source !== "portal").length;
-        const was = await count();
-        await e.rebuild(c.courseKey);
-        const is = await count();
-        return `Cleared what Clem had worked out for ${label(c)} and read it again from GUC: ${is} upcoming item${is === 1 ? "" : "s"} now (was ${was}). Their corrections still hold. Say so plainly.`;
-      }
-      case "guc.link": return relink(ctx, a.subject, a.course);
+    let body: string | { error: string };
+    if (course && "error" in course) {
+      // "Physics" for Physics III (t) and (P): a read answers for each part rather than asking which.
+      const family = READS.has(action) ? courseFamily(course.options) : null;
+      if (!family) return { error: course.error };
+      const parts: string[] = [];
+      for (const c of family) { const r = await within(act(ctx, action, a, c, now), GUC_TOOL_LIMITS.tool / 2); if (typeof r === "string") parts.push(r); }
+      if (!parts.length) return { error: course.error };
+      body = `"${a.subject}" is ${family.length} GUC courses, ${family.map(label).join(" and ")}: each is below.\n\n${parts.join("\n\n")}`;
+    } else {
+      body = await within(act(ctx, action, a, course || undefined, now), SLOW.includes(action) ? GUC_TOOL_LIMITS.tool : GUC_TOOL_LIMITS.tool / 2);
     }
+    if (typeof body !== "string" || !READS.has(action) || (action === "guc.mail" && a.id)) return body;
+    // Mail's own miss is said by the mail list itself; the others go in the header.
+    const missed = (status.stats?.missed || []).filter((m) => m !== "mail");
+    return `${freshnessLine({ lastSync: status.lastSync, syncing: status.syncing, error: status.error, passwordNeeded: status.passwordNeeded, missed }, now)}\n${body}`;
   } catch (error) {
+    if (error instanceof TimedOut) return { error: "GUC took too long to answer. Say so plainly and offer to try again; never guess what it would have said." };
     const g = asGucError(error);
     return { error: g.message || "GUC couldn't be read right now." };
   }
-  return { error: "Unknown GUC action." };
+}
+
+/** Clem's copy older than STALE_MS (or never synced): GUC is read again first, waiting at most GUC_TOOL_LIMITS.fresh. Not while
+ *  the password is needed (that would hammer GUC into a lockout) or after GUC refused it: the header says why. */
+async function freshen(e: Engine, status: GucStatus, now: number) {
+  const old = !status.lastSync || now - status.lastSync > STALE_MS;
+  if (!old || status.passwordNeeded || status.error?.kind === "auth") return status;
+  const sync = e.sync();
+  sync.catch(() => {});
+  try { await within(sync, GUC_TOOL_LIMITS.fresh); } catch { /* still running, or failed: the header says so */ }
+  return e.status();
+}
+
+/** One request against one course (or none). */
+async function act(ctx: GucToolContext, action: GucAction, a: Record<string, any>, course: Resolved | undefined, now: number): Promise<string | { error: string }> {
+  const e = ctx.engine;
+  const need = async (): Promise<Resolved | { error: string }> => {
+    if (course) return course;
+    const links = await e.links();
+    return { error: `${action} needs "subject" (a subject's name, @mention or course code).${links.length ? " Linked: " + links.map((l) => `${ctx.subjects.find((s) => s.id === l.subjectId)?.name || l.name} (${l.code})`).join(", ") + "." : ""}` };
+  };
+  switch (action) {
+    case "guc.schedule": {
+      const days = scheduleDays(a.range, now);
+      if ("error" in days) return days;
+      return scheduleText((await e.schedule(days.days[0])).slots, days.days, course);
+    }
+    case "guc.deadlines": {
+      const w = deadlineWindow(a.range, now);
+      if ("error" in w) return w;
+      return deadlinesText(await e.deadlines(), w, now, course);
+    }
+    case "guc.announcements": {
+      const from = since(a.since, now);
+      if (Number.isNaN(from)) return { error: `"since" is a date (YYYY-MM-DD) or a number of days ("7d").` };
+      const limit = a.limit ?? 15, items = [];
+      let cursor: string | undefined, more = false;
+      // Newest first, a page at a time, until the window or the limit ends it.
+      for (let page = 0; page < 4; page++) {
+        const p = await e.announcements({ courseKey: course?.courseKey, cursor });
+        for (const x of p.items) if ((from === undefined || x.firstSeen >= from) && (!a.unread || !x.read)) items.push(x);
+        cursor = p.next;
+        if (!cursor || items.length >= limit || (from !== undefined && (p.items.at(-1)?.firstSeen ?? 0) < from)) { more = !!cursor && from === undefined; break; }
+      }
+      return announcementsText(items.slice(0, limit), { more: more || items.length > limit }, course);
+    }
+    case "guc.materials": {
+      const c = await need();
+      if ("error" in c) return c;
+      return materialsText(await e.materials(c.courseKey), c);
+    }
+    case "guc.search": return searchText(await e.search(a.query), a.query, course);
+    case "guc.grades": return gradesText(await e.grades(), course, await e.term());
+    case "guc.attendance": return attendanceText((await e.term()).attendance, course);
+    case "guc.read": return readFile(ctx, a.file, a.from, course);
+    case "guc.mail": {
+      // The AI reading a message for the person never marks it read; only their own open in the hub does.
+      if (a.id) return openMail(e, a.id);
+      const m = await e.mail();
+      return mailListText(m.items, { limit: a.limit ?? 20, query: a.query, missed: m.missed });
+    }
+    case "guc.save": {
+      const id = await findMaterial(e, a.file, course);
+      if (!id) return { error: `No CMS file "${a.file}". List a subject's files with {"action":"guc.materials","subject":…}.` };
+      if (typeof id === "object") return id;
+      const r = await e.saveFile(id, a.drive !== undefined ? { drive: a.drive } : {});
+      ctx.changed?.();
+      return `${r.already ? "Already saved" : "Saved"} ${r.name} to their files${r.subjectId ? " (under its subject)" : ""}${r.drive ? `, and uploaded it to Google Drive → ${r.drive.folder}` : ""}. Say so in one short sentence.`;
+    }
+    case "guc.settings": return settings(ctx, a, a.everywhere ? "all" : await need());
+    case "guc.correct": return correctItem(ctx, a, course, now);
+    case "guc.learn": {
+      const rule = toRule(a.rule);
+      const c = await e.correct({ kind: "rule", ...(course && rule.type !== "max_age" ? { courseKey: course.courseKey } : {}), patch: { rule, text: a.text }, label: a.text });
+      return `Learned${course ? ` for ${label(course)}` : ""}: ${c.label} Clem's deadline reader follows it from the next sync on${rule.type === "note" ? "" : ", and the code enforces it"}. Say so in one plain sentence.`;
+    }
+    case "guc.corrections": return correctionsText(await e.corrections(), course);
+    case "guc.uncorrect": {
+      const c = await e.uncorrect(a.id);
+      return c ? `Lifted: ${c.label}. ${c.kind === "rule" ? "Clem no longer follows that rule." : "It is back as Clem read it."} Say so in one plain sentence.` : { error: "No correction in force has that id. guc.corrections lists them." };
+    }
+    case "guc.resync": {
+      const r = await waitForGuc(e.resync(course?.courseKey));
+      if (!r) return stillReading(course);
+      return `Read GUC again${course ? ` for ${label(course)}` : ""}: ${r.events ? `${r.events} new thing${r.events === 1 ? "" : "s"} found` : "nothing new"}${r.missed.length ? `; couldn't read ${r.missed.join(", ")} this time` : ""}. Corrections still hold. Say so plainly.`;
+    }
+    case "guc.reread": return reread(ctx, a.message, course, need);
+    case "guc.rebuild": {
+      const c = await need();
+      if ("error" in c) return c;
+      const count = async () => (await e.deadlines()).filter((d) => d.courseKey === c.courseKey && !d.done && d.source !== "portal").length;
+      const was = await count();
+      if (!(await waitForGuc(e.rebuild(c.courseKey)))) return stillReading(c);
+      const is = await count();
+      return `Cleared what Clem had worked out for ${label(c)} and read it again from GUC: ${is} upcoming item${is === 1 ? "" : "s"} now (was ${was}). Their corrections still hold. Say so plainly.`;
+    }
+    case "guc.link": return relink(ctx, a.subject, a.course);
+    case "guc.help": return GUC_GUIDE;
+  }
+}
+/** A re-read of GUC, waited for at most GUC_TOOL_LIMITS.resync; undefined while it is still running (it goes on and is kept). */
+async function waitForGuc<T>(p: Promise<T>): Promise<T | undefined> {
+  p.catch(() => {});
+  try { return await within(p, GUC_TOOL_LIMITS.resync); } catch (e) { if (e instanceof TimedOut) return undefined; throw e; }
+}
+const stillReading = (course?: Resolved) => `Clem is still reading GUC${course ? ` for ${label(course)}` : ""} (it can take a few minutes); what it finds shows in GUC and Coming up as soon as it is done. Say so plainly, and answer now only from what is already there.`;
+
+/** One message's whole text, read from GUC now. When GUC can't be reached, what the last sync kept (sender, subject and
+ *  the start of the text) is given instead, saying so, rather than nothing. */
+async function openMail(e: Engine, id: string): Promise<string | { error: string }> {
+  try { return mailText(await e.mailMessage(id, { markRead: false })); } catch (error) {
+    const items = (await e.mail().catch(() => ({ items: [] as MailLine[] }))).items, kept = items.find((m) => m.id === id);
+    if (!kept) {
+      // Not in the Inbox Clem knows: the id is wrong (or GUC answered nothing at all, which is said as it is).
+      if (items.length) return { error: `No GUC mail has the id "${id}". List the Inbox with {"action":"guc.mail"} and use an id from there.` };
+      throw error;
+    }
+    return `[Couldn't open the whole message from GUC just now (${asGucError(error).message}); this is what the last sync kept: the start of the text only. Say so if the answer needs the rest.]\nFrom: ${kept.from}\nSubject: ${kept.subject}\nReceived: ${kept.received}${kept.attachments ? "\nHas attachments" : ""} ${link("mail")}\n\n${kept.preview || "(no preview)"}`;
+  }
 }
 
 /** The material a "file" names: its id (or guc_<id>), else a file name or title, in the course first. */
@@ -388,7 +472,7 @@ async function restore(ctx: GucToolContext, item: string, list: HubDeadline[], c
   return `Brought back: ${mine.map((c) => c.label).join("; ")} is undone, and it shows as Clem read it. Say so in one plain sentence.`;
 }
 /** guc.reread: a course's texts (or one message) read again for dates, quietly. */
-async function reread(ctx: GucToolContext, message: string | undefined, course: Resolved | undefined, need: () => Resolved | { error: string }) {
+async function reread(ctx: GucToolContext, message: string | undefined, course: Resolved | undefined, need: () => Promise<Resolved | { error: string }>) {
   const e = ctx.engine;
   let courseKey = course?.courseKey, ids: string[] | undefined, note = "";
   if (message) {
@@ -401,11 +485,11 @@ async function reread(ctx: GucToolContext, message: string | undefined, course: 
       if (Date.parse(mail!.received) < (ctx.now ?? Date.now()) - 21 * 864e5) note = ` That mail is from ${mail!.received.slice(0, 10)}, over three weeks old, so Clem takes no dates from it.`;
     }
   }
-  if (!courseKey) { const c = need(); if ("error" in c) return c; courseKey = c.courseKey; }
+  if (!courseKey) { const c = await need(); if ("error" in c) return c; courseKey = c.courseKey; }
   const name = course ? label(course) : (await e.courses()).find((c) => c.key === courseKey)?.code || "that course";
   const count = async () => (await e.deadlines()).filter((d) => d.courseKey === courseKey && !d.done && d.source !== "portal").length;
   const was = await count();
-  await e.reread(courseKey, ids);
+  if (!(await waitForGuc(e.reread(courseKey, ids)))) return stillReading(course);
   const is = await count();
   return `Read ${message ? "that message" : `${name}'s posts and mail`} again for dates: ${name} has ${is} upcoming item${is === 1 ? "" : "s"} (was ${was}).${note} Corrections still hold. Say so plainly.`;
 }

@@ -76,20 +76,29 @@ export async function markAllRead(db: Db, owner: string, courseKey?: string) {
   return { marked: rows.length };
 }
 
-const weekDate = (w: string) => /(\d{4}-\d{2}-\d{2})/.exec(w)?.[1];
-/** One course's files by week, newest week first, in the CMS's own order inside a week. */
+/** A week's date as YYYY-MM-DD: the CMS writes "Week: 2026-11-2" for 2 November, which must sort before "2026-11-23". */
+export const weekDate = (w: string) => { const m = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(w); return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : undefined; };
+/** One course's files by week, as the CMS lists them: newest week first, each file under the week GUC lists it in, and
+ *  in GUC's own order inside a week (the latest snapshot keeps the course page's order; ids are not upload order: a
+ *  week's "Midterm Exams.zip" can come first with a later id). A week without a date keeps its place on the page, after
+ *  the dated ones; a file the snapshot doesn't hold yet goes after the ones it does, by id. Weeks never interleave. */
 export async function materials(db: Db, owner: string, courseKey: string): Promise<HubMaterials> {
-  const rows = await db.query<{ material_id: string; week: string; title: string; kind: string; url: string; first_seen: Date; stored: boolean }>(`select m.material_id, m.week, m.title, m.kind, m.url, m.first_seen,
-      exists (select 1 from file_objects f where f.owner_id = m.owner_id and f.file_id = 'guc:' || m.material_id) as stored
-    from guc_materials m where m.owner_id = $1 and m.course_key = $2 order by m.material_id`, [owner, courseKey]);
-  const weeks = new Map<string, HubMaterial[]>();
-  for (const r of rows) {
+  const rows = await db.query<{ material_id: string; week: string; title: string; kind: string; url: string; first_seen: Date; stored: boolean; pos: number | null }>(`select m.material_id, m.week, m.title, m.kind, m.url, m.first_seen,
+      exists (select 1 from file_objects f where f.owner_id = m.owner_id and f.file_id = 'guc:' || m.material_id) as stored, p.pos::int as pos
+    from guc_materials m
+    left join (select x.item->>'id' as id, min(x.n) as pos from (select data from guc_snapshots where owner_id = $1 order by id desc limit 1) s,
+      jsonb_array_elements(coalesce(s.data->'materials', '[]'::jsonb)) with ordinality as x(item, n) where x.item->>'courseKey' = $2 group by 1) p on p.id = m.material_id
+    where m.owner_id = $1 and m.course_key = $2 order by p.pos nulls last, m.material_id`, [owner, courseKey]);
+  const weeks = new Map<string, { at: number; items: HubMaterial[] }>();
+  rows.forEach((r, i) => {
     const { name, type } = materialFile(r.url, r.title);
     let week = weeks.get(r.week);
-    if (!week) weeks.set(r.week, (week = []));
-    week.push({ id: r.material_id, courseKey, week: r.week, title: r.title, kind: r.kind, name, type, firstSeen: ms(r.first_seen), stored: r.stored });
-  }
-  return { courseKey, weeks: [...weeks].map(([week, items]) => ({ week, date: weekDate(week), items })).sort((a, b) => (b.date || "").localeCompare(a.date || "") || a.week.localeCompare(b.week)) };
+    if (!week) weeks.set(r.week, (week = { at: i, items: [] }));
+    week.items.push({ id: r.material_id, courseKey, week: r.week, title: r.title, kind: r.kind, name, type, firstSeen: ms(r.first_seen), stored: r.stored });
+  });
+  return { courseKey, weeks: [...weeks].map(([week, w]) => ({ week, date: weekDate(week), items: w.items, at: w.at }))
+    .sort((a, b) => (a.date && b.date ? b.date.localeCompare(a.date) : a.date ? -1 : b.date ? 1 : 0) || a.at - b.at)
+    .map(({ at: _at, ...w }) => w) };
 }
 
 /** File names and announcements across courses; every word must appear. */

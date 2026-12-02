@@ -7,9 +7,10 @@ import { z } from "zod";
 import { settingsUpdateCard } from "./cards.ts";
 import { codeKey, normCode } from "./codes.ts";
 import { addDays, attendanceName, cairo, endsAt, hubPath, relativeDue, type HubAnnouncement, type HubCourse, type HubDeadline, type HubGrade, type HubHit, type HubMaterials, type HubTerm } from "./hub.ts";
+import { cairoInstant } from "./deadlines.ts";
 import { matchCourse } from "./match.ts";
 import type { SubjectLink } from "./settings.ts";
-import type { GucAttendance, GucSlot } from "./types.ts";
+import type { GucAttendance, GucErrorKind, GucSlot } from "./types.ts";
 
 export const GUC_ACTIONS = ["guc.schedule", "guc.announcements", "guc.materials", "guc.read", "guc.grades", "guc.attendance", "guc.deadlines", "guc.search", "guc.mail", "guc.save", "guc.settings", "guc.help",
   "guc.correct", "guc.learn", "guc.corrections", "guc.uncorrect", "guc.resync", "guc.reread", "guc.rebuild", "guc.link"] as const;
@@ -40,7 +41,8 @@ export const CORRECT_GUIDE = `Clem can correct anything it shows, at once, when 
 /** The guide (like FIND_GUIDE in core/file-tools.ts): one line per action. Byte-stable, so a prompt that carries it caches. */
 export const GUC_GUIDE = `GUC (the person's university: CMS courses, schedule, grades; Cairo time; the GUC week is Sat–Thu). Read it with these kinetra requests, never from memory; cite what you use as a Markdown link on its own words, like [Quiz 2](#/app/guc/deadlines/<id>), never a bare #/app/… route. "subject" is a subject's name, @mention, id or a course code ("CSEN 701"); in a subject's chat it defaults to that subject.
 - {"kinetra":{"action":"guc.schedule","range":"today"|"tomorrow"|"week"|"next week"|"sunday"|"YYYY-MM-DD"|"YYYY-MM-DD..YYYY-MM-DD"}}: classes by day.
-- {"kinetra":{"action":"guc.deadlines","range":"7d"|"14d"|"month"|"all"|"past","subject":…}}: due dates, soonest first.
+Each read starts with "[GUC synced … ago …]": answer from it, and when it says data is old, partial or failed, say that plainly rather than presenting it as current. Nothing listed is never "nothing exists": say what range or course you looked at. When a name fits two parts of one course (Physics III (t) and (P)), the result covers each.
+- {"kinetra":{"action":"guc.deadlines","range":"7d"|"14d"|"today"|"tomorrow"|"thursday"|"this week"|"next week"|"month"|"YYYY-MM-DD"|"YYYY-MM-DD..YYYY-MM-DD"|"all"|"past","subject":…}}: due dates and exam seats, soonest first. For "what's due"/"what do I have" questions use "all" unless they named a time.
 - {"kinetra":{"action":"guc.announcements","subject":…,"since":"YYYY-MM-DD"|"7d","unread":true}}: course news, newest first.
 - {"kinetra":{"action":"guc.materials","subject":…}}: a course's CMS files by week, with ids.
 - {"kinetra":{"action":"guc.read","file":"<file id or name>","from":N}}: a CMS file's text (PDF, slides, Word, sheets) by page or slide, read into memory only (nothing is saved); a long one says where to continue. Use it to answer, summarise or solve a file.
@@ -102,7 +104,7 @@ export type ToolSubject = { id: string; name: string; description?: string; exam
 export type Resolved = { courseKey: string; code: string; name: string; subjectId?: string; subjectName?: string };
 /** Which course `arg` means: a linked subject (id, @mention, name, fuzzy), a course key or code, or a course's name.
  *  No arg is the chat's own subject when it is linked (`scope`), else null (every course). */
-export function resolveSubject(arg: string | undefined, d: { links: SubjectLink[]; courses: Pick<HubCourse, "key" | "code" | "name" | "active">[]; subjects: ToolSubject[]; scope?: string }): Resolved | { error: string } | null {
+export function resolveSubject(arg: string | undefined, d: { links: SubjectLink[]; courses: Pick<HubCourse, "key" | "code" | "name" | "active">[]; subjects: ToolSubject[]; scope?: string }): Resolved | { error: string; options?: Resolved[] } | null {
   const named = (subjectId: string) => d.subjects.find((s) => s.id === subjectId)?.name;
   const fromLink = (l: SubjectLink): Resolved => ({ courseKey: l.courseKey, code: l.code, name: l.name, subjectId: l.subjectId, subjectName: named(l.subjectId) });
   const fromCourse = (c: Pick<HubCourse, "key" | "code" | "name">): Resolved => { const l = d.links.find((x) => x.courseKey === c.key); return l ? fromLink(l) : { courseKey: c.key, code: c.code, name: c.name }; };
@@ -127,9 +129,24 @@ export function resolveSubject(arg: string | undefined, d: { links: SubjectLink[
   const m = matchCourse({ name: s }, pool);
   const pick = (p: (typeof pool)[number]) => ("link" in p && p.link ? fromLink(p.link) : fromCourse((p as { course: Pick<HubCourse, "key" | "code" | "name"> }).course));
   if (m.best && (m.sure || (m.best.score >= 0.6 && !m.alternatives.some((a) => a.score >= m.best!.score - 0.05 && pick(a.item).courseKey !== pick(m.best!.item).courseKey)))) return pick(m.best.item);
-  const options = [m.best, ...m.alternatives].filter(Boolean).map((c) => pick(c!.item)).filter((r, i, all) => all.findIndex((x) => x.courseKey === r.courseKey) === i).slice(0, 4);
+  // Only the courses about as likely as the best are offered: "Physics 3" is one of the two Physics III courses, never
+  // Mathematics III or Basic German 3 because they share the "3".
+  const close = m.best ? [m.best, ...m.alternatives.filter((a) => a.score >= m.best!.score - AMBIGUOUS)] : [];
+  const options = close.map((c) => pick(c.item)).filter((r, i, all) => all.findIndex((x) => x.courseKey === r.courseKey) === i).slice(0, 4);
   const linked = d.links.map((l) => `${named(l.subjectId) || l.name} (${l.code})`).join(", ");
-  return { error: options.length ? `"${s}" could be ${options.map(label).join(" or ")}: say which.` : `No subject or course matches "${s}".${linked ? ` Linked subjects: ${linked}.` : ""}` };
+  const all = d.courses.filter((c) => c.active).map((c) => `${c.code} ${c.name}`).join(", ");
+  return options.length ? { error: `"${s}" could be ${options.map(label).join(" or ")}: say which.`, options }
+    : { error: `No subject or course matches "${s}".${linked ? ` Linked subjects: ${linked}.` : ""}${all ? ` This term's courses: ${all}.` : ""}` };
+}
+/** How close behind the best match another course must score to be offered beside it. */
+const AMBIGUOUS = 0.12;
+/** Courses one name covers on purpose: GUC splits a course into parts that share its name and differ only by a
+ *  bracket ("Physics III (t)" for the tutorials and lectures, "Physics III (P)" for the labs). Asking "which one?"
+ *  there is no help: a read answers for each. Null when the options are different courses. */
+export function courseFamily(options: Resolved[] | undefined): Resolved[] | null {
+  if (!options || options.length < 2 || options.length > 3) return null;
+  const bare = (r: Resolved) => r.name.toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return options.every((o) => bare(o) && bare(o) === bare(options[0])) ? options : null;
 }
 export const label = (r: Resolved) => `${r.subjectName ? r.subjectName + " · " : ""}${r.code}${r.name && r.name !== r.subjectName ? " " + r.name : ""}`;
 
@@ -157,16 +174,40 @@ export function scheduleDays(r: string | undefined, now: number): { days: string
   }
   return { error: `Unknown range "${r}". Use today, tomorrow, week, next week, a weekday, YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD.` };
 }
-/** A deadline window as [from, to] in ms: "7d", "14d" (the default), "week", "month", "all" (upcoming), "past". */
+/** Midnight starting a Cairo day, daylight saving included (Egypt keeps summer time: +03:00 from late April). */
+const dayStart = (day: string) => cairoInstant(+day.slice(0, 4), +day.slice(5, 7), +day.slice(8, 10), 0, 0);
+/** A deadline window as [from, to] in ms, in Cairo days: "7d"/"7 days"/"next 7 days"/"2 weeks", "14d" (the default),
+ *  "today", "tomorrow", a weekday ("thursday", "next monday"), "week" (the next 7 days), "this week" (to the end of
+ *  this Sat–Thu GUC week), "next week" (the GUC week after), "month" (31 days), "this month", "next month", a date
+ *  "YYYY-MM-DD" or "YYYY-MM-DD..YYYY-MM-DD", "all" (upcoming) and "past". A model words a range many ways: each of
+ *  these is a question a student asks, so none is refused. */
 export function deadlineWindow(r: string | undefined, now: number): { from: number; to: number } | { error: string } {
-  const s = (r || "14d").trim().toLowerCase(), d = /^(\d{1,3})\s*d(ays?)?$/.exec(s);
-  if (d) return { from: now, to: now + Number(d[1]) * 864e5 };
-  if (s === "week" || s === "next week") return { from: now, to: now + 7 * 864e5 };
+  const s = (r || "14d").trim().toLowerCase().replace(/\s+/g, " ").replace(/^(the|in the) /, ""), today = cairo(now).ymd;
+  const days = (from: string, n: number) => ({ from: Math.max(now, dayStart(from)), to: dayStart(addDays(from, n)) });
+  const n = /^(?:next )?(\d{1,3}) ?(d|days?|w|weeks?)$/.exec(s);
+  if (n) return { from: now, to: now + Number(n[1]) * (n[2].startsWith("w") ? 7 : 1) * 864e5 };
+  if (s === "week" || s === "7d" || s === "coming week") return { from: now, to: now + 7 * 864e5 };
   if (s === "month") return { from: now, to: now + 31 * 864e5 };
-  if (s === "all" || s === "upcoming") return { from: now, to: Infinity };
-  if (s === "past") return { from: -Infinity, to: now };
-  if (s === "today") return { from: now, to: Date.parse(addDays(cairo(now).ymd, 1) + "T00:00:00+02:00") };
-  return { error: `Unknown range "${r}". Use 7d, 14d, week, month, all or past.` };
+  if (s === "all" || s === "upcoming" || s === "future" || s === "everything") return { from: now, to: Infinity };
+  if (s === "past" || s === "overdue" || s === "done" || s === "before") return { from: -Infinity, to: now };
+  if (s === "today") return days(today, 1);
+  if (s === "tomorrow") return { from: dayStart(addDays(today, 1)), to: dayStart(addDays(today, 2)) };
+  const sat = addDays(today, -((weekdayOf(today) + 1) % 7));
+  if (s === "this week") return { from: now, to: dayStart(addDays(sat, 7)) };
+  if (s === "next week") return { from: dayStart(addDays(sat, 7)), to: dayStart(addDays(sat, 14)) };
+  const month = (y: number, m: number) => `${y + Math.floor((m - 1) / 12)}-${String(((m - 1) % 12) + 1).padStart(2, "0")}-01`;
+  const [y, m] = [+today.slice(0, 4), +today.slice(5, 7)];
+  if (s === "this month") return { from: now, to: dayStart(month(y, m + 1)) };
+  if (s === "next month") return { from: dayStart(month(y, m + 1)), to: dayStart(month(y, m + 2)) };
+  const wd = DAYS.findIndex((d) => s === d || s === d.slice(0, 3) || s === "next " + d || s === "this " + d || s === "on " + d);
+  if (wd >= 0) { const day = addDays(today, ((wd - weekdayOf(today) + 7) % 7) || (s.startsWith("next") ? 7 : 0)); return days(day, 1); }
+  const [a, b] = s.split(/\s*(?:\.\.|to|–|—)\s*/);
+  if (ymd(a) && (!b || ymd(b))) {
+    const end = addDays(b || a, 1);
+    if (end <= a) return { error: "The range ends before it starts." };
+    return { from: dayStart(a), to: dayStart(end) };
+  }
+  return { error: `Unknown range "${r}". Use 7d, 14d, today, tomorrow, a weekday, this week, next week, month, YYYY-MM-DD, YYYY-MM-DD..YYYY-MM-DD, all or past.` };
 }
 /** "7d" or a date as ms; undefined when there is none, NaN when it can't be read. */
 export function since(s: string | undefined, now: number) {
@@ -185,8 +226,33 @@ const LIST = 40;
 const FILES = 250;
 const more = (n: number, what: string, hint: string) => (n > 0 ? `\n…and ${n} more ${what} (${hint}).` : "");
 
+// ---------- How fresh the data is ----------
+/** Older than this, a read refreshes GUC first (desktop/engine/ai-tools.ts) and says how old the data is. The engine
+ *  reads GUC every few minutes while it runs, so data this old means it was off (the laptop asleep) or GUC refused. */
+export const STALE_MS = 3 * 3_600_000;
+const PARTS: Record<string, string> = { courses: "the course list", schedule: "the schedule", grades: "grades", transcript: "the transcript", midterms: "midterms", coursework: "coursework marks", exams: "exam seats", attendance: "attendance", mail: "mail" };
+export type Freshness = { lastSync?: number; syncing?: boolean; error?: { kind: GucErrorKind; message: string }; passwordNeeded?: boolean; missed?: string[] };
+const ago = (ms: number) => ms < 60_000 ? "just now" : ms < 3_600_000 ? `${Math.round(ms / 60_000)} min ago` : ms < 48 * 3_600_000 ? `${Math.round(ms / 3_600_000)} h ago` : `${Math.round(ms / 864e5)} days ago`;
+/** One line before every read: when GUC was last read, and what may be missing or old, so the model never presents
+ *  old or partial data as current. Plain when all is well ("GUC synced 4 min ago."). */
+export function freshnessLine(f: Freshness, now: number) {
+  if (!f.lastSync) return `[GUC: the first sync hasn't finished${f.syncing ? " (it is running now)" : ""}, so this may be incomplete: say so.]`;
+  const age = Math.max(0, now - f.lastSync), c = cairo(f.lastSync), stale = age > STALE_MS;
+  const notes = [
+    f.passwordNeeded ? "GUC stopped accepting their password, so nothing new is read until they enter it again in Settings → Connectors → GUC" : "",
+    !f.passwordNeeded && f.error ? `the latest try failed (${f.error.message})` : "",
+    f.missed?.length ? `the last sync couldn't read ${f.missed.map((m) => PARTS[m] || (/^[A-Z]{2,5} ?\d/.test(m) ? m + "'s page" : m)).join(", ")}, so that part may be older` : "",
+    f.syncing ? "a sync is running now" : "",
+  ].filter(Boolean);
+  return `[GUC synced ${ago(age)} (${WD[c.weekday]} ${c.ymd} ${c.time} Cairo)${notes.length ? "; " + notes.join("; ") : ""}.${stale || f.passwordNeeded || f.error ? " Tell them how old this is when it matters." : ""}]`;
+}
+
+/** Whether a row is the course's: by code, else (a row the sync couldn't give a code) by its name. */
+const flat = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+const sameCourse = (row: { code?: string; name?: string }, course: Resolved) => row.code ? codeKey(row.code) === codeKey(course.code) : !!row.name && flat(row.name) === flat(course.name);
+
 export function scheduleText(slots: GucSlot[], days: string[], course?: Resolved) {
-  const mine = course ? slots.filter((s) => codeKey(s.code) === codeKey(course.code)) : slots;
+  const mine = course ? slots.filter((s) => sameCourse(s, course)) : slots;
   const lines = days.map((day) => {
     const name = DAYS[weekdayOf(day)];
     const today = mine.filter((s) => s.day.toLowerCase() === name).sort((a, b) => a.period - b.period);
@@ -199,7 +265,12 @@ export function scheduleText(slots: GucSlot[], days: string[], course?: Resolved
 export function deadlinesText(list: HubDeadline[], w: { from: number; to: number }, now: number, course?: Resolved) {
   const inside = list.filter((d) => (!course || d.courseKey === course.courseKey) && Date.parse(d.due) >= w.from && Date.parse(d.due) <= w.to);
   const sorted = w.to === now ? inside.sort((a, b) => Date.parse(b.due) - Date.parse(a.due)) : inside.sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
-  if (!sorted.length) return `No deadlines${course ? " for " + label(course) : ""} in that range.`;
+  if (!sorted.length) {
+    // Never a bare "none": what lies outside the range is said, so "nothing this week" isn't read as "nothing at all".
+    const later = list.filter((d) => (!course || d.courseKey === course.courseKey) && Date.parse(d.due) > w.to && endsAt(d) > now).sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
+    const span = w.to === Infinity ? "coming up" : w.from === -Infinity ? "before now" : `between ${relativeDue(w.from, now).date} and ${relativeDue(w.to - 60_000, now).date}`;
+    return `No deadlines${course ? " for " + label(course) : ""} ${span} in Coming up.${later.length ? ` The next one after that: ${later[0].code || "Course"} ${clip(later[0].title, 80)} on ${relativeDue(later[0].due, now).date} (${later.length} later in all; range "all" lists them).` : ""}`;
+  }
   // Each says what it is, when (a day-only one says so, one by group names the days), where, and what it covers; the
   // portal's exam seats are in the same list.
   return `Deadlines${course ? " for " + label(course) : ""}:\n` + sorted.slice(0, LIST).map((d) => {
@@ -259,9 +330,19 @@ export function attendanceText(list: GucAttendance[], course?: Resolved) {
   const mine = course ? list.filter((a) => codeKey(a.code || a.course) === codeKey(course.code)) : list;
   if (!mine.length) return `No attendance${course ? " for " + label(course) : ""} on the portal yet.`;
   return `Attendance this term ${link("attendance")}:\n` + mine.map((a) => {
-    const missed = a.sessions.filter((x) => x.status === "absent").map((x) => x.session).slice(0, 8);
-    return `- ${a.code ? a.code + " " : ""}${attendanceName(a)}: ${a.warning ? (a.level || "warning " + a.warning) + (a.warning >= 3 ? " (last warning)" : "") : "no warning"}${a.total ? ` · absent ${a.absent} of ${a.total} sessions` : ""}${missed.length ? "\n  absent: " + missed.join("; ") : ""}`;
+    const missed = a.sessions.filter((x) => x.status === "absent").map((x) => sessionLabel(x.session));
+    const level = !a.warning ? "no warning" : `${/^\d?$/.test(a.level.trim()) ? "warning level " + a.warning : a.level}${a.warning >= 3 ? " (the last warning: one more absence can bar the exam)" : ""}`;
+    return `- ${a.code ? a.code + " " : ""}${attendanceName(a)}: ${level}${a.total ? ` · absent ${a.absent} of ${a.total} sessions` : ""}${missed.length ? "\n  absent: " + missed.slice(0, 12).join("; ") + (missed.length > 12 ? `; and ${missed.length - 12} more` : "") : ""}`;
   }).join("\n");
+}
+
+/** The portal's session name ("W26 - DE 303 - Basic German 3 - 3 MET II 3G T010 Tutorial @2026.10.15 - Regular - Slot3 -
+ *  2h") as a person says it: "Tutorial Thu 2026-10-15, slot 3". Anything else is kept as it is. */
+export function sessionLabel(session: string) {
+  const m = /\b(Lecture|Tutorial|Practical|Lab)\b[^@]*@\s*(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:.*?\bSlot\s*(\d+))?/i.exec(session);
+  if (!m) return clip(session, 120);
+  const day = `${m[2]}-${m[3].padStart(2, "0")}-${m[4].padStart(2, "0")}`;
+  return `${m[1]} ${WD[weekdayOf(day)]} ${day}${m[5] ? ", slot " + m[5] : ""}`;
 }
 
 export function searchText(hits: HubHit[], query: string, course?: Resolved) {

@@ -176,6 +176,17 @@ export class Engine {
     return { slots, deadlines: list.filter((d) => !d.done), links, now };
   }
 
+  /** A request on the reader client (a message or a file read now). GUC can refuse one NTLM exchange of a live client
+   *  (a dropped connection reads as 401) or the client may hold a password since changed: one refusal is tried again
+   *  on a new client before it counts. */
+  private async withReader<T>(run: (reader: GucClient) => Promise<T>): Promise<T> {
+    this.reader ||= new GucClient(await this.signIn(), this.http, this.sleep);
+    try { return await run(this.reader); } catch (e) {
+      if (!(e instanceof GucError && e.kind === "auth")) throw e;
+      this.reader = new GucClient(await this.signIn(), this.http, this.sleep);
+      return run(this.reader);
+    }
+  }
   private key() { return "guc-" + this.owner; }
   private credentials() { return this.host.secrets.get<Credentials>(this.key()); }
   /** The credentials for a request to GUC; none while the password is needed, so nothing hammers GUC into a lockout. */
@@ -373,8 +384,7 @@ export class Engine {
    *  hub's open (the `gucMailMessage` request, which passes only the id) marks it read, on Exchange and here at once, so
    *  it shows read even if GUC refuses; the AI passes `{ markRead: false }` and leaves it as it was. */
   async mailMessage(id: string, o: { markRead?: boolean } = { markRead: true }): Promise<MailMessage> {
-    this.reader ||= new GucClient(await this.signIn(), this.http, this.sleep);
-    const { marked: _m, ...message } = await readMessage(this.reader, id, { markRead: o.markRead === true });
+    const { marked: _m, ...message } = await this.withReader((reader) => readMessage(reader, id, { markRead: o.markRead === true }));
     if (o.markRead === true) { await read.markMailOpened(this.db, this.owner, id); this.version++; }
     return message;
   }
@@ -603,8 +613,7 @@ export class Engine {
           const temp = viewing && await viewing.then((f) => readFile(f.path), () => undefined);
           if (temp) bytes = new Uint8Array(temp);
           else {
-            this.reader ||= new GucClient(await this.signIn(), this.http, this.sleep);
-            bytes = (await fetchFile(this.reader, m.url)).bytes;
+            bytes = (await this.withReader((reader) => fetchFile(reader, m.url))).bytes;
           }
         }
         const text = await extractText(bytes, name, type);
@@ -639,8 +648,7 @@ export class Engine {
     let job = this.temp.get(materialId);
     if (!job) {
       job = (async () => {
-        this.reader ||= new GucClient(await this.signIn(), this.http, this.sleep);
-        const file = await fetchFile(this.reader, m.url);
+        const file = await this.withReader((reader) => fetchFile(reader, m.url));
         await mkdir(this.tempDir(), { recursive: true });
         const path = join(this.tempDir(), materialId.replace(/[^\w-]/g, "_") + extname(name));
         await writeFile(path, file.bytes);
