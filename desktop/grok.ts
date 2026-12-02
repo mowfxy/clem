@@ -4,7 +4,7 @@ import {copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile} from 'n
 import {basename, extname, join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {installedPath} from './cli-install.ts';
-import {SessionLost,UsageLimit,unsupportedFlag} from './kinetra-turn.ts';
+import {SessionLost,Transient,UsageLimit,unsupportedFlag} from './kinetra-turn.ts';
 import {liveText,NOTE_HOLD} from './live-reply.ts';
 import {followGrokLog} from './grok-log.ts';
 import {kinetraMcp,keepingAlive,GROK_MCP_CONFIG,GROK_NATIVE_NOTE,GROK_TOOL,grokMcpEnv,type NativeCall} from './kinetra-mcp.ts';
@@ -219,6 +219,10 @@ function friendly(detail:string){
   if(/model/i.test(detail)&&/not (found|available|supported)|unknown/i.test(detail))return 'This Grok model is not available on your plan. Pick another one.';
   return 'Grok could not complete this request. Check Grok in Settings → Models.';
 }
+/** A failure of the moment (a dropped connection, an overloaded or timed-out request), worth the same step again. */
+export const grokTransient=/timed? ?out|timeout|connection (?:reset|refused|closed|error|lost)|network|dns|temporar|unavailable|overloaded|try again|\b50[0234]\b|broken pipe|stream (?:error|ended)/i;
+/** How long after its start a failed run counts as one that never got going (spawn, sign-in, first request). */
+export const GROK_QUICK_FAIL=20_000;
 
 export class GrokProvider {
   private active=new Map<string,ChildProcessWithoutNullStreams>();
@@ -234,6 +238,12 @@ export class GrokProvider {
   private noNative=false;
   /** Set when this CLI refused --tools or --no-plan (an older build): it then runs with its default tools. */
   private noToolList=false;
+  /**
+   * Set when this CLI refused --no-memory (an older build). Grok's cross-session memory reads earlier sessions into each
+   * run and, after the reply, captures this one before Grok exits: a chat's next step waits for that exit (exited), and
+   * Clem keeps its own memory of the person, so Grok's is left off.
+   */
+  private noMemory=false;
   private statusCache:{at:number;value:GrokStatus}|null=null;
   /** Set after each answer: the plan's usage changed, so the next status the window asks for is read again. */
   private usageStale=false;
@@ -249,13 +259,13 @@ export class GrokProvider {
     return this.statusCache.value;
   }
   /** After an answer that started on an older check: checks again for the next one. */
-  private recheck(){if(this.statusCache&&!this.recentStatus())void this.status(true).catch(()=>{});}
+  private recheck(){if(this.statusCache&&!this.recentStatus()&&!this.busy)void this.status(true).catch(()=>{});}
   /**
    * Gets this account ready for a message. `ahead` (the window coming back into view, well before a message): an older
    * check is renewed while the person types. Otherwise the message is being sent now, and only an account with no usable
    * check is checked, so the answer can share that check instead of starting its own.
    */
-  prepare(ahead=false){if(ahead?!this.recentStatus():!this.knownStatus())void this.status().catch(()=>{});}
+  prepare(ahead=false){if(this.busy&&this.statusCache)return;if(ahead?!this.recentStatus():!this.knownStatus())void this.status().catch(()=>{});}
   private root:string;
   private configured:string|undefined;
   /** GROK_HOME for this account: each added Grok account keeps its own sign-in there. Unset for the first one (~/.grok). */
@@ -319,6 +329,9 @@ export class GrokProvider {
   /** One check at a time: callers that arrive while one runs share it. */
   async status(force=false):Promise<GrokStatus>{
     if(!force&&!this.usageStale&&this.statusCache&&Date.now()-this.statusCache.at<30000)return this.statusCache.value;
+    // While an answer runs, a check (two more Grok programs) waits for it unless nothing is known yet: Grok renews its
+    // sign-in as it starts, and programs renewing it side by side can fail an answer as signed out.
+    if(!force&&this.busy&&this.statusCache)return this.statusCache.value;
     this.statusRequest??=this.readStatus().finally(()=>{this.statusRequest=null;});
     return this.statusRequest;
   }
@@ -369,6 +382,8 @@ export class GrokProvider {
     // A session to go on cannot be resumed by a CLI that keeps none: the message is sent again with everything instead.
     if(this.noSessions){if(session?.resume)throw new SessionLost('This Grok CLI does not keep sessions.');session=undefined;}
     const slug=model.slice(GROK_PREFIX.length);
+    // The Grok that last held this session may still be exiting: that exit is waited for beside the preparation below.
+    const free=session?this.exited(session.id):undefined;
     let status=this.knownStatus()||await this.status();
     if(!status.connected||!status.models.includes(slug))status=await this.status(true);
     if(!status.installed)throw Error('Install Grok first (Settings → Models).');
@@ -381,27 +396,27 @@ export class GrokProvider {
     const file=join(cwd,'.prompt-'+randomUUID()+'.txt');
     const pictures=join(cwd,'.images-'+randomUUID());
     await mkdir(cwd,{recursive:true});
-    if(pdfs.length){
-      await mkdir(join(this.workspace(),'.pdfs-'+id),{recursive:true});
+    const named=images.map((path,index)=>basename(pictures)+'/'+(index+1)+extname(path));
+    // PDFs, pictures, the Kinetra endpoint and the folder's settings are got ready side by side: none needs another.
+    const [endpoint]=await Promise.all([
+      native&&!this.noNative?kinetraMcp.open(request=>keepingAlive(()=>picturesAsFiles(native,cwd,id)(request),()=>this.alive.get(id)?.())):undefined,
+      native&&!this.noNative?grokNativeFolder(cwd):undefined,
       // Written on the turn's first step; later steps find them there.
-      await Promise.all(pdfs.map((pdf,index)=>{const path=join(this.workspace(),grokPdfPath(id,index,pdf.name));return stat(path).then(()=>{},()=>writeFile(path,pdf.data));}));
-    }
-    const named:string[]=[];
-    if(images.length){
-      await mkdir(pictures,{recursive:true});
-      named.push(...images.map((path,index)=>basename(pictures)+'/'+(index+1)+extname(path)));
-      await Promise.all(images.map((path,index)=>copyFile(path,join(cwd,named[index]))));
-    }
-    const endpoint=native&&!this.noNative?await kinetraMcp.open(request=>keepingAlive(()=>picturesAsFiles(native,cwd,id)(request),()=>this.alive.get(id)?.())):undefined;
-    if(endpoint){await grokNativeFolder(cwd);if(!session?.resume)prompt=GROK_NATIVE_NOTE+prompt;}
+      pdfs.length?mkdir(join(this.workspace(),'.pdfs-'+id),{recursive:true}).then(()=>Promise.all(pdfs.map((pdf,index)=>{const path=join(this.workspace(),grokPdfPath(id,index,pdf.name));return stat(path).then(()=>{},()=>writeFile(path,pdf.data));}))):undefined,
+      images.length?mkdir(pictures,{recursive:true}).then(()=>Promise.all(images.map((path,index)=>copyFile(path,join(cwd,named[index]))))):undefined,
+    ]);
+    if(endpoint&&!session?.resume)prompt=GROK_NATIVE_NOTE+prompt;
     await writeFile(file,named.length?prompt+'\n\nThe user attached '+(named.length===1?'a picture':named.length+' pictures')+' to this message, saved in the working folder as: '+named.join(', ')+'. Open and look at '+(named.length===1?'it':'them')+' before answering'+(named.length>1?', all in one step (one read_file call each, sent together)':'')+'.':prompt);
     try{
       // In a folder Grok may write there and only there: dontAsk runs only what is allowed, and Edit(./**) (which covers
       // its write tool too) is the working folder. Reading needs no rule.
-      const args=()=>['--prompt-file',file,'-m',slug,'--output-format','streaming-messages-json',...(this.noPartial?[]:['--include-partial-messages']),'--permission-mode','dontAsk',...(workspace?['--allow','Edit(./**)']:[]),'--no-subagents',...(this.noToolList?[]:['--no-plan','--tools',workspace?GROK_FOLDER_TOOLS:GROK_TOOLS]),'--no-auto-update','--cwd',cwd,...(effort?['--reasoning-effort',effort]:[]),...(rules?['--rules',rules]:[]),...(session?[session.resume?'--resume':'--session-id',session.id]:[]),...(endpoint&&!this.noNative?grokNativeArgs():[])];
+      const args=()=>['--prompt-file',file,'-m',slug,'--output-format','streaming-messages-json',...(this.noPartial?[]:['--include-partial-messages']),'--permission-mode','dontAsk',...(workspace?['--allow','Edit(./**)']:[]),'--no-subagents',...(this.noToolList?[]:['--no-plan','--tools',workspace?GROK_FOLDER_TOOLS:GROK_TOOLS]),'--no-auto-update',...(this.noMemory?[]:['--no-memory']),'--cwd',cwd,...(effort?['--reasoning-effort',effort]:[]),...(rules?['--rules',rules]:[]),...(session?[session.resume?'--resume':'--session-id',session.id]:[]),...(endpoint&&!this.noNative?grokNativeArgs():[])];
       const env=endpoint?grokMcpEnv(endpoint):{};
-      if(session)await this.exited(session.id);
+      await free;
+      const began=Date.now();
       let result=await this.attempt(id,args(),emit,env);
+      // A Grok without --no-memory (an older build) answers with its memory on, as before.
+      if(!this.noMemory&&/no-memory/.test(grokRefusal(result.err))){this.noMemory=true;result=await this.attempt(id,args(),emit,env);}
       // A Grok without folder trust answers with the text protocol, which the instructions still describe.
       // Each fallback reads only the flag Grok named as refused (grokRefusal), never its usage line.
       if(endpoint&&!this.noNative&&/--trust|MCPTool/.test(grokRefusal(result.err))){this.noNative=true;result=await this.attempt(id,args(),emit,env);}
@@ -409,11 +424,24 @@ export class GrokProvider {
       if(!this.noPartial&&/include-partial-messages/.test(grokRefusal(result.err))){this.noPartial=true;console.warn('[grok] this Grok refused --include-partial-messages: its replies now arrive in one piece');result=await this.attempt(id,args(),emit,env);}
       // An older Grok without the tool list still answers, with all of its own tools.
       if(!this.noToolList&&/--tools|no-plan/.test(grokRefusal(result.err))){this.noToolList=true;result=await this.attempt(id,args(),emit,env);}
-      const reply=parseGrokReply(result.out);
+      let reply=parseGrokReply(result.out);
+      // A run that failed within seconds without a word (Grok renewing its sign-in beside another Grok, a dropped first
+      // request) runs once more at once, before the person is told anything: the second start reads the renewed sign-in.
+      if((reply.error||!reply.text)&&!result.shown&&Date.now()-began<GROK_QUICK_FAIL&&this.retryable(reply.error||result.err)){
+        console.warn('[grok] a run failed at its start, trying again:',String(reply.error||result.err||result.code).slice(0,200));
+        if(session)await this.exited(session.id);
+        result=await this.attempt(id,args(),emit,env);
+        reply=parseGrokReply(result.out);
+        // The first run may have created the new session before it failed: the step then starts over with a new one.
+        const said=(reply.error||'')+' '+result.err;
+        if(session&&!session.resume&&(reply.error||!reply.text)&&/session/i.test(said)&&/exist|in use|already|locked/i.test(said))throw new Transient(friendly(said));
+      }
       if(session&&(reply.error||!reply.text)&&/--session-id|--resume/.test(grokRefusal((reply.error||'')+'\n'+result.err))){this.noSessions=true;throw new SessionLost('This Grok CLI does not keep sessions.');}
       if(session?.resume&&(reply.error||!reply.text)&&/session/i.test((reply.error||'')+result.err)&&/not found|no such|unknown|does not exist|invalid/i.test((reply.error||'')+result.err))throw new SessionLost('Grok no longer has this session.');
       if((reply.error||!reply.text)&&outOfUsage(reply.error||result.err))throw new UsageLimit(friendly(reply.error||result.err));
       if((reply.error||!reply.text)&&signedOut.test((reply.error||'')+result.err))this.statusCache=null;
+      // Nothing shown and a failure of the moment: the step is tried again after a wait (main.ts steady).
+      if((reply.error||!reply.text)&&!result.shown&&grokTransient.test(reply.error||result.err||''))throw new Transient(friendly(reply.error||result.err));
       if(reply.error||!reply.text)throw Error(friendly(reply.error||result.err||String(result.code)));
       this.usageStale=true;
       emit({id,type:'delta',text:reply.text});emit({id,type:'done'});
@@ -435,9 +463,10 @@ export class GrokProvider {
     let exited=()=>{};
     if(session){const gone=new Promise<void>(resolve=>{exited=resolve;});this.exiting.set(session,gone);void gone.then(()=>{if(this.exiting.get(session)===gone)this.exiting.delete(session);});}
     let early=false;
-    return new Promise<{code:number|null;out:string;err:string}>((resolve,reject)=>{
+    return new Promise<{code:number|null;out:string;err:string;shown?:boolean}>((resolve,reject)=>{
       let out='',err='',done=false;
-      const finish=(v?:{code:number|null;out:string;err:string},f?:Error)=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(quiet);log?.stop();f?reject(f):resolve(v!);};
+      // `shown`: the person saw something of this run (its reply text), so it is not run again unseen.
+      const finish=(v?:{code:number|null;out:string;err:string},f?:Error)=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(quiet);log?.stop();f?reject(f):resolve({...v!,shown:pieces>0});};
       // An inactivity limit: any output from Grok, or any line in Grok's own log for this process, restarts it, so a
       // long answer that is still arriving is never cut off. While a model request is in flight (Grok prints nothing
       // while it thinks or writes a long document, and retries a dropped connection itself) the limit waits for it:
@@ -520,6 +549,15 @@ export class GrokProvider {
     return undefined;
   }
   /** Waits (at most 20 s) for the Grok that holds this session to exit. */
+  /** Whether a failure at a run's start may pass on a second try: not a refused flag, an empty plan or a missing model. */
+  private retryable(detail:string){
+    if(!detail||grokRefusal(detail)||outOfUsage(detail))return false;
+    if(/model/i.test(detail)&&/not (found|available|supported)|unknown/i.test(detail))return false;
+    if(/session/i.test(detail)&&/not found|no such|unknown|does not exist|invalid/i.test(detail))return false;
+    // Signed out counts only while the last check said signed in: then it is a sign-in being renewed, not a lapsed one.
+    if(signedOut.test(detail))return !!this.statusCache?.value.connected;
+    return grokTransient.test(detail);
+  }
   private exited(sessionId:string){const gone=this.exiting.get(sessionId);return gone?Promise.race([gone,new Promise<void>(resolve=>{setTimeout(resolve,20_000).unref?.();})]):Promise.resolve();}
   async endSession(sessionId:string){
     await this.exited(sessionId);

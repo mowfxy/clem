@@ -19,6 +19,10 @@ export class AppServer {
   private bytes = 0;
   private stderr = "";
   dead = false;
+  /** Set when Clem closed the connection itself (idle, worn, quitting); otherwise it died on its own. */
+  closed = false;
+  /** Called once when the connection dies on its own (the program crashed or was ended), not when Clem closes it. */
+  onDead: (error: Error) => void = () => {};
   lastUsed = Date.now();
   readonly ready: Promise<void>;
   private child: ChildProcessWithoutNullStreams;
@@ -99,8 +103,10 @@ export class AppServer {
     for (const listener of this.threads.values()) listener.onFail(error);
     this.pending.clear();
     this.threads.clear();
+    if (!this.closed) try { this.onDead(error); } catch {}
   }
   close() {
+    this.closed = true;
     this.fail(Error("Codex connection closed."));
     // On Windows killing Codex alone leaves the shell commands it started running: the whole tree goes.
     const pid = this.child.pid;

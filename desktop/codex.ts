@@ -89,13 +89,27 @@ export class Codex {
     if (this.serverStart) return this.serverStart;
     this.serverStart = (async () => {
       // The shell is off unless a thread turns it on for its folder (codex-stream.ts folderThread).
-      const server = new AppServer(await this.start(["app-server", "-c", 'cli_auth_credentials_store="file"', "-c", 'forced_login_method="chatgpt"', "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", 'windows.sandbox="unelevated"', "-c", `web_search="${WEB_SEARCH}"`]));
+      const server = this.adopt(new AppServer(await this.start(["app-server", "-c", 'cli_auth_credentials_store="file"', "-c", 'forced_login_method="chatgpt"', "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", 'windows.sandbox="unelevated"', "-c", `web_search="${WEB_SEARCH}"`])));
       this.server = server;
       try { await server.ready; } catch (error) { server.close(); if (this.server === server) this.server = null; throw error; }
       return server;
     })().finally(() => { this.serverStart = null; });
     return this.serverStart;
   }
+  /**
+   * A connection that dies on its own (Codex crashed or was ended) while it is the warm one is replaced in the background
+   * when Clem was used recently, so the next message does not wait for a cold start; one Clem closed itself is not.
+   */
+  private adopt(server: AppServer) {
+    server.onDead = () => {
+      if (this.server !== server) return;
+      this.server = null;
+      if (Date.now() - server.lastUsed < IDLE_MS && this.respawns++ < 3) setTimeout(() => this.warm(), 1000).unref?.();
+    };
+    return server;
+  }
+  /** Replacements started since the last answer that went through: a Codex that dies at every start is not restarted forever. */
+  private respawns = 0;
   /** Starts the connection ahead of the first message, so the first reply is not slowed by startup. */
   prepare(_ahead = false) { this.warm(); }
   warm() {
@@ -712,7 +726,21 @@ export class Codex {
     const control: TurnControl = { steps: session.steps };
     this.controls.set(id, control);
     try {
-      await streamTurn(server,session,prompt,selection,images,text=>emit({id,type:"delta",text}),()=>turn.cancelled,control,undefined,status=>emit({id,type:"status",text:status}));
+      let wrote = false;
+      const fresh = !session.threadId && !session.resume;
+      const run = (on: AppServer) => streamTurn(on,session,prompt,selection,images,text=>{wrote=true;emit({id,type:"delta",text});},()=>turn.cancelled,control,undefined,status=>emit({id,type:"status",text:status}));
+      try { await run(server); }
+      catch (error) {
+        // The warm connection died before this message's new thread said anything (Codex crashed or was ended between
+        // messages): the message goes once more on a fresh connection instead of failing. A thread already open on the
+        // dead one is the caller's to resume (SessionLost), and anything shown already stays as it is.
+        if (!server.dead || server.closed || wrote || turn.cancelled || !fresh) throw error;
+        session.threadId = undefined;
+        server = await this.connection();
+        if (turn.cancelled) throw error;
+        await run(server);
+      }
+      this.respawns = 0;
     } finally {
       this.controls.delete(id);
       this.accountCache = null;
