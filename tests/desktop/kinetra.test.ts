@@ -218,6 +218,8 @@ test("worker renders textbook SVG and expression-based fields, rejects arbitrary
   await assert.rejects(() => kinetraCall({ module: "clem", fn: "solveCircuits", args: [{}] }), /has no function "solveCircuits"[\s\S]*solveCircuit/);
   await assert.rejects(() => kinetraCall({ module: "clem", fn: "solveCircuit", args: {} }), /needs "elements"/);
   await assert.rejects(() => kinetraCall({ module: "clem", fn: "solveCircuit" }), /"args" must be the list/);
+  // A request with a "fn" and no "action" is a call.
+  await assert.rejects(kinetraTool({ module: "clem", fn: "plot" }), /"args" must be the list/);
   await assert.rejects(() =>
     kinetraCall({
       module: "clem",
