@@ -38,7 +38,7 @@ function Picker({ reactions, onToggle, close }: { reactions?: Reaction[]; onTogg
   </div>;
 }
 
-/** The React button in a message's tools row, beside copy, retry and edit; the picker floats above it. */
+/** The React button in a message's tools row, beside copy, retry and edit; the picker opens in the row beside it. */
 export function ReactButton({ reactions, onToggle, side }: { reactions?: Reaction[]; onToggle: (emoji: string) => void; side: 'user' | 'assistant' }) {
   const { open, setOpen, root } = usePicker();
   return <div className={`cr-inline ${side}`} ref={root}>
