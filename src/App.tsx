@@ -2063,7 +2063,8 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
       else{const url=URL.createObjectURL(blob);window.open(url,'_blank','noopener');setTimeout(()=>URL.revokeObjectURL(url),60_000);}
     }catch(e){setToast(cleanError(e));}
   }
-  const openCitation=(c:Citation)=>{const file=matchSource(stateRef.current.files,c.name);if(file){openInPanel(file);}};
+  /** A citation pressed in an answer opens its file beside the chat, at the cited page when there is one. */
+  const openCitation=(c:Citation)=>{const file=matchSource(stateRef.current.files,c.name);if(!file)return;if(panelFile?.id!==file.id)openInPanel(file);if(c.page)setPanelFocus({page:c.page,key:Date.now()});};
   function patchMessage(chat:string,message:string,fn:(m:Chat["messages"][number])=>Chat["messages"][number]){updateChat(chat,c=>({...c,messages:c.messages.map(m=>m.id===message?fn(m):m)}));}
   // ── Plans (core/plans.ts): one per subject or project, made and changed from any chat or the Plan tab's box ──
   const plansNow=()=>stateRef.current.plans||[];

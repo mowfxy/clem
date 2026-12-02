@@ -42,6 +42,9 @@ export type SweepPlan = {
   brief: { text: string; time?: string; space?: string }[];
   /** The organizer model's request, when one is worth making; at most one per sweep. */
   ask?: { system: string; user: string };
+  /** What the ask is about, one key a thing (a change, a watch's change, a proposal, an unfiled file, a message from
+   *  the person, a timed brief): an engine asks again only when one of them is new (desktop/engine/organizer.ts). */
+  asking?: string[];
   /** What the ask's numbered "News" list refers to: everything that may be told. */
   rate: Change[];
   /** A timed brief in Clem's own words (the organizer's `message`), as one message; never for an event sweep. */
@@ -145,6 +148,8 @@ export function planSweep(kind: SweepKind, f: rules.Facts, o: { done: Set<string
   const classes = codes.map((code) => [code, (f.classes || []).filter((s) => flat(s.code) === flat(code)).slice(0, 10)] as const).filter(([, xs]) => xs.length)
     .map(([code, xs]) => `- ${code}: ${xs.map((s) => `${s.type}${s.group ? ` ${s.group}${shortGroup(s.group) ? ` (${shortGroup(s.group)})` : ""}` : ""} ${s.day} ${s.start}–${s.end}${s.location ? " in " + s.location : ""}`).join("; ")}`);
   const changedHere = diffSnapshots(f.prev, f.snap);
+  plan.asking = [...plan.rate.map((ch) => "news:" + ch.key), ...plan.maybe.map((m) => `watch:${m.watch.id}:${m.change.key}`), ...plan.proposed.map((a) => "take:" + actionKey(a)),
+    ...unsure.map((x) => "file:" + x.id), ...fresh.map((m) => "said:" + m.id), ...(speak ? [`brief:${kind}:${today}`] : [])];
   plan.ask = {
     system: ORGANIZER_GUIDE,
     user: [`Sweep: ${SWEEP_NAMES[kind]}, ${dayName(today)} ${cairo(f.now).ymd} ${c.time}.`, o.now ? "Now:\n" + renderNow(o.now) : "", changedHere.length ? "Changed in their workspace:\n" + changedHere.slice(0, 10).map((d) => "- " + d).join("\n") : "",

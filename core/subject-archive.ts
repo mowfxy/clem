@@ -139,6 +139,15 @@ export const archiveSchema = z.object({
   ),
 });
 export type SubjectArchive = z.infer<typeof archiveSchema>;
+/** The subject and its chats naming only files that are in the ZIP: a Google Drive file not brought in yet
+ *  ("drive:<id>") or a file since removed failed the archive's check and with it the whole export (import drops such
+ *  names anyway). */
+export function onlyArchived<S extends { sources: string[] }, C extends { messages: { attachments?: string[] }[] }>(space: S, chats: C[], inZip: (id: string) => boolean) {
+  return {
+    space: { ...space, sources: space.sources.filter(inZip) },
+    chats: chats.map((c) => ({ ...c, messages: c.messages.map((m) => (m.attachments ? { ...m, attachments: m.attachments.filter(inZip) } : m)) })),
+  };
+}
 /** Shared by export and import, so anything packSubject writes unpackSubject accepts. */
 export const archiveLimits = {
   manifest: 20_000_000,
