@@ -19,10 +19,12 @@ export function PickMenu<T extends string>({ label, value, options, onChange, pl
       // Opens above its trigger when there is no room below (a trigger near the bottom of the window).
       const el = e.currentTarget, rect = trigger.current;
       if ((e.nativeEvent as ToggleEvent).newState !== "open" || !rect) return;
+      // As wide as its longest choice (up to a limit, then "…"), lined up with the trigger's right edge and kept inside the window.
+      el.style.left = `${Math.max(8, Math.min(rect.right - el.offsetWidth, window.innerWidth - el.offsetWidth - 8))}px`;
       if (rect.bottom + 6 + el.offsetHeight > window.innerHeight - 8) el.style.top = `${Math.max(8, rect.top - 6 - el.offsetHeight)}px`;
     }}>
       {options.map((o) => <button key={o.value} role="menuitemradio" aria-checked={o.value === value} onClick={() => { menu.current?.hidePopover(); onChange(o.value); }}>
-        <span className="history-filter-check" aria-hidden="true">{o.value === value ? "✓" : ""}</span>{o.label}
+        <span className="history-filter-check" aria-hidden="true">{o.value === value ? "✓" : ""}</span><span className="pick-label" title={o.label}>{o.label}</span>
       </button>)}
     </div>, host)}
   </>;

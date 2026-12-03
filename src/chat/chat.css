@@ -270,3 +270,6 @@ html[data-quiet=true] .visual-drafting,html[data-quiet=true] .drafting-dot,html[
 
 /* Nothing sits under the box, so it keeps its own gap from the window edge. */
 body .chat-composer{padding-bottom:18px}
+/* A bookmarked message keeps its bookmark lit, filled in the text colour. */
+.message-tools>button.bookmark-toggle.on{color:var(--c-ink)}
+.message-tools>button.bookmark-toggle.on svg path{fill:currentColor}

@@ -22,7 +22,7 @@ const OfficePreview = lazy(() => import("../office-preview"));
 
 export type FilePanelHandle = { /** `context`: the conversation and the chat's files, for edits that add or explain content. */ edit: (instruction: string, context?: string) => Promise<string>; stop: () => void; /** Resolves once the file is open and can be edited. */ ready: () => Promise<void> };
 /** A part of the open file the person pointed at: selected text, or an area cropped as an image. */
-export type FilePointer = { id: string; file: string; /** The stored file, so the chat can open it again at this spot. */ fileId?: string; page?: number; text?: string; image?: string; box?: PointerBox };
+export type FilePointer = { id: string; file: string; /** A quote from an earlier answer: that answer's message. */ messageId?: string; /** The stored file, so the chat can open it again at this spot. */ fileId?: string; page?: number; text?: string; image?: string; box?: PointerBox };
 /** Where on its page a pointer sits, as fractions of the page's width and height. */
 export type PointerBox = { x: number; y: number; w: number; h: number };
 /** A spot to show in the open file: its page scrolls into view and the spot glows for a moment. `key` repeats a jump. */

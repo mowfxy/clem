@@ -93,8 +93,8 @@ import {VpsRow} from './vps/VpsRow';
 import {PASSWORD_ROUTE} from '../core/guc/password';
 import {createSetup,cardActions} from './guc/setup';
 import {editSubject} from './guc/subject';
-import {useGuc,gucPrefetch,gucCache,gucKey} from './guc/useGuc';
-import {parseHubRoute,type HubOverview} from '../core/guc/hub';
+import {useGuc,gucPrefetch,gucCache,gucKey,gucAsk} from './guc/useGuc';
+import {parseHubRoute,type HubOverview,type HubHit} from '../core/guc/hub';
 import {visibleConnectors} from '../core/connectors';
 import {DriveAccess} from './drive/DriveAccess';
 import {DriveIcon} from './drive/DriveIcon';
@@ -197,6 +197,8 @@ import { readsLive, shownName as videoName } from './files/saved-video';
 import { SpaceMark, markKeys } from './space/SpaceMark';
 import { titleInstruction, takeTitle, hideTitleMarker, chaptersOf, splitWork } from "../core/chat-title";
 import { Chapters } from "./chat/Chapters";
+import { Bookmarks } from "./chat/Bookmarks";
+import { findQuoted, jumpTo } from "./chat/jump";
 import { useChatScroll } from "./chat/useChatScroll";
 import { FindBar } from "./chat/FindBar";
 import { SlashField, CommandChip, type MentionSpace } from "./chat/SlashField";
@@ -429,6 +431,8 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const [renamingFile, setRenamingFile] = useState<string | null>(null);
   // A file opened from Files or a space page, shown in the popup viewer.
   const [viewer, setViewer] = useState<StoredFile | null>(null);
+  // The page a source chip asked the viewer to open at.
+  const [viewerFocus, setViewerFocus] = useState<FileFocus | null>(null);
   const renameFile = (id: string, name: string) => { patch((s) => ({ ...s, files: s.files.map((f) => (f.id === id ? { ...f, name, updated: Date.now() } : f)) })); setRenamingFile(null); };
   const [search, setSearch] = useState("");
   // "Save from YouTube": where the videos go. A subject's or project's Files tab passes itself and the folder it shows;
@@ -474,14 +478,14 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // A spot to show in the open file, asked for by pressing a pointer in the chat.
   const [panelFocus, setPanelFocus] = useState<FileFocus | null>(null);
   // Text selected in an answer, offered as a quote for the next message.
-  const [replyPick, setReplyPick] = useState<{ text: string; x: number; y: number } | null>(null);
+  const [replyPick, setReplyPick] = useState<{ text: string; x: number; y: number; messageId?: string } | null>(null);
   useEffect(() => {
     const pick = () => setTimeout(() => {
       const sel = window.getSelection(), text = sel?.toString().trim() || "";
       const node = sel?.anchorNode instanceof Element ? sel.anchorNode : sel?.anchorNode?.parentElement;
       if (!text || !sel?.rangeCount || !node?.closest(".message.assistant .message-text")) { setReplyPick(null); return; }
       const box = sel.getRangeAt(0).getBoundingClientRect();
-      setReplyPick({ text: text.slice(0, 1500), x: Math.min(innerWidth - 90, Math.max(8, box.left + box.width / 2 - 40)), y: Math.max(8, box.top - 44) });
+      setReplyPick({ text: text.slice(0, 1500), messageId: node.closest("[data-message-id]")?.getAttribute("data-message-id") || undefined, x: Math.min(innerWidth - 90, Math.max(8, box.left + box.width / 2 - 40)), y: Math.max(8, box.top - 44) });
     }, 0);
     const hide = () => setReplyPick(null);
     document.addEventListener("mouseup", pick); document.addEventListener("keyup", pick); window.addEventListener("scroll", hide, true);
@@ -1398,7 +1402,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       // The file open beside the chat is read with the message but not shown as a new attachment.
       ...(panelFile && !files.includes(panelFile.id) ? { context: [panelFile.id] } : {}),
       ...(pickedDrive.length ? { drive: pickedDrive } : {}),
-      ...(pointed.length ? { pointers: pointed.map((p) => ({ file: p.file, ...(p.fileId ? { fileId: p.fileId } : {}), page: p.page, text: p.text?.slice(0, 600), area: !!p.image, ...(p.box ? { box: p.box } : {}) })) } : {}),
+      ...(pointed.length ? { pointers: pointed.map((p) => ({ file: p.file, ...(p.messageId ? { messageId: p.messageId } : {}), ...(p.fileId ? { fileId: p.fileId } : {}), page: p.page, text: p.text?.slice(0, 600), area: !!p.image, ...(p.box ? { box: p.box } : {}) })) } : {}),
       ...(mentionIds.length ? { mentions: mentionIds } : {}),
       ...(turn?.carried ? { carried: turn.carried } : {}),
     };
@@ -2038,7 +2042,8 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
   // Read from stateRef: this also runs long after the render that made it (the model's "look" mid-answer), when files
   // attached, made or opened since would be missing from that render's `state`.
   const sourceFiles=(chat?:Chat)=>{const current=stateRef.current;const ids=new Set([...(chat?.messages.flatMap(m=>[...(m.attachments||[]),...(m.context||[])])||[]),...(current.spaces.find(s=>s.id===chat?.spaceId)?.sources||[])]);return current.files.filter(f=>ids.has(f.id)||f.spaceId===(chat?.spaceId??"__none"));};
-  const canCite=(c:Citation)=>!!matchSource(stateRef.current.files,c.name);
+  // On the desktop app a source that is not in the person's files may still be on the GUC CMS: it is looked up there when pressed.
+  const canCite=(c:Citation)=>!!desktop||!!matchSource(stateRef.current.files,c.name);
   const [driveFolderFor,setDriveFolderFor]=useState<string|null>(null);
   /** Chat files open beside the conversation, ready to be edited by it. */
   const openInPanel=(file:StoredFile)=>{setPanelFile(file);setPanelFocus(null);setPanelEdit(canEditInPanel(file));if(route!=='/app')navigate('/app');};
@@ -2050,6 +2055,16 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
     if(panelFile?.id!==file.id)openInPanel(file);
     if(p.page)setPanelFocus({page:p.page,box:p.box,key:Date.now()});
   }
+  /** A quote pressed in the chat: back to the answer it came from, with its words marked. The whole chat is rendered
+   *  first when that answer is further up than the last few messages. */
+  function showQuote(chat:Chat,p:{text?:string;messageId?:string}){
+    if(jumpTo(findQuoted(p.messageId,p.text),p.text))return;
+    if(p.messageId&&!chat.messages.some(m=>m.id===p.messageId)){setToast('That answer is no longer in this chat.');return;}
+    setWholeChat(chat.id);
+    let tries=0;const retry=()=>{if(jumpTo(findQuoted(p.messageId,p.text),p.text))return;if(++tries<20)setTimeout(retry,50);else setToast('That answer is no longer in this chat.');};
+    setTimeout(retry,30);
+  }
+  const toggleBookmark=(chatId:string,messageId:string)=>updateChat(chatId,c=>({...c,messages:c.messages.map(x=>{if(x.id!==messageId)return x;const{bookmark,...rest}=x;return bookmark?rest:{...rest,bookmark:true};})}));
   /** Files browsed outside a conversation open in the default browser (or their own app). */
   /** Opens a Drive file from chat in the viewer, streamed into memory; Google formats are shown as PDF. */
   function openDrive(ref:DriveRef){
@@ -2065,7 +2080,24 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
     }catch(e){setToast(cleanError(e));}
   }
   /** A citation pressed in an answer opens its file beside the chat, at the cited page when there is one. */
-  const openCitation=(c:Citation)=>{const file=matchSource(stateRef.current.files,c.name);if(!file)return;if(panelFile?.id!==file.id)openInPanel(file);if(c.page)setPanelFocus({page:c.page,key:Date.now()});};
+  /** A source chip pressed: the file opens at the cited page. A file in the person's files opens beside the chat; one
+   *  only on the GUC CMS (read by the AI there, never downloaded) is found by name and streamed into the viewer. */
+  const openCitation=async(c:Citation)=>{
+    const file=matchSource(stateRef.current.files,c.name);
+    if(file){
+      if(remoteFile(file.id)){setViewer(file);setViewerFocus(c.page?{page:c.page,key:Date.now()}:null);return;}
+      if(panelFile?.id!==file.id)openInPanel(file);if(c.page)setPanelFocus({page:c.page,key:Date.now()});return;
+    }
+    if(!desktop){setToast(`${c.name} is not in your files.`);return;}
+    try{
+      const stem=c.name.replace(/\.[a-z0-9]{1,5}$/i,'').trim();
+      const hits=await gucAsk<HubHit[]>({action:'gucSearch',query:stem.slice(0,120)});
+      const found=matchSource(hits.filter(h=>h.type==='material').map(h=>({...h,name:h.name||h.title})),c.name);
+      if(!found){setToast(`${c.name} is not in your files or on the CMS.`);return;}
+      setViewer({id:'guc_'+found.id,name:found.name,type:found.fileType||'',size:0,created:Date.now(),spaceId:null,remote:true});
+      setViewerFocus(c.page?{page:c.page,key:Date.now()}:null);
+    }catch(e){setToast(cleanError(e)||`${c.name} could not be opened.`);}
+  };
   function patchMessage(chat:string,message:string,fn:(m:Chat["messages"][number])=>Chat["messages"][number]){updateChat(chat,c=>({...c,messages:c.messages.map(m=>m.id===message?fn(m):m)}));}
   // ── Plans (core/plans.ts): one per subject or project, made and changed from any chat or the Plan tab's box ──
   const plansNow=()=>stateRef.current.plans||[];
@@ -3141,7 +3173,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
           m.role === "assistant" ? (
             <>{m.brought && <button type="button" className="brought-from" onClick={() => { const c = stateRef.current.chats.find((x) => x.id === m.brought!.chat); if (c) { setChatId(c.id); setSpaceId(c.spaceId); navigate("/app"); } else setToast(`That chat in ${m.brought!.name} was deleted.`); }}><Icon name={stateRef.current.spaces.find((x) => x.id === m.brought!.space)?.kind === "project" ? "projects" : "subjects"} size={13} />From {stateRef.current.spaces.find((x) => x.id === m.brought!.space)?.name || m.brought.name}<Icon name="arrow" size={12} /></button>}{m.compact && <p className="compact-note"><Icon name="cmd-compact" size={14} />Clem continues from this brief</p>}<MessageBody content={streaming ? withoutReact(m.content) : m.content} streaming={streaming} handlers={bodyHandlers(chat, m)} /></>
           ) : (
-            <>{m.mentions?.length ? <span className="message-mentions">{m.mentions.map((id) => { const sp = state.spaces.find((x) => x.id === id); return sp ? <button type="button" key={id} className="pointer-chip mention-chip" onClick={() => openSpace(sp.id)} aria-label={`Open ${sp.name}`}><Icon name={sp.kind === "project" ? "projects" : "subjects"} size={13} />{sp.name}</button> : null; })}</span> : null}{(() => { const c = readCommand(m.content); return c ? <><CommandChip command={c.command} /><LinkifiedText text={c.rest} /></> : <LinkifiedText text={m.content} />; })()}{m.pointers?.length ? <span className="message-pointers">{m.pointers.map((p, i) => { const inner = <>{p.area && <Icon name="capture" size={13} />}{p.text && <span className="pc-quote">“{p.text.slice(0, 50)}{p.text.length > 50 ? "…" : ""}”</span>}{p.page && <small>p. {p.page}</small>}</>; return p.file !== REPLY_SOURCE && p.page ? <button type="button" className="pointer-chip" key={i} aria-label={`Show in ${p.file}, page ${p.page}`} title={`${p.file} · page ${p.page}`} onClick={() => showPointer(p)}>{inner}</button> : <span className="pointer-chip" key={i}>{inner}</span>; })}</span> : null}</>
+            <>{m.mentions?.length ? <span className="message-mentions">{m.mentions.map((id) => { const sp = state.spaces.find((x) => x.id === id); return sp ? <button type="button" key={id} className="pointer-chip mention-chip" onClick={() => openSpace(sp.id)} aria-label={`Open ${sp.name}`}><Icon name={sp.kind === "project" ? "projects" : "subjects"} size={13} />{sp.name}</button> : null; })}</span> : null}{(() => { const c = readCommand(m.content); return c ? <><CommandChip command={c.command} /><LinkifiedText text={c.rest} /></> : <LinkifiedText text={m.content} />; })()}{m.pointers?.length ? <span className="message-pointers">{m.pointers.map((p, i) => { const inner = <>{p.area && <Icon name="capture" size={13} />}{p.text && <span className="pc-quote">“{p.text.slice(0, 50)}{p.text.length > 50 ? "…" : ""}”</span>}{p.page && <small>p. {p.page}</small>}</>; return p.file === REPLY_SOURCE ? <button type="button" className="pointer-chip" key={i} aria-label="Show where this was quoted from" title="Show in the answer" onClick={() => showQuote(chat, p)}>{inner}</button> : p.page ? <button type="button" className="pointer-chip" key={i} aria-label={`Show in ${p.file}, page ${p.page}`} title={`${p.file} · page ${p.page}`} onClick={() => showPointer(p)}>{inner}</button> : <span className="pointer-chip" key={i}>{inner}</span>; })}</span> : null}</>
           )
         ) : (
           m.limit ? null
@@ -3177,17 +3209,17 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       {m.review && <ReviewPanel review={m.review} models={models}/>}
       {m.verify && <VerifyPanel verify={m.verify} onCite={openCitation} canCite={canCite}/>}
       {assistantTools && (
-        <MessageTools react={reactable && <ReactButton reactions={m.reactions} side="assistant" onToggle={react} />} content={m.content} title={chat.title} onExport={exportAnswer} models={models} model={m.model || model} busy={chat.id in runs} canVerify={sources.length > 0} at={m.at} onReview={(reviewer) => void secondOpinion(chat, m.id, reviewer)} onVerify={() => void verifySources(chat, m.id)} />
+        <MessageTools react={reactable && <ReactButton reactions={m.reactions} side="assistant" onToggle={react} />} content={m.content} title={chat.title} onExport={exportAnswer} models={models} model={m.model || model} busy={chat.id in runs} canVerify={sources.length > 0} at={m.at} bookmarked={!!m.bookmark} onBookmark={() => toggleBookmark(chat.id, m.id)} onReview={(reviewer) => void secondOpinion(chat, m.id, reviewer)} onVerify={() => void verifySources(chat, m.id)} />
       )}
       {reactable && <ChatReactions reactions={m.reactions} side={m.role} onToggle={react} button={!assistantTools && !userTools} />}
       {!waiting && mark}
-      {userTools && <UserMessageTools react={reactable && <ReactButton reactions={m.reactions} side="user" onToggle={react} />} at={m.at} content={m.content} onRetry={() => resend(chat.id, m.id, m.content)} onEdit={() => setEditingMessage(m.id)} />}
+      {userTools && <UserMessageTools react={reactable && <ReactButton reactions={m.reactions} side="user" onToggle={react} />} bookmarked={!!m.bookmark} onBookmark={() => toggleBookmark(chat.id, m.id)} at={m.at} content={m.content} onRetry={() => resend(chat.id, m.id, m.content)} onEdit={() => setEditingMessage(m.id)} />}
     </article>
     );
   };
   const composerUI = (
     <form className="composer" onSubmit={send}>
-      {pointers.length > 0 && <div className="pointer-chips">{pointers.map((p) => <span className="pointer-chip" key={p.id} aria-description={p.text || "Selected area"}>{(() => { const inner = <>{p.image && <img src={"data:image/png;base64," + p.image} alt="" />}{p.text && !p.image && <span className="pc-quote">“{p.text.slice(0, 60)}{p.text.length > 60 ? "…" : ""}”</span>}{p.page && <small>p. {p.page}</small>}</>; return p.file !== REPLY_SOURCE && p.page ? <button type="button" className="pc-go" aria-label={`Show in ${p.file}, page ${p.page}`} onClick={() => showPointer(p)}>{inner}</button> : inner; })()}<button type="button" aria-label="Remove" onClick={() => setPointers((all) => all.filter((x) => x.id !== p.id))}><Icon name="close" size={12} /></button></span>)}</div>}
+      {pointers.length > 0 && <div className="pointer-chips">{pointers.map((p) => <span className="pointer-chip" key={p.id} aria-description={p.text || "Selected area"}>{(() => { const inner = <>{p.image && <img src={"data:image/png;base64," + p.image} alt="" />}{p.text && !p.image && <span className="pc-quote">“{p.text.slice(0, 60)}{p.text.length > 60 ? "…" : ""}”</span>}{p.page && <small>p. {p.page}</small>}</>; return p.file === REPLY_SOURCE ? <button type="button" className="pc-go" aria-label="Show where this was quoted from" onClick={() => activeChat && showQuote(activeChat, p)}>{inner}</button> : p.page ? <button type="button" className="pc-go" aria-label={`Show in ${p.file}, page ${p.page}`} onClick={() => showPointer(p)}>{inner}</button> : inner; })()}<button type="button" aria-label="Remove" onClick={() => setPointers((all) => all.filter((x) => x.id !== p.id))}><Icon name="close" size={12} /></button></span>)}</div>}
       <ComposerFiles items={[
         ...attachments.map((id) => { const file = state.files.find((f) => f.id === id) || pendingFiles.find((f) => f.id === id); return { key: id, fileId: id, name: file?.name || "Attachment", type: file?.type, size: file?.size, onRemove: () => setAttachments((a) => a.filter((x) => x !== id)) }; }),
         ...driveRefs.map((ref) => ({ key: "drive:" + ref.id, name: ref.name, type: ref.mimeType, note: "Drive", icon: <DriveIcon mime={ref.mimeType} name={ref.name} size={13} />, onRemove: () => setDriveRefs((all) => all.filter((x) => x.id !== ref.id)) })),
@@ -3556,6 +3588,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                 ) : (
                   <>
                     <Chapters chapters={chaptersOf(activeChat)} />
+                    <Bookmarks messages={activeChat.messages} reveal={() => setWholeChat(activeChat.id)} onRemove={(id) => toggleBookmark(activeChat.id, id)} />
                     <VisualSaveContext.Provider value={chatVisualSaves}>
                     <div className="messages" ref={chatScroll.messages}>
                       {activeChat.messages.slice(shownFrom).map((m, shown) => renderMessage(activeChat, m, shownFrom + shown))}
@@ -4012,11 +4045,11 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       {packShare&&<Suspense fallback={null}><ShareSheet space={packShare.space} folderId={packShare.folderId} sets={state.studySets.filter(x=>x.spaceId===packShare.space.id)} files={state.files.filter(f=>f.spaceId===packShare.space.id)} author={state.name} onClose={()=>setPackShare(null)} onDone={message=>setToast(message)}/></Suspense>}
       {cardImport&&<Suspense fallback={null}><FlashcardImport source={cardImport.source} target={cardImport.target} subjects={state.spaces.filter(x=>x.kind==='subject')} onImport={addImportedCards} onCancel={()=>setCardImport(null)}/></Suspense>}
       {packOpen&&<Suspense fallback={null}><PackPreview opened={packOpen} subjects={state.spaces.filter(x=>x.kind==='subject')} onImport={addPack} onCancel={()=>setPackOpen(null)}/></Suspense>}
-      {replyPick && <button type="button" className="reply-pick" style={{ left: replyPick.x, top: replyPick.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { setPointers((all) => [...all, { id: uid(), file: REPLY_SOURCE, text: replyPick.text }].slice(-6)); window.getSelection()?.removeAllRanges(); setReplyPick(null); setTimeout(() => composer.current?.focus(), 20); }}><Icon name="chat" size={14} />Reply</button>}
+      {replyPick && <button type="button" className="reply-pick" style={{ left: replyPick.x, top: replyPick.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { setPointers((all) => [...all, { id: uid(), file: REPLY_SOURCE, text: replyPick.text, ...(replyPick.messageId ? { messageId: replyPick.messageId } : {}) }].slice(-6)); window.getSelection()?.removeAllRanges(); setReplyPick(null); setTimeout(() => composer.current?.focus(), 20); }}><Icon name="chat" size={14} />Reply</button>}
       {savingVideo && <SaveVideoDialog places={savingVideo.choose ? [{ id: null, name: "Personal" }, ...state.spaces.map((x) => ({ id: x.id, name: x.name }))] : []} place={savingVideo.place} folderId={savingVideo.folderId ?? null} existing={state.files} store={(id, blob) => storeBlob(id, blob)} onSaved={(r) => videosSaved(r, savingVideo.folderId ?? null)} onClose={() => setSavingVideo(null)} />}
       {viewer?.video && <VideoViewer key={"video-" + viewer.id} file={viewer} onClose={() => setViewer(null)} onAsk={askAboutFile} />}
-      {viewer && !viewer.video && <FilePanel key={"viewer-" + viewer.id} variant="modal" file={viewer} scope={desktopScope} selection={{model:model||undefined,reasoning:reasoning||undefined}}
-        onClose={() => setViewer(null)} onOpenExternally={(f) => void openExternally(f)} onPoint={(p) => { const f = viewer; setViewer(null); if (remoteFile(f.id)) { setPointers([p]); return; } newChat(f.spaceId); openInPanel(f); setPointers([p]); }}
+      {viewer && !viewer.video && <FilePanel key={"viewer-" + viewer.id} variant="modal" file={viewer} focus={viewerFocus} scope={desktopScope} selection={{model:model||undefined,reasoning:reasoning||undefined}}
+        onClose={() => { setViewer(null); setViewerFocus(null); }} onOpenExternally={(f) => void openExternally(f)} onPoint={(p) => { const f = viewer; setViewer(null); if (remoteFile(f.id)) { setPointers([p]); return; } newChat(f.spaceId); openInPanel(f); setPointers([p]); }}
         onChange={(next) => { if (remoteFile(next.id)) return; changedFile(next); setViewer(next); }}
         onApproved={(f) => { if (!remoteFile(f.id)) void syncToDrive(f); }} sync={syncOf(viewer.id)}
         onEditInChat={remoteFile(viewer.id) ? undefined : (f) => { setViewer(null); newChat(f.spaceId); openInPanel(f); }}

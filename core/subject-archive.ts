@@ -71,6 +71,7 @@ export const archiveSchema = z.object({
               plan: plan.optional(),
               attachments: z.array(id).optional(),
               chapter: z.string().max(60).optional(),
+              bookmark: z.boolean().optional(),
             }),
           )
           .max(10000),
