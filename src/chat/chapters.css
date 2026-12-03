@@ -18,3 +18,19 @@
 html[data-quiet=true] .chapters-list{animation:none}
 @media (max-width:900px){.chapters{left:8px}}
 .messages [data-message-id]{scroll-margin-top:96px}
+/* Bookmarks: the same rail in the top-right corner, listing the messages the person bookmarked. */
+.chapters.bookmarks{left:auto;right:22px}
+.bookmarks .chapters-rail{align-items:flex-end}
+.bookmarks .chapters-list{left:auto;right:0}
+.bookmarks .chapters-list li{display:flex;align-items:center;gap:2px}
+.bookmarks .chapters-list li>button:first-child{flex:1;min-width:0}
+.bookmarks .chapters-list .bookmarks-remove{flex:none;width:28px;height:28px;padding:0;justify-content:center;color:#8a8984;opacity:0;transition:opacity .15s}
+.bookmarks .chapters-list li:hover .bookmarks-remove,.bookmarks .bookmarks-remove:focus-visible{opacity:1}
+.bookmarks .chapters-list .bookmarks-remove:hover{color:#f0efeb}
+@media (max-width:900px){.chapters.bookmarks{left:auto;right:8px}}
+/* A message reached from a quote or a bookmark glows for a moment; a quote's own words are marked inside it. */
+.message.message-flash{animation:message-flash 2.4s cubic-bezier(.2,.8,.2,1)}
+@keyframes message-flash{0%,35%{background:#f0efeb12;box-shadow:0 0 0 8px #f0efeb12}100%{background:transparent;box-shadow:0 0 0 8px transparent}}
+::highlight(clem-quote){background:#e8c36a55;color:inherit}
+@media (prefers-reduced-motion:reduce){.message.message-flash{animation:none;outline:1px solid #f0efeb33;outline-offset:6px}}
+html[data-quiet=true] .message.message-flash{animation:none;outline:1px solid #f0efeb33;outline-offset:6px}

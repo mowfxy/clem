@@ -84,7 +84,9 @@ dialog.shortcuts-sheet{width:min(560px,calc(100vw - 32px));padding:0;border-radi
 .files-sort{margin-left:auto;display:flex;align-items:center;gap:8px;color:#8f8e88;font-size:13.5px}
 .pick-trigger{height:30px;padding:0 9px 0 11px;gap:6px;border-radius:8px;border:1px solid #333331;background:none;color:#d6d5ce;font-size:13.5px}
 .pick-trigger:hover{border-color:#4a4a46;color:#fff}
-.pick-menu{min-width:180px}
+.pick-menu{min-width:180px;width:max-content;max-width:min(440px,calc(100vw - 16px));overflow-x:hidden}
+.pick-menu>button{min-width:0}
+.pick-menu .pick-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file-list .file-row{animation:en-rise .3s var(--ease-out,cubic-bezier(.2,.8,.2,1)) backwards;transition:background .15s}
 .file-list .file-row:nth-child(2){animation-delay:20ms}.file-list .file-row:nth-child(3){animation-delay:40ms}.file-list .file-row:nth-child(4){animation-delay:60ms}.file-list .file-row:nth-child(5){animation-delay:80ms}.file-list .file-row:nth-child(n+6){animation-delay:100ms}
 .files-none{padding:28px 4px;color:#8f8e88;font-size:14px}
