@@ -40,6 +40,8 @@ export type ChatOptions = {
   chat?: string;
   /** A request beside the chat (plan, review, source check, study set, plan step): it leaves the chat's kept CLI session alone. */
   side?: boolean;
+  /** A side request in a chat of its own (the grade planner's box): it keeps that chat's CLI session. */
+  own?: boolean;
   /** When the window started on this message (Date.now()): the time it spent before sending goes in the timing log. */
   queuedSince?: number;
 };
@@ -143,7 +145,7 @@ export async function desktopChat(
       return;
     }
     void desktop!
-      .invoke({ action: "chat", id, scope, messages: messages as any, ...(options.model ? { model: options.model } : {}), ...(options.reasoning ? { reasoning: options.reasoning as any } : {}), ...(options.images?.length ? { images: options.images } : {}), ...(options.pdfs?.length ? { pdfs: options.pdfs.slice(0, 20) as { name: string; data: Uint8Array<ArrayBuffer> }[] } : {}), ...(options.pdfNotes?.length ? { pdfNotes: options.pdfNotes.slice(0, 40).map((n) => n.slice(0, 2000)) } : {}), ...(options.videos?.length ? { videos: options.videos.slice(0, 3) } : {}), ...(options.documents?.length ? { documents: options.documents.slice(-20) } : {}), ...(options.plain ? { plain: true } : {}), ...(options.chat && /^[a-zA-Z0-9_-]{1,80}$/.test(options.chat) ? { chat: options.chat } : {}), ...(options.temporary ? { temporary: true } : {}), ...(options.side ? { side: true } : {}), ...(queuedMs !== undefined ? { queuedMs } : {}), ...(options.library?.length && !options.plain ? { library: fitLibrary(options.library) } : {}) })
+      .invoke({ action: "chat", id, scope, messages: messages as any, ...(options.model ? { model: options.model } : {}), ...(options.reasoning ? { reasoning: options.reasoning as any } : {}), ...(options.images?.length ? { images: options.images } : {}), ...(options.pdfs?.length ? { pdfs: options.pdfs.slice(0, 20) as { name: string; data: Uint8Array<ArrayBuffer> }[] } : {}), ...(options.pdfNotes?.length ? { pdfNotes: options.pdfNotes.slice(0, 40).map((n) => n.slice(0, 2000)) } : {}), ...(options.videos?.length ? { videos: options.videos.slice(0, 3) } : {}), ...(options.documents?.length ? { documents: options.documents.slice(-20) } : {}), ...(options.plain ? { plain: true } : {}), ...(options.chat && /^[a-zA-Z0-9_-]{1,80}$/.test(options.chat) ? { chat: options.chat } : {}), ...(options.temporary ? { temporary: true } : {}), ...(options.side ? { side: true } : {}), ...(options.side && options.own ? { own: true } : {}), ...(queuedMs !== undefined ? { queuedMs } : {}), ...(options.library?.length && !options.plain ? { library: fitLibrary(options.library) } : {}) })
       .catch((error) => {
         cleanup();
         reject(error);

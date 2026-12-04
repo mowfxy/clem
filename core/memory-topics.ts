@@ -68,6 +68,40 @@ export function sameNote(a: string, b: string) {
   return both / (x.size + y.size - both) >= 0.8;
 }
 
+const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+// Marks like 8/10 or a GPA of 3.5 are values, not dates, and a weekday repeats (office hours Sun and Tue): only ISO
+// dates and a month with its day count.
+const DATE_SRC = `\\b(?:\\d{4}-\\d{2}-\\d{2}|(?:\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:${MONTH})(?!\\.?\\s+\\d)|(?:${MONTH})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?)(?:,?\\s+\\d{4})?)\\b`;
+const DATE = new RegExp(DATE_SRC, "iu"), DATES = new RegExp(DATE_SRC, "giu");
+/** A note with its dates taken out: "DSA midterm Oct 22" reads "DSA midterm". */
+const undated = (s: string) => s.replace(DATES, " ");
+/** A label that holds one value at a time: an exam's date, a quiz's mark, a target, a tutorial group. */
+const ONE_VALUE = /\b(?:mid ?terms?|finals?|exams?|quiz(?:zes)?|tests?|assignments?|labs?|tutorials?|sections?|targets?|gpa|grades?|marks?|scores?|deadlines?|due|dates?|defen[cs]e|interview|graduation|level|year|semester)\b/;
+const STANDING = /\b(?:got|scored|will miss|missed|miss|excused|dropped|drop|retak\w*|passed|failed|absent|make-?up|cancell?ed|postponed)\b/i;
+/** A value that can change: a number, a date, a letter grade, or where they stand in it. */
+function valueLike(note: string) {
+  const value = note.slice(note.indexOf(":") + 1).trim();
+  return /\d/.test(value) || DATE.test(value) || /^[A-F][+-]?$/.test(value) || STANDING.test(value);
+}
+/**
+ * Two notes about the same thing whose value changed, so the newer replaces the older rather than both standing:
+ * - the same label before a colon, at least two words, naming something that holds one value at a time, with a value
+ *   on both sides ("CSEN 701 quiz 2: will miss" → "CSEN 701 quiz 2: got 8/10", "Target grade DSA: A" → "…: B+").
+ *   "Study partner: Omar" and "Study partner: Ali" are two partners: both stay;
+ * - the same words once dates are taken out, at least two of them ("DSA midterm Oct 22" → "DSA midterm Oct 25").
+ * "Quiz 1: 8/10" and "Quiz 2: 9/10" differ in their label and both stay; so do "Physics 3 Oct 25" and "Physics 4 Oct 25".
+ */
+export function sameSlot(a: string, b: string) {
+  if (sameWords(a, b)) return false;
+  const label = (s: string) => { const at = s.indexOf(":"); return at > 0 ? words(s.slice(0, at)) : []; };
+  const la = label(a), lb = label(b);
+  if (la.length >= 2 && la.join(" ") === lb.join(" ")) return ONE_VALUE.test(la.join(" ")) && valueLike(a) && valueLike(b);
+  if (la.length || lb.length) return false;
+  if (!DATE.test(a) || !DATE.test(b)) return false;
+  const ra = words(undated(a)), rb = words(undated(b));
+  return ra.length >= 2 && ra.join(" ") === rb.join(" ");
+}
+
 export function noteHash(note: string) {
   let h = 2166136261;
   for (const c of words(note).join(" ")) h = Math.imul(h ^ c.charCodeAt(0), 16777619);

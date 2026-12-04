@@ -3,6 +3,7 @@
 // main process (desktop/engine/thread-tools.ts, the same as the worker's). It never goes through the app's chat
 // pipeline: no working folder, no hand-off, no file tools. Messages are answered one at a time, in the order they came.
 import { ownTurn, telegramTurn, type ThreadDeps } from '../../desktop/telegram-thread.ts';
+import { ownGuide } from '../../core/telegram/thread.ts';
 import type { State } from '../store';
 import type { TelegramTurn } from '../../desktop/contracts';
 
@@ -19,11 +20,13 @@ export type WindowThread = {
   clock?: () => number;
 };
 
+let briefingGuide: string | undefined;
 /** The deps of the Telegram main thread in the window. */
 export function windowThreadDeps(w: WindowThread): ThreadDeps<State> {
   return {
     ws: { state: () => w.state(), change: (fn) => w.patch(fn) },
-    complete: ({ system, user }) => w.invoke({ action: 'tgComplete', system, user, ...(w.model() ? { model: w.model() } : {}), ...(w.reasoning?.() ? { reasoning: w.reasoning() } : {}) }),
+    // A briefing (Clem speaking by itself) is counted apart from Telegram steps by the usage guard (core/usage-guard.ts).
+    complete: ({ system, user }) => w.invoke({ action: 'tgComplete', system, user, ...(system === (briefingGuide ??= ownGuide()) ? { source: 'briefing' } : {}), ...(w.model() ? { model: w.model() } : {}), ...(w.reasoning?.() ? { reasoning: w.reasoning() } : {}) }),
     run: (tool) => w.invoke({ action: 'tgTool', tool }),
     asks: {
       pending: () => w.invoke({ action: 'tgAskPending' }),

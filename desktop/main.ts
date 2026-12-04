@@ -1,4 +1,5 @@
 import { submitSupport } from "./support";
+import { onceEach } from "../core/main-thread/once";
 import { collectDiagnostics, noteEvent, startMainLog } from "./diagnostics";
 import {illustratedPdf} from "./illustrated-pdf";
 import { pageCount } from "./pdf-structure";
@@ -24,7 +25,7 @@ import {mkdirSync,existsSync,copyFileSync,writeFileSync} from "node:fs";
 import {EssentialSync} from "./essential-sync";
 import {StudyReminders} from "./study-reminders";
 import {BackupService,readEditsScript,writeEditsScript,type BackupDestination} from "./backup-service";
-import {UsageTally} from "./usage-tally";
+import {UsageTally,usageLabel} from "./usage-tally";
 import { securityActions, handleSecurity } from "./security";
 import { contentSecurityPolicy } from "./csp";
 import {
@@ -99,6 +100,9 @@ import {typesetBlock} from './text-block';
 import {kinetraTool} from './kinetra-runtime';
 import {CodeRunner, type CodeRequest} from './code-runner';
 import {turnTimer,addTokens,markStage,prepTimer,type TurnStats} from './turn-timing';
+import {UsageGuard,estimate,fingerprint as usagePrint,type UsageSource} from '../core/usage-guard.ts';
+import {ORGANIZER_GUIDE} from '../core/proactivity/sweep.ts';
+import {ROUTINE_SYSTEM} from '../core/proactivity/routines.ts';
 import {answerLedger} from './answer-ledger';
 import {toolStatus} from './codex';
 import {documentsNote,foldersPlaybook} from '../core/clem-skills';
@@ -159,6 +163,8 @@ import {
   type MemoryState,
 } from "./memory";
 import { semesterOrder } from "../core/guc/hub";
+/** The actions `onceEach` guards in a chat turn: Clem's organizer, GUC, Telegram, the VPS and workspace edits. */
+const ONCE_FAMILY = /^(?:clem|guc|telegram|vps|edit|ws)\./;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -300,6 +306,10 @@ void app.whenReady().then(async () => {
   const local = join(app.getPath("userData"), "runtime");
   /** What every answer cost, in counts only (desktop/answer-ledger.ts; scripts/answer-ledger.mjs prints it). */
   const ledger = answerLedger(join(app.getPath("userData"), "logs"));
+  /** Each owner's ceiling on the AI work Clem starts by itself (core/usage-guard.ts): sweeps, briefings, Telegram steps,
+   *  the deadline reader, side jobs and condensing. The person's own chat messages never go through it. */
+  const usageGuards = new Map<string, UsageGuard>();
+  const usageGuard = (owner: string) => { let g = usageGuards.get(owner); if (!g) usageGuards.set(owner, g = new UsageGuard(undefined, undefined, (m) => console.warn(m))); return g; };
   await mkdir(local, { recursive: true });
   const codexExecutable =
     process.env.CLEM_CODEX_EXECUTABLE ||
@@ -514,7 +524,7 @@ void app.whenReady().then(async () => {
   /** `workspace`: the folder of the person's files each AI runs in as itself (desktop/ai-workspace.ts), the linked folders
    *  it may read, and what Claude's document writers are told (desktop/claude.ts claudeWriters). `finish`: work done once
    *  the answer is final, before it is marked done; a failure there never costs the answer. */
-  type AnswerOptions = { measure?: Pick<TurnStats, "windowMs" | "prepMs" | "filesMs" | "effort" | "prepStages">; spill?: (text: string) => Promise<string>; images?: Picture[]; pdfs?: { name: string; data: Uint8Array }[]; videos?: AntigravityVideo[]; pdf?: (spec: any, cancelled: () => boolean) => Promise<any>; instructions?: string; notes?: string; tools?: (request: any, cancelled: () => boolean) => Promise<any>; unfinished?: () => string | undefined; review?: AnswerGates["review"]; workspace?: { root: string; readOnly: string[]; protect?: string[]; writer?: string }; finish?: () => Promise<void>; keep?: KeepChat };
+  type AnswerOptions = { measure?: Pick<TurnStats, "windowMs" | "prepMs" | "filesMs" | "effort" | "prepStages">; spill?: (text: string) => Promise<string>; images?: Picture[]; pdfs?: { name: string; data: Uint8Array }[]; videos?: AntigravityVideo[]; pdf?: (spec: any, cancelled: () => boolean) => Promise<any>; instructions?: string; notes?: string; tools?: (request: any, cancelled: () => boolean) => Promise<any>; unfinished?: () => string | undefined; review?: AnswerGates["review"]; workspace?: { root: string; readOnly: string[]; protect?: string[]; writer?: string }; finish?: () => Promise<void>; keep?: KeepChat; /** What started it, for the ledger (absent: the person's own message). */ source?: UsageSource };
   /** A chat's answer that may go on, and is kept as, the chat's CLI session (desktop/chat-sessions.ts): `history` is the
    *  conversation before this message, `after` the one after its answer, `continuation(sent)` this message alone for a
    *  session that has already been sent the given context blocks. */
@@ -528,7 +538,7 @@ void app.whenReady().then(async () => {
    * feature never works on one provider only. Each answer logs its timings (desktop/turn-timing.ts).
    */
   async function answerWith(owner: string, id: string, model: string | undefined, reasoning: string | undefined, prompt: string, emit: (event: any) => void, options: AnswerOptions = {}) {
-    const timer = turnTimer(model?.startsWith(ANTIGRAVITY_PREFIX) ? "antigravity" : model?.startsWith(GROK_PREFIX) ? "grok" : model?.startsWith("claude:") ? "claude" : "codex", { model, record: (entry) => void ledger.record(entry) });
+    const timer = turnTimer(model?.startsWith(ANTIGRAVITY_PREFIX) ? "antigravity" : model?.startsWith(GROK_PREFIX) ? "grok" : model?.startsWith("claude:") ? "claude" : "codex", { model, source: options.source, record: (entry) => void ledger.record(entry) });
     Object.assign(timer.stats, options.measure);
     try {
       await answerTimed(owner, id, model, reasoning, prompt, timer.watch(emit), options, timer.stats);
@@ -714,16 +724,25 @@ void app.whenReady().then(async () => {
    * `pdf`: a PDF it is about, read as each AI reads one (as in chat): Claude takes the file, Grok opens it with
    * read_file, ChatGPT gets `picture` (the page drawn) instead.
    */
-  async function quickAsk(owner: string, model: string | undefined, prompt: string, about: { pdf?: { name: string; data: Uint8Array }; picture?: string } = {}) {
-    const chosen = await vault.read<HelperChoice>(helperKey(owner), {}).catch((): HelperChoice => ({}));
-    if (chosen.model) {
+  async function quickAsk(owner: string, model: string | undefined, prompt: string, about: { pdf?: { name: string; data: Uint8Array }; picture?: string } = {}, source: UsageSource = "side") {
+    // Under the owner's usage guard (core/usage-guard.ts), and in the ledger with its source, so side jobs' share shows.
+    return usageGuard(owner).run(source, prompt, async () => {
+      const chosen = await vault.read<HelperChoice>(helperKey(owner), {}).catch((): HelperChoice => ({}));
+      const timer = turnTimer(usageLabel(chosen.model || model).provider, { model: chosen.model || model, source, record: (entry) => void ledger.record(entry) });
+      timer.stats.steps = 1;
       try {
-        return await askOn(owner, chosen.model, prompt, about, { exact: true, reasoning: chosen.reasoning });
-      } catch (error) {
-        console.warn("[side job] the chosen model could not answer, so the automatic one does:", (error as Error).message);
-      }
-    }
-    return askOn(owner, model, prompt, about);
+        let text: string | undefined;
+        if (chosen.model) {
+          try { text = await askOn(owner, chosen.model, prompt, about, { exact: true, reasoning: chosen.reasoning }); }
+          catch (error) { console.warn("[side job] the chosen model could not answer, so the automatic one does:", (error as Error).message); timer.stats.steps++; }
+        }
+        text ??= await askOn(owner, model, prompt, about);
+        // Side jobs run without a token report from most CLIs: about four characters a token.
+        addTokens(timer.stats, { input: estimate(prompt), output: estimate(text) });
+        timer.end();
+        return text;
+      } catch (error) { timer.end("failed"); throw error; }
+    }, { key: usagePrint(source, prompt) });
   }
   /** One side job on `model`. `exact`: that model at `reasoning` (its default when unset), or an error; otherwise the
    *  lightest model and level of that AI. */
@@ -1311,10 +1330,15 @@ void app.whenReady().then(async () => {
     // The organizer's sweeps read the saved workspace (the window writes it) and ask Clem's organizer model for short
     // JSON answers through the same path as any answer, without tools.
     workspace: () => disk.readState(owner),
-    complete: async ({ system, user, model, reasoning }) => {
-      let text = "";
-      await answerWith(owner, "organizer-" + randomUUID(), model, reasoning, user, (event) => { if (event?.type === "delta") text += event.text || ""; }, { instructions: system });
-      return text;
+    // Every call is under the owner's usage guard (core/usage-guard.ts): a loop in a sweep, the deadline reader or a
+    // routine is stopped within minutes instead of spending the plan; the caller treats a refusal as any failed answer.
+    complete: async ({ system, user, model, reasoning, source }) => {
+      const from: UsageSource = source ?? (system === ORGANIZER_GUIDE ? "sweep" : system === ROUTINE_SYSTEM ? "job" : "reader");
+      return usageGuard(owner).run(from, system + user, async () => {
+        let text = "";
+        await answerWith(owner, "organizer-" + randomUUID(), model, reasoning, user, (event) => { if (event?.type === "delta") text += event.text || ""; }, { instructions: system, source: from });
+        return text;
+      }, { key: usagePrint(system, user) });
     },
     // Telegram (desktop/engine/telegram.ts): the account service as this owner, only while they are signed in.
     account: async (path, init, signal, timeout) => {
@@ -1463,6 +1487,8 @@ void app.whenReady().then(async () => {
   /** What the Telegram main thread's actions need on this PC: the subjects, the person's files (their bytes here or on
    *  the VPS), and the VPS with server changes asked in words, as on the worker. */
   /** guc.* on the VPS worker while it runs Clem's jobs: its database is the one the hub reads (ai-tools.ts remote). */
+  /** The subjects the planner box's pre-read last used, per person (gucPlannerRead), kept for a burst of messages. */
+  const plannerSubjects = new Map<string, { at: number; subjects: GucToolContext["subjects"] }>();
   const gucRemote = (owner: string): GucToolContext["remote"] => async (request, ctx) => {
     const remote = await vpsManagers.get(owner)?.remote();
     if (!remote) throw Error("No such method: no worker running");
@@ -1830,7 +1856,7 @@ void app.whenReady().then(async () => {
       // model (no tools, no working folder: Telegram makes no files), the engine's actions (desktop/engine/thread-tools.ts,
       // the same as the VPS worker's), what Clem learned about the person, and a server change Clem asked about (the
       // model reads whether the person's answer is a yes, and runs it with vps.approve: desktop/engine/thread-tools.ts).
-      if (request.action === "tgComplete") return engineHost(user.id).complete!({ system: request.system, user: request.user, model: request.model, reasoning: request.reasoning });
+      if (request.action === "tgComplete") return engineHost(user.id).complete!({ system: request.system, user: request.user, model: request.model, reasoning: request.reasoning, source: request.source === "briefing" ? "briefing" : "telegram" });
       if (request.action === "tgTool") return runThreadTool(await threadCtx(user.id, engine), request.tool);
       if (request.action === "tgMemory") return mainMemory(user.id, String(request.text || ""));
       if (request.action === "tgAskPending" || request.action === "tgAskApprove" || request.action === "tgAskDrop") {
@@ -1866,6 +1892,16 @@ void app.whenReady().then(async () => {
       if (request.action === "gucGrades") return engine.grades(request.courseId);
       if (request.action === "gucGradePlans") return engine.gradePlans(request.courseId);
       if (request.action === "gucClearWhatIfs") return engine.clearWhatIfs(request.courseId);
+      if (request.action === "gucPlannerRead") {
+        // The planner box's pre-read, once per message: a burst of messages reads the workspace's subjects once.
+        const was = plannerSubjects.get(user.id);
+        const subjects = was && Date.now() - was.at < 15_000 ? was.subjects
+          : (((await disk.readState(user.id).catch(() => null))?.spaces || []) as { id: string; name: string; kind?: string; description?: string; examDate?: string }[])
+            .filter((s) => s.kind === "subject").map(({ id, name, description, examDate }) => ({ id, name, description, examDate }));
+        plannerSubjects.set(user.id, { at: Date.now(), subjects });
+        const out = await runGucTool({ engine, owner: user.id, subjects, remote: gucRemote(user.id) }, { action: "guc.planner", subject: request.subject });
+        return typeof out === "string" ? out : "";
+      }
       if (request.action === "gucDeadlines") return engine.deadlines();
       if (request.action === "gucTerm") return engine.term();
       if (request.action === "gucMail") return engine.mail();
@@ -1908,7 +1944,7 @@ void app.whenReady().then(async () => {
       const ext = request.original.match(/\.[^.\s]{1,6}$/)?.[0] || "";
       const chosen = await vault.read<{ model?: string }>(lastModelKey(user.id), {});
       const reply = await Promise.race([
-        quickAsk(user.id, chosen.model, namingPrompt({ ...request, page: !!request.page }), request.page ? { pdf: { name: request.original.replace(/\.[^.\s]{1,6}$/, "") + " (first page).pdf", data: request.page.pdf }, picture: request.page.picture } : {}).catch(() => ""),
+        quickAsk(user.id, chosen.model, namingPrompt({ ...request, page: !!request.page }), request.page ? { pdf: { name: request.original.replace(/\.[^.\s]{1,6}$/, "") + " (first page).pdf", data: request.page.pdf }, picture: request.page.picture } : {}, "naming").catch(() => ""),
         // Reading the pages and naming the file to fit its neighbours can take a slower chosen model a while.
         new Promise<string>((done) => setTimeout(() => done(""), 60000)),
       ]);
@@ -2374,8 +2410,10 @@ void app.whenReady().then(async () => {
       const [state] = await Promise.all([stateSoon, request.chat ? settleCompaction(`${user.id}:${request.chat}`) : undefined]);
       // The main thread sends a window of its newest turns: its kept session is matched on the latest exchange (desktop/kept-history.ts).
       const mainThread = !!request.chat && (state?.chats || []).some((c: { id: string; kind?: string }) => c.id === request.chat && c.kind === "main");
-      const prints = historyPrints(spokenTurns(request.messages), mainThread);
-      const continuing = !!request.chat && !request.temporary && !request.plain && !request.side && chatSessions.peek(`${user.id}:${request.chat}`, {
+      // A side request in a chat of its own (the grade planner's box) keeps its session too, and slides like the main thread.
+      const ownSide = !!request.side && !!request.own && !!request.chat;
+      const prints = historyPrints(spokenTurns(request.messages), mainThread || ownSide);
+      const continuing = !!request.chat && !request.temporary && !request.plain && (!request.side || ownSide) && chatSessions.peek(`${user.id}:${request.chat}`, {
         provider: request.model?.startsWith(ANTIGRAVITY_PREFIX) ? "antigravity" : request.model?.startsWith(GROK_PREFIX) ? "grok" : request.model?.startsWith("claude:") ? "claude" : "codex",
         history: prints.history,
       }, request.model?.startsWith(ANTIGRAVITY_PREFIX) || request.model?.startsWith(GROK_PREFIX) ? END_AT_TOKENS : Infinity);
@@ -2383,7 +2421,7 @@ void app.whenReady().then(async () => {
       // written after the answer. A replay carries a part of the chat that leaves its new session room to grow.
       const condensed = await condenseConversation(request.messages, continuing ? budget.conversation : replayBudget(request.messages, budget.conversation), {
         defer: true,
-        ask: (text) => quickAsk(user.id, request.model, text),
+        ask: (text) => quickAsk(user.id, request.model, text, {}, "condense"),
         load: async () => (await vault.read<Record<string, Brief>>(briefs, {}))[briefKeyOf],
         save: async (brief) => { if (request.temporary) return; const all = await vault.read<Record<string, Brief & { at: number }>>(briefs, {}); all[briefKeyOf] = { ...brief, at: Date.now() }; await vault.write(briefs, Object.fromEntries(Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 60))); },
       });
@@ -2786,6 +2824,9 @@ void app.whenReady().then(async () => {
         typeset: typesetBlock,
       };
       const renderPages = async (bytes: Uint8Array, pages: number[], name = "edited PDF", size?: number) => (await windowTask("render", { bytes, pages, name, size })).images.map((i) => ({ name: i.name, image: new Uint8Array(Buffer.from(i.data, "base64")) }));
+      // Clem's own actions run once per turn (core/main-thread/once.ts): a reminder, undo, hand-off or file send asked twice
+      // is done once. File tools stay as they are (a page read again after an edit must be read again).
+      const toolsOnce = onceEach((tool: any) => tools(tool));
       const tools = async (tool: any) => {
         // The main thread hands subject and project work to a new chat there (core/main-thread/handoff.ts): the window
         // opens it, runs it on the person's last AI, and brings the result back to the main thread when it is done.
@@ -2972,7 +3013,7 @@ void app.whenReady().then(async () => {
       // A chat's answers go on one CLI session (desktop/chat-sessions.ts), whichever AI answers: the next message continues it
       // when the conversation is as the session left it. Its fingerprints leave out the files attached as source material.
       // A temporary chat's files are in a lane removed after each answer, so each of its messages starts a new session.
-      const keep: KeepChat | undefined = request.chat && !request.temporary && work && !request.plain && !request.side
+      const keep: KeepChat | undefined = request.chat && !request.temporary && work && !request.plain && (!request.side || ownSide)
         ? { key: `${user.id}:${request.chat}`, history: prints.history, after: prints.after, blocks, prints: [memorySent.name, ...memorySent.items, ...instructionsSent, ...[...attachedSources(messages), ...sources].map(sourcePrint)], continuation: (sent) => promptWith(blocks.filter((b) => !sent.has(blockPrint(b))), true, sent) }
         : undefined;
       // Every model runs at the level the person chose, or its default: document quality is guarded by makeOrReviseNow
@@ -3017,7 +3058,13 @@ void app.whenReady().then(async () => {
         if (!meta || antigravityVideoProblem(meta)) return null;
         return { name: meta.name, mime: meta.mime, write: (path: string) => driveLive.downloadVideo(v.id, path, ANTIGRAVITY_VIDEO_BYTES) };
       }))).filter((v): v is AntigravityVideo => !!v) : [];
-      const run = answerWith(user.id, request.id, request.model, reasoning, fresh, emit, request.plain ? { measure, images: pictures, pdfs, videos, instructions } : { measure, spill, images: pictures, pdfs, videos, pdf: makeOrRevise, instructions, tools: (tool) => tools(tool), unfinished, review, workspace, finish: collectOutputs, keep });
+      // The main thread's background folding (src/main-thread/useFolding.ts) is Clem's own work, not the person's message:
+      // under the usage guard (a fold that keeps failing is retried on every change of the thread) and in the ledger as
+      // condensing, and nothing is learned from it (its prompt is a summary request, not their words).
+      const folding = !!request.side && !!request.chat?.startsWith("fold-");
+      if (folding) usageGuard(user.id).begin("condense", usagePrint("fold", fresh));
+      const run = answerWith(user.id, request.id, request.model, reasoning, fresh, emit, request.plain ? { measure, images: pictures, pdfs, videos, instructions, ...(folding ? { source: "condense" as const } : {}) } : { measure, spill, images: pictures, pdfs, videos, pdf: makeOrRevise, instructions, tools: (tool) => (ONCE_FAMILY.test(String(tool?.action || "")) ? toolsOnce(tool) : (toolsOnce.changed(), tools(tool))), unfinished, review, workspace, finish: collectOutputs, keep });
+      if (folding) void run.then(() => usageGuard(user.id).spend("condense", estimate(fresh, answered)), () => {});
       usageTally.record(user.id, request.model, request.reasoning, pictures.length);
       void run.finally(() => Promise.all(imagePaths.map((path) => unlink(path).catch(() => {})))).catch(() => {});
       // The brief this message did not wait for (it went on the kept session), written now for a later fresh start.
@@ -3025,8 +3072,8 @@ void app.whenReady().then(async () => {
       // A request outside any chat has no later turn to use its crops.
       if (!request.chat) void run.finally(() => temporaryCrops.drop(request.id)).catch(() => {});
       void run.then(() => {
-          // A stopped answer teaches nothing.
-          if (cancelledRuns.has(request.id) || request.temporary) return;
+          // A stopped answer teaches nothing, and neither does a fold.
+          if (cancelledRuns.has(request.id) || request.temporary || folding) return;
           // Asked to remember something: what the AI wrote down is kept as it is, and no second pass guesses at it.
           const asked = memoryBlocks(answered), forgot = forgetBlocks(answered);
           if (forgot.length) forgetAsked(user.id, request.scope, forgot);

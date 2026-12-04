@@ -30,13 +30,13 @@ export function prepTimer(started = performance.now(), now = () => performance.n
   return { stages, mark(stage: string) { if (stages[stage] === undefined) stages[stage] = Math.round(now() - started); } };
 }
 /** One answer as the ledger keeps it (desktop/answer-ledger.ts): counts and milliseconds only. */
-export type AnswerEntry = { at: number; provider: string; model?: string; outcome: "ok" | "failed"; firstTextMs?: number; totalMs: number } & TurnStats;
+export type AnswerEntry = { at: number; provider: string; model?: string; /** What started it (a sweep, a Telegram step, a side job…); absent: the person's own message. */ source?: string; outcome: "ok" | "failed"; firstTextMs?: number; totalMs: number } & TurnStats;
 
 /**
  * Console timings for one answer, to measure speed work before and after a change. Only the provider, counts and
  * milliseconds are logged: never the prompt, the reply or the account.
  */
-export function turnTimer(provider: string, { model, record }: { model?: string; record?: (entry: AnswerEntry) => void } = {}) {
+export function turnTimer(provider: string, { model, source, record }: { model?: string; source?: string; record?: (entry: AnswerEntry) => void } = {}) {
   const started = performance.now();
   let first = 0, ended = false;
   const stats: TurnStats = { steps: 0, calls: 0, broken: 0, clock: started };
@@ -53,9 +53,9 @@ export function turnTimer(provider: string, { model, record }: { model?: string;
       ended = true;
       const total = Math.round(performance.now() - started);
       const { clock: _clock, ...counts } = stats;
-      try { record?.({ at: Date.now(), provider, ...(model ? { model } : {}), outcome, ...(first ? { firstTextMs: Math.round(first - started) } : {}), totalMs: total, ...counts }); } catch { /* the ledger never costs an answer */ }
+      try { record?.({ at: Date.now(), provider, ...(model ? { model } : {}), ...(source ? { source } : {}), outcome, ...(first ? { firstTextMs: Math.round(first - started) } : {}), totalMs: total, ...counts }); } catch { /* the ledger never costs an answer */ }
       const t = stats.tokens;
-      console.log(`[clem timing] ${provider} ${outcome} first-text=${first ? ms(first) : "none"} total=${ms(performance.now())} steps=${stats.steps} calls=${stats.calls} broken=${stats.broken} cli-steps=${stats.cliSteps || 0} cli-calls=${stats.cliCalls || 0}${stats.cliSteps ? ` per-step=${((stats.cliCalls || 0) / stats.cliSteps).toFixed(1)}` : ""} session=${stats.continued ? "continued" : "new"}${t ? ` tokens in=${t.input} cache-read=${t.cacheRead} cache-write=${t.cacheWrite} out=${t.output}` : ""}`);
+      console.log(`[clem timing] ${provider}${source ? " " + source : ""} ${outcome} first-text=${first ? ms(first) : "none"} total=${ms(performance.now())} steps=${stats.steps} calls=${stats.calls} broken=${stats.broken} cli-steps=${stats.cliSteps || 0} cli-calls=${stats.cliCalls || 0}${stats.cliSteps ? ` per-step=${((stats.cliCalls || 0) / stats.cliSteps).toFixed(1)}` : ""} session=${stats.continued ? "continued" : "new"}${t ? ` tokens in=${t.input} cache-read=${t.cacheRead} cache-write=${t.cacheWrite} out=${t.output}` : ""}`);
     },
   };
 }
