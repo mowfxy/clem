@@ -21,7 +21,7 @@ export type EngineHost = {
    *  a compact snapshot of it (core/proactivity/snapshot.ts); left out, sweeps see GUC only. */
   workspace?(): Promise<unknown>;
   /** One short answer from Clem's organizer model (desktop: answerWith, no tools). Left out, sweeps use rules only. */
-  complete?(request: { system: string; user: string; model?: string; reasoning?: string }): Promise<string>;
+  complete?(request: { system: string; user: string; model?: string; reasoning?: string; /** Where the call comes from, for the usage guard (core/usage-guard.ts); worked out from `system` when left out. */ source?: import("../../core/usage-guard.ts").UsageSource }): Promise<string>;
   /** Tests only, which run with no model: the rule extractor reads deadlines when the model doesn't (guc-sync.ts
    *  `rules`). The app never sets it: Coming up is the AI's decision alone. */
   ruleReader?: boolean;

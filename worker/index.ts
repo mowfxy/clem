@@ -9,7 +9,8 @@ import { openPgliteRepairing, openPostgres, type Backend } from "../desktop/engi
 import type { EngineHost } from "../desktop/engine/host.ts";
 import { Engine } from "../desktop/engine/index.ts";
 import { DeviceStore } from "../desktop/engine/storage.ts";
-import { apiComplete, cliComplete, watchedComplete, type Complete, type ModelKey } from "../desktop/engine/vps/headless.ts";
+import { apiComplete, cliComplete, guardedComplete, watchedComplete, type Complete, type ModelKey } from "../desktop/engine/vps/headless.ts";
+import { UsageGuard } from "../core/usage-guard.ts";
 import { PENDING_SENDS, WorkerAgent, type PendingSend } from "../desktop/engine/vps/agent.ts";
 import { LocalLink } from "../desktop/engine/vps/local-link.ts";
 import { SshLink, type VpsLink } from "../desktop/engine/vps/link.ts";
@@ -59,7 +60,8 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
   // Whatever the AI (Claude Code, Codex, Gemini or a key), its last failure is kept until an answer works, and the PC
   // shows it in place of "AI signed in": a CLI that is signed in but can't answer is never silent again.
   const watched = base && watchedComplete(base, (m) => log("warn", m));
-  const complete: Complete | undefined = watched?.complete;
+  // Under the usage guard (core/usage-guard.ts); a call it holds back is not an AI failure, so it sits outside `watched`.
+  const complete: Complete | undefined = watched && guardedComplete(watched.complete, new UsageGuard(undefined, undefined, (m) => log("warn", m)));
 
   const notices: { key: string; title: string; body: string; open?: object }[] = [];
   const hookPort = Number(env.CLEM_HOOK_PORT || 7718);
@@ -85,7 +87,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     changed: () => soon(),
     // The workspace copy (desktop/engine/vps/workspace.ts); before any desktop sent one, an older desktop's snapshot.
     workspace: async () => (await ws?.state()) ?? JSON.parse(await readFile(workspaceFile, "utf8").catch(() => "null")),
-    ...(complete ? { complete: ({ system, user, model: m, reasoning }) => complete({ system, user, model: m, reasoning }) } : {}),
+    ...(complete ? { complete: ({ system, user, model: m, reasoning, source }) => complete({ system, user, model: m, reasoning, source }) } : {}),
     account: async (path, init, signal, timeout = 30_000) => {
       const t = await secrets.get<string>("engine-token");
       if (!t) throw Error("No relay token yet.");

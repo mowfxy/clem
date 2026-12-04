@@ -124,7 +124,7 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("tgOffer") }),
   // A Telegram item ("m…"/"t…") or a briefing Clem speaks by itself ("own-<uuid>", desktop/main.ts speak).
   z.object({ action: z.literal("tgAnswered"), id: z.string().regex(TG_ANSWER_ID), text: z.string().max(200_000) }),
-  z.object({ action: z.literal("tgComplete"), system: z.string().max(400_000), user: z.string().max(3_000_000), model: z.string().max(200).optional(), reasoning: z.string().max(40).optional() }),
+  z.object({ action: z.literal("tgComplete"), system: z.string().max(400_000), user: z.string().max(3_000_000), model: z.string().max(200).optional(), reasoning: z.string().max(40).optional(), source: z.enum(["briefing"]).optional() }),
   z.object({ action: z.literal("tgTool"), tool: z.record(z.string(), z.unknown()) }),
   z.object({ action: z.literal("tgMemory"), text: z.string().max(8000) }),
   z.object({ action: z.literal("tgAskPending") }),
