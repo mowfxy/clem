@@ -43,8 +43,9 @@ export const THREAD_FAILED = "I couldn't answer that just now. Try again in a mo
 export const TURN_LIMIT = 160_000;
 /** Clem's own news identical to a message it posted within this long is not posted again. */
 export const REPEAT_MS = 24 * 3_600_000;
-/** A briefing of news the organizer found by itself (a sweep: desktop/engine/organizer.ts), not a reminder or routine. */
-export const newsKey = (key: string) => key.startsWith("sweep:");
+/** A briefing of news the organizer found by itself (an event sweep: desktop/engine/organizer.ts), not a timed brief
+ *  (a morning plan may rightly say yesterday's words), a reminder or a routine. */
+export const newsKey = (key: string) => key.startsWith("sweep:event:");
 const uid = () => crypto.randomUUID();
 
 /** The person's message and Clem's answer go into the main thread, in order, once; the answer is what Telegram gets. */

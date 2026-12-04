@@ -93,14 +93,14 @@ test("a failed Telegram turn is still told once", async () => {
 // ---------- Clem by itself ----------
 test("Clem never posts the same message by itself twice in a day, nor twice in one answer", async () => {
   const said = "Your Circuits quiz is Thursday 4:30 pm in H17.";
-  let state: any = startState([{ id: "own-1", role: "assistant", content: said, at: T0 - 3_600_000, own: "sweep:a" }]);
+  let state: any = startState([{ id: "own-1", role: "assistant", content: said, at: T0 - 3_600_000, own: "sweep:event:1" }]);
   const deps = { ws: { state: () => state, change: (fn: any) => { state = fn(state); } }, complete: async () => [said, "Lab 3 moved to Monday.", "lab 3 moved to monday"].join("\n---\n"), run: async () => ({}), clock: () => T0 };
-  const out = await ownTurn(deps, { key: "sweep:b", brief: "quiz and lab" });
+  const out = await ownTurn(deps, { key: "sweep:event:2", brief: "quiz and lab" });
   assert.deepEqual(out.messages.map((m) => m.text), ["Lab 3 moved to Monday."]);
   assert.deepEqual(mainOf(state).messages.map((m: any) => m.content), [said, "Lab 3 moved to Monday."]);
   // A day later the same words can be said again (something may have changed back).
   const later = { ...deps, clock: () => T0 + 25 * 3_600_000, complete: async () => said };
-  assert.deepEqual((await ownTurn(later, { key: "sweep:c", brief: "quiz" })).messages.map((m) => m.text), [said]);
+  assert.deepEqual((await ownTurn(later, { key: "sweep:event:3", brief: "quiz" })).messages.map((m) => m.text), [said]);
 });
 
 test("a reminder or routine the person asked for is said every time it rings, even in yesterday's words", async () => {
@@ -109,6 +109,7 @@ test("a reminder or routine the person asked for is said every time it rings, ev
   const deps = { ws: { state: () => state, change: (fn: any) => { state = fn(state); } }, complete: async () => said, run: async () => ({}), clock: () => T0 };
   assert.deepEqual((await ownTurn(deps, { key: "reminder:r1:2026-11-15T08:00:00.000Z", brief: "meds" })).messages.map((m) => m.text), [said]);
   assert.deepEqual((await ownTurn(deps, { key: "routine:rt1:" + T0, brief: "weekly" })).messages.map((m) => m.text), [said]);
+  assert.deepEqual((await ownTurn(deps, { key: "sweep:morning:" + T0, brief: "today" })).messages.map((m) => m.text), [said], "a timed brief too");
 });
 
 test("asked twice on purpose (undo two changes): the second is not run blind, and naming it runs it", async () => {
