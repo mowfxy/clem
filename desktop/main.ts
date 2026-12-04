@@ -151,9 +151,14 @@ import {
   pruneMemory,
   updateMemory,
   unshareScope,
+  rolloverPrompt,
+  parseRollover,
+  rolloverSemester,
+  semesterNotes,
   type Learned,
   type MemoryState,
 } from "./memory";
+import { semesterOrder } from "../core/guc/hub";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -834,6 +839,46 @@ void app.whenReady().then(async () => {
     const next = (memoryLocks.get(owner) || Promise.resolve()).catch(() => {}).then(task);
     memoryLocks.set(owner, next.catch(() => {}));
     return next;
+  }
+  /**
+   * A new GUC term: last term's standing ("This semester" in memory: missed quizzes, marks, groups) is folded into a few
+   * lasting lines (desktop/memory.ts rolloverSemester), so the AI stops carrying it. The term is the season most of the
+   * active GUC courses are in; the first time it is only noted. Runs when the window asks (at start and after syncs).
+   */
+  const semesterChecks = new Map<string, Promise<{ term?: string; rolled?: boolean }>>();
+  function checkSemester(owner: string) {
+    const running = semesterChecks.get(owner);
+    if (running) return running;
+    const job = (async () => {
+      if (!engines.has(owner) && !await vault.read("guc-" + owner, undefined)) return {};
+      const courses = await (await engineFor(owner)).courses().catch(() => []);
+      const counts = new Map<string, number>();
+      for (const c of courses) if (c.active && c.season) counts.set(c.season, (counts.get(c.season) || 0) + 1);
+      const term = [...counts].sort((a, b) => b[1] - a[1] || semesterOrder(b[0]) - semesterOrder(a[0]))[0]?.[0];
+      if (!term) return {};
+      const key = "memory-term-" + owner, was = await vault.read<{ term?: string }>(key, {});
+      if (was.term === term) return { term };
+      // First run: note the term. An older term showing (a stale course list) changes nothing.
+      if (!was.term) { await vault.write(key, { term }); return { term }; }
+      if (semesterOrder(term) <= semesterOrder(was.term)) return { term: was.term };
+      const state = await vault.read<MemoryState>("memory-" + owner, await noMemory(owner));
+      const notes = semesterNotes(state);
+      let kept: string[] = [];
+      if (notes.length) {
+        const model = (await vault.read<{ model?: string }>(lastModelKey(owner), {}).catch(() => ({} as { model?: string }))).model;
+        // No answer from the model: keep everything and try again on the next check, rather than dropping the notes.
+        const answer = await quickAsk(owner, model, rolloverPrompt(was.term, notes)).catch(() => null);
+        if (answer === null) return { term: was.term };
+        kept = parseRollover(answer);
+      }
+      await withMemory(owner, async () => { const latest = await vault.read<MemoryState>("memory-" + owner, state); await vault.write("memory-" + owner, rolloverSemester(latest, kept)); });
+      await vault.write(key, { term });
+      if (notes.length) scheduleMemorySync(owner);
+      console.log(`[memory] new term ${term}: folded ${notes.length} notes from ${was.term} into ${kept.length}`);
+      return { term, rolled: true };
+    })().finally(() => semesterChecks.delete(owner));
+    semesterChecks.set(owner, job);
+    return job;
   }
   /** The same queue for changes to files in linked folders and their undo history. */
   const folderEditLocks = new Map<string, Promise<unknown>>();
@@ -1819,6 +1864,7 @@ void app.whenReady().then(async () => {
       if (request.action === "gucSearch") return engine.search(request.query);
       if (request.action === "gucSourceExcerpts") return (await engine.status()).connected ? engine.sourceExcerpts(request.answer, request.subjectId) : "";
       if (request.action === "gucGrades") return engine.grades(request.courseId);
+      if (request.action === "gucGradePlans") return engine.gradePlans(request.courseId);
       if (request.action === "gucDeadlines") return engine.deadlines();
       if (request.action === "gucTerm") return engine.term();
       if (request.action === "gucMail") return engine.mail();
@@ -1997,6 +2043,7 @@ void app.whenReady().then(async () => {
       scheduleMemorySync(user.id);
     };
     const syncedMemory = () => syncMemory(user.id);
+    if (request.action === "memorySemester") return checkSemester(user.id);
     if (request.action === "memoryList") {
       const {state,syncError}=await syncedMemory();
       return {

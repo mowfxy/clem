@@ -2949,7 +2949,11 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   const spaceRoute=route.match(/^\/app\/space\/([\w-]+)$/)?.[1];
   // The GUC hub (#/app/guc/<tab>/<id>): in the sidebar only while GUC is connected; its routes are deep links.
   const hubRoute=parseHubRoute(route);
-  const gucConnected=!!useGuc<HubOverview>(desktop&&ready?{action:'gucOverview'}:null).data?.connected;
+  const gucOverviewNow=useGuc<HubOverview>(desktop&&ready?{action:'gucOverview'}:null).data;
+  const gucConnected=!!gucOverviewNow?.connected;
+  // A new GUC term folds last term's standing in memory into a few lines (desktop/main.ts checkSemester): checked when
+  // GUC connects and after each sync.
+  useEffect(()=>{if(!desktop||!gucConnected)return;void desktop.invoke({action:'memorySemester'}).catch(()=>{});},[gucConnected,gucOverviewNow?.lastSync]);
   const vpsConnected=!!useGuc<{connected:boolean}>(desktop&&ready?{action:"vpsStatus"}:null).data?.connected;
   const navItems=gucConnected?[...nav.slice(0,5),["guc","GUC"],...nav.slice(5)]:nav;
   const pageSpace=spaceRoute?state.spaces.find(x=>x.id===spaceRoute):undefined;

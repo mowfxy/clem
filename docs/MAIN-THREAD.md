@@ -141,6 +141,8 @@ The main thread sets reminders and plans study time around the person's GUC clas
 Every turn the context is assembled within a fixed budget (default about 12k tokens; settings can change it). Nothing is ever "load the whole thread". The layers, in order:
 1. **Stable prefix:** the system prompt plus the selected skills. It is kept byte-stable so prompt caching hits.
 2. **Profile memory:** the existing memory system, with durable facts saved through ` ```memory ` blocks.
+   - **This term** (user, 2026-12-04: "I told it I'll miss quiz 2, yet it counted quiz 2 as a 10/10"): where the person stands in a course this term (an assessment missed, to be missed or excused, a mark they got, a course dropped, their group) is always extracted, even said in passing (`termStanding` opens the memory pass), filed under the profile topic "This semester" (always that English name) whatever chat it came from, and sent with every request (`retrieveMemory` ranks it first). The VPS worker gets it with the rest of the profile memory (`learned`, MAIN_MEMORY).
+   - **A new term** (desktop/main.ts `checkSemester`, asked by the window when GUC connects and after each sync): the term is the season most active GUC courses are in. When it moves forward, the model folds last term's notes into at most three lasting lines under "Past semesters" (12 kept) and "This semester" is cleared. An older term showing changes nothing; if the model doesn't answer, nothing is dropped and the next check tries again.
 3. **Now card:** a compact, structured snapshot built from the engine's database, not from chat history:
    - today's schedule;
    - deadlines in the next 7 days;

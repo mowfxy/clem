@@ -334,3 +334,64 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 .guc-att-sessions li.is-absent b{color:var(--ember);font-weight:600}
 .guc-att-none{margin:4px 8px 8px 98px;color:var(--muted);font-size:var(--text-s)}
 @media (max-width:640px){.guc-att-sessions{padding-left:8px}.guc-att-none{margin-left:8px}}
+
+/* ---------- Grade planner (src/guc/GradePlanner.tsx) ---------- */
+.gp-lede{max-width:620px;margin:0 2px 14px;font-size:var(--text-s);line-height:1.5;color:var(--muted)}
+.gp-course{container-type:inline-size;margin:0 0 12px;padding:14px 16px 14px;border-radius:14px;background:var(--calm-tile);box-shadow:var(--glass-rim);scroll-margin-top:16px}
+.gp-course.is-empty{background:transparent;box-shadow:inset 0 0 0 1px var(--line);padding:12px 14px}
+/* Head: the course on the left, the number that matters on the right. */
+.gp-head{display:flex;align-items:flex-start;gap:16px}
+.gp-title{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding-top:2px}
+.gp-title b{font-size:11.5px;font-weight:600;letter-spacing:.02em;color:var(--muted)}
+.gp-title span{font-size:14px;font-weight:600;color:var(--ink);line-height:1.3}
+.gp-title small{font-size:12px;color:var(--muted)}
+.gp-headline{flex:none;display:grid;grid-template-columns:auto auto;align-items:baseline;column-gap:8px;row-gap:1px;text-align:right}
+.gp-headline>small{grid-column:1/-1;font-size:11px;color:var(--muted);letter-spacing:.02em}
+.gp-headline strong{font-size:22px;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums;letter-spacing:-.015em;color:var(--ink)}
+.gp-headline .gp-secured{grid-column:1/-1;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.gp-letter{display:inline-grid;place-items:center;min-width:28px;height:20px;padding:0 6px;border-radius:6px;font-size:11.5px;font-weight:650;background:color-mix(in srgb,var(--sky) 20%,transparent);color:var(--ink)}
+.gp-letter.l-C,.gp-letter.l-D{background:color-mix(in srgb,var(--ember) 16%,transparent)}
+.gp-letter.l-F{background:color-mix(in srgb,var(--ember) 30%,transparent)}
+/* 0–100: secured solid, still reachable lighter, GUC's letter lines named underneath. */
+.gp-scale{margin:12px 0 14px}
+.gp-range{position:relative;height:8px;border-radius:4px;background:color-mix(in srgb,var(--ink) 7%,transparent);overflow:hidden}
+.gp-range .gp-have,.gp-range .gp-reach{position:absolute;top:0;bottom:0;left:0}
+.gp-range .gp-have{background:color-mix(in srgb,var(--sky) 85%,var(--ink) 15%);border-radius:4px 0 0 4px}
+.gp-range .gp-reach{background:color-mix(in srgb,var(--sky) 32%,transparent)}
+.gp-range i{position:absolute;top:0;bottom:0;width:1px;background:color-mix(in srgb,var(--ink) 22%,transparent)}
+.gp-marks{position:relative;height:14px;margin-top:4px;font-size:10.5px;color:var(--muted)}
+.gp-marks span{position:absolute;top:0;transform:translateX(-50%)}
+.gp-marks span.on{color:var(--ink);font-weight:600}
+/* Body: what each part holds, and what is needed, side by side when there is room. */
+.gp-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,248px);gap:12px;align-items:start}
+@container (max-width:560px){.gp-body{grid-template-columns:minmax(0,1fr)}}
+.gp-table,.gp-needs{border-radius:12px;background:color-mix(in srgb,var(--ink) 3.5%,transparent);padding:6px}
+.gp-pane-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:2px 8px 4px;font-size:11px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--muted)}
+.gp-group+.gp-group{margin-top:2px;padding-top:2px;border-top:1px solid color-mix(in srgb,var(--ink) 6%,transparent)}
+.gp-group-head{display:flex;align-items:baseline;gap:8px;padding:6px 8px 2px;font-size:12.5px;color:var(--ink)}
+.gp-group-head b{font-weight:600}
+.gp-group-head small{color:var(--muted);font-size:11.5px}
+.gp-group-head em{margin-left:auto;font-style:normal;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.gp-row{display:flex;align-items:center;gap:8px;min-height:30px;padding:0 8px;font-size:12.5px;color:var(--ink)}
+.gp-row.is-sub{padding-left:18px}
+.gp-row>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gp-row>span b{font-weight:600}
+.gp-row>span small{margin-left:8px;color:var(--muted);font-size:11.5px}
+.gp-row>strong{min-width:64px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.gp-row.is-pending>strong{color:var(--muted);font-weight:500}
+.gp-row.is-whatif>strong{color:var(--sky);font-style:italic}
+.gp-row.is-missed>strong{color:var(--ember)}
+.gp-row.is-excused>strong{color:var(--muted);font-weight:500;text-decoration:line-through}
+.gp-needs-head{margin:0 8px 6px;font-size:12px;line-height:1.4;color:var(--muted)}
+.gp-needs-head b{font-weight:600;color:var(--ink)}
+.gp-needs ol{margin:0;padding:0;list-style:none}
+.gp-needs li{display:grid;grid-template-columns:34px 1fr auto;align-items:center;gap:8px;min-height:28px;padding:0 8px;border-radius:8px;font-size:12.5px;color:var(--ink)}
+.gp-needs li small{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.gp-needs li span{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.gp-needs li.is-top{background:color-mix(in srgb,var(--sky) 14%,transparent)}
+.gp-needs li.is-secured span{color:var(--muted);font-weight:500}
+.gp-needs .gp-letter{justify-self:start}
+.gp-final{margin:4px 8px 6px;font-size:12.5px;color:var(--ink)}
+.gp-warn{display:flex;align-items:center;gap:6px;margin:10px 2px 0;font-size:12px;color:var(--ink)}
+.gp-warn .drawn-icon{color:var(--ember)}
+.gp-none,.gp-hint{margin:8px 8px 4px;font-size:11.5px;line-height:1.4;color:var(--muted)}

@@ -319,6 +319,11 @@ export class VpsManager {
   }
   async disableWorker() {
     const v = await this.vault();
+    // Plans made or changed while the worker ran come back to this PC's engine before it stops (the newer copy wins).
+    if (v.worker?.enabled) {
+      const plans = await this.worker().then((c) => c.call<unknown[]>("rawGradePlans", [])).catch(() => []);
+      if (Array.isArray(plans) && plans.length) await (await this.d.engine()).putGradePlans(plans as any).catch(() => {});
+    }
     if (v.worker?.kind) await stopWorker(await this.link(), this.owner, v.worker.kind).catch((e) => this.log("[vps] stop worker: " + (e as Error).message));
     await this.save({ worker: v.worker ? { ...v.worker, enabled: false } : undefined });
     // Off is off: the VPS copies go too (each only once this PC holds it); the person's own choice is remembered.
@@ -629,6 +634,9 @@ export class VpsManager {
       await c.call("setSettings", [l.subjectId, { save: view.settings.save, check: view.settings.check, drive: view.settings.drive, storage: view.settings.storage }]).catch(() => {});
     }
     await c.call("organizer.setSettings", [await engine.organizer.settings()]).catch(() => {});
+    // Grade plans (the GUC hub's Grade planner) go with it, so the worker answers "what do I need in the final" the same.
+    const plans = await engine.rawGradePlans().catch(() => []);
+    if (plans.length) await c.call("putGradePlans", [plans]).catch(() => {});
   }
 
   async status(): Promise<VpsStatus> {

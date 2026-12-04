@@ -1,0 +1,260 @@
+// The grade planner (GUC hub → Grade planner, the AI's guc.planner): how one course is graded (its parts, their
+// weights, "best 2 of 3"), each assessment's mark (from the portal, or typed), and from that the highest total still
+// reachable, what is already secured, and the score the open work needs for each GUC letter. Pure and tested
+// (tests/grade-plan.test.ts); the engine stores one plan per course (migration 023) and reads the portal's marks in.
+import { z } from "zod";
+import { normCode } from "./codes.ts";
+import type { GucCoursework, GucMidterm } from "./types.ts";
+
+/** GUC's scale: the lowest percentage of each letter, and its German-scale grade point (lower is better). */
+export const GUC_SCALE = [
+  { letter: "A+", min: 94, points: 0.7 }, { letter: "A", min: 90, points: 1.0 }, { letter: "A-", min: 86, points: 1.3 },
+  { letter: "B+", min: 82, points: 1.7 }, { letter: "B", min: 78, points: 2.0 }, { letter: "B-", min: 74, points: 2.3 },
+  { letter: "C+", min: 70, points: 2.7 }, { letter: "C", min: 65, points: 3.0 }, { letter: "C-", min: 60, points: 3.3 },
+  { letter: "D+", min: 55, points: 3.7 }, { letter: "D", min: 50, points: 4.0 }, { letter: "F", min: 0, points: 5.0 },
+] as const;
+export type Letter = (typeof GUC_SCALE)[number]["letter"];
+/** The letter a total earns. GUC's bands are 90 – 93.9 and so on: a total is compared as given, never rounded up. */
+export function letterOf(total: number) { return GUC_SCALE.find((s) => total >= s.min - 1e-9) || GUC_SCALE[GUC_SCALE.length - 1]; }
+
+/** `graded`: has a mark. `pending`: not sat or not marked yet. `missed`: counts as zero. `excused`: left out of its part
+ *  (the part's other items carry it; best-of counts only what is left). */
+export const ITEM_STATUS = ["graded", "pending", "missed", "excused"] as const;
+export type ItemStatus = (typeof ITEM_STATUS)[number];
+const name = z.string().trim().min(1).max(80);
+const mark = z.number().min(0).max(1000);
+export const planItem = z.object({
+  id: z.string().regex(/^[\w-]{1,40}$/),
+  name,
+  /** A mark typed by the person or Clem; a portal mark is read in when there is none. */
+  score: mark.optional(),
+  outOf: z.number().positive().max(1000).optional(),
+  status: z.enum(ITEM_STATUS).optional(),
+  /** "What if I get…": a planned mark for open work, as a share of full marks (0–1). */
+  whatIf: z.number().min(0).max(1).optional(),
+  /** The portal assessment it is ("Quiz 1", or "midterm"), when its name differs. */
+  portal: z.string().trim().max(80).optional(),
+});
+export const planPart = z.object({
+  id: z.string().regex(/^[\w-]{1,40}$/),
+  name,
+  /** Percent of the course total. */
+  weight: z.number().min(0).max(100),
+  /** Only the best N items count (best 2 of 3 quizzes); none: all of them. */
+  best: z.number().int().min(1).max(50).optional(),
+  items: z.array(planItem).min(1).max(50),
+});
+export const gradePlan = z.object({
+  courseKey: z.string().min(1).max(100),
+  code: z.string().max(40),
+  name: z.string().max(200),
+  parts: z.array(planPart).min(1).max(20),
+  /** What the person said about it, in a line ("final is 40%, best 2 of 3 quizzes"). */
+  note: z.string().trim().max(500).optional(),
+  updatedAt: z.string().max(40),
+  by: z.enum(["you", "clem"]),
+});
+export type PlanItem = z.infer<typeof planItem>;
+export type PlanPart = z.infer<typeof planPart>;
+export type GradePlan = z.infer<typeof gradePlan>;
+
+/** A mark as GUC writes it: "8 / 10", "17/20", "81.5" (a percentage), "/ 10" (not marked yet: no score). */
+export function readMark(text: string | undefined): { score?: number; outOf?: number } | null {
+  const t = String(text || "").replace(/,/g, ".").trim();
+  if (!t) return null;
+  const pair = /^(\d+(?:\.\d+)?)?\s*\/\s*(\d+(?:\.\d+)?)$/.exec(t);
+  if (pair) return { ...(pair[1] !== undefined ? { score: Number(pair[1]) } : {}), outOf: Number(pair[2]) };
+  const one = /^(\d+(?:\.\d+)?)\s*%?$/.exec(t);
+  return one ? { score: Number(one[1]), outOf: 100 } : null;
+}
+
+const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\b(no|number|#)\b/g, "").replace(/\s+/g, " ").trim();
+/** "Quiz 1", "quiz #1", "Quiz No. 1" are one assessment; "Quiz 1" is not "Quiz 10". */
+export const sameAssessment = (a: string, b: string) => !!a && words(a) === words(b);
+
+/** A part's item filled in from the portal: its own typed mark wins; otherwise the portal assessment it names (or its
+ *  name), the parts' marks added up ("Part A 4/5" + "Part B 5/5" is 9/10). `source` says where the mark came from. */
+const MIDTERM = /mid[\s-]?term/i;
+export type Filled = PlanItem & { state: ItemStatus; source?: "portal" | "typed" };
+export type FilledPart = Omit<PlanPart, "items"> & { items: Filled[] };
+export function fillItem(item: PlanItem, portal: { work?: GucCoursework; midterm?: GucMidterm; isMidterm: boolean }): Filled {
+  if (item.status === "missed" || item.status === "excused") return { ...item, state: item.status };
+  const want = item.portal || item.name;
+  const entry = portal.work?.entries.find((e) => sameAssessment(e.name, want)) || portal.work?.entries.find((e) => e.elements.length === 1 && sameAssessment(e.elements[0].name, want));
+  const marks = (entry?.elements || []).map((x) => readMark(x.grade)).filter((m): m is NonNullable<typeof m> => !!m);
+  const portalOutOf = marks.reduce((n, m) => n + (m.outOf || 0), 0) || undefined;
+  // A typed mark with no full marks of its own takes the portal's ("/ 10"), never a bare 100.
+  if (item.score !== undefined) return { ...item, outOf: item.outOf ?? portalOutOf, state: "graded", source: "typed" };
+  if (portal.midterm && (portal.isMidterm || MIDTERM.test(want))) {
+    const m = readMark(portal.midterm.grade);
+    if (m?.score !== undefined) return { ...item, score: m.score, outOf: m.outOf, state: "graded", source: "portal" };
+  }
+  if (entry && portalOutOf) {
+    if (marks.length && marks.every((m) => m.score !== undefined)) return { ...item, score: marks.reduce((n, m) => n + m.score!, 0), outOf: portalOutOf, state: "graded", source: "portal" };
+    if (!item.outOf) return { ...item, outOf: portalOutOf, state: "pending" };
+  }
+  return { ...item, state: "pending" };
+}
+
+/** The share of full marks an item counts as, or null when it is left out (excused). `open`: what an open item counts as. */
+function share(i: Filled, open: (i: Filled) => number): number | null {
+  if (i.state === "excused") return null;
+  if (i.state === "missed") return 0;
+  if (i.state === "graded") return Math.max(0, Math.min(1, i.score! / (i.outOf || 100)));
+  return open(i);
+}
+/** A part's share of its weight: the best N of what counts, averaged. Null when nothing in it counts. */
+function partShare(p: FilledPart, open: (i: Filled) => number) {
+  const counted = p.items.map((i) => share(i, open)).filter((x): x is number => x !== null).sort((a, b) => b - a);
+  if (!counted.length) return null;
+  const n = Math.min(p.best ?? counted.length, counted.length);
+  return counted.slice(0, n).reduce((a, b) => a + b, 0) / n;
+}
+/** The course total (0–100+) with open items counted as `open` says. A part with nothing that counts gives its weight
+ *  to the others, in proportion; weights that don't add up to 100 are read as shares of what they add up to. */
+export function totalWith(parts: FilledPart[], open: (i: Filled) => number) {
+  let sum = 0, weight = 0;
+  for (const p of parts) { const s = partShare(p, open); if (s === null) continue; sum += p.weight * s; weight += p.weight; }
+  return weight ? (sum / weight) * 100 : 0;
+}
+
+export type Need = { letter: Letter; min: number; points: number; /** Share of full marks the open work needs (0–1); "secured" or "out of reach" instead. */ need: number | "secured" | "out of reach" };
+export type PlanResult = {
+  parts: (FilledPart & { /** The part's share so far, from marked items only (null: none yet). */ sofar: number | null })[];
+  /** Weights add up to this (100 when set up right). */
+  weightSum: number;
+  /** Everything still open at full marks (what-ifs are not counted). */
+  max: number;
+  /** Everything still open at zero: what is already earned (what-ifs are not counted). */
+  secured: number;
+  /** Open items with no what-if: what the needs are solved over. */
+  open: { part: string; item: string; outOf?: number }[];
+  /** Per letter, from A+ down: the same share needed on every open item without a what-if. */
+  needs: Need[];
+  /** Nothing open is left: the final total. */
+  final?: number;
+  /** Portal marks no item reads ("Quiz 4 (7 / 10)"): Clem links them (items[].portal) or adds them to the plan. */
+  unlinked: string[];
+};
+
+/** Everything the planner shows for one course. `portal`: this course's coursework and midterm from the portal. */
+export function computePlan(plan: Pick<GradePlan, "parts">, portal: { work?: GucCoursework; midterm?: GucMidterm } = {}): PlanResult {
+  const parts = plan.parts.map((p) => {
+    const isMid = MIDTERM.test(p.name) && p.items.length === 1;
+    const items = p.items.map((i) => fillItem(i, { ...portal, isMidterm: isMid }));
+    const marked = items.filter((i) => i.state === "graded" || i.state === "missed");
+    return { ...p, items, sofar: marked.length ? partShare({ ...p, items: marked }, () => 0) : null };
+  });
+  // What is earned and the true ceiling never count a what-if; the needs do (they answer "if I get that, what then?").
+  const max = totalWith(parts, () => 1), secured = totalWith(parts, () => 0);
+  const open = parts.flatMap((p) => p.items.filter((i) => i.state === "pending" && i.whatIf === undefined).map((i) => ({ part: p.name, item: i.name, ...(i.outOf ? { outOf: i.outOf } : {}) })));
+  const at = (x: number) => totalWith(parts, (i) => i.whatIf ?? x);
+  const needs: Need[] = GUC_SCALE.filter((s) => s.min > 0).map((s) => {
+    if (secured >= s.min - 1e-9) return { letter: s.letter, min: s.min, points: s.points, need: "secured" };
+    // Reached by the what-ifs alone: nothing more is needed on the rest.
+    if (at(0) >= s.min - 1e-9) return { letter: s.letter, min: s.min, points: s.points, need: 0 };
+    if (!open.length || at(1) < s.min - 1e-9) return { letter: s.letter, min: s.min, points: s.points, need: "out of reach" };
+    // The total only grows as the open share does, so halving finds the least share that reaches the letter.
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2; if (at(mid) >= s.min - 1e-9) hi = mid; else lo = mid; }
+    return { letter: s.letter, min: s.min, points: s.points, need: Math.ceil(hi * 1000) / 1000 };
+  });
+  const anyOpen = parts.some((p) => p.items.some((i) => i.state === "pending"));
+  return { parts, weightSum: plan.parts.reduce((n, p) => n + p.weight, 0), max, secured, open, needs, unlinked: unlinkedMarks(plan, portal), ...(anyOpen ? {} : { final: max }) };
+}
+
+/** The portal's marks for a course that no item of the plan reads. */
+export function unlinkedMarks(plan: Pick<GradePlan, "parts"> | null, portal: { work?: GucCoursework; midterm?: GucMidterm }) {
+  const wants = plan ? plan.parts.flatMap((p) => p.items.map((i) => i.portal || i.name)) : [];
+  const out = (portal.work?.entries || []).filter((e) => !wants.some((w) => sameAssessment(e.name, w) || (e.elements.length === 1 && sameAssessment(e.elements[0].name, w))))
+    .map((e) => `${e.name} (${e.elements.map((x) => `${x.name !== e.name ? x.name + " " : ""}${x.grade || "no mark"}`).join(", ")})`);
+  if (portal.midterm?.grade && !(plan?.parts.some((p) => MIDTERM.test(p.name) || p.items.some((i) => MIDTERM.test(i.portal || i.name))))) out.push(`Midterm (${portal.midterm.grade})`);
+  return out;
+}
+
+/** One course's portal marks: its coursework and midterm, matched by course code. */
+export function portalFor(code: string, term: { coursework?: GucCoursework[]; midterms?: GucMidterm[] }) {
+  const c = normCode(code) || code;
+  const same = (x: string) => (normCode(x) || x).replace(/\s+/g, "") === c.replace(/\s+/g, "");
+  return { work: term.coursework?.find((w) => same(w.code)), midterm: term.midterms?.find((m) => same(m.code)) };
+}
+
+export const pct = (n: number) => (Math.round(n * 10) / 10).toFixed(1).replace(/\.0$/, "");
+/** "Needs 78% on what's open (Final exam 62.4 / 80)". */
+export function needText(n: Need, open: PlanResult["open"]) {
+  if (n.need === "secured") return "secured";
+  if (n.need === "out of reach") return "out of reach";
+  const x = n.need;
+  return `needs ${pct(x * 100)}% on ${open.length === 1 ? open[0].item : "each open item"}${open.length === 1 && open[0].outOf ? ` (${pct(x * open[0].outOf)} / ${open[0].outOf})` : ""}`;
+}
+
+/** The plan as the AI reads it (guc.planner). */
+export function planText(plan: GradePlan, r: PlanResult, link: string) {
+  const item = (i: Filled) => `${i.name}${i.state === "graded" ? ` ${pct(i.score!)}/${i.outOf ?? 100}${i.source === "portal" ? " (portal)" : ""}` : i.state === "pending" ? (i.whatIf !== undefined ? ` what-if ${pct(i.whatIf * 100)}%` : " open") : " " + i.state}`;
+  const lines = r.parts.map((p) => `- ${p.name} ${pct(p.weight)}%${p.best ? ` (best ${p.best} of ${p.items.length})` : ""}: ${p.items.map(item).join("; ")}`);
+  const reach = r.needs.filter((n) => n.need !== "out of reach").slice(0, 6).map((n) => `${n.letter} (${n.min}+): ${needText(n, r.open)}`);
+  return [
+    `${plan.code} ${plan.name} — grade plan ${link}${plan.note ? ` · said: "${plan.note}"` : ""}`,
+    ...lines,
+    r.weightSum !== 100 ? `Weights add up to ${pct(r.weightSum)}%, not 100: totals are read as shares of that. Ask the person which part is off.` : "",
+    r.final !== undefined ? `Final total: ${pct(r.final)} → ${letterOf(r.final).letter}.` : `Highest possible: ${pct(r.max)} (${letterOf(r.max).letter}). Secured: ${pct(r.secured)}.`,
+    r.unlinked.length ? `On the portal but in no item (link each with "portal" on an item, or add it to the plan, then tell the person): ${r.unlinked.join("; ")}.` : "",
+    r.open.length ? `Open, without a what-if: ${r.open.map((o) => `${o.part} › ${o.item}`).join(", ")}.` : "",
+    reach.length ? "Per letter (the same share on every open item without a what-if):\n" + reach.map((x) => "  " + x).join("\n") : "No letter above F is reachable any more.",
+  ].filter(Boolean).join("\n");
+}
+
+const slug = (s: string, used: Set<string>) => { const base = s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "x"; let id = base, n = 2; while (used.has(id)) id = `${base}-${n++}`; used.add(id); return id; };
+/** The AI's (or a person's) description of a course's grading as a plan: ids made, items named when only a count is given
+ *  ("count": 3 → Quiz 1–3), marks kept from the plan it replaces when the same item is still there. */
+export const planInput = z.object({
+  parts: z.array(z.object({
+    name, weight: z.number().min(0).max(100), best: z.number().int().min(1).max(50).optional(), count: z.number().int().min(1).max(50).optional(),
+    items: z.array(z.object({ name, score: mark.optional(), outOf: z.number().positive().max(1000).optional(), status: z.enum(ITEM_STATUS).optional(), whatIf: z.number().min(0).max(1).optional(), portal: z.string().trim().max(80).optional() })).max(50).optional(),
+  })).min(1).max(20),
+  note: z.string().trim().max(500).optional(),
+});
+export type PlanInput = z.infer<typeof planInput>;
+const singular = (s: string) => s.replace(/(ies)$/i, "y").replace(/(zzes)$/i, "z").replace(/(s)$/i, "");
+export function buildPlan(input: PlanInput, course: { courseKey: string; code: string; name: string }, was: GradePlan | null, by: GradePlan["by"], now = new Date().toISOString()): GradePlan {
+  const partIds = new Set<string>();
+  const parts = input.parts.map((p) => {
+    const old = was?.parts.find((x) => sameAssessment(x.name, p.name));
+    // "best 2" with no count still means separate items (Quiz 1, Quiz 2), never two items named "Quizzes".
+    const n = p.count ?? p.best ?? 1;
+    const listed = p.items?.length ? p.items : Array.from({ length: n }, (_, k) => ({ name: n > 1 ? `${singular(p.name)} ${k + 1}` : p.name }));
+    const itemIds = new Set<string>();
+    const items = listed.map((i) => {
+      const prev = old?.items.find((x) => sameAssessment(x.name, i.name)) || was?.parts.flatMap((x) => x.items).find((x) => sameAssessment(x.name, i.name));
+      const keep = prev ? { ...(prev.score !== undefined ? { score: prev.score } : {}), ...(prev.outOf ? { outOf: prev.outOf } : {}), ...(prev.status ? { status: prev.status } : {}), ...(prev.whatIf !== undefined ? { whatIf: prev.whatIf } : {}), ...(prev.portal ? { portal: prev.portal } : {}) } : {};
+      const set = Object.fromEntries(Object.entries(i).filter(([k, v]) => k !== "name" && v !== undefined));
+      // A mark sent now replaces an earlier "missed" or "excused", and a what-if it no longer needs.
+      if ("score" in set && !("status" in set)) { delete (keep as Record<string, unknown>).status; delete (keep as Record<string, unknown>).whatIf; }
+      return { id: slug(i.name, itemIds), name: i.name, ...keep, ...set } as PlanItem;
+    });
+    const best = p.best && p.best < items.length ? p.best : undefined;
+    return { id: slug(p.name, partIds), name: p.name, weight: p.weight, ...(best ? { best } : {}), items };
+  });
+  return gradePlan.parse({ courseKey: course.courseKey, code: course.code, name: course.name, parts, ...(input.note ? { note: input.note } : was?.note ? { note: was.note } : {}), updatedAt: now, by });
+}
+
+/** One item changed (its mark, status or what-if): the planner's own edits and the AI's guc.planner "set". `null` clears. */
+export type ItemChange = { score?: number | null; outOf?: number | null; status?: ItemStatus | null; whatIf?: number | null };
+export function changeItem(plan: GradePlan, part: string, item: string, change: ItemChange, by: GradePlan["by"], now = new Date().toISOString()): GradePlan | { error: string } {
+  const p = plan.parts.find((x) => x.id === part || sameAssessment(x.name, part));
+  const i = p?.items.find((x) => x.id === item || sameAssessment(x.name, item)) || (!p ? plan.parts.flatMap((x) => x.items).find((x) => x.id === item || sameAssessment(x.name, item)) : undefined);
+  if (!i) return { error: `No "${item}" in ${plan.code}'s plan. Items: ${plan.parts.flatMap((x) => x.items.map((y) => y.name)).join(", ")}.` };
+  const next: PlanItem = { ...i };
+  for (const k of ["score", "outOf", "status", "whatIf"] as const) {
+    if (!(k in change)) continue;
+    const v = change[k];
+    if (v === null || v === undefined) delete next[k]; else (next as any)[k] = v;
+  }
+  if (next.status === "graded" && next.score === undefined) delete next.status;
+  const parsed = planItem.safeParse(next);
+  if (!parsed.success) return { error: `That isn't a valid mark: ${parsed.error.issues[0].path.join(".")} ${parsed.error.issues[0].message.toLowerCase()}.` };
+  return { ...plan, by, updatedAt: now, parts: plan.parts.map((x) => ({ ...x, items: x.items.map((y) => (y === i ? parsed.data : y)) })) };
+}
+
+/** The planner's view of one course: the plan (if any) and what it works out to. */
+export type HubPlan = { courseKey: string; code: string; name: string; plan: GradePlan | null; result: PlanResult | null };

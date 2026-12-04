@@ -17,12 +17,13 @@ import type { GucActions } from "./GucCards";
 import { gucAsk, gucCache, gucPatch, gucPrefetch, useGuc } from "./useGuc";
 import { PasswordBanner } from "./GucPassword";
 import { PASSWORD_ROUTE } from "../../core/guc/password";
+import { GradePlanner } from "./GradePlanner";
 import "../library.css";
 import "./guc.css";
 
 // Exams and deadlines are one tab, "Coming up" (route id `deadlines`, so #/app/guc/deadlines/<id> links still work; the
 // old `exams` route opens it too).
-const TABS: [HubTab, string][] = [["schedule", "Schedule"], ["announcements", "Announcements"], ["cms", "CMS"], ["grades", "Grades"], ["attendance", "Attendance"], ["deadlines", "Coming up"], ["mail", "Mail"]];
+const TABS: [HubTab, string][] = [["schedule", "Schedule"], ["announcements", "Announcements"], ["cms", "CMS"], ["grades", "Grades"], ["planner", "Grade planner"], ["attendance", "Attendance"], ["deadlines", "Coming up"], ["mail", "Mail"]];
 /** What each part of GUC is called when a sync couldn't read it. */
 const PART_NAMES: Record<string, string> = { courses: "your course list", schedule: "your schedule", grades: "this term's grades", exams: "exam seats", transcript: "your transcript", mail: "your GUC mail" };
 const clean = (e: unknown) => String((e as Error)?.message || e || "").replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "");
@@ -123,6 +124,7 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
         : route.tab === "announcements" ? <Announcements focus={route.id} onConnect={onConnect} />
         : route.tab === "cms" ? <Cms course={route.id} material={route.sub} go={go} onOpenFile={onOpenFile} onConnect={onConnect} onToast={onToast} actions={actions} subjects={subjects} />
         : route.tab === "grades" ? <><ThisTerm onConnect={onConnect} /><Grades onConnect={onConnect} /></>
+        : route.tab === "planner" ? <GradePlanner focus={route.id} onConnect={onConnect} />
         : route.tab === "attendance" ? <Attendance onConnect={onConnect} />
         : route.tab === "exams" ? <Deadlines onConnect={onConnect} />
         : route.tab === "mail" ? <Mail onConnect={onConnect} />
@@ -137,6 +139,7 @@ function prefetchTab(tab: HubTab) {
   else if (tab === "announcements") gucPrefetch({ action: "gucAnnouncements" });
   else if (tab === "cms") gucPrefetch({ action: "gucCourses" });
   else if (tab === "grades") { gucPrefetch({ action: "gucGrades" }); gucPrefetch({ action: "gucTerm" }); }
+  else if (tab === "planner") gucPrefetch({ action: "gucGradePlans" });
   else if (tab === "attendance") gucPrefetch({ action: "gucTerm" });
   else if (tab === "exams") gucPrefetch({ action: "gucDeadlines" });
   else if (tab === "mail") gucPrefetch({ action: "gucMail" });
