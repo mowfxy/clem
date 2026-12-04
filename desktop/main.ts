@@ -1,4 +1,5 @@
 import { submitSupport } from "./support";
+import { onceEach } from "../core/main-thread/once";
 import { collectDiagnostics, noteEvent, startMainLog } from "./diagnostics";
 import {illustratedPdf} from "./illustrated-pdf";
 import { pageCount } from "./pdf-structure";
@@ -159,6 +160,8 @@ import {
   type MemoryState,
 } from "./memory";
 import { semesterOrder } from "../core/guc/hub";
+/** The actions `onceEach` guards in a chat turn: Clem's organizer, GUC, Telegram, the VPS and workspace edits. */
+const ONCE_FAMILY = /^(?:clem|guc|telegram|vps|edit|ws)\./;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -2786,6 +2789,9 @@ void app.whenReady().then(async () => {
         typeset: typesetBlock,
       };
       const renderPages = async (bytes: Uint8Array, pages: number[], name = "edited PDF", size?: number) => (await windowTask("render", { bytes, pages, name, size })).images.map((i) => ({ name: i.name, image: new Uint8Array(Buffer.from(i.data, "base64")) }));
+      // Clem's own actions run once per turn (core/main-thread/once.ts): a reminder, undo, hand-off or file send asked twice
+      // is done once. File tools stay as they are (a page read again after an edit must be read again).
+      const toolsOnce = onceEach((tool: any) => tools(tool));
       const tools = async (tool: any) => {
         // The main thread hands subject and project work to a new chat there (core/main-thread/handoff.ts): the window
         // opens it, runs it on the person's last AI, and brings the result back to the main thread when it is done.
@@ -3017,7 +3023,7 @@ void app.whenReady().then(async () => {
         if (!meta || antigravityVideoProblem(meta)) return null;
         return { name: meta.name, mime: meta.mime, write: (path: string) => driveLive.downloadVideo(v.id, path, ANTIGRAVITY_VIDEO_BYTES) };
       }))).filter((v): v is AntigravityVideo => !!v) : [];
-      const run = answerWith(user.id, request.id, request.model, reasoning, fresh, emit, request.plain ? { measure, images: pictures, pdfs, videos, instructions } : { measure, spill, images: pictures, pdfs, videos, pdf: makeOrRevise, instructions, tools: (tool) => tools(tool), unfinished, review, workspace, finish: collectOutputs, keep });
+      const run = answerWith(user.id, request.id, request.model, reasoning, fresh, emit, request.plain ? { measure, images: pictures, pdfs, videos, instructions } : { measure, spill, images: pictures, pdfs, videos, pdf: makeOrRevise, instructions, tools: (tool) => (ONCE_FAMILY.test(String(tool?.action || "")) ? toolsOnce(tool) : (toolsOnce.changed(), tools(tool))), unfinished, review, workspace, finish: collectOutputs, keep });
       usageTally.record(user.id, request.model, request.reasoning, pictures.length);
       void run.finally(() => Promise.all(imagePaths.map((path) => unlink(path).catch(() => {})))).catch(() => {});
       // The brief this message did not wait for (it went on the kept session), written now for a later fresh start.
