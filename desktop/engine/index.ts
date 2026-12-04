@@ -136,8 +136,16 @@ export class Engine {
 
   /** Whether this engine runs Clem's jobs (sync, checks, sweeps, the Telegram inbox). Exactly one engine does
    *  (core/vps/lease.ts): the desktop stops when the VPS worker holds the lease and starts again when it goes quiet. */
-  async runner(on: boolean) {
-    if (on === this.runnerOn) return;
+  runner(on: boolean): Promise<void> {
+    // One switch at a time: a stop still waiting on the Telegram loop and pg-boss must not run on after a start that
+    // came meanwhile (the heartbeat's off and disableWorker's on), or it stops the new jobs and leaves none running.
+    const next = this.switching.catch(() => {}).then(() => this.switchRunner(on));
+    this.switching = next;
+    return next;
+  }
+  private switching: Promise<void> = Promise.resolve();
+  private async switchRunner(on: boolean) {
+    if (on === this.runnerOn || this.closing) return;
     this.runnerOn = on;
     if (on) return this.startJobs();
     this.organizer.detach();
@@ -145,7 +153,11 @@ export class Engine {
     await this.jobs?.stop().catch(() => {});
     this.jobs = undefined;
     if (this.rechecking) { clearInterval(this.rechecking); this.rechecking = undefined; }
+    // The first password recheck and the quiet start are this runner's too: not run once another engine took over.
+    for (const t of this.startTimers) clearTimeout(t);
+    this.startTimers = [];
   }
+  private startTimers: ReturnType<typeof setTimeout>[] = [];
   get isRunner() { return this.runnerOn; }
 
   private async startJobs() {
@@ -171,6 +183,7 @@ export class Engine {
     this.rechecking = setInterval(again, PASSWORD_RECHECK_MS); this.rechecking.unref?.();
     const setup = setTimeout(() => void this.organizer.quietStart().catch(() => {}), 15_000);
     setup.unref?.();
+    this.startTimers = [first, setup];
   }
   /** What the organizer reads from GUC: this week's classes, deadlines, links and the Now card (all local rows; empty
    *  once GUC is disconnected). */
@@ -810,6 +823,9 @@ export class Engine {
 
   async close() {
     this.closing = true;
+    // A runner switch under way finishes first, so nothing it starts outlives the close.
+    await this.switching.catch(() => {});
+    for (const t of this.startTimers) clearTimeout(t);
     if (this.snapshots) clearInterval(this.snapshots);
     if (this.firstSnapshot) clearTimeout(this.firstSnapshot);
     if (this.rechecking) clearInterval(this.rechecking);
