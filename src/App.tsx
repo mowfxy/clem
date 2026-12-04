@@ -225,6 +225,7 @@ import "./main-thread/main-thread.css";
 import { applyTheme, setThemeChoice, themeChoice, type ThemeChoice } from "./theme/theme";
 import { afterSetup, modelOf } from "./after-setup";
 import { sampleSubject } from "./sample-subject";
+import { PageBoundary } from "./PageBoundary";
 const SearchEverything = lazy(() => import("./local/SearchEverything").then(m => ({ default: m.SearchEverything })));
 const FolderBrowser = lazy(() => import("./local/FolderBrowser").then(m => ({ default: m.FolderBrowser })));
 const PcFolders = lazy(() => import("./local/FolderBrowser").then(m => ({ default: m.PcFolders })));
@@ -3552,6 +3553,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
               ) : null)}
             </header>
             {route === "/app" && dropping && createPortal(<div className="drop-overlay" aria-hidden="true"><div className="drop-card"><Icon name="attach" size={26} /><strong>Drop to attach</strong><span>The files join your next message.</span></div></div>, document.body)}
+            <PageBoundary resetKey={`${route}|${chatId ?? ""}|${spaceId ?? ""}`} onLeave={() => newChat()}>
             {route === "/app" ? (
               <div className="chat-split">
               <div
@@ -3754,6 +3756,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                 </button>
               </div>
             )}
+            </PageBoundary>
           </main>
         </div>
       )}

@@ -108,9 +108,13 @@ export class TelegramRelay {
   start() {
     if (!this.host.account || !this.stopped) return;
     this.stopped = false; this.leaving = false;
+    // A loop a stop is still waiting on (it finishes the answer under way) ends there: a start meanwhile begins its own
+    // loop after it, never beside it, so the inbox is never pulled twice at once.
+    const gen = ++this.generation, before = this.loop;
     this.loop = (async () => {
+      await before?.catch(() => {});
       let backoff = 15_000;
-      while (!this.stopped) {
+      while (!this.stopped && gen === this.generation) {
         try {
           // The pairing as last read (within a minute): the inbox itself says when it is gone, so asking before every pull
           // only cost Clem's server another request.
@@ -132,6 +136,8 @@ export class TelegramRelay {
   /** Pulled and not yet acknowledged: kept leased to this engine while it answers (the typing call holds them). */
   private holding = new Set<string>();
   private leaving = false;
+  /** Which start the running loop belongs to: an older loop stops at its next turn. */
+  private generation = 0;
   private nap(ms: number) {
     this.abort = new AbortController();
     const signal = this.abort.signal;

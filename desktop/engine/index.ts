@@ -136,8 +136,16 @@ export class Engine {
 
   /** Whether this engine runs Clem's jobs (sync, checks, sweeps, the Telegram inbox). Exactly one engine does
    *  (core/vps/lease.ts): the desktop stops when the VPS worker holds the lease and starts again when it goes quiet. */
-  async runner(on: boolean) {
-    if (on === this.runnerOn) return;
+  runner(on: boolean): Promise<void> {
+    // One switch at a time: a stop still waiting on the Telegram loop and pg-boss must not run on after a start that
+    // came meanwhile (the heartbeat's off and disableWorker's on), or it stops the new jobs and leaves none running.
+    const next = this.switching.catch(() => {}).then(() => this.switchRunner(on));
+    this.switching = next;
+    return next;
+  }
+  private switching: Promise<void> = Promise.resolve();
+  private async switchRunner(on: boolean) {
+    if (on === this.runnerOn || this.closing) return;
     this.runnerOn = on;
     if (on) return this.startJobs();
     this.organizer.detach();
@@ -145,7 +153,11 @@ export class Engine {
     await this.jobs?.stop().catch(() => {});
     this.jobs = undefined;
     if (this.rechecking) { clearInterval(this.rechecking); this.rechecking = undefined; }
+    // The first password recheck and the quiet start are this runner's too: not run once another engine took over.
+    for (const t of this.startTimers) clearTimeout(t);
+    this.startTimers = [];
   }
+  private startTimers: ReturnType<typeof setTimeout>[] = [];
   get isRunner() { return this.runnerOn; }
 
   private async startJobs() {
@@ -171,6 +183,7 @@ export class Engine {
     this.rechecking = setInterval(again, PASSWORD_RECHECK_MS); this.rechecking.unref?.();
     const setup = setTimeout(() => void this.organizer.quietStart().catch(() => {}), 15_000);
     setup.unref?.();
+    this.startTimers = [first, setup];
   }
   /** What the organizer reads from GUC: this week's classes, deadlines, links and the Now card (all local rows; empty
    *  once GUC is disconnected). */
@@ -296,7 +309,11 @@ export class Engine {
   /** One sync at a time; a second call while one runs waits for it. Light syncs of one course queue behind it. */
   sync(progress?: (p: GucProgress) => void, initial = false, client?: GucClient) {
     if (!this.running) this.busySince = this.clock();
-    this.running ||= (this.light || Promise.resolve()).catch(() => {}).then(() => this.run(progress, initial, client)).finally(() => { this.running = undefined; });
+    if (!this.running) {
+      // Cleared only if it is still this run: one given up as stuck (pulse) must not clear the run that replaced it.
+      const job: Promise<GucStatus> = (this.light || Promise.resolve()).catch(() => {}).then(() => this.run(progress, initial, client)).finally(() => { if (this.running === job) this.running = undefined; });
+      this.running = job;
+    }
     return this.running;
   }
   /** A light sync of one course (just linked, "Check now", its scheduled check): its page only. */
@@ -321,8 +338,9 @@ export class Engine {
     const prev = await previousSnapshot(this.db, this.owner), now = this.clock();
     const parts = dueParts(prev.seen.lastRead, now, Number(cairo(now).time.slice(0, 2)));
     if (!parts.length) return null;
-    this.running = this.run(undefined, false, undefined, undefined, undefined, parts).finally(() => { this.running = undefined; });
-    return this.running;
+    const job: Promise<GucStatus> = this.run(undefined, false, undefined, undefined, undefined, parts).finally(() => { if (this.running === job) this.running = undefined; });
+    this.running = job;
+    return job;
   }
 
   private async run(progress: ((p: GucProgress) => void) | undefined, initial: boolean, client?: GucClient, only?: string, out?: { result?: SyncResult }, parts?: Part[]) {
@@ -810,6 +828,9 @@ export class Engine {
 
   async close() {
     this.closing = true;
+    // A runner switch under way finishes first, so nothing it starts outlives the close.
+    await this.switching.catch(() => {});
+    for (const t of this.startTimers) clearTimeout(t);
     if (this.snapshots) clearInterval(this.snapshots);
     if (this.firstSnapshot) clearTimeout(this.firstSnapshot);
     if (this.rechecking) clearInterval(this.rechecking);
