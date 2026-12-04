@@ -3,8 +3,8 @@
 // letter. Only portal marks are real; the person's guesses and what-ifs show as "if"s. Under each course a small box
 // talks to Clem about that course (it sets guesses and what-ifs through guc.planner), and the reset button clears the
 // what-ifs while keeping the guesses. The numbers come from core/guc/grade-plan.ts, worked out by the engine.
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { GUC_SCALE, letterOf, needMark, pct, sameAssessment, type Filled, type FilledPart, type HubPlan, type Need, type PlanResult } from "../../core/guc/grade-plan";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { GUC_SCALE, letterOf, needMark, pct, sameAssessment, upToDatePlans, type Filled, type FilledPart, type HubPlan, type Need, type PlanResult } from "../../core/guc/grade-plan";
 import { Icon } from "../Icons";
 import { EmptyState } from "../ui/Calm";
 import { gucAsk, useGuc } from "./useGuc";
@@ -14,10 +14,13 @@ import type { GucActions } from "./GucCards";
 
 export function GradePlanner({ focus, onConnect, actions }: { focus?: string; onConnect: () => void; actions?: GucActions }) {
   const plans = useGuc<HubPlan[]>({ action: "gucGradePlans" });
-  if (!plans.data) return plans.error ? <Problem message={plans.error} onRetry={() => void plans.reload()} onConnect={onConnect} /> : <Skeleton rows={4} tall />;
-  if (!plans.data.length) return <EmptyState scene="checklist" line="Your courses for this term show here once GUC lists them." />;
+  // Worked out again with this version's code: an answer from a worker still on the old version (while Clem updates on
+  // the VPS) or a cached one from before the update can lack fields this page reads.
+  const list = useMemo(() => (plans.data ? upToDatePlans(plans.data) : undefined), [plans.data]);
+  if (!list) return plans.error ? <Problem message={plans.error} onRetry={() => void plans.reload()} onConnect={onConnect} /> : <Skeleton rows={4} tall />;
+  if (!list.length) return <EmptyState scene="checklist" line="Your courses for this term show here once GUC lists them." />;
   // Courses Clem knows how to grade first; the ones not set up yet wait at the bottom.
-  const shown = [...plans.data].sort((a, b) => Number(!a.plan) - Number(!b.plan));
+  const shown = [...list].sort((a, b) => Number(!a.plan) - Number(!b.plan));
   const reload = () => void plans.reload();
   return <>
     <p className="gp-lede">The highest grade you can still reach in each course, and what you need on what's left. Only marks posted on the portal count as real; anything you tell Clem you think you got, or ask "what if" about, shows as an <i>if</i>. Ask about a course in the box under it.</p>
