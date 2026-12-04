@@ -15,6 +15,7 @@ import { ALL_SUBJECTS, settingsPatch, type SubjectView } from "../../core/guc/se
 import { updatePatch } from "../../core/guc/setup-flow.ts";
 import { asGucError, GucError } from "./errors.ts";
 import type { Engine } from "./index.ts";
+import { changeItem, computePlan, planText, portalFor, readMark, unlinkedMarks, type GradePlan, type ItemChange } from "../../core/guc/grade-plan.ts";
 
 export type GucToolContext = {
   engine: Engine;
@@ -159,6 +160,7 @@ async function act(ctx: GucToolContext, action: GucAction, a: Record<string, any
     case "guc.grades": return gradesText(await e.grades(), course, await e.term());
     case "guc.attendance": return attendanceText((await e.term()).attendance, course);
     case "guc.read": return readFile(ctx, a.file, a.from, course);
+    case "guc.planner": return planner(ctx, a, course || undefined);
     case "guc.grading": {
       // Every linked course when none is named; it stops inside the tool limit so what was found still comes back.
       if (course) return grading(ctx, [course], GUC_TOOL_LIMITS.tool - 10_000);
@@ -286,6 +288,67 @@ async function grading(ctx: GucToolContext, list: Resolved[], budget = 150_000) 
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(3, list.length) }, async () => { while (next < list.length) { const i = next++; out[i] = await one(list[i]).catch((err) => `${label(list[i])}: couldn't be read (${String((err as Error)?.message || err).slice(0, 100)}).`); } }));
   return `How each course is graded, as its own files say (quote the weights as written; say plainly for a course where none was found):\n\n${out.join("\n\n---\n\n")}`;
+}
+
+/** guc.planner: read every course's grade plan (or one), set one up, change one assessment, or work out a "what if". */
+async function planner(ctx: GucToolContext, a: Record<string, any>, course?: Resolved): Promise<string | { error: string }> {
+  const e = ctx.engine;
+  const writes = a.set || a.remove || a.item || a.clearWhatIfs;
+  if ((writes || a.suppose) && !course) return { error: `guc.planner needs "subject" to ${a.suppose ? "work out a what-if" : "change a plan"}.` };
+  let did = "";
+  if (course && a.remove) { await e.saveGradePlan(course.courseKey, null, "clem"); ctx.changed?.(); return `Removed ${label(course)}'s grade plan. Tell the person in one sentence.`; }
+  if (course && a.set) {
+    const parts = a.set.parts as { weight: number }[], sum = parts.reduce((n, p) => n + p.weight, 0);
+    await e.saveGradePlan(course.courseKey, a.set, "clem");
+    did = `Saved how ${course.code} is graded${Math.abs(sum - 100) > 0.01 ? ` (weights add up to ${sum}%, not 100: ask the person what is missing)` : ""}.`;
+  }
+  if (course && a.item) {
+    const change: ItemChange = { ...(a.status ? { status: a.status } : {}), ...(a.score === null ? { score: null, status: a.status ?? null } : a.score !== undefined ? { score: a.score, status: "graded" as const } : {}), ...(a.outOf !== undefined ? { outOf: a.outOf } : {}), ...(a.whatIf !== undefined ? { whatIf: a.whatIf === null ? null : a.whatIf / 100 } : {}) };
+    if (!Object.keys(change).length) return { error: 'guc.planner: with "item", send "status", "score" (with "outOf") or "whatIf".' };
+    if (typeof a.score === "number" && a.outOf === undefined) {
+      // A mark needs its full marks: the item's own, or the portal's ("/ 10"); never a guessed 100.
+      const v = (await e.gradePlans(course.courseKey))[0];
+      const known = v?.result?.parts.flatMap((p) => p.items).find((i) => i.name.toLowerCase() === String(a.item).toLowerCase() || i.id === a.item)?.outOf;
+      if (!known) return { error: `guc.planner: "${a.item}" has no full marks yet. Send "outOf" with "score" (8 out of 10: "score":8,"outOf":10).` };
+      change.outOf = known;
+    }
+    try { await e.editGradeItem(course.courseKey, a.part || "", a.item, change, "clem"); }
+    catch (err) { return { error: (err as Error).message } as { error: string }; }
+    did += ` Updated ${a.item} in ${course.code}.`;
+  }
+  if (course && a.clearWhatIfs) {
+    const v = (await e.gradePlans(course.courseKey))[0];
+    const items = v?.plan?.parts.flatMap((p) => p.items.filter((i) => i.whatIf !== undefined).map((i) => [p.id, i.id] as const)) || [];
+    for (const [p, i] of items) await e.editGradeItem(course.courseKey, p, i, { whatIf: null }, "clem");
+    did += ` Cleared ${items.length} what-if${items.length === 1 ? "" : "s"} in ${course.code}.`;
+  }
+  if (writes) ctx.changed?.();
+  const views = await e.gradePlans(course?.courseKey);
+  if (!views.length) return { error: course ? `${label(course)} isn't one of this term's GUC courses.` : "No GUC courses this term yet." };
+  const term = a.suppose || views.some((v) => !v.plan) ? await e.term() : undefined;
+  const out = views.map((v) => {
+    if (!v.plan || !v.result) {
+      const seen = term ? unlinkedMarks(null, portalFor(v.code, term)) : [];
+      return `${v.code} ${v.name}: no grade plan yet. Ask how it's graded (parts, weights, best-of), then send "set" ${link("planner", v.courseKey)}.${seen.length ? ` The portal already lists: ${seen.join("; ")}. Name the items so they match these, and the marks fill in by themselves.` : ""}`;
+    }
+    if (!a.suppose || !term) return planText(v.plan, v.result, link("planner", v.courseKey));
+    let plan: GradePlan = v.plan;
+    const unknown: string[] = [];
+    const filled = v.result.parts.flatMap((p) => p.items);
+    for (const [name, value] of Object.entries(a.suppose as Record<string, number | string>)) {
+      const m = typeof value === "string" ? readMark(value) : null;
+      const share = typeof value === "number" ? value / 100 : m?.score !== undefined && m.outOf ? m.score / m.outOf : NaN;
+      if (!Number.isFinite(share)) { unknown.push(name); continue; }
+      const x = Math.max(0, Math.min(1, share));
+      // An open item gets a what-if; one already marked, missed or excused is supposed to have that mark instead.
+      const was = filled.find((i) => i.name.toLowerCase() === name.toLowerCase() || i.id === name);
+      const next = changeItem(plan, "", name, was && was.state !== "pending" ? { score: Math.round(x * 1000) / 10, outOf: 100, status: "graded", whatIf: null } : { whatIf: x }, "clem");
+      if ("error" in next) unknown.push(name); else plan = next;
+    }
+    const r = computePlan(plan, portalFor(v.code, term));
+    return `Supposing ${Object.entries(a.suppose).map(([k, x]) => `${k} = ${typeof x === "number" ? x + "%" : x}`).join(", ")} (not saved):\n` + planText(plan, r, link("planner", v.courseKey)) + (unknown.length ? `\nNot in the plan (left out): ${unknown.join(", ")}.` : "");
+  });
+  return (did ? did.trim() + " Tell the person what changed in a sentence.\n" : "") + out.join("\n\n");
 }
 
 /** guc.settings: the same converters and checks as a settings_update block (core/guc/setup-flow.ts updatePatch) and the

@@ -5,6 +5,7 @@ import type { GucSlot, GucSnapshot } from "../../core/guc/types.ts";
 import type { Db } from "./db.ts";
 import { applyCorrections, applyRecordCorrections } from "../../core/guc/corrections.ts";
 import { loadCorrections } from "./corrections.ts";
+import { computePlan, gradePlan, portalFor, type GradePlan, type HubPlan } from "../../core/guc/grade-plan.ts";
 
 export const ANNOUNCEMENT_PAGE = 40;
 /** Where a post with no page position (kept before positions were read) sorts: after the ones with one. */
@@ -211,4 +212,38 @@ export async function deadlines(db: Db, owner: string, now = Date.now()): Promis
     ...(r.note ? { note: r.note } : {}), ...(r.kind ? { kind: r.kind } : {}), ...(r.place ? { place: r.place } : {}), ...(r.covers ? { covers: r.covers } : {}), ...(r.time_known !== null ? { timeKnown: r.time_known } : {}), ...(r.either ? { either: r.either } : {}), ...(r.source_ref ? { ref: r.source_ref } : {}), ...(r.sent_at ? { sent: new Date(r.sent_at).toISOString() } : {}) }));
   const list = comingUp(tracked, row?.data.exams || [], courses.map((c) => ({ key: c.course_key, code: canon(c.code), seasonId: c.season_id })), now);
   return fixes.length ? applyCorrections(list, fixes, { now, hub: true }) : list;
+}
+
+// ---------- The grade planner (core/guc/grade-plan.ts) ----------
+/** Every course of the current term (the active ones; else the latest season's), each with its plan and what it works
+ *  out to against the portal's marks in the latest snapshot. `courseKey`: one course. */
+export async function gradePlans(db: Db, owner: string, courseKey?: string): Promise<HubPlan[]> {
+  const [rows, plans, row] = await Promise.all([
+    db.query<{ course_key: string; code: string; name: string; season_id: number; active: boolean }>("select course_key, code, name, season_id, active from guc_courses where owner_id = $1 order by code", [owner]),
+    db.query<{ course_key: string; plan: GradePlan }>("select course_key, plan from guc_grade_plans where owner_id = $1", [owner]),
+    latest(db, owner),
+  ]);
+  const top = Math.max(0, ...rows.map((r) => r.season_id));
+  const term = rows.some((r) => r.active) ? rows.filter((r) => r.active) : rows.filter((r) => r.season_id === top);
+  const list = courseKey ? rows.filter((r) => r.course_key === courseKey) : term;
+  const byKey = new Map(plans.map((p) => [p.course_key, p.plan]));
+  const d = row?.data || {};
+  return list.map((c) => {
+    const parsed = byKey.has(c.course_key) ? gradePlan.safeParse(byKey.get(c.course_key)) : null;
+    const plan = parsed?.success ? parsed.data : null, code = canon(c.code);
+    return { courseKey: c.course_key, code, name: c.name, plan, result: plan ? computePlan(plan, portalFor(code, d)) : null };
+  });
+}
+export async function getGradePlan(db: Db, owner: string, courseKey: string): Promise<GradePlan | null> {
+  const [r] = await db.query<{ plan: GradePlan }>("select plan from guc_grade_plans where owner_id = $1 and course_key = $2", [owner, courseKey]);
+  const p = r ? gradePlan.safeParse(r.plan) : null;
+  return p?.success ? p.data : null;
+}
+/** A course's plan saved (checked first), or removed with `null`. */
+export async function setGradePlan(db: Db, owner: string, courseKey: string, plan: GradePlan | null) {
+  if (!plan) { await db.query("delete from guc_grade_plans where owner_id = $1 and course_key = $2", [owner, courseKey]); return null; }
+  const p = gradePlan.parse({ ...plan, courseKey });
+  await db.query(`insert into guc_grade_plans (owner_id, course_key, plan, updated_at) values ($1, $2, $3, now())
+    on conflict (owner_id, course_key) do update set plan = excluded.plan, updated_at = now()`, [owner, courseKey, p]);
+  return p;
 }

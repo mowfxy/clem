@@ -19,6 +19,8 @@ import type { SyncResult } from "./guc-sync.ts";
 import type { GucErrorKind, GucProgress, GucStatus, GucSyncStats } from "../../core/guc/types.ts";
 import { migrate, openPglite, openPgliteRepairing, snapshotPglite, type Db } from "./db.ts";
 import { GucError, asGucError } from "./errors.ts";
+import { buildPlan, changeItem, planInput, type GradePlan, type ItemChange, type PlanInput } from "../../core/guc/grade-plan.ts";
+import { normCode } from "../../core/guc/codes.ts";
 import { GucClient, fetchFile, login, type Credentials, type Http } from "./guc-client.ts";
 import * as read from "./guc-read.ts";
 import * as subjects from "./subjects.ts";
@@ -392,6 +394,44 @@ export class Engine {
   deadlines() { return read.deadlines(this.db, this.owner, this.clock()); }
   /** This term from the portal: midterms, coursework and exam seats (the latest sync's snapshot). */
   term() { return read.term(this.db, this.owner); }
+  // ---------- The grade planner (core/guc/grade-plan.ts) ----------
+  /** This term's courses with their grade plans, worked out against the portal's marks; `courseKey`: one course. */
+  gradePlans(courseKey?: string) { return read.gradePlans(this.db, this.owner, courseKey); }
+  /** How a course is graded, from the AI's guc.grading or the planner: marks already typed for items still there stay.
+   *  `null` removes the plan. */
+  async saveGradePlan(courseKey: string, input: PlanInput | null, by: GradePlan["by"] = "you") {
+    if (input === null) { await read.setGradePlan(this.db, this.owner, courseKey, null); this.version++; return null; }
+    const [c] = await this.db.query<{ code: string; name: string }>("select code, name from guc_courses where owner_id = $1 and course_key = $2", [this.owner, courseKey]);
+    if (!c) throw new GucError("unavailable", "no such course", "That course isn't in your GUC courses.");
+    const was = await read.getGradePlan(this.db, this.owner, courseKey);
+    const plan = buildPlan(planInput.parse(input), { courseKey, code: normCode(c.code) || c.code, name: c.name }, was, by, new Date(this.clock()).toISOString());
+    await read.setGradePlan(this.db, this.owner, courseKey, plan);
+    this.version++;
+    return (await read.gradePlans(this.db, this.owner, courseKey))[0];
+  }
+  /** Every stored plan as it is, and the same put back: how plans follow the engine to the VPS worker and back. */
+  async rawGradePlans() { return (await this.db.query<{ plan: GradePlan }>("select plan from guc_grade_plans where owner_id = $1", [this.owner])).map((r) => r.plan); }
+  async putGradePlans(plans: GradePlan[]) {
+    // The newer copy of each course wins, so a handover never rolls back an edit made on the other side.
+    let put = 0;
+    for (const p of plans) {
+      const have = await read.getGradePlan(this.db, this.owner, p.courseKey).catch(() => null);
+      if (have && Date.parse(have.updatedAt) > Date.parse(p.updatedAt)) continue;
+      if (await read.setGradePlan(this.db, this.owner, p.courseKey, p).then(() => true, () => false)) put++;
+    }
+    if (put) this.version++;
+    return put;
+  }
+  /** One item's mark, status or what-if (the planner's own edits, and guc.grading "set"). */
+  async editGradeItem(courseKey: string, part: string, item: string, change: ItemChange, by: GradePlan["by"] = "you") {
+    const was = await read.getGradePlan(this.db, this.owner, courseKey);
+    if (!was) throw new GucError("unavailable", "no plan", "This course has no grade plan yet.");
+    const next = changeItem(was, part, item, change, by, new Date(this.clock()).toISOString());
+    if ("error" in next) throw new GucError("unavailable", "bad item", next.error);
+    await read.setGradePlan(this.db, this.owner, courseKey, next);
+    this.version++;
+    return (await read.gradePlans(this.db, this.owner, courseKey))[0];
+  }
   /** The newest GUC Inbox messages (read-only). */
   mail() { return read.mail(this.db, this.owner); }
   /** One message's whole text, read from GUC now (never stored): the hub's open message and the AI's guc.mail. The

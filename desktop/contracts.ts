@@ -63,6 +63,10 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("gucSearch"), query: z.string().trim().min(2).max(200) }),
   z.object({ action: z.literal("gucSourceExcerpts"), answer: z.string().min(1).max(40000), subjectId: gucId.optional() }),
   z.object({ action: z.literal("gucGrades"), courseId: gucCourse.optional() }),
+  // The grade planner (core/guc/grade-plan.ts): this term's courses with their plans, read only (Clem changes them).
+  z.object({ action: z.literal("gucGradePlans"), courseId: gucCourse.optional() }),
+  /** GUC moved to a new term: last term's standing in memory is folded into a few lasting lines (desktop/main.ts checkSemester). */
+  z.object({ action: z.literal("memorySemester") }),
   z.object({ action: z.literal("gucDeadlines") }),
   z.object({ action: z.literal("gucTerm") }),
   z.object({ action: z.literal("gucMail") }),

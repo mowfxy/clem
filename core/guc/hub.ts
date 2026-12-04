@@ -126,7 +126,7 @@ export function withoutBareRoutes(text: string) {
 }
 
 // ---------- Routes: #/app/guc/<tab>/<id>/<sub> ----------
-export const HUB_TABS = ["schedule", "announcements", "cms", "grades", "attendance", "exams", "deadlines", "mail"] as const;
+export const HUB_TABS = ["schedule", "announcements", "cms", "grades", "planner", "attendance", "exams", "deadlines", "mail"] as const;
 export type HubTab = (typeof HUB_TABS)[number];
 export type HubRoute = { tab: HubTab; id?: string; sub?: string };
 export function parseHubRoute(route: string): HubRoute | null {
