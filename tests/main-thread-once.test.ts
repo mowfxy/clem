@@ -103,6 +103,33 @@ test("Clem never posts the same message by itself twice in a day, nor twice in o
   assert.deepEqual((await ownTurn(later, { key: "sweep:c", brief: "quiz" })).messages.map((m) => m.text), [said]);
 });
 
+test("a reminder or routine the person asked for is said every time it rings, even in yesterday's words", async () => {
+  const said = "Reminder: take your meds.";
+  let state: any = startState([{ id: "own-1", role: "assistant", content: said, at: T0 - 23 * 3_600_000, own: "reminder:r1:2026-11-14T08:00:00.000Z" }]);
+  const deps = { ws: { state: () => state, change: (fn: any) => { state = fn(state); } }, complete: async () => said, run: async () => ({}), clock: () => T0 };
+  assert.deepEqual((await ownTurn(deps, { key: "reminder:r1:2026-11-15T08:00:00.000Z", brief: "meds" })).messages.map((m) => m.text), [said]);
+  assert.deepEqual((await ownTurn(deps, { key: "routine:rt1:" + T0, brief: "weekly" })).messages.map((m) => m.text), [said]);
+});
+
+test("asked twice on purpose (undo two changes): the second is not run blind, and naming it runs it", async () => {
+  const ran: unknown[] = [];
+  const run = onceEach(async (t: Record<string, any>) => { ran.push(t); return { ok: true, undid: t.what || "the latest change" }; });
+  await run({ action: "clem.undo" });
+  const second = await run({ action: "clem.undo" }) as any;
+  assert.match(second.already, /ask for the next one by what makes it different/);
+  assert.deepEqual(await run({ action: "clem.undo", what: "Quiz 2 move" }), { ok: true, undid: "Quiz 2 move" });
+  assert.equal(ran.length, 2);
+});
+
+test("onceEach: a list of files is read again after any change", async () => {
+  let n = 0;
+  const run = onceEach(async () => ({ n: ++n }));
+  await run({ action: "ws.files" });
+  assert.deepEqual(await run({ action: "ws.files" }), { n: 1 }, "the same read, nothing changed");
+  run.changed(); // a file made by a tool outside it (desktop/main.ts: makeFile, PDF tools)
+  assert.deepEqual(await run({ action: "ws.files" }), { n: 2 }, "read again after the change");
+});
+
 // ---------- The organizer ----------
 test("engine: the same reminder, watch or routine asked again is the one already there", async () => {
   const h = fakeHost();
@@ -132,5 +159,11 @@ test("engine: the same reminder, watch or routine asked again is the one already
     assert.equal(r2.id, r1.id);
     assert.match(r2.already, /already runs/);
     assert.equal((await o.routines()).filter((r) => !r.stopped).length, 1);
+    // A one-time routine said in words: the time is read before it is compared, so the same ask is caught too.
+    const once = { action: "clem.routine", title: "Check the room", trigger: { type: "at", at: "2026-11-16T09:00" }, prompt: "Is the Circuits room posted?", tell: true };
+    const o1 = await o.tool(once) as any, o2 = await o.tool({ ...once, title: "check the room." }) as any;
+    assert.equal(o1.ok, true, JSON.stringify(o1));
+    assert.equal(o2.id, o1.id, "the same one-time routine");
+    assert.equal((await o.routines()).filter((r) => !r.stopped).length, 2);
   } finally { await e.close(); }
 });

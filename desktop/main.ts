@@ -3023,7 +3023,7 @@ void app.whenReady().then(async () => {
         if (!meta || antigravityVideoProblem(meta)) return null;
         return { name: meta.name, mime: meta.mime, write: (path: string) => driveLive.downloadVideo(v.id, path, ANTIGRAVITY_VIDEO_BYTES) };
       }))).filter((v): v is AntigravityVideo => !!v) : [];
-      const run = answerWith(user.id, request.id, request.model, reasoning, fresh, emit, request.plain ? { measure, images: pictures, pdfs, videos, instructions } : { measure, spill, images: pictures, pdfs, videos, pdf: makeOrRevise, instructions, tools: (tool) => (ONCE_FAMILY.test(String(tool?.action || "")) ? toolsOnce(tool) : tools(tool)), unfinished, review, workspace, finish: collectOutputs, keep });
+      const run = answerWith(user.id, request.id, request.model, reasoning, fresh, emit, request.plain ? { measure, images: pictures, pdfs, videos, instructions } : { measure, spill, images: pictures, pdfs, videos, pdf: makeOrRevise, instructions, tools: (tool) => (ONCE_FAMILY.test(String(tool?.action || "")) ? toolsOnce(tool) : (toolsOnce.changed(), tools(tool))), unfinished, review, workspace, finish: collectOutputs, keep });
       usageTally.record(user.id, request.model, request.reasoning, pictures.length);
       void run.finally(() => Promise.all(imagePaths.map((path) => unlink(path).catch(() => {})))).catch(() => {});
       // The brief this message did not wait for (it went on the kept session), written now for a later fresh start.

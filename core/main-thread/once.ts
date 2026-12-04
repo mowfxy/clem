@@ -31,7 +31,7 @@ export function requestKey(request: unknown): string {
 
 /** What a request that already ran in this turn answers: its first result, said to be that. */
 export function alreadyDone(result: unknown) {
-  return { already: "This exact request already ran in this turn, so it was not run again. Use its result; don't ask for it again.", result };
+  return { already: "This exact request already ran in this turn, so it was not run again: use its result. If the person wants it done again on purpose (undo two changes, two reminders), ask for the next one by what makes it different (its id, words or time).", result };
 }
 
 const failed = (r: unknown) => !!r && typeof r === "object" && "error" in (r as object) && !!(r as { error?: unknown }).error;
@@ -40,12 +40,14 @@ const failed = (r: unknown) => !!r && typeof r === "object" && "error" in (r as 
  * A tool runner that does each request once per turn. A change (anything not in READ_ACTIONS) asked again gets its first
  * result back, marked `alreadyDone`, without running. A read asked again gets the same answer until a change runs, which
  * makes every read run fresh again. A request that failed (threw, or answered `{error}`) is forgotten, so trying it again
- * really tries. Identical requests sent side by side share one run. Keep one per turn, across its retries.
+ * really tries. Identical requests sent side by side share one run. Keep one per turn, across its retries. `changed()`
+ * says something outside it changed (a file made by another tool), so the next read runs fresh.
  */
 export function onceEach<R>(run: (request: Record<string, any>) => Promise<R>, o: { reads?: (action: string) => boolean } = {}) {
   const reads = o.reads ?? isReadAction;
   const done = new Map<string, { read: boolean; result: Promise<R> }>();
-  return async (request: Record<string, any>): Promise<R | ReturnType<typeof alreadyDone>> => {
+  const forgetReads = () => { for (const [k, v] of done) if (v.read) done.delete(k); };
+  const once = async (request: Record<string, any>): Promise<R | ReturnType<typeof alreadyDone>> => {
     const key = requestKey(request), read = reads(String(request?.action || ""));
     const was = done.get(key);
     if (was) {
@@ -53,7 +55,7 @@ export function onceEach<R>(run: (request: Record<string, any>) => Promise<R>, o
       if (r !== undefined && !failed(r)) return was.read ? r : alreadyDone(r);
     }
     // A change: what was read before it may be different now.
-    if (!read) for (const [k, v] of done) if (v.read) done.delete(k);
+    if (!read) forgetReads();
     const result = run(request);
     done.set(key, { read, result });
     try {
@@ -65,4 +67,5 @@ export function onceEach<R>(run: (request: Record<string, any>) => Promise<R>, o
       throw e;
     }
   };
+  return Object.assign(once, { changed: forgetReads });
 }

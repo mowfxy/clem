@@ -41,8 +41,10 @@ export type ThreadDeps<W extends ThreadState = ThreadState> = {
 export const THREAD_FAILED = "I couldn't answer that just now. Try again in a moment.";
 /** How much one step of a turn may send (characters): past it, older tool results are shortened (desktop/kinetra-turn.ts). */
 export const TURN_LIMIT = 160_000;
-/** Clem's own message identical to one it posted within this long is not posted again. */
+/** Clem's own news identical to a message it posted within this long is not posted again. */
 export const REPEAT_MS = 24 * 3_600_000;
+/** A briefing of news the organizer found by itself (a sweep: desktop/engine/organizer.ts), not a reminder or routine. */
+export const newsKey = (key: string) => key.startsWith("sweep:");
 const uid = () => crypto.randomUUID();
 
 /** The person's message and Clem's answer go into the main thread, in order, once; the answer is what Telegram gets. */
@@ -195,9 +197,10 @@ async function ownTurnOnce<W extends ThreadState>(d: ThreadDeps<W>, own: OwnBrie
   });
   const deadline = clock() + (d.deadline ?? 9 * 60_000);
   const answer = await runKinetraTurn<unknown>(prompt, "", (input) => d.complete({ system: ownGuide(), user: input }), tool, () => clock() > deadline, { limit: TURN_LIMIT });
-  // Never the same notice twice: a message Clem already posted by itself in the last day (or twice in this answer) is
-  // left out, whatever the model wrote (the guide asks it not to repeat itself; this holds when it does anyway).
-  const told = new Set(main.messages.filter((m) => m.role === "assistant" && m.own && (m.at ?? 0) > now - REPEAT_MS).map((m) => sameText(m.content)));
+  // Never the same news twice: in a sweep's news, a message Clem already posted by itself in the last day (or twice in
+  // this answer) is left out, a once-per-key on its words. Only news: a reminder or a routine the person asked for is
+  // said every time it rings, even in the same words as yesterday.
+  const told = new Set(newsKey(own.key) ? main.messages.filter((m) => m.role === "assistant" && m.own && (m.at ?? 0) > now - REPEAT_MS).map((m) => sameText(m.content)) : []);
   const texts = ownMessages(withoutPlanBlocks(answer)).filter((t) => { const k = sameText(t); if (!k || told.has(k)) return false; told.add(k); return true; });
   const out = texts.map((text, i) => ({ id: "own-" + uid(), text, at: Math.max(clock(), now + 1) + i }));
   if (out.length) await d.ws.change((w) => out.reduce((acc, m) => putMessage(acc, main.id, { id: m.id, role: "assistant", content: m.text, at: m.at, own: own.key, ...(d.model ? { model: d.model } : {}) }), w));
