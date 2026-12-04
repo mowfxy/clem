@@ -7,11 +7,12 @@ import type { Engine } from "../index.ts";
 import { DeviceStore } from "../storage.ts";
 import { desktopRunsOffline, STALE_MS, BEAT_MS } from "../../../core/vps/lease.ts";
 import { DEFAULT_CACHE_CAP, MIN_CACHE_CAP, type StorageMode, type VpsConfig, type VpsStatus, type VpsTest, type WorkerView } from "../../../core/vps/types.ts";
-import { snapshotOf } from "../../../core/proactivity/snapshot.ts";
+import { mirrorOf, type QueuedOp } from "../../../core/workspace-ops.ts";
 import { generateKey, publicOf } from "./keys.ts";
 import { SshLink, type LinkConfig, type VpsLink } from "./link.ts";
-import { installWorker, sendSecret, stopWorker, testServer, WORKER_PORT } from "./install.ts";
+import { installDocker, installWorker, sendSecret, stopWorker, testServer, WORKER_PORT } from "./install.ts";
 import { Migrator } from "./migrate.ts";
+import { antigravitySignIn, chooseCli, claudeSignIn, cliSignedIn, deviceSignIn, installCli, restartWorker, type ServerCli } from "./cli.ts";
 import { StorageRouter, type LocalBlobs } from "./router.ts";
 import { VpsStore, vpsRoot } from "./store.ts";
 import { WorkerClient } from "./rpc.ts";
@@ -38,6 +39,10 @@ export type ManagerDeps = {
   log?: (m: string) => void;
   changed?: (what: "status" | "migration" | "worker") => void;
   notify?: (n: { key: string; title: string; body: string; open?: object }) => void;
+  /** A sign-in window on this PC for a CLI signing in on the server; `landed` hears each address it reaches. */
+  openSignIn?: (url: string, landed: (url: string) => void, title?: string) => () => void;
+  /** The AI this PC uses (its signed-in CLI), so the VPS gets the same one. */
+  preferredCli?: () => Promise<ServerCli | undefined>;
 };
 
 export class VpsManager {
@@ -48,6 +53,9 @@ export class VpsManager {
   private migrator?: Migrator;
   private client?: WorkerClient; private tunnel?: { port: number; close(): void };
   private lastWorker = 0; private workerRunner = false; private workerModel: WorkerView["model"] = "none"; private workerError?: string;
+  /** When the worker first stopped answering (0: it answers), and how many installs/restarts are running: a worker that
+   *  is restarting, or was unreachable for just one beat, is normal and never shown as an error. */
+  private workerDownSince = 0; private workerBusy = 0;
   private beat?: ReturnType<typeof setInterval>;
   private lastTest?: VpsTest; private online?: boolean;
   private pushTimer?: ReturnType<typeof setTimeout>;
@@ -67,6 +75,7 @@ export class VpsManager {
     return { host: v.config.host, port: v.config.port, user: v.config.user, fingerprint: v.config.fingerprint, ...(v.privateKey ? { privateKey: v.privateKey, passphrase: v.passphrase } : {}), ...(v.allowPassword && v.password ? { password: v.password } : {}) };
   }
   link(): Promise<VpsLink> {
+    this.forgetDead();
     this.linkJob ||= (async () => {
       const c = this.linkConfig(await this.vault());
       const l = await (this.d.connect || SshLink.connect)(c);
@@ -75,6 +84,8 @@ export class VpsManager {
     })().catch((e) => { this.linkJob = undefined; this.online = false; throw e; });
     return this.linkJob;
   }
+  /** The connection dropped (sleep, network, server restart): forget it and its tunnel, so the next call connects again. */
+  private forgetDead() { if (this.current?.closed) { this.linkJob = undefined; this.current = undefined; this.tunnel?.close(); this.tunnel = undefined; this.client = undefined; } }
   private async drop() { const j = this.linkJob; this.linkJob = undefined; this.current = undefined; this.tunnel?.close(); this.tunnel = undefined; this.client = undefined; await j?.then((l) => l.close()).catch(() => {}); }
 
   /** Host, port and user (and password only with the advanced toggle). A changed host forgets the old fingerprint. */
@@ -197,15 +208,27 @@ export class VpsManager {
   /** "Run Clem's background jobs on my VPS": install or refresh the worker, send its secrets sealed, start the
    *  heartbeat. The desktop keeps running jobs until the worker's first beat takes the lease. */
   async enableWorker(progress?: (label: string) => void) {
+    // One switch does it all: Docker first when the server can take it (else systemd with Node, as before)…
+    const installed = await installDocker(await this.link(), progress).catch((e) => { this.log("[vps] docker: " + (e as Error).message); return false; });
+    if (installed) await this.drop(); // the docker group counts only on a new SSH session
     await this.install(progress);
     // Its database starts empty: subject links and settings, the organizer's settings, watches and mutes follow.
     await this.handover().catch((e) => this.log("[vps] handover: " + (e as Error).message));
     this.startHeartbeat();
     await this.pushWorkspace(true);
+    // …then the same AI as this PC, installed and signed in on the server (one sign-in window, once).
+    const v = await this.vault();
+    if (!v.modelKey && this.workerModel !== "cli") await this.connectCli((await this.d.preferredCli?.().catch(() => undefined)) || "claude").catch((e) => this.log("[vps] ai: " + (e as Error).message));
     return this.status();
   }
   /** Uploads this app's worker bundle with the worker's key and secrets, and starts it (its database is kept). */
-  private async install(progress?: (label: string) => void) {
+  private async install(progress?: (label: string) => void) { return this.restarting(() => this.installNow(progress)); }
+  /** Runs an install or restart of the worker; while it runs, and for a grace period after, "unreachable" is expected. */
+  private async restarting<T>(f: () => Promise<T>): Promise<T> {
+    this.workerBusy++;
+    try { return await f(); } finally { this.workerBusy--; this.workerDownSince = 0; }
+  }
+  private async installNow(progress?: (label: string) => void) {
     const v = await this.vault();
     const l = await this.link();
     const key = v.worker?.key || randomBytes(32).toString("base64"), rpc = v.worker?.rpc || randomBytes(32).toString("hex");
@@ -232,6 +255,11 @@ export class VpsManager {
   }
   async disableWorker() {
     const v = await this.vault();
+    // Plans made or changed while the worker ran come back to this PC's engine before it stops.
+    if (v.worker?.enabled) {
+      const plans = await this.worker().then((c) => c.call<unknown[]>("rawGradePlans", [])).catch(() => []);
+      if (Array.isArray(plans) && plans.length) await (await this.d.engine()).putGradePlans(plans as any).catch(() => {});
+    }
     if (v.worker?.kind) await stopWorker(await this.link(), this.owner, v.worker.kind).catch((e) => this.log("[vps] stop worker: " + (e as Error).message));
     await this.save({ worker: v.worker ? { ...v.worker, enabled: false } : undefined });
     this.stopHeartbeat(); this.tunnel?.close(); this.tunnel = undefined; this.client = undefined;
@@ -245,9 +273,56 @@ export class VpsManager {
     if (!v.worker?.enabled) return;
     await sendSecret(await this.link(), this.owner, Buffer.from(v.worker.key, "base64"), name, value);
   }
+  // ---------- AI on the VPS ----------
+  private signIn?: NonNullable<WorkerView["signIn"]>; private pasteCode?: (code: string) => void;
+  /** "Use Claude / ChatGPT / Grok / Gemini on my VPS": installs the CLI inside the worker, signs it in there with the
+   *  person's own account (a window on this PC for Claude and Google, a device code for Codex and Grok), marks it as
+   *  the one to use, then restarts the worker so it uses it. Returns at once; progress is in `status().worker.signIn`. */
+  async connectCli(cli: ServerCli) {
+    const v = await this.vault();
+    if (!v.worker?.enabled || !v.worker.kind) throw Error("Turn on background jobs on your VPS first.");
+    if (this.signIn && ["installing", "waiting", "finishing"].includes(this.signIn.step)) return this.status();
+    const kind = v.worker.kind, owner = this.owner;
+    const step = (s: NonNullable<WorkerView["signIn"]>) => { this.signIn = s; this.d.changed?.("worker"); };
+    step({ cli, step: "installing" });
+    void (async () => {
+      const l = await this.link();
+      await installCli(l, kind, owner, cli);
+      if (!(await cliSignedIn(l, kind, owner, cli))) {
+        let done: Promise<boolean>;
+        if (cli === "codex" || cli === "grok") { const c = await deviceSignIn(l, kind, owner, cli); step({ cli, step: "waiting", url: c.url, code: c.code }); done = c.done; }
+        else {
+          const openSignIn = this.d.openSignIn;
+          if (!openSignIn) throw Error("Sign-in windows need the Clem desktop app.");
+          if (cli === "antigravity") {
+            const c = await antigravitySignIn(l, kind, owner, (url, landed) => openSignIn(url, landed, "Sign in to Google · Clem"));
+            step({ cli, step: "waiting", url: c.url }); done = c.done;
+          } else {
+            const c = await claudeSignIn(l, kind, owner, openSignIn);
+            this.pasteCode = c.paste; step({ cli, step: "waiting", url: c.url }); done = c.done;
+          }
+        }
+        const ok = await done; this.pasteCode = undefined;
+        if (!ok || !(await cliSignedIn(l, kind, owner, cli))) throw Error("The sign-in on your VPS didn't finish. Try again.");
+      }
+      // The worker starts this one, even if another AI was set up there before.
+      await chooseCli(l, kind, owner, cli);
+      step({ cli, step: "finishing" });
+      await this.restarting(() => restartWorker(l, kind, owner));
+      this.client = undefined; this.tunnel?.close(); this.tunnel = undefined;
+      // It answers again within seconds; the next heartbeat reads its model.
+      for (let i = 0; i < 12 && this.workerModel !== "cli"; i++) { await new Promise((r) => setTimeout(r, 5000)); await this.heartbeat().catch(() => {}); }
+      this.signIn = undefined; this.d.changed?.("worker");
+    })().catch((e) => { this.pasteCode = undefined; step({ cli, step: "failed", error: (e as Error).message }); });
+    return this.status();
+  }
+  /** A code the person copied from Claude's page, if the window didn't hand it over by itself. */
+  pasteCliCode(code: string) { if (!this.pasteCode) throw Error("No sign-in is waiting for a code."); this.pasteCode(code); return { ok: true }; }
+
   async setModelKey(k?: { key: string; model?: string }) { await this.save({ modelKey: k?.key ? { provider: "anthropic", key: k.key.trim(), ...(k.model ? { model: k.model } : {}) } : undefined }); await this.secretChanged("model", k?.key ? (await this.vault()).modelKey : undefined); return this.status(); }
 
   private async worker(): Promise<WorkerClient> {
+    this.forgetDead();
     if (this.client) return this.client;
     const v = await this.vault();
     if (!v.worker?.enabled) throw Error("The worker is off.");
@@ -271,12 +346,12 @@ export class VpsManager {
       this.lastWorker = lease.seen.worker || 0;
       this.workerRunner = lease.holder === "worker";
       this.workerModel = (health.model as WorkerView["model"]) || "none";
-      this.workerError = undefined;
+      this.workerError = undefined; this.workerDownSince = 0;
       desktopRuns = run;
       for (const n of await c.notices().catch(() => [])) this.d.notify?.(n);
     } catch (e) {
       this.client = undefined; this.tunnel?.close(); this.tunnel = undefined; this.linkJob = undefined;
-      this.workerError = (e as Error).message;
+      this.workerError = (e as Error).message; this.workerDownSince ||= Date.now();
       desktopRuns = desktopRunsOffline(this.lastWorker, Date.now());
       if (desktopRuns) this.workerRunner = false;
     }
@@ -284,6 +359,8 @@ export class VpsManager {
     if (!desktopRuns && this.workerModel === "none") engine.telegram.start();
     this.d.changed?.("worker");
   }
+  /** Unreachable for longer than one missed beat, and not because Clem is updating or restarting it. */
+  private workerDownShown() { return !this.workerBusy && !!this.workerDownSince && Date.now() - this.workerDownSince > BEAT_MS * 1.5; }
   startHeartbeat() { if (this.beat) return; void this.refreshWorker(); void this.heartbeat(); this.beat = setInterval(() => void this.heartbeat(), BEAT_MS); this.beat.unref?.(); }
   stopHeartbeat() { if (this.beat) clearInterval(this.beat); this.beat = undefined; }
   /** The compact workspace snapshot the organizer reads, sent when the workspace changes (at most every 20 s). */
@@ -291,12 +368,40 @@ export class VpsManager {
     if (!(await this.vault()).worker?.enabled) return;
     const send = async () => {
       this.pushTimer = undefined;
-      try { await (await this.worker()).pushWorkspace({ __snapshot: true, ...snapshotOf(state ?? await this.workspaceState?.(), Date.now()) }); }
+      // The workspace the full agent reads and changes (core/workspace-ops.ts mirrorOf), not only the organizer's snapshot.
+      try {
+        const ws = mirrorOf(state ?? await this.workspaceState?.());
+        const known = await this.memoryText?.().catch(() => "") || "";
+        if (known) ws.memory = [ws.memory, known].filter(Boolean).join("\n\n");
+        await (await this.worker()).pushWorkspace(ws);
+      }
       catch (e) { this.log("[vps] workspace push: " + (e as Error).message); }
     };
     if (now) return send();
     if (!this.pushTimer) { this.pushTimer = setTimeout(() => void send(), 20_000); this.pushTimer.unref?.(); }
   }
+  /** What the full agent changed on the worker while the desktop was off (core/workspace-ops.ts), after the window's
+   *  last saved op. Nothing while the worker is off. */
+  async pullOps(after: number): Promise<QueuedOp[]> {
+    if (!(await this.vault()).worker?.enabled) return [];
+    return (await (await this.worker()).ops(after)) as QueuedOp[];
+  }
+  /** The window applied and saved every op up to `seq`. */
+  async ackOps(seq: number) { if ((await this.vault()).worker?.enabled) await (await this.worker()).ackOps(seq); }
+  /** A file the worker made: its bytes are already in the VPS store, so the router reads them from there when opened. */
+  async placeVpsFile(id: string, hash: string, ext: string, size: number) {
+    const path = `${vpsRoot(this.owner)}/${hash}${/^[a-z0-9]{1,5}$/.test(ext) ? "." + ext : ""}`;
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw Error("Invalid hash");
+    await (await this.router()).markVps(id, path, hash, size, false);
+  }
+  /** Text copies of the workspace's files, for the worker's agent to read (`null` removes one). */
+  async pushTexts(texts: Record<string, string | null>) {
+    if (!(await this.vault()).worker?.enabled) return false;
+    await (await this.worker()).pushTexts(texts);
+    return true;
+  }
+  /** What Clem knows about the person (desktop/memory.ts profileMemoryText), sent with the workspace for the agent. */
+  memoryText?: () => Promise<string>;
   /** The saved workspace (main sets this to the window's state.json reader). */
   workspaceState?: () => Promise<unknown>;
   /** Copies what the worker's empty database needs from this engine's. */
@@ -308,6 +413,9 @@ export class VpsManager {
       await c.call("setSettings", [l.subjectId, { save: view.settings.save, check: view.settings.check, drive: view.settings.drive, storage: view.settings.storage }]).catch(() => {});
     }
     await c.call("organizer.setSettings", [await engine.organizer.settings()]).catch(() => {});
+    // Grade plans (the GUC hub's Grade planner) go with it, so the worker answers "what do I need in the final" the same.
+    const plans = await engine.rawGradePlans().catch(() => []);
+    if (plans.length) await c.call("putGradePlans", [plans]).catch(() => {});
   }
 
   async status(): Promise<VpsStatus> {
@@ -315,7 +423,7 @@ export class VpsManager {
     const none = { mode: v.storage?.mode || "device" as const, device: 0, vps: 0, cache: 0, cap: v.storage?.cap || DEFAULT_CACHE_CAP, pinned: 0, files: { device: 0, vps: 0 } };
     const storage = v.config ? await this.router().then((r) => r.usage(), () => none) : none;
     const migration = v.config ? await this.migratorFor().then((m) => m.view(), () => undefined) : undefined;
-    const worker: WorkerView = { enabled: !!v.worker?.enabled, installed: !!v.worker?.installedAt, ...(v.worker?.kind ? { kind: v.worker.kind } : {}), runner: !v.worker?.enabled ? "desktop" : this.lastWorker ? (this.workerRunner ? "worker" : "desktop") : "unknown", ...(this.lastWorker ? { heartbeat: this.lastWorker } : {}), model: v.modelKey ? "api" : this.workerModel, ...(this.workerError && v.worker?.enabled ? { error: this.workerError } : {}) };
+    const worker: WorkerView = { enabled: !!v.worker?.enabled, installed: !!v.worker?.installedAt, ...(v.worker?.kind ? { kind: v.worker.kind } : {}), runner: !v.worker?.enabled ? "desktop" : this.lastWorker ? (this.workerRunner ? "worker" : "desktop") : "unknown", ...(this.lastWorker ? { heartbeat: this.lastWorker } : {}), model: v.modelKey ? "api" : this.workerModel, ...(this.workerError && v.worker?.enabled && this.workerDownShown() ? { error: this.workerError } : {}), ...(this.signIn && v.worker?.enabled ? { signIn: this.signIn } : {}) };
     return { connected: !!v.config?.host && !!(v.privateKey || v.password), ...(v.config ? { config: v.config } : {}), ...(this.online !== undefined ? { online: this.online } : {}), ...(this.lastTest ? { lastTest: this.lastTest } : {}), storage, ...(migration ? { migration } : {}), worker, passwordAllowed: !!v.allowPassword };
   }
   async close() { this.stopHeartbeat(); if (this.pushTimer) clearTimeout(this.pushTimer); await this.migrator?.abort().catch(() => {}); await this.drop(); }

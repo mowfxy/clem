@@ -20,7 +20,13 @@ export interface VpsLink {
   /** A local port that reaches 127.0.0.1:`remotePort` on the server through this connection. */
   tunnel(remotePort: number): Promise<{ port: number; close(): void }>;
   close(): Promise<void>;
+  /** True once the connection is gone, so the next caller connects again instead of using a dead link. */
+  readonly closed?: boolean;
+  /** A command that keeps running, printing as it goes and reading what is typed (a CLI's sign-in). `pty`: give it a
+   *  terminal, very wide so a long sign-in link is never wrapped. */
+  interactive?(cmd: string, o?: { pty?: boolean }): Promise<LiveCommand>;
 }
+export type LiveCommand = { write(s: string): void; onData(f: (s: string) => void): void; done: Promise<number>; close(): void };
 export type LinkConfig = { host: string; port: number; user: string; privateKey?: string; passphrase?: string; password?: string; fingerprint?: string };
 
 /** Single-quoted for the remote shell. */
@@ -38,7 +44,13 @@ export class SshLink implements VpsLink {
   private sftp: SftpClient;
   readonly fingerprint: string;
   readonly firstTime: boolean;
-  private constructor(sftp: SftpClient, fp: string, first: boolean) { this.sftp = sftp; this.fingerprint = fp; this.firstTime = first; }
+  /** True once the SSH connection has ended (network drop, server restart, close()). */
+  closed = false;
+  private constructor(sftp: SftpClient, fp: string, first: boolean) {
+    this.sftp = sftp; this.fingerprint = fp; this.firstTime = first;
+    const gone = () => { this.closed = true; };
+    this.client.on("close", gone); this.client.on("end", gone);
+  }
 
   /** Connects, verifying the host key against `fingerprint` (trust on first use). Errors are plain sentences. */
   static async connect(c: LinkConfig, timeout = 15_000): Promise<SshLink> {
@@ -75,6 +87,19 @@ export class SshLink implements VpsLink {
       });
     });
   }
+  interactive(cmd: string, o: { pty?: boolean } = {}): Promise<LiveCommand> {
+    return new Promise((resolve, reject) => {
+      const opts = o.pty ? { pty: { cols: 4000, rows: 40, term: "xterm" } } : {};
+      this.client.exec(cmd, opts, (err, stream) => {
+        if (err) return reject(Error(plain(err)));
+        const listeners: ((s: string) => void)[] = [];
+        const emit = (b: Buffer) => { const t = b.toString("utf8"); for (const f of listeners) f(t); };
+        stream.on("data", emit); stream.stderr.on("data", emit);
+        const done = new Promise<number>((res) => stream.on("close", (code: number | null) => res(code ?? -1)));
+        resolve({ write: (t) => { stream.write(t); }, onData: (f) => { listeners.push(f); }, done, close: () => stream.close() });
+      });
+    });
+  }
   async get(path: string) { return new Uint8Array(await this.sftp.get(path) as Buffer); }
   async put(path: string, bytes: Uint8Array, mode?: number) { await this.sftp.put(Buffer.from(bytes), path, mode ? { writeStreamOptions: { mode } } : undefined); }
   async size(path: string) { try { return (await this.sftp.stat(path)).size; } catch { return null; } }
@@ -89,15 +114,20 @@ export class SshLink implements VpsLink {
   tunnel(remotePort: number) {
     return new Promise<{ port: number; close(): void }>((resolve, reject) => {
       const server = createServer((socket) => {
-        this.client.forwardOut("127.0.0.1", 0, "127.0.0.1", remotePort, (err, stream) => {
-          if (err) { socket.destroy(); return; }
-          socket.pipe(stream).pipe(socket);
-          socket.on("error", () => stream.close()); stream.on("error", () => socket.destroy());
-        });
+        socket.on("error", () => {});
+        // A dropped SSH connection makes forwardOut throw ("Not connected") instead of calling back. This runs in a
+        // socket event, so an escaped throw would crash the app: refuse the one request, and the caller reconnects.
+        if (this.closed) { socket.destroy(); return; }
+        try {
+          this.client.forwardOut("127.0.0.1", 0, "127.0.0.1", remotePort, (err, stream) => {
+            if (err) { socket.destroy(); return; }
+            socket.pipe(stream).pipe(socket);
+            socket.on("error", () => stream.close()); stream.on("error", () => socket.destroy());          });
+        } catch { this.closed = true; socket.destroy(); }
       });
       server.on("error", reject);
       server.listen(0, "127.0.0.1", () => resolve({ port: (server.address() as AddressInfo).port, close: () => server.close() }));
     });
   }
-  async close() { await this.sftp.end().catch(() => {}); }
+  async close() { this.closed = true; await this.sftp.end().catch(() => {}); }
 }

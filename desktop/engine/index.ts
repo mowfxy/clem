@@ -4,21 +4,25 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { gucNow, type FileText, type GucNow } from "../../core/guc/ai-tools.ts";
+import { CMS_BUDGET, CMS_FILES, best, bestParts, clipText, score, termsOf } from "../../core/guc/source-check.ts";
 import { cairo, materialFile, type HubFile, type HubOverview } from "../../core/guc/hub.ts";
 import { urls } from "../../core/guc/parse.ts";
-import { AUTH_RETRY_MS, PASSWORD_SAID } from "../../core/guc/password.ts";
+import { AUTH_RETRY_MS, PASSWORD_RECHECK_MS, PASSWORD_SAID } from "../../core/guc/password.ts";
 import { active, cronLines } from "../../core/guc/schedule-rules.ts";
-import type { InboxItem, SettingsPatch, SubjectView } from "../../core/guc/settings.ts";
-import { saveFiles, type SaveStats } from "./check.ts";
+import { ALL_SUBJECTS, type InboxItem, type SettingsPatch, type SubjectView } from "../../core/guc/settings.ts";
+import { saveFiles, saveOne, type SaveStats } from "./check.ts";
+import { readMessage, type MailMessage } from "./guc-mail.ts";
 import { mirror, type MirrorResult } from "./drive-mirror.ts";
 import { DeviceStore, type FileStore } from "./storage.ts";
 import { extractText, textCache, type TextCacheOptions } from "./file-text.ts";
 import type { SyncResult } from "./guc-sync.ts";
-import type { GucErrorKind, GucProgress, GucStatus, GucSyncStats } from "../../core/guc/types.ts";
-import { migrate, openPglite, type Db } from "./db.ts";
+import type { GucDeadline, GucErrorKind, GucProgress, GucStatus, GucSyncStats } from "../../core/guc/types.ts";
+import { migrate, openPglite, openPgliteRepairing, snapshotPglite, type Db } from "./db.ts";
 import { GucError, asGucError } from "./errors.ts";
 import { GucClient, fetchFile, login, type Credentials, type Http } from "./guc-client.ts";
 import * as read from "./guc-read.ts";
+import { buildPlan, changeItem, planInput, type GradePlan, type ItemChange, type PlanInput } from "../../core/guc/grade-plan.ts";
+import { normCode } from "../../core/guc/codes.ts";
 import * as subjects from "./subjects.ts";
 import { dueParts, previousSnapshot, syncGuc, type Part } from "./guc-sync.ts";
 import type { EngineHost } from "./host.ts";
@@ -27,6 +31,7 @@ import { Organizer } from "./organizer.ts";
 import { TelegramRelay } from "./telegram.ts";
 import type { Backend } from "./db.ts";
 
+const SNAPSHOT_FIRST_MS = 3 * 60_000, SNAPSHOT_EVERY_MS = 6 * 3_600_000;
 const GUC_TABLES = ["guc_courses", "guc_schedule_slots", "guc_announcements", "guc_materials", "guc_grades", "guc_deadlines", "guc_snapshots", "guc_events", "subject_links", "guc_account", "guc_checks", "subject_drive"];
 /** The GUC pulse: every 2 minutes it reads only the parts whose pace has come round (guc-sync.ts PACE): mail and
  *  course pages every few minutes, grades every 15, heavy pages rarely. Runs where the engine runs (this PC or the VPS). */
@@ -50,6 +55,8 @@ export class Engine {
   private running?: Promise<GucStatus>;
   private light?: Promise<GucStatus>;
   private reader?: GucClient;
+  /** Its own GUC connection for opening files, so a file the person opens never waits behind background reads. */
+  private viewer?: GucClient;
   /** CMS files fetched for viewing: kept in a temp folder for this session only, never in the workspace. */
   private temp = new Map<string, Promise<HubFile & { path: string }>>();
   /** Where newly saved CMS files go: the VPS when the host says files live there (and it is reachable), else this PC. */
@@ -81,11 +88,41 @@ export class Engine {
   static async open(owner: string, host: EngineHost, o: { http?: Http; sleep?: (ms: number) => Promise<void>; memory?: boolean; jobs?: boolean; store?: FileStore; text?: TextCacheOptions; clock?: () => number; backend?: Backend } = {}) {
     if (!/^[\w-]{1,100}$/.test(owner)) throw Error("Invalid account");
     if (!o.memory && !o.backend) await mkdir(host.paths.data, { recursive: true });
-    const backend = o.backend || (await openPglite(o.memory ? undefined : host.paths.data)).backend;
+    const opened: { backend: Backend; repaired?: "snapshot" | "fresh" } | undefined = o.backend ? undefined : o.memory ? await openPglite() : await openPgliteRepairing(host.paths.data, (m) => host.log("warn", m));
+    const backend = o.backend || opened!.backend;
     await migrate(backend, host.paths.migrations);
     const engine = new Engine(owner, host, backend, backend.db, o);
+    // Started again empty: GUC stays connected (the password is still in the vault) and fills in quietly, as a first sync.
+    if (opened?.repaired === "fresh") await engine.reconnect();
     if (o.jobs !== false) await engine.runner(true);
+    if (opened && !o.memory) engine.keepSnapshots();
     return engine;
+  }
+
+  /** A last good copy of the database beside its folder: a few minutes after opening, then every six hours. A damaged
+   *  folder starts again from it (openPgliteRepairing). */
+  private keepSnapshots() {
+    const pg = this.backend.pglite, dir = this.host.paths.data;
+    if (!pg) return;
+    const take = () => { if (this.closing || this.backend.broken) return; this.snapshotting = snapshotPglite(pg, dir).then(() => {}, (e) => this.host.log("warn", "[engine] snapshot: " + (e as Error).message)).finally(() => { this.snapshotting = undefined; }); };
+    const first = setTimeout(take, SNAPSHOT_FIRST_MS); first.unref?.();
+    this.snapshots = setInterval(take, SNAPSHOT_EVERY_MS); this.snapshots.unref?.();
+    this.firstSnapshot = first;
+  }
+  private snapshots?: ReturnType<typeof setInterval>;
+  private firstSnapshot?: ReturnType<typeof setTimeout>;
+  private snapshotting?: Promise<void>;
+  private closing = false;
+  /** The database is unusable (PGlite crashed): the host drops this engine and opens it again. */
+  get broken() { return !!this.backend.broken; }
+
+  /** After the database started again empty: the saved GUC account is connected again and synced as a first sync (no
+   *  "new" notices for what was already there). */
+  private async reconnect() {
+    const credentials = await this.credentials().catch(() => undefined);
+    if (!credentials) return;
+    await this.db.query("insert into guc_account (owner_id, username) values ($1, $2) on conflict (owner_id) do nothing", [this.owner, credentials.username]);
+    const later = setTimeout(() => void this.sync(undefined, true).catch(() => {}), 5_000); later.unref?.();
   }
 
   /** Whether this engine runs Clem's jobs (sync, checks, sweeps, the Telegram inbox). Exactly one engine does
@@ -98,6 +135,7 @@ export class Engine {
     await this.telegram.stop();
     await this.jobs?.stop().catch(() => {});
     this.jobs = undefined;
+    if (this.rechecking) { clearInterval(this.rechecking); this.rechecking = undefined; }
   }
   get isRunner() { return this.runnerOn; }
 
@@ -117,17 +155,21 @@ export class Engine {
     if (await this.credentials() && !(await this.paused())) await this.jobs.schedule("guc.sync", GUC_SYNC_CRON);
     await this.organizer.start(this.jobs);
     this.telegram.start();
-    // First run: Clem asks how it should run (once), then, without Telegram paired, the pair card (once).
-    const setup = setTimeout(() => void this.organizer.offerSetup().catch(() => {}), 15_000);
+    // First run: the quiet defaults are saved, and nothing is posted (no hello, no questions, no Telegram card).
+    // A password GUC seemed to refuse is asked about again, quietly: at start, then every six hours (recheckPassword).
+    const again = () => void this.recheckPassword().catch((e) => this.host.log("warn", "[guc] password recheck: " + asGucError(e).kind));
+    const first = setTimeout(again, 25_000); first.unref?.();
+    this.rechecking = setInterval(again, PASSWORD_RECHECK_MS); this.rechecking.unref?.();
+    const setup = setTimeout(() => void this.organizer.quietStart().catch(() => {}), 15_000);
     setup.unref?.();
-    const offer = setTimeout(() => void this.organizer.offerTelegram("first").catch(() => {}), 30_000);
-    offer.unref?.();
   }
   /** What the organizer reads from GUC: this week's classes, deadlines, links and the Now card (all local rows; empty
    *  once GUC is disconnected). */
   private async gucFacts() {
-    const [slots, deadlines, links, now] = await Promise.all([read.schedule(this.db, this.owner, cairo(Date.now()).ymd).then((s) => s.slots), read.deadlines(this.db, this.owner), this.links(), this.now()]);
-    return { slots, deadlines, links, now };
+    const [slots, list, links, now] = await Promise.all([read.schedule(this.db, this.owner, cairo(Date.now()).ymd).then((s) => s.slots), read.deadlines(this.db, this.owner, this.clock()), this.links(), this.now()]);
+    // Coming up as the hub shows it (exam seats included, as kind "exam" with their hall and seat), but nothing done:
+    // what is over is never handed to the organizer.
+    return { slots, deadlines: list.filter((d) => !d.done), links, now };
   }
 
   private key() { return "guc-" + this.owner; }
@@ -171,16 +213,34 @@ export class Engine {
       throw e instanceof GucError && e.kind === "auth" ? new GucError("auth", e.detail, "GUC didn't accept that password. Check it and try again.") : e;
     });
     await this.host.secrets.set(this.key(), { username: client.username, password, domain: client.domain } satisfies Credentials);
+    await this.resume(client, progress);
+    return this.status();
+  }
+  /** GUC takes the password: the flag cleared, the jobs back from the settings as they are now, then a catch-up. */
+  private async resume(client?: GucClient, progress?: (p: GucProgress) => void) {
     await this.db.query("update guc_account set password_needed = null, last_error = null where owner_id = $1", [this.owner]);
-    this.reader = undefined;
+    await this.db.query("delete from notify_queue where owner_id = $1 and event_key like 'guc-auth%'", [this.owner]);
+    this.reader = undefined; this.viewer = undefined;
     await this.jobs?.schedule("guc.sync", GUC_SYNC_CRON);
     const linked = await this.links();
     for (const l of linked) await this.reschedule(l.subjectId);
     this.version++;
     this.host.changed?.();
     this.catchUp = this.sync(progress, false, client).then(async () => { for (const l of linked) await this.check(l.subjectId, "rules").catch(() => null); }, () => {}).finally(() => { this.catchUp = undefined; });
-    return this.status();
   }
+  /** While the password is flagged: one quiet request to the CMS home page with the saved password. If GUC takes it
+   *  (the flag was a false alarm, or the uni's hiccup passed), everything resumes without the person doing anything.
+   *  One request every six hours can't lock an account. Only a page GUC really served counts; anything else waits. */
+  async recheckPassword() {
+    const credentials = await this.credentials();
+    if (!credentials || !(await this.paused())) return false;
+    const works = await new GucClient(credentials, this.http, this.sleep).page(urls.home).then(() => true, () => false);
+    if (!works) return false;
+    this.host.log("info", "[guc] the saved password works: checks resumed");
+    await this.resume();
+    return true;
+  }
+  private rechecking?: ReturnType<typeof setInterval>;
   /** The catch-up after a new password (tests wait for it). */
   catchUp?: Promise<void>;
 
@@ -215,6 +275,8 @@ export class Engine {
     this.light = job.finally(() => { if (this.light === job) this.light = undefined; });
     return job;
   }
+  /** The deadline reader: the main thread's model reads new course posts (core/guc/deadline-ai.ts). */
+  private get deadlineReader() { return this.host.complete ? (ask: { system: string; user: string }) => this.organizer.complete(ask.system, ask.user) : undefined; }
   /** One pulse: the parts of GUC that are due, nothing when none is or a sync is already running. */
   async pulse() {
     if (this.running || this.light) return null;
@@ -231,11 +293,15 @@ export class Engine {
     if (await this.paused()) throw new GucError("auth", "password needed", PASSWORD_SAID);
     client ||= new GucClient(credentials, this.http, this.sleep);
     try {
-      // A wrong password is tried once more after a short wait, to rule out a blip.
-      const result = await syncGuc({ db: this.db, owner: this.owner, client, initial, only, progress, parts }).catch(async (e) => {
+      // A refused sign-in is the password only when the CMS home page refuses it too, asked once after a short wait.
+      // When the home page takes it, the sync is tried once more; a page that still refuses is that page's trouble
+      // (the portal or one course), never a reason to ask the person for a new password.
+      const result = await syncGuc({ db: this.db, owner: this.owner, client, initial, only, progress, parts, reader: this.deadlineReader, now: new Date(this.clock()) }).catch(async (e) => {
         if (asGucError(e).kind !== "auth") throw e;
-        await (this.sleep || ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(AUTH_RETRY_MS);
-        return syncGuc({ db: this.db, owner: this.owner, client: new GucClient(credentials, this.http, this.sleep), initial, only, progress, parts });
+        if (!(await this.passwordWorks(credentials))) throw e;
+        return syncGuc({ db: this.db, owner: this.owner, client: new GucClient(credentials, this.http, this.sleep), initial, only, progress, parts, reader: this.deadlineReader, now: new Date(this.clock()) }).catch((again) => {
+          throw asGucError(again).kind === "auth" ? new GucError("unavailable", "sign-in refused past the home page: " + (asGucError(again).detail || "")) : again;
+        });
       });
       if (out) out.result = result;
       this.version++;
@@ -252,6 +318,9 @@ export class Engine {
         const of = new Map(links.map((l) => [l.courseKey, l]));
         return this.organizer.routineChanges(eventList.map((e) => ({ key: e.key, kind: e.kind, title: e.title, detail: e.detail, ...(e.courseKey && of.get(e.courseKey) ? { subjectId: of.get(e.courseKey)!.subjectId, code: of.get(e.courseKey)!.code } : {}) })));
       }).catch((e) => this.host.log("warn", "[routine] changes: " + (e as Error).message));
+      // New files on a linked course are saved as soon as a sync sees them, not at the next scheduled check.
+      const fresh = new Set(eventList.filter((e) => e.kind === "new_material" && e.courseKey).map((e) => e.courseKey!));
+      if (fresh.size && !only) void this.links().then((links) => Promise.all(links.filter((l) => fresh.has(l.courseKey)).map((l) => this.check(l.subjectId, "rules").catch((e) => this.host.log("warn", "[guc] save on change failed: " + asGucError(e).kind)))));
       return this.status();
     } catch (e) {
       const error = asGucError(e);
@@ -267,8 +336,10 @@ export class Engine {
 
   // ---------- The GUC hub's reads (src/guc/GucHub.tsx) ----------
   async overview(): Promise<HubOverview> {
-    const [status, counts, term, mail] = await Promise.all([this.status(), read.counts(this.db, this.owner), read.term(this.db, this.owner), read.mail(this.db, this.owner)]);
+    const [status, counts, term, mail, coming] = await Promise.all([this.status(), read.counts(this.db, this.owner), read.term(this.db, this.owner), read.mail(this.db, this.owner), read.deadlines(this.db, this.owner, this.clock())]);
     const today = cairo(this.clock()).ymd, missed = status.stats?.missed;
+    // Coming up's badge: what is still ahead, exam seats included.
+    counts.deadlines = coming.filter((d) => !d.done).length;
     return { connected: status.connected, syncing: status.syncing, username: status.username, lastSync: status.lastSync, error: status.error, ...(status.passwordNeeded ? { passwordNeeded: true } : {}), ...(missed?.length ? { missed } : {}),
       counts: { ...counts, exams: term.exams.filter((e) => !/^\d{4}-\d{2}-\d{2}/.test(e.date) || e.date >= today).length, mail: mail.items.filter((m) => !m.read).length } };
   }
@@ -276,14 +347,109 @@ export class Engine {
   schedule(weekStart: string) { return read.schedule(this.db, this.owner, weekStart); }
   announcements(o: { courseKey?: string; cursor?: string } = {}) { return read.announcements(this.db, this.owner, o); }
   markRead(ids: string[]) { this.version++; return read.markRead(this.db, this.owner, ids); }
+  markAllRead(courseKey?: string) { this.version++; return read.markAllRead(this.db, this.owner, courseKey); }
+  /** The Grades tab was looked at: grades new until now stop showing as new (read.markGradesSeen). */
+  async markGradesSeen() { const n = await read.markGradesSeen(this.db, this.owner); if (n) this.version++; return n; }
   materials(courseKey: string) { return read.materials(this.db, this.owner, courseKey); }
   search(query: string) { return read.search(this.db, this.owner, query); }
   grades(courseKey?: string) { return read.grades(this.db, this.owner, courseKey); }
-  deadlines() { return read.deadlines(this.db, this.owner); }
+  deadlines() { return read.deadlines(this.db, this.owner, this.clock()); }
+  /** Corrects one tracked Coming up item (the AI's guc.fix), after any sync already running, so that sync can't write
+   *  the old item back over it. Null: no tracked item has that id. */
+  async editDeadline(id: string, edit: (d: GucDeadline) => GucDeadline) {
+    if (this.running) await this.running.catch(() => undefined);
+    const d = await read.editDeadline(this.db, this.owner, id, edit);
+    if (d) this.version++;
+    return d;
+  }
+  /** A Coming up item the person asked for (the AI's guc.add), after any running sync. */
+  async addDeadline(d: GucDeadline) {
+    if (this.running) await this.running.catch(() => undefined);
+    const out = await read.addDeadline(this.db, this.owner, d);
+    this.version++;
+    return out;
+  }
+  /** Removes a tracked Coming up item for good (the AI's guc.remove), after any running sync. Null: no such item. */
+  async removeDeadline(id: string) {
+    if (this.running) await this.running.catch(() => undefined);
+    const d = await read.removeDeadline(this.db, this.owner, id);
+    if (d) this.version++;
+    return d;
+  }
   /** This term from the portal: midterms, coursework and exam seats (the latest sync's snapshot). */
   term() { return read.term(this.db, this.owner); }
+  // ---------- The grade planner (core/guc/grade-plan.ts) ----------
+  /** This term's courses with their grade plans, worked out against the portal's marks; `courseKey`: one course. */
+  gradePlans(courseKey?: string) { return read.gradePlans(this.db, this.owner, courseKey); }
+  /** How a course is graded, from the AI's guc.grading or the planner: marks already typed for items still there stay.
+   *  `null` removes the plan. */
+  async saveGradePlan(courseKey: string, input: PlanInput | null, by: GradePlan["by"] = "you") {
+    if (input === null) { await read.setGradePlan(this.db, this.owner, courseKey, null); this.version++; return null; }
+    const [c] = await this.db.query<{ code: string; name: string }>("select code, name from guc_courses where owner_id = $1 and course_key = $2", [this.owner, courseKey]);
+    if (!c) throw new GucError("unavailable", "no such course", "That course isn't in your GUC courses.");
+    const was = await read.getGradePlan(this.db, this.owner, courseKey);
+    const plan = buildPlan(planInput.parse(input), { courseKey, code: normCode(c.code) || c.code, name: c.name }, was, by, new Date(this.clock()).toISOString());
+    await read.setGradePlan(this.db, this.owner, courseKey, plan);
+    this.version++;
+    return (await read.gradePlans(this.db, this.owner, courseKey))[0];
+  }
+  /** Every stored plan as it is, and the same put back: how plans follow the engine to the VPS worker and back. */
+  async rawGradePlans() { return (await this.db.query<{ plan: GradePlan }>("select plan from guc_grade_plans where owner_id = $1", [this.owner])).map((r) => r.plan); }
+  async putGradePlans(plans: GradePlan[]) {
+    // The newer copy of each course wins, so a handover never rolls back an edit made on the other side.
+    let put = 0;
+    for (const p of plans) {
+      const have = await read.getGradePlan(this.db, this.owner, p.courseKey).catch(() => null);
+      if (have && Date.parse(have.updatedAt) > Date.parse(p.updatedAt)) continue;
+      if (await read.setGradePlan(this.db, this.owner, p.courseKey, p).then(() => true, () => false)) put++;
+    }
+    if (put) this.version++;
+    return put;
+  }
+  /** One item's mark, status or what-if (the planner's own edits, and guc.grading "set"). */
+  async editGradeItem(courseKey: string, part: string, item: string, change: ItemChange, by: GradePlan["by"] = "you") {
+    const was = await read.getGradePlan(this.db, this.owner, courseKey);
+    if (!was) throw new GucError("unavailable", "no plan", "This course has no grade plan yet.");
+    const next = changeItem(was, part, item, change, by, new Date(this.clock()).toISOString());
+    if ("error" in next) throw new GucError("unavailable", "bad item", next.error);
+    await read.setGradePlan(this.db, this.owner, courseKey, next);
+    this.version++;
+    return (await read.gradePlans(this.db, this.owner, courseKey))[0];
+  }
   /** The newest GUC Inbox messages (read-only). */
   mail() { return read.mail(this.db, this.owner); }
+  /** One message's whole text, read from GUC now (never stored): the hub's open message and the AI's guc.mail. The
+   *  hub's open (the `gucMailMessage` request, which passes only the id) marks it read, on Exchange and here at once, so
+   *  it shows read even if GUC refuses; the AI passes `{ markRead: false }` and leaves it as it was. */
+  async mailMessage(id: string, o: { markRead?: boolean } = { markRead: true }): Promise<MailMessage> {
+    this.reader ||= new GucClient(await this.signIn(), this.http, this.sleep);
+    const { marked: _m, ...message } = await readMessage(this.reader, id, { markRead: o.markRead === true });
+    if (o.markRead === true) { await read.markMailOpened(this.db, this.owner, id); this.version++; }
+    return message;
+  }
+
+  /** One CMS file the person asked for (guc.save), saved to their files under the course's linked subject, and, when
+   *  `drive` names a folder path ("Uni/ELCT 301"), copied there in Google Drive too. Nothing is saved without a request:
+   *  the AI's guc.read only ever reads a file into memory. */
+  async saveFile(materialId: string, o: { drive?: string } = {}) {
+    const [m] = await this.db.query<{ course_key: string }>("select course_key from guc_materials where owner_id = $1 and material_id = $2", [this.owner, materialId]);
+    if (!m) throw new GucError("unavailable", "no such file", "This file is no longer on the CMS.");
+    const link = (await this.links()).find((l) => l.courseKey === m.course_key);
+    const credentials = await this.signIn(), client = new GucClient(credentials, this.http, this.sleep);
+    const r = await saveOne({ db: this.db, owner: this.owner, subjectId: link?.subjectId ?? null, materialId, client: () => client, store: this.store });
+    if (r.saved) { this.version++; this.host.changed?.(); }
+    let drive: { folder: string; id: string } | undefined;
+    if (o.drive !== undefined) {
+      const d = this.host.drive;
+      if (!d || !(await d.connected().catch(() => false))) throw new GucError("unavailable", "drive not connected", `Saved ${r.name}, but Google Drive isn't connected. Connect it in Settings → Connectors → Google Drive.`);
+      const parts = o.drive.split(/[\\/]+/).map((p) => p.replace(/[:*?"<>|\x00-\x1f]+/g, " ").trim()).filter(Boolean).slice(0, 8);
+      let folder = "root";
+      for (const p of parts) folder = await d.folder(folder, p.slice(0, 120));
+      const f = await this.file(materialId);
+      drive = { folder: parts.join("/") || "My Drive", id: (await d.upload(folder, f.name, f.path, f.type)).id };
+    }
+    return { ...r, subjectId: link?.subjectId, drive };
+  }
 
   // ---------- Subjects and their courses (core/guc/setup-flow.ts, src/guc/setup.ts) ----------
   links() { return subjects.links(this.db, this.owner); }
@@ -299,7 +465,14 @@ export class Engine {
   async unlink(subjectId: string) { await subjects.unlink(this.db, this.owner, subjectId); await this.reschedule(subjectId); return this.subject(subjectId); }
   /** Changes settings. New save rules save what they now keep, and turning the Drive copy on (or a new folder) copies
    *  what is saved, once the taps settle; neither reads CMS pages again. */
-  async setSettings(subjectId: string, patch: SettingsPatch) {
+  async setSettings(subjectId: string, patch: SettingsPatch): Promise<SubjectView> {
+    // For every course: kept as what new subjects start from, and applied to each linked subject now.
+    if (subjectId === ALL_SUBJECTS) {
+      const all: SettingsPatch = { ...(patch.save ? { save: patch.save } : {}), ...(patch.drive ? { drive: { enabled: !!patch.drive.enabled } } : {}) };
+      await subjects.saveSettings(this.db, this.owner, ALL_SUBJECTS, all);
+      for (const l of await this.links()) await this.setSettings(l.subjectId, all);
+      return this.subject(ALL_SUBJECTS);
+    }
     const before = await subjects.settings(this.db, this.owner, subjectId);
     const after = await subjects.saveSettings(this.db, this.owner, subjectId, patch);
     if (patch.check) await this.reschedule(subjectId);
@@ -392,7 +565,7 @@ export class Engine {
   async now(t = Date.now()): Promise<GucNow> {
     const c = cairo(t), key = `${this.version}:${c.ymd}:${c.time.slice(0, 2)}`;
     if (this.nowCache?.key === key) return this.nowCache.value;
-    const [slots, deadlines, counts] = await Promise.all([read.schedule(this.db, this.owner, c.ymd).then((s) => s.slots), read.deadlines(this.db, this.owner), read.counts(this.db, this.owner)]);
+    const [slots, deadlines, counts] = await Promise.all([read.schedule(this.db, this.owner, c.ymd).then((s) => s.slots), read.deadlines(this.db, this.owner, t), read.counts(this.db, this.owner)]);
     const value = gucNow({ slots, deadlines, unread: counts.unread }, t);
     this.nowCache = { key, value };
     return value;
@@ -442,6 +615,45 @@ export class Engine {
     return { ...(await job), cached: false };
   }
 
+  /** CMS excerpts for a source check (core/guc/source-check.ts): the course of the chat's linked subject, else the one
+   *  course whose files and announcements match the answer best; its matching announcements and Coming up items; and the
+   *  best-matching pages of at most CMS_FILES of its files, saved copies first. Never more files than that, so one
+   *  check costs at most two downloads. "" when nothing on the CMS matches. */
+  async sourceExcerpts(answer: string, subjectId?: string): Promise<string> {
+    const t = termsOf(answer);
+    if (!t.words.length && !t.numbered.length) return "";
+    const courses = await this.db.query<{ course_key: string; code: string; name: string }>("select course_key, code, name from guc_courses where owner_id = $1 and active", [this.owner]);
+    const materials = await this.db.query<{ material_id: string; course_key: string; week: string; title: string; kind: string; url: string; stored: boolean }>(`select m.material_id, m.course_key, m.week, m.title, m.kind, m.url,
+        exists (select 1 from file_objects f where f.owner_id = m.owner_id and f.file_id = 'guc:' || m.material_id) as stored
+      from guc_materials m where m.owner_id = $1`, [this.owner]);
+    const notes = await this.db.query<{ course_key: string; week: string | null; body: string }>("select course_key, week, body from guc_announcements where owner_id = $1 order by first_seen desc limit 400", [this.owner]);
+    const linked = subjectId ? (await this.links()).find((l) => l.subjectId === subjectId)?.courseKey : undefined;
+    let courseKey = linked;
+    if (!courseKey) {
+      // No linked subject (the main thread, a project): the active course the answer matches most.
+      const pool = courses.map((c) => ({ c, s: score(c.code + " " + c.name, t) * 3 + materials.filter((m) => m.course_key === c.course_key).reduce((n, m) => n + score(m.title + " " + m.week, t), 0) + notes.filter((a) => a.course_key === c.course_key).reduce((n, a) => n + Math.min(score(a.body, t), 6), 0) }));
+      courseKey = pool.sort((a, b) => b.s - a.s).find((p) => p.s > 0)?.c.course_key;
+    }
+    if (!courseKey) return "";
+    const course = courses.find((c) => c.course_key === courseKey), code = course?.code || "CMS";
+    const out: string[] = [];
+    let left = CMS_BUDGET;
+    const add = (s: string) => { if (s && s.length <= left) { out.push(s); left -= s.length; } };
+    for (const a of best(notes.filter((n) => n.course_key === courseKey), (n) => n.body, t, 5, 2)) add(`[CMS announcement · ${code}${a.week ? " · " + a.week : ""}]\n${clipText(a.body, 900)}`);
+    const due = (await read.deadlines(this.db, this.owner, this.clock())).filter((d) => d.courseKey === courseKey);
+    const dueLines = best(due, (d) => [d.title, d.kind, d.covers, d.note, d.place].filter(Boolean).join(" "), t, 6).map((d) => `- ${d.title} · ${d.due}${d.place ? " · " + d.place : ""}${d.covers ? " · covers " + d.covers : ""}${d.note ? " · " + d.note : ""}`);
+    if (dueLines.length) add(`[CMS Coming up · ${code}]\n${dueLines.join("\n")}`);
+    // Files by title only; saved copies (no download) win ties.
+    const files = materials.filter((m) => m.course_key === courseKey).map((m) => ({ m, s: score(m.title + " " + m.week + " " + m.kind, t) + (m.stored ? 0.5 : 0) })).filter((r) => r.s >= 1.5).sort((a, b) => b.s - a.s).slice(0, CMS_FILES);
+    for (const { m } of files) {
+      const text = await Promise.race([this.fileText(m.material_id), new Promise<null>((r) => setTimeout(() => r(null), 25_000))]).catch(() => null);
+      if (!text) continue;
+      const body = bestParts(text.parts, t, Math.min(6_000, left - 200), text.unit);
+      if (body) add(`[CMS file · ${code} · ${text.name} · ${m.week}]\n${body}`);
+    }
+    return out.join("\n\n");
+  }
+
   private tempDir() { return this.host.paths.temp || join(tmpdir(), "clem-guc", this.owner); }
   /** A CMS file to view: the saved copy when there is one, else fetched now into a temp folder (once per file per session).
    *  What save rules keep is saved by checks (desktop/engine/check.ts); anything else is only ever a temp copy. */
@@ -451,29 +663,34 @@ export class Engine {
     const { name, type } = materialFile(m.url, m.title);
     const [saved] = await this.db.query<{ path: string; size: string; location: "device" | "vps" | "drive" }>("select path, size, location from file_objects where owner_id = $1 and file_id = $2", [this.owner, "guc:" + materialId]);
     if (saved?.location === "device" && await stat(saved.path).then(() => true, () => false)) return { id: materialId, name, type, size: Number(saved.size), stored: true, path: saved.path };
-    // Saved on the VPS: its checked bytes into this session's temp folder (the viewer reads a path).
-    const elsewhere = saved && saved.location !== "device" && this.stores()[saved.location];
-    if (elsewhere) {
-      const bytes = await elsewhere.read(saved.path).catch(() => null);
-      if (bytes) {
-        await mkdir(this.tempDir(), { recursive: true });
-        const path = join(this.tempDir(), materialId.replace(/[^\w-]/g, "_") + extname(name));
-        await writeFile(path, bytes);
-        return { id: materialId, name, type, size: bytes.length, stored: true, path };
-      }
+    // Fetched once per file per session (a hover warms it, the click then waits on the same fetch), and the temp copy
+    // is reused while it is still on disk.
+    const held = this.temp.get(materialId);
+    if (held) {
+      const ready = await held.then((f) => stat(f.path).then(() => f, () => null), () => null);
+      if (ready) return ready;
+      if (this.temp.get(materialId) === held) this.temp.delete(materialId);
     }
     let job = this.temp.get(materialId);
     if (!job) {
       job = (async () => {
-        this.reader ||= new GucClient(await this.signIn(), this.http, this.sleep);
-        const file = await fetchFile(this.reader, m.url);
-        await mkdir(this.tempDir(), { recursive: true });
         const path = join(this.tempDir(), materialId.replace(/[^\w-]/g, "_") + extname(name));
+        // Saved on the VPS: its checked bytes into this session's temp folder (the viewer reads a path).
+        const elsewhere = saved && saved.location !== "device" && this.stores()[saved.location];
+        const kept = elsewhere ? await elsewhere.read(saved.path).catch(() => null) : null;
+        if (kept) {
+          await mkdir(this.tempDir(), { recursive: true });
+          await writeFile(path, kept);
+          return { id: materialId, name, type, size: kept.length, stored: true, path };
+        }
+        this.viewer ||= new GucClient(await this.signIn(), this.http, this.sleep);
+        const file = await fetchFile(this.viewer, m.url);
+        await mkdir(this.tempDir(), { recursive: true });
         await writeFile(path, file.bytes);
         return { id: materialId, name, type: type === "application/octet-stream" && file.type ? file.type : type, size: file.bytes.length, stored: false, path };
       })();
       this.temp.set(materialId, job);
-      job.catch(() => this.temp.delete(materialId));
+      job.catch(() => { if (this.temp.get(materialId) === job) this.temp.delete(materialId); });
     }
     return job;
   }
@@ -482,7 +699,7 @@ export class Engine {
     const { path, ...f } = await this.file(materialId);
     return { ...f, data: (await readFile(path)).toString("base64") };
   }
-  private async dropTemp() { this.temp.clear(); this.texts.clear(); this.reader = undefined; await rm(this.tempDir(), { recursive: true, force: true }).catch(() => {}); }
+  private async dropTemp() { this.temp.clear(); this.texts.clear(); this.reader = undefined; this.viewer = undefined; await rm(this.tempDir(), { recursive: true, force: true }).catch(() => {}); }
 
   /** Forgets the password and every GUC row of this owner. */
   async disconnect() {
@@ -500,6 +717,10 @@ export class Engine {
   }
 
   async close() {
+    this.closing = true;
+    if (this.snapshots) clearInterval(this.snapshots);
+    if (this.firstSnapshot) clearTimeout(this.firstSnapshot);
+    if (this.rechecking) clearInterval(this.rechecking);
     await this.catchUp;
     await this.organizer.close()?.catch(() => {});
     await this.telegram.stop();
@@ -508,6 +729,8 @@ export class Engine {
     await Promise.allSettled([this.running, this.light, ...this.checks.values()]);
     await this.jobs?.stop().catch(() => {});
     await this.dropTemp();
+    await this.snapshotting;
+    // A crashed PGlite only lets go of its files (Backend.close); there's nothing left to flush.
     await this.backend.close();
   }
 }

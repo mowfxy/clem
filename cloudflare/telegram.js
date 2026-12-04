@@ -15,6 +15,10 @@ export const BAD_CODE = "That code didn't work. Codes work once and last 10 minu
 export const OFFLINE = "Got it. Your Clem isn't online right now, so I'll answer as soon as it's back.";
 /** How long an engine may go without pulling before a message is answered with OFFLINE (at most once an hour). */
 const OFFLINE_AFTER = 120_000, LEASE_MS = 120_000;
+// "Online" needs last_seen to within OFFLINE_AFTER, so it is written at most once a minute instead of on every 2-second
+// inbox check (that alone was ~50k D1 row writes a day for one engine, half the free plan). A last_used older than an
+// hour is enough for the engine token.
+const SEEN_EVERY = 60_000, USED_EVERY = 3600_000;
 
 const now = () => Date.now();
 const secretOk = (a, b) => { if (!a || !b || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
@@ -118,10 +122,10 @@ export async function handleTelegram(request, env, user, path, o = {}) {
     }
     if (path === "/telegram/inbox" && request.method === "GET") {
       if (!(await linkOf(env, user.id))) return json({ paired: false, items: [] });
-      const wait = Math.min(25, Math.max(0, Number(new URL(request.url).searchParams.get("wait")) || 0)) * 1000;
+      const wait = Math.min(50, Math.max(0, Number(new URL(request.url).searchParams.get("wait")) || 0)) * 1000;
       const sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
       for (const end = t + wait; ;) {
-        await env.DB.prepare("UPDATE telegram_links SET last_seen=?,offline_noted=0 WHERE user_id=?").bind(now(), user.id).run();
+        await env.DB.prepare("UPDATE telegram_links SET last_seen=?,offline_noted=0 WHERE user_id=? AND (last_seen<? OR offline_noted<>0)").bind(now(), user.id, now() - SEEN_EVERY).run();
         const { results } = await env.DB.prepare("SELECT id,kind,sealed,created_at FROM telegram_inbox WHERE user_id=? AND lease_until<? ORDER BY created_at,id LIMIT 20").bind(user.id, now()).all();
         if (results.length || now() >= end) {
           const k = await vaultKey(env), items = [];
@@ -210,6 +214,6 @@ export async function engineUser(env, token) {
   if (!/^[a-f0-9]{32}$/.test(id || "") || !/^[a-f0-9]{64}$/.test(secret || "")) return null;
   const row = await env.DB.prepare("SELECT user_id,hash FROM engine_tokens WHERE id=?").bind(id).first();
   if (!row || !secretOk(await sha(secret), row.hash)) return null;
-  await env.DB.prepare("UPDATE engine_tokens SET last_used=? WHERE id=?").bind(now(), id).run();
+  await env.DB.prepare("UPDATE engine_tokens SET last_used=? WHERE id=? AND (last_used IS NULL OR last_used<?)").bind(now(), id, now() - USED_EVERY).run();
   return { id: row.user_id };
 }

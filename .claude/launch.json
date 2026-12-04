@@ -39,6 +39,21 @@
         "--strictPort"
       ],
       "port": 5180
+    },
+    {
+      "name": "site-redesign",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        ".claude/worktrees/site-redesign",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5186",
+        "--strictPort"
+      ],
+      "port": 5186
     }
   ]
 }

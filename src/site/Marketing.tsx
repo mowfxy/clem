@@ -13,12 +13,12 @@ export function Marketing({ route }: { route: string }) {
 }
 
 function Features() {
-  usePageTitle('What Clem does', 'Nine things Clem does with your files and the AI plan you already have: learning, research, visuals, reports, analysis, slides, documents, folders and models.');
+  usePageTitle('What Clem does', 'What Clem does: an organizer that plans your day and reminds you, then learning, research, visuals, reports, analysis, slides, documents, folders and models, on the AI plan you already have.');
   return (
     <SitePage route="/features" className="cs-index">
       <header className="cs-page-head">
         <h1>What Clem does.</h1>
-        <p className="cs-lede">One window for the work you bring to an AI: a course, a research question, a report, a pile of PDFs. Nine ways in.</p>
+        <p className="cs-lede">One window for your term: Clem keeps the plan and the reminders, and you bring the course, the research question, the report, the pile of PDFs. Ten ways in.</p>
       </header>
       <ol className="cs-list">
         {FEATURES.map((f, i) => (
@@ -32,7 +32,7 @@ function Features() {
           </li>
         ))}
       </ol>
-      <Window shot="subjects" alt="Clem’s Subjects page listing Biology 101 and Calculus II with their exam dates." caption={<><b>Subjects.</b> Where most of the nine meet: each course with its files, chats, cards and plan.</>} />
+      <Window shot="subjects" alt="Clem’s Subjects page listing Biology 101, Calculus II and Chemistry 102 with their exam dates; the sidebar lists the subjects and projects with their chats." caption={<><b>Subjects.</b> Where most of it meets: each course with its files, chats, cards and plan, and its chats in the sidebar.</>} />
     </SitePage>
   );
 }

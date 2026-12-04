@@ -2,7 +2,7 @@
 // database. Every tab draws its cached copy on the first frame and refreshes behind it (src/guc/useGuc.ts).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { hubPath, relativeDue, sortDeadlines, weekGrid, weekLabel, weekStart, addDays, type HubAnnouncement, type HubCourse, type HubDeadline, type HubGrade, type HubHit, type HubMail, type HubTerm, type HubMaterial, type HubMaterials, type HubOverview, type HubRoute, type HubSchedule, type HubTab, type Page } from "../../core/guc/hub";
+import { dueGroup, hubPath, markText, relativeDue, weekGrid, weekLabel, weekStart, addDays, type HubAnnouncement, type HubCourse, type HubDeadline, type HubGrade, type HubHit, type HubMail, type HubTerm, type HubMaterial, type HubMaterials, type HubOverview, type HubRoute, type HubSchedule, type HubTab, type Page } from "../../core/guc/hub";
 import type { GucProgress } from "../../core/guc/types";
 import { sameCode } from "../../core/guc/codes";
 import { matchSubject } from "../../core/guc/match";
@@ -16,11 +16,14 @@ import { PickMenu } from "../ui/PickMenu";
 import type { GucActions } from "./GucCards";
 import { gucAsk, gucCache, gucPatch, gucPrefetch, useGuc } from "./useGuc";
 import { PasswordBanner } from "./GucPassword";
+import { GradePlanner } from "./GradePlanner";
 import { PASSWORD_ROUTE } from "../../core/guc/password";
 import "../library.css";
 import "./guc.css";
 
-const TABS: [HubTab, string][] = [["schedule", "Schedule"], ["announcements", "Announcements"], ["cms", "CMS"], ["grades", "Grades"], ["exams", "Exams"], ["deadlines", "Deadlines"], ["mail", "Mail"]];
+// Exams and deadlines are one tab, "Coming up" (route id `deadlines`, so #/app/guc/deadlines/<id> links still work; the
+// old `exams` route opens it too).
+const TABS: [HubTab, string][] = [["schedule", "Schedule"], ["announcements", "Announcements"], ["cms", "CMS"], ["grades", "Grades"], ["planner", "Grade planner"], ["deadlines", "Coming up"], ["mail", "Mail"]];
 /** What each part of GUC is called when a sync couldn't read it. */
 const PART_NAMES: Record<string, string> = { courses: "your course list", schedule: "your schedule", grades: "this term's grades", exams: "exam seats", transcript: "your transcript", mail: "your GUC mail" };
 const clean = (e: unknown) => String((e as Error)?.message || e || "").replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "");
@@ -70,6 +73,14 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
     setSyncing(true);
     try { await gucAsk({ action: "gucSync" }); } catch {} finally { setSyncing(false); setProgress(""); void gucCache.revalidateAll(); }
   };
+  // Looking at Grades for a moment marks its new grades seen: they keep their New tag for this visit, and drop it
+  // (here, on Home and in the counts) from the next one.
+  useEffect(() => {
+    if (route.tab !== "grades" || !desktop) return;
+    let marked = false;
+    const t = setTimeout(() => { marked = true; void gucAsk({ action: "gucGradesSeen" }).catch(() => {}); }, 1500);
+    return () => { clearTimeout(t); if (marked) void gucCache.revalidateAll(); };
+  }, [route.tab]);
   const tabBar = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const bar = tabBar.current, b = bar?.querySelector<HTMLElement>("[aria-selected=true]");
@@ -87,7 +98,7 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
   </div>;
 
   const busy = syncing || o.syncing;
-  const counts: Partial<Record<HubTab, number>> = { announcements: o.counts.unread, deadlines: o.counts.deadlines, exams: o.counts.exams, mail: o.counts.mail };
+  const counts: Partial<Record<HubTab, number>> = { announcements: o.counts.unread, deadlines: o.counts.deadlines, mail: o.counts.mail };
   const missed = (o.missed || []).filter((m) => m !== "courses" || !o.error).map((m) => PART_NAMES[m] || m);
   return <div className="page lib guc-hub">
     <PageHead title="GUC" line={busy ? progress || "Syncing…" : ago(o.lastSync)}>
@@ -112,8 +123,9 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
       {route.tab === "schedule" ? <Schedule week={route.id} go={go} onConnect={onConnect} />
         : route.tab === "announcements" ? <Announcements focus={route.id} onConnect={onConnect} />
         : route.tab === "cms" ? <Cms course={route.id} material={route.sub} go={go} onOpenFile={onOpenFile} onConnect={onConnect} onToast={onToast} actions={actions} subjects={subjects} />
-        : route.tab === "grades" ? <><ThisTerm onConnect={onConnect} /><Grades onConnect={onConnect} /></>
-        : route.tab === "exams" ? <Exams onConnect={onConnect} />
+        : route.tab === "grades" ? <><ThisTerm onConnect={onConnect} /><Attendance quiet onConnect={onConnect} /><Grades onConnect={onConnect} /></>
+        : route.tab === "planner" ? <GradePlanner focus={route.id} onConnect={onConnect} actions={actions} onToast={onToast} />
+        : route.tab === "exams" ? <Deadlines onConnect={onConnect} />
         : route.tab === "mail" ? <Mail onConnect={onConnect} />
         : <Deadlines focus={route.id} onConnect={onConnect} />}
     </section>
@@ -126,7 +138,8 @@ function prefetchTab(tab: HubTab) {
   else if (tab === "announcements") gucPrefetch({ action: "gucAnnouncements" });
   else if (tab === "cms") gucPrefetch({ action: "gucCourses" });
   else if (tab === "grades") { gucPrefetch({ action: "gucGrades" }); gucPrefetch({ action: "gucTerm" }); }
-  else if (tab === "exams") gucPrefetch({ action: "gucTerm" });
+  else if (tab === "planner") gucPrefetch({ action: "gucGradePlans" });
+  else if (tab === "exams") gucPrefetch({ action: "gucDeadlines" });
   else if (tab === "mail") gucPrefetch({ action: "gucMail" });
   else gucPrefetch({ action: "gucDeadlines" });
 }
@@ -206,10 +219,30 @@ export function Announcements({ focus, onConnect, only }: { focus?: string; onCo
   useEffect(() => () => { observer?.disconnect(); clearTimeout(timer.current); flush(); }, []);
   const at = focus ? items.findIndex((a) => a.id === focus) : -1;
   useEffect(() => { if (focus && at < 0 && next && items.length < 400) loadMore(); }, [focus, at, next]);
+  // Every unread announcement (this course's when one is picked), including ones not scrolled to or loaded yet.
+  const overview = useGuc<HubOverview>({ action: "gucOverview" }).data;
+  const loadedUnread = items.filter((a) => !a.read).length;
+  const unreadHere = Math.max(loadedUnread, (course ? courses.find((c) => c.key === course)?.unread : overview?.counts.unread) ?? 0);
+  const [marking, setMarking] = useState(false);
+  const markAll = () => {
+    if (marking) return;
+    setMarking(true);
+    const mine = (a: HubAnnouncement) => !course || a.courseKey === course;
+    fresh.current.clear(); pending.current.clear();
+    gucPatch<Page<HubAnnouncement>>("gucAnnouncements", (p) => ({ ...p, items: p.items.map((a) => (mine(a) ? { ...a, read: true } : a)) }));
+    setMore((m) => ({ ...m, items: m.items.map((a) => (mine(a) ? { ...a, read: true } : a)) }));
+    gucPatch<HubOverview>("gucOverview", (o) => ({ ...o, counts: { ...o.counts, unread: course ? Math.max(0, o.counts.unread - unreadHere) : 0 } }));
+    gucPatch<HubCourse[]>("gucCourses", (cs) => cs.map((c) => (!course || c.key === course ? { ...c, unread: 0 } : c)));
+    void gucAsk({ action: "gucMarkAllRead", ...(course ? { courseId: course } : {}) }).catch(() => void gucCache.revalidateAll()).finally(() => setMarking(false));
+  };
+  // Long posts the person opened stay open when the list scrolls them out and back.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const flip = (id: string) => setOpened((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; });
   const options = [{ value: "", label: "All courses" }, ...courses.filter((c) => c.active).map((c) => ({ value: c.key, label: c.code || c.name }))];
   return <>
-    {!only && <div className="guc-bar">
-      <PickMenu label="Course" value={course} options={options} onChange={setCourse} />
+    {(!only || unreadHere > 0) && <div className="guc-bar">
+      {!only ? <PickMenu label="Course" value={course} options={options} onChange={setCourse} /> : <span />}
+      {unreadHere > 0 && <button type="button" className="lib-btn" disabled={marking} onClick={markAll}><Icon name="check" size={15} />Mark all read</button>}
     </div>}
     {!first.data ? (first.error ? <Problem message={first.error} onRetry={() => void first.reload()} onConnect={onConnect} /> : <Skeleton rows={5} tall />)
       : !items.length ? <EmptyState scene="bell" line={course ? "No announcements in this course yet." : "No announcements yet. New ones show up here after each sync."} />
@@ -217,10 +250,35 @@ export function Announcements({ focus, onConnect, only }: { focus?: string; onCo
         const unread = fresh.current.has(a.id);
         return <article className={`guc-ann ${unread ? "is-unread" : ""} ${a.id === focus ? "is-focus" : ""}`} data-unread={a.read ? undefined : a.id} ref={(el) => { if (el && !a.read) observer?.observe(el); }}>
           <header>{unread && <span className="guc-dot" role="img" aria-label="Unread" />}<b>{a.code || a.course}</b><span>{a.course}</span>{a.week && <small>{weekLabel(a.week, "short")}</small>}</header>
-          <p>{a.text}</p>
+          <PostText text={a.text} open={opened.has(a.id)} onToggle={() => flip(a.id)} />
         </article>;
       }} />}
     {more.loading && <Skeleton rows={2} />}
+  </>;
+}
+
+/** A post as written: its lines and paragraph breaks, runs of " · " table rows as an aligned table, and a long post
+ *  held to about eight lines with Show more. The virtual list measures the row again when it opens. */
+function PostText({ text, open, onToggle }: { text: string; open: boolean; onToggle: () => void }) {
+  const box = useRef<HTMLDivElement>(null), [long, setLong] = useState(false);
+  const blocks = useMemo(() => {
+    const out: ({ line: string } | { rows: string[][] })[] = [];
+    for (const line of text.split("\n")) {
+      const last = out.at(-1);
+      if (line.includes(" · ")) { if (last && "rows" in last) last.rows.push(line.split(" · ")); else out.push({ rows: [line.split(" · ")] }); }
+      else out.push({ line });
+    }
+    // One " · " line alone is a sentence, not a table.
+    return out.map((b) => ("rows" in b && b.rows.length < 2 ? { line: b.rows[0].join(" · ") } : b));
+  }, [text]);
+  useLayoutEffect(() => { const el = box.current; if (el && !open) setLong(el.scrollHeight > el.clientHeight + 4); }, [text]);
+  return <>
+    <div ref={box} className={`guc-post ${open ? "" : "is-clamped"}`}>
+      {blocks.map((b, i) => "rows" in b
+        ? <div key={i} className="guc-post-table"><table><tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k}>{c}</td>)}</tr>)}</tbody></table></div>
+        : b.line ? <p key={i}>{b.line}</p> : <span key={i} className="guc-post-gap" />)}
+    </div>
+    {(long || open) && <button type="button" className="guc-post-more" aria-expanded={open} onClick={onToggle}>{open ? "Show less" : "Show more"}</button>}
   </>;
 }
 
@@ -246,7 +304,7 @@ export function CourseFiles({ courseKey, material, linked, onOpenFile, onConnect
   const opened = useRef("");
   useEffect(() => { const m = material && mats.data?.weeks.flatMap((w) => w.items).find((x) => x.id === material); if (m && opened.current !== m.id) { opened.current = m.id; onOpenFile(asFile(m)); } }, [material, mats.data]);
   if (!mats.data) return mats.error ? <Problem message={mats.error} onRetry={() => void mats.reload()} onConnect={onConnect} /> : <Skeleton rows={6} />;
-  if (!rows.length) return <EmptyState scene="folder" line={linked ? "No files in this course yet." : "No files read from this course yet. Clem reads the files of courses linked to a subject."} />;
+  if (!rows.length) return <EmptyState scene="folder" line={linked ? "No files in this course yet." : "No files listed for this course yet. Clem lists every current course's files on its next check."} />;
   return <VList key={courseKey} items={rows} keyOf={(r) => r.key} estimate={(r) => (r.kind === "week" ? 40 : 52)} label="Files" render={(r) => r.kind === "week"
     ? <h3 className="guc-week">{weekLabel(r.week.week)}<span>{r.week.items.length}</span></h3>
     : <FileRow m={r.m} focus={r.m.id === material} onOpenFile={onOpenFile} onToast={onToast} />} />;
@@ -319,7 +377,7 @@ export function Grades({ onConnect, courseKey }: { onConnect: () => void; course
         <span><b>{g.code}</b>{g.name}</span>
         {g.fresh && <span className="guc-tag">New</span>}
         <small>{g.hours ? `${g.hours} h` : ""}</small>
-        <strong aria-label={g.letter ? `Grade ${g.letter}` : "No grade yet"}>{g.letter || (g.numeric ?? "—")}</strong>
+        <strong aria-label={g.letter ? `Grade ${g.letter}` : "No grade yet"}>{g.letter || (g.numeric !== null ? markText(g.numeric) : "—")}</strong>
       </div>)}
     </section>;
   })}</>;
@@ -339,24 +397,52 @@ export function ThisTerm({ onConnect, code }: { onConnect: () => void; code?: st
     {mids.map((m) => <div key={m.id} className={`guc-grade ${m.fresh ? "is-fresh" : ""}`}>
       <span><b>{m.code}</b>{m.course.replace(m.code, "").replace(/^\s*[-–:]\s*/, "") || "Midterm"}</span>
       {m.fresh ? <span className="guc-tag">New</span> : <small>Midterm</small>}<small />
-      <strong>{m.grade}</strong>
+      <strong>{markText(m.grade)}</strong>
     </div>)}
     {work.map((w) => <details key={w.id} className="guc-work">
       <summary><span><b>{w.code}</b>Coursework</span><small>{w.entries.length} {w.entries.length === 1 ? "assessment" : "assessments"}</small></summary>
-      <ul>{w.entries.map((e, i) => <li key={i}><span>{e.name}</span><span className="guc-work-parts">{e.elements.map((x, j) => <span key={j}>{x.name && x.name !== e.name ? <small>{x.name}</small> : null}<strong>{x.grade || "—"}</strong></span>)}</span></li>)}</ul>
+      <ul>{w.entries.map((e, i) => <li key={i}><span>{e.name}</span><span className="guc-work-parts">{e.elements.map((x, j) => <span key={j}>{x.name && x.name !== e.name ? <small>{x.name}</small> : null}<strong>{markText(x.grade) || "—"}</strong></span>)}</span></li>)}</ul>
     </details>)}
   </section>;
 }
 
-export function Exams({ onConnect, code }: { onConnect: () => void; code?: string }) {
+/** This term's attendance from the portal. `code`: one course (a subject's Attendance tab: its sessions shown open);
+ *  without it every course, folded (the hub's Grades tab). `quiet`: nothing at all until GUC has recorded some. */
+export function Attendance({ onConnect, code, quiet }: { onConnect: () => void; code?: string; quiet?: boolean }) {
   const term = useGuc<HubTerm>({ action: "gucTerm" });
-  if (!term.data) return term.error ? <Problem message={term.error} onRetry={() => void term.reload()} onConnect={onConnect} /> : <Skeleton rows={3} />;
-  const exams = term.data.exams.filter((e) => !code || sameCode(e.code, code));
-  if (!exams.length) return <EmptyState scene="checklist" line="No exam seats posted yet. Clem checks the portal every half hour and tells you when they are." />;
-  return <ol className="guc-exams">{exams.map((e) => <li key={e.id} className="guc-exam">
-    <div className="guc-exam-when"><b>{e.day || e.date}</b><small>{[e.day ? e.date : "", e.start && `${e.start}${e.end ? "–" + e.end : ""}`].filter(Boolean).join(" · ")}</small></div>
-    <span><strong>{e.course}</strong><small>{e.type}</small></span>
-    <div className="guc-exam-seat"><small>Hall</small><b>{e.hall || "—"}</b><small>Seat</small><b>{e.seat || "—"}</b></div>
+  if (!term.data) return quiet ? null : term.error ? <Problem message={term.error} onRetry={() => void term.reload()} onConnect={onConnect} /> : <Skeleton rows={3} />;
+  const list = (term.data.attendance || []).filter((a) => !code || sameCode(a.code || a.course, code));
+  if (!list.length) return quiet ? null : <EmptyState scene="calendar" line={!term.data.attendanceRead ? "Clem reads your attendance from the GUC portal. It shows here after the next check." : `GUC hasn’t recorded any attendance${code ? " for " + code : ""} yet.`} />;
+  return <section className="guc-sem is-latest guc-att" aria-label="Attendance">
+    {!code && <h3>Attendance<span className="guc-tag">Live</span></h3>}
+    {list.map((a) => code ? <div key={a.id}><AttendanceHead a={a} /><AttendanceSessions a={a} /></div>
+      : <details key={a.id} className="guc-work"><summary><AttendanceHead a={a} /></summary><AttendanceSessions a={a} /></details>)}
+  </section>;
+}
+const WARNING_NAMES = ["No warning", "Warning 1", "Warning 2", "Last warning"];
+function AttendanceHead({ a }: { a: HubTerm["attendance"][number] }) {
+  const name = a.course.replace(a.code, "").replace(/^\s*[-–:]\s*/, "").trim();
+  return <div className={`guc-att-head warn-${Math.min(3, a.warning)}`}>
+    <span><b>{a.code || name}</b>{a.code && name}</span>
+    <span className="guc-att-level" title={a.level || undefined}>{a.warning ? (a.level || WARNING_NAMES[Math.min(3, a.warning)]) : "No warning"}</span>
+    <small>{a.total ? `Absent ${a.absent} of ${a.total}` : ""}</small>
+  </div>;
+}
+/** GUC names a session like "… Practical @2026.09.21 - Regular - Slot2 - 2h" and lists practicals, tutorials and
+ *  lectures as separate runs; the date after "@" puts them back in the order they happened (same day: by slot). */
+function sessionWhen(name: string): string {
+  const m = /@\s*(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})/.exec(name || "");
+  if (!m) return "";
+  const slot = /\bSlot\s*(\d+)/i.exec(name)?.[1] || "0";
+  return `${m[1]}${m[2].padStart(2, "0")}${m[3].padStart(2, "0")}${slot.padStart(2, "0")}`;
+}
+function AttendanceSessions({ a }: { a: HubTerm["attendance"][number] }) {
+  if (!a.sessions.length) return <p className="guc-att-none">GUC lists no sessions for this course yet.</p>;
+  // Undated sessions keep GUC's order, after the dated ones.
+  const sorted = a.sessions.map((s, i) => ({ s, i, when: sessionWhen(s.session) }))
+    .sort((x, y) => (x.when && y.when ? x.when.localeCompare(y.when) : x.when ? -1 : y.when ? 1 : 0) || x.i - y.i);
+  return <ol className="guc-att-sessions">{sorted.map(({ s, i }) => <li key={i} className={"is-" + s.status}>
+    <span>{s.session || `Session ${i + 1}`}</span><b>{s.status === "absent" ? "Absent" : s.status === "excused" ? "Excused" : "Attended"}</b>
   </li>)}</ol>;
 }
 
@@ -365,27 +451,73 @@ export function Mail({ onConnect }: { onConnect: () => void }) {
   if (!mail.data) return mail.error ? <Problem message={mail.error} onRetry={() => void mail.reload()} onConnect={onConnect} /> : <Skeleton rows={5} />;
   if (!mail.data.items.length) return <EmptyState scene="checklist" line={mail.data.missed ? "Clem couldn’t reach your GUC mail yet. It will try again in a few minutes." : "Your GUC Inbox will show here after the next check."} />;
   const when = (iso: string) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""; };
-  return <ul className="guc-mail" aria-label="GUC mail">{mail.data.items.map((m) => <li key={m.id} className={m.read ? "" : "is-unread"}>
-    <div className="guc-mail-head"><b>{m.from.replace(/\s*<[^>]+>$/, "")}</b><time>{when(m.received)}</time></div>
-    <strong>{m.subject}{m.attachments && <Icon name="attach" size={13} />}</strong>
-    {m.preview && <p>{m.preview}</p>}
-  </li>)}<li className="guc-mail-note"><small>Read-only. Open Outlook to reply; Clem never sends, moves or marks your mail.</small></li></ul>;
+  return <ul className="guc-mail" aria-label="GUC mail">{mail.data.items.map((m) => <MailItem key={m.id} m={m} when={when} />)}<li className="guc-mail-note"><small>Opening a message here marks it read. Open Outlook to reply; Clem never sends, moves or deletes your mail.</small></li></ul>;
+}
+
+type OpenMail = { text: string; cut: boolean } | { error: string } | "loading";
+/** One message: its preview, and its whole text once opened (read from GUC then, kept only on screen). */
+function MailItem({ m, when }: { m: HubMail["items"][number]; when: (iso: string) => string }) {
+  const [open, setOpen] = useState<OpenMail | null>(null);
+  const toggle = () => {
+    if (open === "loading") return;
+    if (open) return setOpen(null);
+    setOpen("loading");
+    // Opening it marks it read (the engine does so on GUC and keeps it read itself): the list and the tab's count at once.
+    if (!m.read) {
+      gucPatch<HubMail>("gucMail", (d) => ({ ...d, items: d.items.map((x) => (x.id === m.id ? { ...x, read: true } : x)) }));
+      gucPatch<HubOverview>("gucOverview", (o) => ({ ...o, counts: { ...o.counts, mail: Math.max(0, (o.counts.mail ?? 0) - 1) } }));
+    }
+    gucAsk<{ text: string; cut: boolean }>({ action: "gucMailMessage", id: m.id }).then((r) => setOpen({ text: r.text, cut: r.cut }), (e) => { setOpen({ error: (e as Error)?.message || "Clem couldn’t open this message." }); if (!m.read) void gucCache.revalidateAll(); });
+  };
+  return <li className={(m.read ? "" : "is-unread") + (open ? " is-open" : "")}>
+    <button type="button" className="guc-mail-open" aria-expanded={!!open} onClick={toggle}>
+      <div className="guc-mail-head"><b>{m.from.replace(/\s*<[^>]+>$/, "")}</b><time>{when(m.received)}</time></div>
+      <strong>{m.subject}{m.attachments && <Icon name="attach" size={13} />}</strong>
+      {!open && m.preview && <p>{m.preview}</p>}
+    </button>
+    {open === "loading" ? <p className="guc-mail-body is-loading">Opening…</p>
+      : open && "error" in open ? <p className="guc-mail-body is-error">{open.error}</p>
+      : open ? <div className="guc-mail-body">{open.text || "This message has no text."}{open.cut && <small> (The message continues; open it in Outlook for the rest.)</small>}</div> : null}
+  </li>;
 }
 
 // ---------- Deadlines ----------
 /** `courseKey`: one course's deadlines (a subject's page). */
+const KIND_NAMES: Record<string, string> = { quiz: "Quiz", exam: "Exam", assignment: "Assignment", "in-class": "In-class", lab: "Lab", project: "Project", presentation: "Presentation", other: "Due" };
+const dayOnly = (date: string) => date.replace(/, \d{2}:\d{2}$/, "");
+/** Coming up: everything at uni with a time, exam seats and what Clem read from posts and course mail, in Today /
+ *  Tomorrow / This week / Next week / Later, then Done (folded) until each is removed 14 days after. `courseKey`: one
+ *  course's (a subject's page). */
 export function Deadlines({ focus, onConnect, courseKey }: { focus?: string; onConnect: () => void; courseKey?: string }) {
   const now = useNow();
   const data = useGuc<HubDeadline[]>({ action: "gucDeadlines" });
-  const list = useMemo(() => sortDeadlines((data.data || []).filter((d) => !courseKey || d.courseKey === courseKey), now), [data.data, now, courseKey]);
-  useEffect(() => { if (focus) document.querySelector(`[data-deadline="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: "center" }); }, [focus, !!data.data]);
+  const mine = useMemo(() => (data.data || []).filter((d) => !courseKey || d.courseKey === courseKey), [data.data, courseKey]);
+  const ahead = mine.filter((d) => !d.done && (!d.ends || Date.parse(d.ends) > now)), done = mine.filter((d) => !ahead.includes(d));
+  const [showDone, setShowDone] = useState(false);
+  useEffect(() => { if (focus) { if (done.some((d) => d.id === focus)) setShowDone(true); requestAnimationFrame(() => document.querySelector(`[data-deadline="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: "center" })); } }, [focus, !!data.data]);
   if (!data.data) return data.error ? <Problem message={data.error} onRetry={() => void data.reload()} onConnect={onConnect} /> : <Skeleton rows={4} />;
-  if (!list.length) return <EmptyState scene="alarm" line="No deadlines found. Clem picks them out of announcements and course pages." />;
-  const firstPast = list.findIndex((d) => d.past);
-  return <ol className="guc-deadlines">
-    {list.map((d, i) => { const r = relativeDue(d.due, now); return <li key={d.id} data-deadline={d.id} className={`tone-${r.tone} ${d.id === focus ? "is-focus" : ""}`}>
-      {i === firstPast && <h3 className="guc-past-head">Past</h3>}
-      <div className="guc-deadline"><b className="guc-when">{r.label}</b><span><strong>{d.title}</strong><small>{[d.code, r.date].filter(Boolean).join(" · ")}</small></span></div>
-    </li>; })}
-  </ol>;
+  if (!mine.length) return <EmptyState scene="alarm" line={courseKey ? "Nothing coming up in this course." : "Nothing coming up. Clem reads quizzes, assignments and exams from course posts, course mail and the portal."} />;
+  const row = (d: HubDeadline, past = false) => {
+    const r = relativeDue(d.due, now), day = d.timeKnown === false;
+    const when = past ? dayOnly(r.date) : day ? (dueGroup(d.due, now) === "Today" ? "Today" : dueGroup(d.due, now) === "Tomorrow" ? "Tomorrow" : dayOnly(r.date)) : r.label;
+    const sub = [d.code, past || day ? "" : r.date, d.place].filter(Boolean).join(" · ");
+    return <li key={d.id} data-deadline={d.id} className={`tone-${past ? "past" : r.tone} ${d.id === focus ? "is-focus" : ""}`}>
+      <div className="guc-deadline"><b className="guc-when">{when}</b><span>
+        <strong>{d.kind && <em className="guc-tag guc-kind">{KIND_NAMES[d.kind] || d.kind}</em>}{d.title}</strong>
+        <small>{sub}</small>
+        {d.either && !past && <small className="guc-either">{d.either}</small>}
+        {d.covers && <small>Covers {d.covers}</small>}
+        {past ? <small>Removed {dayOnly(relativeDue(d.removeAt || d.due, now).date)}</small> : d.note && <q className="guc-deadline-note">{d.note}</q>}
+      </span></div>
+    </li>;
+  };
+  const groups = ["Today", "Tomorrow", "This week", "Next week", "Later"] as const;
+  return <>
+    {ahead.length ? <ol className="guc-deadlines">{groups.flatMap((g) => { const items = ahead.filter((d) => dueGroup(d.due, now) === g); return items.length ? [<li key={"h-" + g} className="guc-group"><h3 className="guc-group-head">{g}</h3></li>, ...items.map((d) => row(d))] : []; })}</ol>
+      : <EmptyState scene="alarm" line={courseKey ? "Nothing coming up in this course." : "Nothing coming up right now."} />}
+    {done.length > 0 && <section className="guc-done" aria-label="Done">
+      <button type="button" className="guc-done-toggle" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}><Icon name="chevron" size={13} />Done · {done.length}</button>
+      {showDone && <ol className="guc-deadlines">{done.map((d) => row(d, true))}</ol>}
+    </section>}
+  </>;
 }

@@ -38,6 +38,8 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("vpsGenerateKey") }),
   z.object({ action: z.literal("vpsPasteKey"), privateKey: z.string().min(40).max(20_000), passphrase: z.string().max(200).optional() }),
   z.object({ action: z.literal("vpsTest") }),
+  z.object({ action: z.literal("vpsCli"), cli: z.enum(["claude", "codex", "grok", "antigravity"]) }),
+  z.object({ action: z.literal("vpsCliCode"), code: z.string().trim().min(4).max(2000) }),
   z.object({ action: z.literal("vpsForget") }),
   z.object({ action: z.literal("vpsMove"), direction: z.enum(["up", "down"]) }),
   z.object({ action: z.literal("vpsAbortMove") }),
@@ -48,6 +50,12 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("vpsModelKey"), key: z.string().trim().max(300).optional(), model: z.string().trim().regex(/^[\w.-]{1,80}$/).optional() }),
   z.object({ action: z.literal("vpsConfirm"), id: z.string().regex(/^[a-f0-9]{16}$/) }),
   z.object({ action: z.literal("vpsCancel"), id: z.string().regex(/^[a-f0-9]{16}$/) }),
+  // The full agent on the worker (core/workspace-ops.ts): its ops after the window's last saved one, taken once saved;
+  // where a file it made sits on the VPS; and text copies of the workspace's files for it to read.
+  z.object({ action: z.literal("vpsOps"), after: z.number().int().min(0) }),
+  z.object({ action: z.literal("vpsAckOps"), seq: z.number().int().min(0) }),
+  z.object({ action: z.literal("vpsPlaceFile"), id: gucId, hash: z.string().regex(/^[a-f0-9]{64}$/), ext: z.string().regex(/^[a-z0-9]{1,5}$/), size: z.number().int().min(0) }),
+  z.object({ action: z.literal("vpsTexts"), texts: z.record(z.string().regex(/^[\w-]{1,100}$/), z.string().max(2_000_000).nullable()) }),
   z.object({ action: z.literal("gucDisconnect") }),
   // The GUC hub's reads (desktop/engine/guc-read.ts), all for the signed-in owner only.
   z.object({ action: z.literal("gucOverview") }),
@@ -55,12 +63,23 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("gucSchedule"), weekStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }),
   z.object({ action: z.literal("gucAnnouncements"), courseId: gucCourse.optional(), cursor: z.string().regex(/^\d{1,15}\.[\w-]{1,100}$/).optional() }),
   z.object({ action: z.literal("gucMarkRead"), ids: z.array(gucId).min(1).max(200) }),
+  z.object({ action: z.literal("gucMarkAllRead"), courseId: gucCourse.optional() }),
+  z.object({ action: z.literal("gucGradesSeen") }),
   z.object({ action: z.literal("gucMaterials"), courseId: gucCourse }),
   z.object({ action: z.literal("gucSearch"), query: z.string().trim().min(2).max(200) }),
+  z.object({ action: z.literal("gucSourceExcerpts"), answer: z.string().min(1).max(40000), subjectId: gucId.optional() }),
   z.object({ action: z.literal("gucGrades"), courseId: gucCourse.optional() }),
   z.object({ action: z.literal("gucDeadlines") }),
   z.object({ action: z.literal("gucTerm") }),
+  // The grade planner (core/guc/grade-plan.ts): this term's plans; a whole plan (or null to remove it); one item's mark,
+  // status or what-if (null clears a field).
+  z.object({ action: z.literal("gucGradePlans"), courseId: gucCourse.optional() }),
+  z.object({ action: z.literal("gucSaveGradePlan"), courseId: gucCourse, plan: z.any() }),
+  z.object({ action: z.literal("gucEditGradeItem"), courseId: gucCourse, part: z.string().trim().min(1).max(80), item: z.string().trim().min(1).max(80),
+    change: z.object({ score: z.number().min(0).max(1000).nullable().optional(), outOf: z.number().positive().max(1000).nullable().optional(), status: z.enum(["graded", "pending", "missed", "excused"]).nullable().optional(), whatIf: z.number().min(0).max(1).nullable().optional() }) }),
   z.object({ action: z.literal("gucMail") }),
+  /** One message's whole text, read from GUC when opened; never cached. */
+  z.object({ action: z.literal("gucMailMessage"), id: gucId }),
   /** The main thread's Now card from GUC (today's classes, deadlines in 7 days, unread): cached in the engine. */
   z.object({ action: z.literal("gucNow") }),
   /** Makes a CMS file ready to view (saved copy, or fetched to a temp folder) and returns its name, type and size; the
@@ -82,7 +101,7 @@ export const requestSchema = z.discriminatedUnion("action", [
   // Clem's organizer (desktop/engine/organizer.ts).
   z.object({ action: z.literal("proSettings"), set: proPatch.optional() }),
   z.object({ action: z.literal("proInbox") }),
-  z.object({ action: z.literal("proAck"), posts: z.array(z.string().regex(/^pro-[\w-]{1,60}$/)).max(100).optional(), results: z.array(z.object({ key: proKey, ok: z.boolean(), undo: z.any().optional(), error: z.string().max(300).optional() })).max(200).optional() }),
+  z.object({ action: z.literal("proAck"), posts: z.array(z.string().regex(/^pro-[\w-]{1,60}$/)).max(100).optional(), results: z.array(z.object({ key: proKey, ok: z.boolean(), undo: z.any().optional(), error: z.string().max(300).optional() })).max(200).optional(), reverted: z.array(proKey).max(100).optional() }),
   z.object({ action: z.literal("proLog") }),
   z.object({ action: z.literal("proStatus"), keys: z.array(proKey).min(1).max(100) }),
   z.object({ action: z.literal("proUndo"), key: proKey }),
@@ -256,6 +275,8 @@ export const requestSchema = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("memoryForget"), id: z.string().uuid(), ids: z.array(z.string().uuid()).max(20).optional() }),
   /** Single notes out of their topics: the Delete on the note Clem shows after saving something. */
+  /** GUC moved to a new term: last term's standing in memory is folded into a few lasting lines (desktop/main.ts checkSemester). */
+  z.object({ action: z.literal("memorySemester") }),
   z.object({ action: z.literal("memoryForgetNotes"), items: z.array(z.object({ id: z.string().uuid(), notes: z.array(z.string().max(2000)).min(1).max(20) })).max(20) }),
   /** Deleted chats: what Clem only learned from them is forgotten; what the person kept stays. */
   z.object({ action: z.literal("memoryForgetChat"), chats: z.array(z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/)).max(5000) }),

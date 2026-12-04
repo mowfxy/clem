@@ -11,16 +11,19 @@ import { ROUTINE_GUIDE } from "../core/proactivity/routines.ts";
 import { isClemAction } from "../core/proactivity/tools.ts";
 import { BEAT_MS, step, type Lease } from "../core/vps/lease.ts";
 import { runGucTool, runTelegramTool } from "../desktop/engine/ai-tools.ts";
-import { openPglite, openPostgres, type Backend } from "../desktop/engine/db.ts";
+import { openPgliteRepairing, openPostgres, type Backend } from "../desktop/engine/db.ts";
 import type { EngineHost } from "../desktop/engine/host.ts";
 import { Engine } from "../desktop/engine/index.ts";
 import { DeviceStore } from "../desktop/engine/storage.ts";
-import { apiComplete, cliComplete, headlessConverse, type Complete, type ModelKey } from "../desktop/engine/vps/headless.ts";
+import { apiComplete, cliComplete, type Complete, type ModelKey } from "../desktop/engine/vps/headless.ts";
+import { workerAgent } from "../desktop/engine/vps/agent.ts";
+import { WorkspaceMirror } from "../desktop/engine/vps/mirror.ts";
+import { kinetraTool } from "../desktop/kinetra-runtime.ts";
 import { callPath, serveWorker } from "../desktop/engine/vps/rpc.ts";
 import { FileSecrets } from "../desktop/engine/vps/secrets.ts";
 import { serveHooks } from "../desktop/engine/hooks.ts";
 
-export const WORKER_VERSION = 1;
+export const WORKER_VERSION = 2;
 const here = typeof __filename === "string" ? dirname(__filename) : process.cwd();
 type Config = { owner: string; accountService: string; publicHost?: string };
 
@@ -38,7 +41,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
 
   // The model: an API key typed for the worker, else a CLI signed in on this server, else rules only.
   const modelKey = await secrets.get<ModelKey>("model");
-  const cli = modelKey ? undefined : await cliComplete();
+  const cli = modelKey ? undefined : await cliComplete({ data, warm: true });
   const complete: Complete | undefined = modelKey ? apiComplete(modelKey) : cli?.complete;
   const model = modelKey ? "api" : cli ? "cli" : "none";
   log("info", `[worker] model: ${model}${cli ? " (" + cli.name + ")" : ""}`);
@@ -48,9 +51,20 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
   const disk = new DeviceStore(files, { location: "vps", sub: "" });
   const workspaceFile = join(data, "workspace.json");
   let engine: Engine | undefined;
+  let mirror: WorkspaceMirror | undefined;
+  // The desktop's mirror of the workspace (with the agent's own ops on top), or an older desktop's compact snapshot.
+  const workspace = async () => {
+    const raw = JSON.parse(await readFile(workspaceFile, "utf8").catch(() => "null"));
+    return raw?.__mirror && mirror ? mirror.current() : raw;
+  };
   const subjects = async () => {
-    const snap = JSON.parse(await readFile(workspaceFile, "utf8").catch(() => "{}"));
-    return (snap.spaces || []).filter((s: { kind: string }) => s.kind === "subject").map((s: { id: string; name: string; code?: string; examDate?: string }) => ({ id: s.id, name: s.name, description: s.code, examDate: s.examDate }));
+    const snap = (await workspace()) || {};
+    return (snap.spaces || []).filter((s: { kind: string }) => s.kind === "subject").map((s: { id: string; name: string; code?: string; description?: string; examDate?: string }) => ({ id: s.id, name: s.name, description: s.code || s.description, examDate: s.examDate }));
+  };
+  const clemTools = async (tool: Record<string, unknown>) => {
+    const ctx = { engine: engine!, owner: config.owner, subjects: await subjects() };
+    if (isClemAction(tool.action)) return engine!.organizer.tool(tool as Record<string, unknown>).catch((e: Error) => ({ error: e.message }));
+    return String(tool.action || "").startsWith("telegram.") ? runTelegramTool(ctx, tool) : runGucTool(ctx, tool);
   };
   const host: EngineHost = {
     secrets: { get: (k) => secrets.get(k), set: (k, v) => secrets.set(k, v), delete: (k) => secrets.delete(k) },
@@ -59,32 +73,31 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     paths: { data, migrations: o.migrations || join(here, "migrations"), files, temp: join(data, "tmp") },
     log,
     changed: () => {},
-    workspace: async () => JSON.parse(await readFile(workspaceFile, "utf8").catch(() => "null")),
+    workspace,
     ...(complete ? { complete: ({ system, user, model: m }) => complete({ system, user, model: m }) } : {}),
     account: async (path, init, signal, timeout = 30_000) => {
       const t = await secrets.get<string>("engine-token");
       if (!t) throw Error("No relay token yet.");
       return fetch(config.accountService + path, { ...init, headers: { ...(init?.headers || {}), authorization: "Engine " + t }, signal: signal || AbortSignal.timeout(timeout) });
     },
+    // The full agent (desktop/engine/vps/agent.ts): the same loop and actions as the desktop's main thread.
     ...(complete ? {
-      converse: headlessConverse({
-        complete,
-        guide: GUC_GUIDE + "\n\n" + CALENDAR_GUIDE + "\n\n" + ROUTINE_GUIDE + "\n\n" + TELEGRAM_GUIDE,
-        context: async () => "Now: " + JSON.stringify(await engine!.now().catch(() => null)),
-        tools: async (tool) => {
-          const ctx = { engine: engine!, owner: config.owner, subjects: await subjects() };
-          if (isClemAction(tool.action)) return engine!.organizer.tool(tool as Record<string, unknown>).catch((e: Error) => ({ error: e.message }));
-          return String(tool.action || "").startsWith("telegram.") ? runTelegramTool(ctx, tool) : runGucTool(ctx, tool);
-        },
-      }),
+      converse: (turn) => workerAgent({
+        complete, ...(cli?.chats ? { chat: (system: string) => cli.chats!.chat(system) } : {}), mirror: mirror!, tools: clemTools, store: disk, log: (m) => log("warn", m),
+        kinetra: (request) => kinetraTool(request),
+        guide: [GUC_GUIDE, CALENDAR_GUIDE, ROUTINE_GUIDE, TELEGRAM_GUIDE].join("\n\n"),
+        now: async () => "Now: " + JSON.stringify(await engine!.now().catch(() => null)),
+        taps: { undo: (key) => engine!.organizer.undo(key).then(Boolean), confirm: (key) => engine!.organizer.confirm(key).then(Boolean) },
+      })(turn),
     } : {}),
     fileStore: () => disk,
     fileStores: () => ({ vps: disk }),
     vps: () => ({ files: true }),
     hookBase: () => env.CLEM_HOOK_URL || `http://${config.publicHost || "YOUR-SERVER-ADDRESS"}:${hookPort}`,
   };
-  const backend = o.backend || (env.DATABASE_URL ? await openPostgres(env.DATABASE_URL) : (await openPglite(join(data, "db"))).backend);
+  const backend = o.backend || (env.DATABASE_URL ? await openPostgres(env.DATABASE_URL) : (await openPgliteRepairing(join(data, "db"), (m) => console.warn(m))).backend);
   engine = await Engine.open(config.owner, host, { backend, jobs: false, store: disk });
+  mirror = new WorkspaceMirror({ db: engine.db, owner: config.owner, dir: data });
 
   // Single runner (core/vps/lease.ts): the worker beats every minute and runs jobs while it holds the lease.
   const lease = async (who: "worker" | "desktop") => engine!.db.tx(async (t) => {
@@ -108,7 +121,14 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     token, port: Number(env.CLEM_PORT || 7717), host: env.CLEM_BIND || "127.0.0.1", log: (m) => log("warn", m),
     handlers: {
       call: (path, args) => callPath(engine!, path, args),
-      workspace: async (snap) => { await writeFile(workspaceFile, JSON.stringify(snap)); void engine!.organizer.poke("workspace").catch(() => {}); },
+      workspace: async (snap) => {
+        if ((snap as { __mirror?: boolean })?.__mirror) await mirror!.push(snap); else await writeFile(workspaceFile, JSON.stringify(snap));
+        void engine!.organizer.poke("workspace").catch(() => {});
+      },
+      // Taken ones too: the window asks from the last op it saved, so an op is never lost to a crash before its save.
+      ops: (after) => mirror!.pending(after, true),
+      ackOps: (seq) => mirror!.ack(seq),
+      texts: (texts) => mirror!.putTexts(texts as Record<string, string | null>),
       lease: () => lease("desktop"),
       health: async () => ({ ok: true, version: WORKER_VERSION, owner: config.owner, runner: engine!.isRunner ? "worker" : "desktop", model, db: env.DATABASE_URL ? "postgres" : "pglite", at: Date.now() }),
       notices: () => notices.splice(0),

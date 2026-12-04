@@ -1,6 +1,6 @@
 import type { Shot } from './shell';
 
-/** The nine feature pages. Their ids are the old public URLs (#/features/<id>) and must not change.
+/** The feature pages. Their ids are the old public URLs (#/features/<id>) and must not change.
  *  Every sentence is something the app does today (docs/FEATURES.md); nothing here is a plan. */
 export type Feature = {
   id: string; name: string; title: string; line: string; body: string[]; points: [string, string][];
@@ -9,13 +9,24 @@ export type Feature = {
 
 export const FEATURES: Feature[] = [
   {
+    id: 'organizer', name: 'Clem’s organizer', title: 'It plans your day before you ask.',
+    line: 'One main thread where Clem plans your day, reminds you, tells you what changed and says what it already did about it.',
+    body: [
+      'Clem opens on home. Tap its message box and it grows into the main thread: one long conversation with Clem’s organizer. Each morning it writes your day into the plan, around your classes: what is due, what slipped, the cards worth reviewing before the next exam. Every change it makes comes with Undo.',
+      'When something changes, it says so in a sentence and says what it did: a cancelled lab frees its slot for the next open task. Ask it to remind you and it does, here, as a Windows notification and on Telegram. Ask about one course and it answers in that subject’s chat, with a link back.',
+    ],
+    points: [['Set by talking', '“Move my morning plan to 8” or “only tell me what can’t wait”. How much it speaks, quiet hours and your study hours are told, not set.'], ['Telegram', 'Pair once in the main thread. Talk to Clem there, tap its buttons, ask for a file.'], ['Your university', 'Connect your GUC account and Clem keeps your schedule, CMS files, announcements, deadlines and grades for you.']],
+    shot: 'brief', alt: 'Clem’s main thread: “Morning, Sam”, the day planned with Undo on each block, then a cancelled Circuits lab and the problem set moved into its slot.',
+    more: [['thread', 'Later the same day: a reminder Clem set when asked, with Cancel, and a question about the osmosis lab continued in Biology 101.'], ['proactivity', 'Settings → Proactivity: the model that runs Clem’s organizer, the upcoming reminders, and what Clem did today.']],
+  },
+  {
     id: 'learning', name: 'Learning', title: 'A subject that knows when the exam is.',
     line: 'Subjects hold your notes and slides, and turn them into flashcards, quizzes and a plan paced to the exam.',
     body: [
       'Make a subject for each course and drop in the syllabus, the slides and your notes. Clem answers from them, and makes flashcards, quizzes, worksheets and summary sheets from them in one click.',
       'Every card is scheduled with FSRS spaced repetition and paced to the exam date, so the cards due today are the ones worth your time. A plan lays out the weeks before the exam and moves when you tell it what changed.',
     ],
-    points: [['Import from Anki and Quizlet', 'Anki decks in both layouts, Quizlet exports pasted or opened as a file.'], ['Study reminders', 'One Windows notification a day at most, and never when nothing is due.'], ['Share a subject', 'A .clempack with flashcards, quizzes and chosen folders, never your chats or history.']],
+    points: [['Import from Anki and Quizlet', 'Anki decks in both layouts, Quizlet exports pasted or opened as a file.'], ['Study time, planned', 'Ask for sessions before a quiz and Clem places them around your classes, on the days and hours you study.'], ['Share a subject', 'A .clempack with flashcards, quizzes and chosen folders, never your chats or history.']],
     shot: 'flashcards', alt: 'Clem showing the Biology 101 subject on its Flashcards tab: six cards to review and the Cell organelles set.', more: [['plan', 'The Biology 101 midterm plan: ready for the midterm on the 19th, on track, with the osmosis write-up due today.']],
   },
   {
@@ -81,12 +92,12 @@ export const FEATURES: Feature[] = [
   },
   {
     id: 'connected-work', name: 'Connected work', title: 'Your folders, read where they are.',
-    line: 'Link folders on your PC or in Google Drive. Clem reads them in place and proposes changes you approve.',
+    line: 'Link folders on your PC or files from Google Drive. Clem reads them in place and proposes changes you approve.',
     body: [
-      'Everything Clem keeps is in Documents\\Clem as plain files. Link any other folder on your PC, or one in Google Drive, and Clem reads it where it is. Nothing from Drive is copied to your PC.',
+      'Everything Clem keeps is in Documents\\Clem as plain files. Link any other folder on your PC and Clem reads it where it is. From Google Drive, Clem opens only the files you choose for it.',
       'When Clem wants to change a file in a linked folder, it shows the change first. Nothing is written until you apply it, and every change can be undone. A file changed outside Clem raises a notice that can update your flashcards.',
     ],
-    points: [['Google Drive, live', 'Any folder or subfolder, Shared with me, and videos that stream.'], ['Encrypted backups', 'One .clembackup file, daily or weekly, to any folder or to Drive.'], ['Offline reading', 'When the account service is out of reach, your files still open.']],
+    points: [['Your own server', 'Point Clem at a VPS and its files and background work stay on, with this PC as the window.'], ['Encrypted backups', 'One .clembackup file, daily or weekly, to any folder or to Drive.'], ['Offline reading', 'When the account service is out of reach, your files still open.']],
     shot: 'files', alt: 'Clem’s Files page: five files, 9.1 MB, private to the device.',
   },
   {

@@ -307,7 +307,8 @@ test("a described design is built on top of the layout, and the defaults apply o
   // "margin" sets the sides; the top and bottom keep room for the running head and folio.
   assert.match(html, /@page\{size:Letter;margin:25mm 18mm 23mm;/);
   assert.ok(!/@top-center/.test(html), "no running head when the design turns it off");
-  assert.match(html, /body\{--accent:#0b5394\}body\{font-size:11pt;line-height:[\d.]+\}h2\{text-transform:uppercase\}<\/style>/);
+  // The person's CSS is scoped so it wins over the page design's own rules (pdf-document.ts winning).
+  assert.match(html, /body\{--accent:#0b5394\}body\{font-size:11pt;line-height:[\d.]+\}:root:not\(#clem\) h2\{text-transform:uppercase\}<\/style>/);
   const plain = documentHtml({ title: "T", design: { numbered: false, contents: true }, sections: [{ heading: "A", text: "x" }, { heading: "B", text: "y" }] }, []);
   assert.match(plain, /class="doc-toc"/);
   assert.ok(!/<span class="num">/.test(plain));

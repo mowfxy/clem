@@ -43,7 +43,8 @@ import {openWorkflow,deleteWorkflowCheckpoints} from "./workflow-state";
 import {LinkifiedText} from "./chat/Links";
 import {youtubeReferences} from "./youtube";
 import {isMediaType, videoContentIntent, videoContext, type VideoCaptions} from "../core/captions";
-import {desktop,desktopChat,LimitReached} from './desktop/bridge';
+import {desktop,desktopChat,LimitReached,setWorkspaceEditor} from './desktop/bridge';
+import {applyEdit,EDIT_GUIDE} from '../core/workspace-edit';
 import {conversationPictures,NO_PDF_VIEW,pageImages,pdfView,type PdfView} from './desktop/page-images';
 import type {Finder} from './files/finder';
 import {LinkedFolders} from './desktop/LinkedFolders';
@@ -73,7 +74,6 @@ import {createPro} from './proactivity/pro';
 import type {ProActions} from './proactivity/ProCards';
 import {MainThread} from './main-thread/MainThread';
 import {morph} from './main-thread/morph';
-import {HomePicker} from './main-thread/HomePicker';
 import {SidebarSpaces} from './main-thread/SidebarSpaces';
 import {EarlierChats,MoveToSpace} from './main-thread/EarlierChats';
 import {useFolding} from './main-thread/useFolding';
@@ -90,8 +90,10 @@ import {VpsRow} from './vps/VpsRow';
 import {PASSWORD_ROUTE} from '../core/guc/password';
 import {createSetup,cardActions} from './guc/setup';
 import {editSubject} from './guc/subject';
-import {useGuc,gucPrefetch,gucCache,gucKey} from './guc/useGuc';
-import {parseHubRoute,type HubOverview} from '../core/guc/hub';
+import {useGuc,gucPrefetch,gucCache,gucKey,gucAsk} from './guc/useGuc';
+import {applyOps,workspaceOp,type QueuedOp} from '../core/workspace-ops';
+import {get as idbGet,set as idbSet} from 'idb-keyval';
+import {parseHubRoute,type HubOverview,type HubHit} from '../core/guc/hub';
 import {visibleConnectors} from '../core/connectors';
 import {DriveAccess} from './drive/DriveAccess';
 import {DriveIcon} from './drive/DriveIcon';
@@ -102,6 +104,7 @@ import type {PlanDraftView,PlanActions} from './space/PlanView';
 import type {PlanCardInfo} from './chat/PlanProposal';
 import {boundedConversation,compressReply,SOURCE_PREFIX} from '../core/chat-context';
 import {SavedFilePicker} from './files/SavedFilePicker';
+import {CmsFilePicker} from './guc/CmsFilePicker';
 import {Toast} from './Toast';
 import {RenameField,PencilIcon} from './files/RenameField';
 const REPLY_SOURCE = "reply";
@@ -112,7 +115,7 @@ type Carry = { attachments: string[]; drive: DriveItem[] };
 /** `tg`: the Telegram inbox item this turn answers (desktop/engine/telegram.ts); the answer goes back there. */
 type Turn = { mentions?: string[]; carried?: string; tg?: string };
 /** Said once, first, in every main-thread request, so it stays byte-stable for the CLIs' prompt caches. */
-const MAIN_THREAD_NOTE = "This is the person's main thread: one ongoing conversation where you are their organizer across every subject and project. Keep replies short and practical. A question that clearly belongs to one subject or project is moved to that space's chat before you see it, so answer what is asked here; when a request needs one subject's files, suggest mentioning it with @.\n" + WATCH_GUIDE + "\n" + CALENDAR_GUIDE + "\n" + ROUTINE_GUIDE + "\n" + TELEGRAM_GUIDE;
+const MAIN_THREAD_NOTE = "This is the person's main thread: one ongoing conversation where you are their organizer across every subject and project. Keep replies short and practical. A question that clearly belongs to one subject or project is moved to that space's chat before you see it, so answer what is asked here; when a request needs one subject's files, suggest mentioning it with @. Your messages here that answer nothing they asked are what Clem told them by itself (news, briefs, reminders, what it did): they are yours, so \"yes\", \"undo that\" or \"which one?\" is about them.\n" + WATCH_GUIDE + "\n" + CALENDAR_GUIDE + "\n" + ROUTINE_GUIDE + "\n" + TELEGRAM_GUIDE;
 const CONTINUE_AFTER_LIMIT = "Continue the task from where you stopped when the usage limit was reached.";
 /** Whose plan a model runs on, for the usage-limit notice. */
 const planOf = (model?: string) => model?.startsWith("claude:") ? "Claude" : model?.startsWith("grok") ? "Grok" : model?.startsWith("antigravity:") ? "Gemini" : "ChatGPT";
@@ -184,6 +187,8 @@ import { refreshVideo } from './files/saved-video';
 import { SpaceMark, markKeys } from './space/SpaceMark';
 import { titleInstruction, takeTitle, hideTitleMarker, chaptersOf, splitWork } from "../core/chat-title";
 import { Chapters } from "./chat/Chapters";
+import { Bookmarks } from "./chat/Bookmarks";
+import { findQuoted, jumpTo } from "./chat/jump";
 import { useChatScroll } from "./chat/useChatScroll";
 import { FindBar } from "./chat/FindBar";
 import { SlashField, CommandChip, type MentionSpace } from "./chat/SlashField";
@@ -381,6 +386,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const savedSelection=state.chats.find(c=>c.id===chatId);
   // The main thread runs on Clem's organizer (Settings → Proactivity), or the default model until one is picked.
   const inMain=savedSelection?.kind==='main';
+  useEffect(()=>{if(inMain)setLong(false);},[inMain]);
   const organizerModel=state.organizer?.model&&models.some(m=>m.id===state.organizer!.model&&m.connected)?state.organizer.model:undefined;
   const model=inMain?organizerModel||defaultModel:savedSelection?.model ?? defaultModel;
   // Typing a message gets the chosen AI ready (its program started, its next session opened), so the answer starts sooner.
@@ -413,6 +419,8 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const [renamingFile, setRenamingFile] = useState<string | null>(null);
   // A file opened from Files or a space page, shown in the popup viewer.
   const [viewer, setViewer] = useState<StoredFile | null>(null);
+  // The page a source chip asked the viewer to open at.
+  const [viewerFocus, setViewerFocus] = useState<FileFocus | null>(null);
   const renameFile = (id: string, name: string) => { patch((s) => ({ ...s, files: s.files.map((f) => (f.id === id ? { ...f, name, updated: Date.now() } : f)) })); setRenamingFile(null); };
   const [search, setSearch] = useState("");
   // "Save from YouTube": where the videos go. A subject's or project's Files tab passes itself and the folder it shows;
@@ -458,14 +466,14 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // A spot to show in the open file, asked for by pressing a pointer in the chat.
   const [panelFocus, setPanelFocus] = useState<FileFocus | null>(null);
   // Text selected in an answer, offered as a quote for the next message.
-  const [replyPick, setReplyPick] = useState<{ text: string; x: number; y: number } | null>(null);
+  const [replyPick, setReplyPick] = useState<{ text: string; x: number; y: number; messageId?: string } | null>(null);
   useEffect(() => {
     const pick = () => setTimeout(() => {
       const sel = window.getSelection(), text = sel?.toString().trim() || "";
       const node = sel?.anchorNode instanceof Element ? sel.anchorNode : sel?.anchorNode?.parentElement;
       if (!text || !sel?.rangeCount || !node?.closest(".message.assistant .message-text")) { setReplyPick(null); return; }
       const box = sel.getRangeAt(0).getBoundingClientRect();
-      setReplyPick({ text: text.slice(0, 1500), x: Math.min(innerWidth - 90, Math.max(8, box.left + box.width / 2 - 40)), y: Math.max(8, box.top - 44) });
+      setReplyPick({ text: text.slice(0, 1500), messageId: node.closest("[data-message-id]")?.getAttribute("data-message-id") || undefined, x: Math.min(innerWidth - 90, Math.max(8, box.left + box.width / 2 - 40)), y: Math.max(8, box.top - 44) });
     }, 0);
     const hide = () => setReplyPick(null);
     document.addEventListener("mouseup", pick); document.addEventListener("keyup", pick); window.addEventListener("scroll", hide, true);
@@ -712,8 +720,6 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const isMain = activeChat?.kind === "main";
   // Where the window is, for the morph between home and the main thread (read by handlers bound once per route).
   const placeRef = useRef<"home" | "main" | "other">("other");
-  /** Ctrl J: home's picker opens on Find (src/main-thread/HomePicker.tsx). */
-  const [homePick, setHomePick] = useState(0);
   placeRef.current = route !== "/app" || temporaryNext ? "other" : isMain ? "main" : !activeChat && !spaceId ? "home" : "other";
   const isTemporary = activeChat ? !!activeChat.temporary : temporaryNext;
   // Leaving a temporary chat deletes it without a word; nothing was ever written to disk.
@@ -1078,11 +1084,11 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const gucOn = () => gucCache.get<HubOverview>(gucKey({ action: "gucOverview" }))?.data?.connected;
   // Opening a setup thread posts what a restart left unasked.
   useEffect(() => { if (desktop && activeChat?.setup && activeChat.spaceId) void gucSetup.resume(activeChat.spaceId); }, [activeChat?.id]);
-  // A sync that found courses of a new term no subject has: one card in the main thread. What checks saved and found:
-  // files into their subject and cards into its Setup chat.
+  // After a sync: a new term's courses are linked to the subjects that are clearly theirs, the files checks saved join
+  // their subject's Files, and the organizer's posts land in the main thread. Nothing else is written into a chat.
   useEffect(() => {
     if (!ready || !desktop) return;
-    const post = () => { void gucSetup.postNewCourses(mainThreadOf(stateRef.current.chats)?.id); void gucSetup.applyInbox(); void pro.pull(); };
+    const post = () => { void gucSetup.linkNewCourses(); void gucSetup.applyInbox(); void pro.pull(); };
     post();
     return desktop.onGuc?.((p) => { if (p.phase === "done") post(); });
   }, [ready]);
@@ -1262,7 +1268,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       // The file open beside the chat is read with the message but not shown as a new attachment.
       ...(panelFile && !files.includes(panelFile.id) ? { context: [panelFile.id] } : {}),
       ...(pickedDrive.length ? { drive: pickedDrive } : {}),
-      ...(pointed.length ? { pointers: pointed.map((p) => ({ file: p.file, ...(p.fileId ? { fileId: p.fileId } : {}), page: p.page, text: p.text?.slice(0, 600), area: !!p.image, ...(p.box ? { box: p.box } : {}) })) } : {}),
+      ...(pointed.length ? { pointers: pointed.map((p) => ({ file: p.file, ...(p.messageId ? { messageId: p.messageId } : {}), ...(p.fileId ? { fileId: p.fileId } : {}), page: p.page, text: p.text?.slice(0, 600), area: !!p.image, ...(p.box ? { box: p.box } : {}) })) } : {}),
       ...(mentionIds.length ? { mentions: mentionIds } : {}),
       ...(turn?.carried ? { carried: turn.carried } : {}),
       ...(turn?.tg ? { via: "telegram" as const } : {}),
@@ -1445,7 +1451,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
             id: messageId,
             role: "assistant",
             content:
-              "Your request is saved. Connect an AI provider in Settings → Models to start the conversation. You can already explore /visual, organize your sources, and build a Long Task plan.",
+              "Connect a model in Settings → Models to start.",
           },
         ],
       }));
@@ -1745,14 +1751,13 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
       }
       updateChat(id, (c) => ({
         ...c,
-        messages: c.messages.map((m) =>
+        // A stopped answer keeps what it wrote; one that wrote nothing leaves without a word.
+        messages: (e as Error).name === "AbortError" ? c.messages.filter((m) => m.id !== messageId || m.content.trim() || m.attachments?.length) : c.messages.map((m) =>
           m.id === messageId
             ? {
                 ...m,
                 content:
-                  (e as Error).name === "AbortError"
-                    ? m.content ? m.content + "\n\n*Interrupted.*" : "Stopped. Your request is saved."
-                    : m.content ? m.content + "\n\n*The reply was cut off: " + cleanError(e) + "*" : cleanError(e),
+                  m.content ? m.content + "\n\n*The reply was cut off: " + cleanError(e) + "*" : cleanError(e),
               }
             : m,
         ),
@@ -1857,7 +1862,8 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
   // Read from stateRef: this also runs long after the render that made it (the model's "look" mid-answer), when files
   // attached, made or opened since would be missing from that render's `state`.
   const sourceFiles=(chat?:Chat)=>{const current=stateRef.current;const ids=new Set([...(chat?.messages.flatMap(m=>[...(m.attachments||[]),...(m.context||[])])||[]),...(current.spaces.find(s=>s.id===chat?.spaceId)?.sources||[])]);return current.files.filter(f=>ids.has(f.id)||f.spaceId===(chat?.spaceId??"__none"));};
-  const canCite=(c:Citation)=>!!matchSource(stateRef.current.files,c.name);
+  // On the desktop app a source that is not in the person's files may still be on the GUC CMS: it is looked up there when pressed.
+  const canCite=(c:Citation)=>!!desktop||!!matchSource(stateRef.current.files,c.name);
   const [driveFolderFor,setDriveFolderFor]=useState<string|null>(null);
   /** Chat files open beside the conversation, ready to be edited by it. */
   const openInPanel=(file:StoredFile)=>{setPanelFile(file);setPanelFocus(null);setPanelEdit(canEditInPanel(file));if(route!=='/app')navigate('/app');};
@@ -1869,6 +1875,16 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
     if(panelFile?.id!==file.id)openInPanel(file);
     if(p.page)setPanelFocus({page:p.page,box:p.box,key:Date.now()});
   }
+  /** A quote pressed in the chat: back to the answer it came from, with its words marked. The whole chat is rendered
+   *  first when that answer is further up than the last few messages. */
+  function showQuote(chat:Chat,p:{text?:string;messageId?:string}){
+    if(jumpTo(findQuoted(p.messageId,p.text),p.text))return;
+    if(p.messageId&&!chat.messages.some(m=>m.id===p.messageId)){setToast('That answer is no longer in this chat.');return;}
+    setWholeChat(chat.id);
+    let tries=0;const retry=()=>{if(jumpTo(findQuoted(p.messageId,p.text),p.text))return;if(++tries<20)setTimeout(retry,50);else setToast('That answer is no longer in this chat.');};
+    setTimeout(retry,30);
+  }
+  const toggleBookmark=(chatId:string,messageId:string)=>updateChat(chatId,c=>({...c,messages:c.messages.map(x=>{if(x.id!==messageId)return x;const{bookmark,...rest}=x;return bookmark?rest:{...rest,bookmark:true};})}));
   /** Files browsed outside a conversation open in the default browser (or their own app). */
   /** Opens a Drive file from chat in the viewer, streamed into memory; Google formats are shown as PDF. */
   function openDrive(ref:DriveRef){
@@ -1883,7 +1899,24 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
       else{const url=URL.createObjectURL(blob);window.open(url,'_blank','noopener');setTimeout(()=>URL.revokeObjectURL(url),60_000);}
     }catch(e){setToast(cleanError(e));}
   }
-  const openCitation=(c:Citation)=>{const file=matchSource(stateRef.current.files,c.name);if(file){openInPanel(file);}};
+  /** A source chip pressed: the file opens at the cited page. A file in the person's files opens beside the chat; one
+   *  only on the GUC CMS (read by the AI there, never downloaded) is found by name and streamed into the viewer. */
+  const openCitation=async(c:Citation)=>{
+    const file=matchSource(stateRef.current.files,c.name);
+    if(file){
+      if(remoteFile(file.id)){setViewer(file);setViewerFocus(c.page?{page:c.page,key:Date.now()}:null);return;}
+      openInPanel(file);if(c.page)setPanelFocus({page:c.page,key:Date.now()});return;
+    }
+    if(!desktop){setToast(`${c.name} is not in your files.`);return;}
+    try{
+      const stem=c.name.replace(/\.[a-z0-9]{1,5}$/i,'').trim();
+      const hits=await gucAsk<HubHit[]>({action:'gucSearch',query:stem.slice(0,120)});
+      const found=matchSource(hits.filter(h=>h.type==='material').map(h=>({...h,name:h.name||h.title})),c.name);
+      if(!found){setToast(`${c.name} is not in your files or on the CMS.`);return;}
+      setViewer({id:'guc_'+found.id,name:found.name,type:found.fileType||'',size:0,created:Date.now(),spaceId:null,remote:true});
+      setViewerFocus(c.page?{page:c.page,key:Date.now()}:null);
+    }catch(e){setToast(cleanError(e)||`${c.name} could not be opened.`);}
+  };
   function patchMessage(chat:string,message:string,fn:(m:Chat["messages"][number])=>Chat["messages"][number]){updateChat(chat,c=>({...c,messages:c.messages.map(m=>m.id===message?fn(m):m)}));}
   // ── Plans (core/plans.ts): one per subject or project, made and changed from any chat or the Plan tab's box ──
   const plansNow=()=>stateRef.current.plans||[];
@@ -2029,9 +2062,13 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     patchMessage(chat.id,messageId,m=>({...m,verify:{status:"running"}}));
     const controller=begin(chat.id);
     try{
-      const [sources,pdfs]=await Promise.all([chatSources(chat,answer.content,controller.signal,connected.id,undefined,20000),chatPdfs(chat,answer.content,connected.id,controller.signal)]);
-      if(!sources.trim()&&!pdfs.notes.length)throw Error("This conversation has no readable sources to check against.");
-      const raw=await streamChat([{role:"system",content:verifyInstructions},{role:"user",content:JSON.stringify({answer:answer.content.replace(/```(?:visual|check|edit|automation|plan)[\s\S]*?```/g,"").slice(0,20000),sources:sources.slice(0,20000)})}],connected.id,controller.signal,()=>{},"step",undefined,pdfs.pictures,{chat:chat.id,side:true,plain:true,pdfs:pdfs.files,pdfNotes:pdfs.notes});
+      const said=answer.content.replace(/```(?:visual|check|edit|automation|plan)[\s\S]*?```/g,"").slice(0,20000);
+      // The CMS too, when GUC is connected: the subject's course (or the course the answer matches), its matching
+      // announcements and at most two of its files by title (core/guc/source-check.ts), never the whole course.
+      const subject=state.spaces.find(s=>s.id===chat.spaceId&&s.kind==="subject")?.id;
+      const [sources,pdfs,cms]=await Promise.all([chatSources(chat,answer.content,controller.signal,connected.id,undefined,20000),chatPdfs(chat,answer.content,connected.id,controller.signal),desktop&&gucConnected?(desktop.invoke({action:"gucSourceExcerpts",answer:said,...(subject?{subjectId:subject}:{})}) as Promise<string>).catch(()=>""):Promise.resolve("")]);
+      if(!sources.trim()&&!pdfs.notes.length&&!cms.trim())throw Error(gucConnected?"Nothing in this conversation or on the CMS matches this answer to check it against.":"This conversation has no readable sources to check against.");
+      const raw=await streamChat([{role:"system",content:verifyInstructions},{role:"user",content:JSON.stringify({answer:said,sources:sources.slice(0,20000),...(cms.trim()?{cms:cms.slice(0,14000)}:{})})}],connected.id,controller.signal,()=>{},"step",undefined,pdfs.pictures,{chat:chat.id,side:true,plain:true,pdfs:pdfs.files,pdfNotes:pdfs.notes});
       const claims=parseClaims(raw);
       patchMessage(chat.id,messageId,m=>({...m,verify:{status:"done",claims}}));
     }catch(e){
@@ -2049,17 +2086,30 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     return "Other";
   }
   /** What GUC cards (chat, subject page, hub, Settings) ask of the app. */
-  // Clem's organizer (src/proactivity/pro.ts): what it decided is applied here, its cards land in the main thread.
-  const pro=useMemo(()=>createPro({state:()=>stateRef.current,patch,toast:(m)=>setToast(m)}),[]);
+  // Clem's organizer (src/proactivity/pro.ts): what it decided is applied here, its messages land in the main thread.
+  const pro=useMemo(()=>createPro({state:()=>stateRef.current,patch}),[]);
+  // What the AI changes when the person asks (core/workspace-edit.ts edit.*): files, folders, subjects and projects, plan
+  // tasks, applied here at once; a deleted file's bytes and versions go too.
+  const dropFileBytes=(gone:StoredFile[])=>{if(!gone.length)return;const owner=ownerRef.current,next=stateRef.current,persistence=saveQueue.current.then(()=>saveState(next,owner));saveQueue.current=persistence.catch(()=>{});
+    void persistence.then(()=>Promise.allSettled(gone.flatMap(f=>[...(f.remote?[api("files/"+f.id,"DELETE")]:[]),deleteBlob(f.id,owner),deleteBlob('spec-'+f.id,owner),...(f.versions||[]).flatMap(v=>[deleteBlob(v.blob,owner),deleteBlob('spec-'+v.blob,owner)])]))).catch(()=>{});};
+  useEffect(()=>{setWorkspaceEditor(({here,...request})=>{
+    const r=applyEdit(stateRef.current,request,{here:typeof here==="string"?here:null});
+    if("error" in r)return {error:r.error};
+    const changed={spaces:r.state.spaces,files:r.state.files,plans:r.state.plans};
+    patch(s=>({...s,...changed}));
+    if(r.gone?.length){const ids=new Set(r.gone.map(f=>f.id));setAttachments(a=>a.filter(x=>!ids.has(x)));setPanelFile(p=>p&&ids.has(p.id)?null:p);dropFileBytes(r.gone);}
+    return {done:r.said};
+  });return()=>setWorkspaceEditor(undefined);},[]);
   const [focusMessage,setFocusMessage]=useState<string>();
-  const proActions:ProActions={...pro,spaceName:(id)=>stateRef.current.spaces.find(x=>x.id===id)?.name,open:(href)=>navigate(href.slice(1)),
+  const proActions:ProActions={spaceName:(id)=>stateRef.current.spaces.find(x=>x.id===id)?.name,open:(href)=>navigate(href.slice(1)),
     // A new lecture's one-tap buttons: a chat in the subject with the request typed, the saved file attached when there is one.
     lecture:(id,file,want)=>{const saved=stateRef.current.files.some(f=>f.id==="guc_"+file.id);setTemporaryNext(false);setSpaceId(id);setChatId(null);navigate('/app');setAttachments(saved?["guc_"+file.id]:[]);
       setDraft(want==="summary"?`Summarize ${saved?file.name:`the CMS file “${file.name}”`} in 3 lines, then what I should remember for the exam.`:`Make flashcards from ${saved?file.name:`the CMS file “${file.name}”`} for this subject.`);setTimeout(()=>composer.current?.focus(),80);}};
   // Telegram (desktop/engine/telegram.ts): a message from the paired chat is sent in the main thread as if typed there
   // (the same agent, tools and hand-off), marked as from Telegram, one at a time; its finished answer (and the files it
-  // made) goes back. Undo and Do it run through the organizer's own appliers; Summarize and Make flashcards ask in the
-  // subject, as the lecture card's buttons do.
+  // made) goes back. What Clem says by itself reaches Telegram as plain messages with no buttons; a tap on an older
+  // message's Undo or Do it still runs through the organizer's own appliers, and Summarize and Make flashcards ask in
+  // the subject, as the lecture card's buttons do.
   const telegramTurns=useRef(new Map<string,{tg:string;seen:boolean}>());
   const tgQueue=useRef<{prompt:string;chat:string;carry:Carry;turn:Turn}[]>([]);
   const [tgTick,setTgTick]=useState(0);
@@ -2085,6 +2135,47 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       ask(tap.t==='summarize'?`Summarize ${name} in 3 lines, then what I should remember for the exam.`:`Make flashcards from ${name} for this subject.`,saved?["guc_"+tap.fileId]:[],[tap.subjectId]);}
     else answerTelegram(turn.id,"Done.");
   });},[]);
+  // The VPS worker (docs/GUC-VPS-ENGINE.md "Full agent on the worker"): with this PC off, Telegram is answered there by
+  // the full agent, and what it changed comes back as ops (core/workspace-ops.ts). They are applied here, in order, on
+  // the latest workspace with the same appliers, saved with the number of the last one, and then taken. Work that needs
+  // this PC (a PDF, a deck) is asked in the main thread. The worker reads the files through text copies sent from here.
+  const vpsWorkerOn=!!useGuc<{worker?:{enabled?:boolean}}>(desktop&&ready?{action:"vpsStatus"}:null).data?.worker?.enabled;
+  const vpsPulling=useRef(false);
+  const pullVpsOps=async()=>{
+    if(!desktop||vpsPulling.current)return;
+    vpsPulling.current=true;
+    try{
+      const queued=await desktop.invoke({action:"vpsOps",after:stateRef.current.vpsOpsApplied||0}).catch(()=>[]) as QueuedOp[];
+      if(!Array.isArray(queued)||!queued.length)return;
+      const ops=queued.map(q=>workspaceOp.safeParse(q.op)).flatMap(r=>r.success?[r.data]:[]);
+      const last=Math.max(...queued.map(q=>q.seq));
+      let result:ReturnType<typeof applyOps<State>>|undefined;
+      patch(s=>{result=applyOps(withMainThread(s),ops);const main=mainThreadOf(result.state.chats);
+        // What could not be applied as asked is said once, plainly, in the main thread.
+        const said=result.notes.length&&main?{...result.state,chats:result.state.chats.map(c=>c.id===main.id?{...c,messages:[...c.messages,{id:uid(),role:'assistant' as const,content:'From Telegram, while your PC was off: '+result!.notes.join(' '),at:Date.now()}]}:c)}:result.state;
+        return {...said,vpsOpsApplied:last};});
+      for(const f of result?.files||[])void desktop.invoke({action:"vpsPlaceFile",...f}).catch(()=>{});
+      if(result?.gone.length)dropFileBytes(result.gone);
+      const main=mainThreadOf(stateRef.current.chats);
+      if(main)for(const a of result?.asks||[])tgQueue.current.push({prompt:a.prompt,chat:main.id,carry:{attachments:[],drive:[]},turn:a.spaceId?{mentions:[a.spaceId]}:{}});
+      if(result?.asks.length)setTgTick(n=>n+1);
+      // Saved first (the window's saves are immediate), then taken on the worker.
+      setTimeout(()=>void desktop!.invoke({action:"vpsAckOps",seq:last}).catch(()=>{}),3000);
+    }finally{vpsPulling.current=false;}
+  };
+  useEffect(()=>{if(!ready||!desktop||!vpsWorkerOn)return;void pullVpsOps();const t=setInterval(()=>void pullVpsOps(),60_000);const focus=()=>void pullVpsOps();window.addEventListener('focus',focus);return()=>{clearInterval(t);window.removeEventListener('focus',focus);};},[ready,vpsWorkerOn]);
+  const vpsTextFiles=useMemo(()=>state.files.filter(f=>!f.remote&&!f.type.startsWith('image/')&&f.size<60_000_000).map(f=>`${f.id}:${f.size}:${f.updated||f.created}`).join('|'),[state.files]);
+  useEffect(()=>{if(!ready||!desktop||!vpsWorkerOn)return;const t=setTimeout(()=>void (async()=>{
+    const key=`clem-vps-texts:${ownerRef.current}`,sent:Record<string,string>=(await idbGet(key).catch(()=>undefined))||{};
+    const files=stateRef.current.files.filter(f=>!f.remote&&!f.type.startsWith('image/')&&f.size<60_000_000);
+    let batch:Record<string,string|null>={},size=0;
+    const flush=async()=>{if(!Object.keys(batch).length)return;if(await desktop!.invoke({action:"vpsTexts",texts:batch})){for(const [id,v] of Object.entries(batch)){if(v===null)delete sent[id];}await idbSet(key,sent).catch(()=>{});}batch={};size=0;};
+    for(const id of Object.keys(sent))if(!files.some(f=>f.id===id)){batch[id]=null;}
+    for(const f of files){const stamp=`${f.size}:${f.updated||f.created}`;if(sent[f.id]===stamp)continue;
+      const text=(await cachedFileText(f,ownerRef.current).catch(()=>'')).slice(0,2_000_000);if(!text.trim())continue;
+      batch[f.id]=text;sent[f.id]=stamp;size+=text.length;if(size>4_000_000)await flush();}
+    await flush();
+  })().catch(()=>{}),30_000);return()=>clearTimeout(t);},[ready,vpsWorkerOn,vpsTextFiles]);
   /** Settings → Telegram's Pair in chat: the main thread opens and the organizer posts the pair card there. */
   const pairInChat=async()=>{
     setSettingsOpen(false);openMain(false);
@@ -2106,6 +2197,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     // A new chat in the subject with the saved file attached and the request typed, ready to send.
     summarize:(id,file)=>{setTemporaryNext(false);setSpaceId(id);setChatId(null);navigate('/app');setAttachments([file.id]);setDraft(`Summarize ${file.name}: the main ideas, then what I should remember for the exam.`);setTimeout(()=>composer.current?.focus(),80);},
     toast:setToast,
+    askMain:text=>{const main=mainThreadOf(stateRef.current.chats);if(!main){setToast("Clem's main thread isn't ready yet.");return;}setQueued({prompt:text,chat:main.id,carry:{attachments:[],drive:[]}});},
   });
   function bodyHandlers(chat:Chat,message:Chat["messages"][number]):BodyHandlers{
     return {
@@ -2534,6 +2626,21 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     setToast(next.video?.captions==="none"?`Still no transcript. ${next.video.error||""}`.trim():"Transcript saved.");
   }
   /** A new chat in the file's subject or project with the file attached, ready for a question about it. */
+  /** A GUC CMS file into the chat box, as if uploaded: the AI then reads it like any sent file. Its bytes come from the
+   *  viewer when it has them, else from the engine (the saved copy, or CMS). Sending the same file again reuses it. */
+  const [cmsAdding,setCmsAdding]=useState('');
+  async function attachCms(pick:{id:string;name:string;type:string},blob?:Blob){
+    setCmsAdding(pick.id);
+    try{
+      const bytes=blob||await getBlob('guc_'+pick.id);if(!bytes)throw Error('This CMS file could not be read.');
+      const added=await upload([new File([bytes],pick.name,{type:pick.type||bytes.type||'application/octet-stream'})],true);
+      if(!added.length)return false;
+      if(workspaceRoute()!=='/app')navigate('/app');
+      setTimeout(()=>composer.current?.focus(),80);
+      return true;
+    }catch(e){setToast(cleanError(e)||'This CMS file could not be added to the chat.');return false;}
+    finally{setCmsAdding('');}
+  }
   const askAboutFile=(file:StoredFile)=>{setViewer(null);newChat(file.spaceId);setAttachments([file.id]);navigate('/app');setTimeout(()=>composer.current?.focus(),80);};
   async function deleteStoredFile(file:StoredFile){
     if(!await confirmDialog({title:`Delete ${file.name}?`,message:'The file and its earlier versions are removed from this PC.',confirm:'Delete',danger:true}))return false;
@@ -2735,7 +2842,11 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   const spaceRoute=route.match(/^\/app\/space\/([\w-]+)$/)?.[1];
   // The GUC hub (#/app/guc/<tab>/<id>): in the sidebar only while GUC is connected; its routes are deep links.
   const hubRoute=parseHubRoute(route);
-  const gucConnected=!!useGuc<HubOverview>(desktop&&ready?{action:'gucOverview'}:null).data?.connected;
+  const gucOverviewNow=useGuc<HubOverview>(desktop&&ready?{action:'gucOverview'}:null).data;
+  const gucConnected=!!gucOverviewNow?.connected;
+  // A new GUC term folds last term's standing in memory into a few lines (desktop/main.ts checkSemester): checked when
+  // GUC connects and after each sync.
+  useEffect(()=>{if(!desktop||!gucConnected)return;void desktop.invoke({action:'memorySemester'}).catch(()=>{});},[gucConnected,gucOverviewNow?.lastSync]);
   const vpsConnected=!!useGuc<{connected:boolean}>(desktop&&ready?{action:"vpsStatus"}:null).data?.connected;
   const navItems=gucConnected?[...nav.slice(0,5),["guc","GUC"],...nav.slice(5)]:nav;
   const pageSpace=spaceRoute?state.spaces.find(x=>x.id===spaceRoute):undefined;
@@ -2879,7 +2990,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       else if(key==='f'){if(document.querySelector('dialog[open]'))return;e.preventDefault();setFinding(n=>n+1);}
       else if(key==='n'){e.preventDefault();setSettingsOpen(false);setPalette(false);newChat(e.shiftKey?null:spaceKeyRef.current);if(e.shiftKey)setTemporaryNext(true);}
       else if(key===','){e.preventDefault();openSettings();}
-      else if(key==='j'&&!e.shiftKey){e.preventDefault();setPalette(false);setSettingsOpen(false);if(placeRef.current!=='home')goHome();setHomePick(n=>n+1);}
+      else if(key==='j'&&!e.shiftKey){e.preventDefault();setSettingsOpen(false);setPalette(true);}
       else if(key==='/'){e.preventDefault();setPalette(false);setShortcuts(open=>!open);}
       else if(key==='b'&&!e.shiftKey){e.preventDefault();setSideClosed(closed=>!closed);}
       else if(key==='='||key==='+'){e.preventDefault();setTextSize(size=>size==='small'?'default':'large');}
@@ -2956,9 +3067,9 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       {m.role === "user" && editingMessage === m.id ? <UserMessageEdit content={m.content} onCancel={() => setEditingMessage(null)} onSend={(text) => resend(chat.id, m.id, text)} /> : <div className="message-text">
         {m.content ? (
           m.role === "assistant" ? (
-            <>{m.compact && <p className="compact-note"><Icon name="cmd-compact" size={14} />Clem continues from this brief</p>}{m.condensed && <p className="compact-note"><Icon name="cmd-compact" size={14} />Older messages in this chat were condensed into a brief so it can keep going</p>}{m.work && !streaming && <WorkSummary work={m.work} handlers={bodyHandlers(chat, m)} />}<MessageBody content={m.content} streaming={streaming} handlers={bodyHandlers(chat, m)} /></>
+            <>{m.compact && <p className="compact-note"><Icon name="cmd-compact" size={14} />Clem continues from this brief</p>}{m.work && !streaming && <WorkSummary work={m.work} handlers={bodyHandlers(chat, m)} />}<MessageBody content={m.content} streaming={streaming} handlers={bodyHandlers(chat, m)} /></>
           ) : (
-            <>{m.mentions?.length ? <span className="message-mentions">{m.mentions.map((id) => { const sp = state.spaces.find((x) => x.id === id); return sp ? <button type="button" key={id} className="pointer-chip mention-chip" onClick={() => openSpace(sp.id)} aria-label={`Open ${sp.name}`}><Icon name={sp.kind === "project" ? "projects" : "subjects"} size={13} />{sp.name}</button> : null; })}</span> : null}{(() => { const c = readCommand(m.content); return c ? <><CommandChip command={c.command} /><LinkifiedText text={c.rest} /></> : <LinkifiedText text={m.content} />; })()}{m.pointers?.length ? <span className="message-pointers">{m.pointers.map((p, i) => { const inner = <>{p.area && <Icon name="capture" size={13} />}{p.text && <span className="pc-quote">“{p.text.slice(0, 50)}{p.text.length > 50 ? "…" : ""}”</span>}{p.page && <small>p. {p.page}</small>}</>; return p.file !== REPLY_SOURCE && p.page ? <button type="button" className="pointer-chip" key={i} aria-label={`Show in ${p.file}, page ${p.page}`} title={`${p.file} · page ${p.page}`} onClick={() => showPointer(p)}>{inner}</button> : <span className="pointer-chip" key={i}>{inner}</span>; })}</span> : null}</>
+            <>{m.mentions?.length ? <span className="message-mentions">{m.mentions.map((id) => { const sp = state.spaces.find((x) => x.id === id); return sp ? <button type="button" key={id} className="pointer-chip mention-chip" onClick={() => openSpace(sp.id)} aria-label={`Open ${sp.name}`}><Icon name={sp.kind === "project" ? "projects" : "subjects"} size={13} />{sp.name}</button> : null; })}</span> : null}{(() => { const c = readCommand(m.content); return c ? <><CommandChip command={c.command} /><LinkifiedText text={c.rest} /></> : <LinkifiedText text={m.content} />; })()}{m.pointers?.length ? <span className="message-pointers">{m.pointers.map((p, i) => { const inner = <>{p.area && <Icon name="capture" size={13} />}{p.text && <span className="pc-quote">“{p.text.slice(0, 50)}{p.text.length > 50 ? "…" : ""}”</span>}{p.page && <small>p. {p.page}</small>}</>; return p.file === REPLY_SOURCE ? <button type="button" className="pointer-chip" key={i} aria-label="Show where this was quoted from" title="Show in the answer" onClick={() => showQuote(chat, p)}>{inner}</button> : p.page ? <button type="button" className="pointer-chip" key={i} aria-label={`Show in ${p.file}, page ${p.page}`} title={`${p.file} · page ${p.page}`} onClick={() => showPointer(p)}>{inner}</button> : <span className="pointer-chip" key={i}>{inner}</span>; })}</span> : null}</>
           )
         ) : (
           m.limit ? null
@@ -2994,16 +3105,16 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       {m.review && <ReviewPanel review={m.review} models={models}/>}
       {m.verify && <VerifyPanel verify={m.verify} onCite={openCitation} canCite={canCite}/>}
       {!chat.archived && m.role === "assistant" && m.content && !onlyCard(m.content) && !streaming && !m.plan && !m.visual && m.review?.status !== "running" && m.verify?.status !== "running" && (
-        <MessageTools content={m.content} title={chat.title} onExport={exportAnswer} models={models} model={m.model || model} busy={chat.id in runs} canVerify={sources.length > 0} at={m.at} onReview={(reviewer) => void secondOpinion(chat, m.id, reviewer)} onVerify={() => void verifySources(chat, m.id)} />
+        <MessageTools content={m.content} title={chat.title} onExport={exportAnswer} models={models} model={m.model || model} busy={chat.id in runs} canVerify={sources.length > 0 || gucConnected} at={m.at} bookmarked={!!m.bookmark} onBookmark={chat.kind === "main" ? undefined : () => toggleBookmark(chat.id, m.id)} onReview={chat.kind === "main" ? undefined : (reviewer) => void secondOpinion(chat, m.id, reviewer)} onVerify={() => void verifySources(chat, m.id)} />
       )}
       {!waiting && mark}
-      {!chat.archived && m.role === "user" && m.content && editingMessage !== m.id && <UserMessageTools at={m.at} content={m.content} onRetry={() => resend(chat.id, m.id, m.content)} onEdit={() => setEditingMessage(m.id)} />}
+      {!chat.archived && m.role === "user" && m.content && editingMessage !== m.id && <UserMessageTools at={m.at} bookmarked={!!m.bookmark} onBookmark={chat.kind === "main" ? undefined : () => toggleBookmark(chat.id, m.id)} content={m.content} onRetry={() => resend(chat.id, m.id, m.content)} onEdit={() => setEditingMessage(m.id)} />}
     </article>
     );
   };
   const composerUI = (
     <form className="composer" onSubmit={send}>
-      {pointers.length > 0 && <div className="pointer-chips">{pointers.map((p) => <span className="pointer-chip" key={p.id} aria-description={p.text || "Selected area"}>{(() => { const inner = <>{p.image && <img src={"data:image/png;base64," + p.image} alt="" />}{p.text && !p.image && <span className="pc-quote">“{p.text.slice(0, 60)}{p.text.length > 60 ? "…" : ""}”</span>}{p.page && <small>p. {p.page}</small>}</>; return p.file !== REPLY_SOURCE && p.page ? <button type="button" className="pc-go" aria-label={`Show in ${p.file}, page ${p.page}`} onClick={() => showPointer(p)}>{inner}</button> : inner; })()}<button type="button" aria-label="Remove" onClick={() => setPointers((all) => all.filter((x) => x.id !== p.id))}><Icon name="close" size={12} /></button></span>)}</div>}
+      {pointers.length > 0 && <div className="pointer-chips">{pointers.map((p) => <span className="pointer-chip" key={p.id} aria-description={p.text || "Selected area"}>{(() => { const inner = <>{p.image && <img src={"data:image/png;base64," + p.image} alt="" />}{p.text && !p.image && <span className="pc-quote">“{p.text.slice(0, 60)}{p.text.length > 60 ? "…" : ""}”</span>}{p.page && <small>p. {p.page}</small>}</>; return p.file === REPLY_SOURCE ? <button type="button" className="pc-go" aria-label="Show where this was quoted from" onClick={() => activeChat && showQuote(activeChat, p)}>{inner}</button> : p.page ? <button type="button" className="pc-go" aria-label={`Show in ${p.file}, page ${p.page}`} onClick={() => showPointer(p)}>{inner}</button> : inner; })()}<button type="button" aria-label="Remove" onClick={() => setPointers((all) => all.filter((x) => x.id !== p.id))}><Icon name="close" size={12} /></button></span>)}</div>}
       <ComposerFiles items={[
         ...attachments.map((id) => { const file = state.files.find((f) => f.id === id) || pendingFiles.find((f) => f.id === id); return { key: id, fileId: id, name: file?.name || "Attachment", type: file?.type, size: file?.size, onRemove: () => setAttachments((a) => a.filter((x) => x !== id)) }; }),
         ...driveRefs.map((ref) => ({ key: "drive:" + ref.id, name: ref.name, type: ref.mimeType, note: "Drive", icon: <DriveIcon mime={ref.mimeType} name={ref.name} size={13} />, onRemove: () => setDriveRefs((all) => all.filter((x) => x.id !== ref.id)) })),
@@ -3064,6 +3175,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                 >
                   Add from Drive
                 </button>
+                {desktop&&gucConnected&&<button type="button" onClick={()=>{setModal("cms-attach");setAttach(false);}}>Add from GUC CMS</button>}
                 {desktop&&<button type="button" onClick={()=>{setAttach(false);void desktop!.invoke({action:"captureScreen"}).catch(e=>setToast(cleanError(e)));}}>Capture screen<span className="popover-hint">Ctrl Shift Space</span></button>}
                 <button
                   type="button"
@@ -3077,7 +3189,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
               </div>
             )}
           </div>
-          <button
+          {/* Long tasks run in subject and project chats; the main thread hands work off instead. */}
+          {!inMain && <button
             type="button"
             className={`mode-button long-toggle ${long ? "selected" : ""}`}
             aria-pressed={long}
@@ -3088,7 +3201,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
             <Icon name="long" size={16} />
             <span className="long-label">Long task</span>
             <span className="long-state" aria-hidden="true" />
-          </button>
+          </button>}
         </div>
         <div className="composer-tools">
           {/* The main thread runs on Clem's organizer model, chosen only in Settings → Proactivity. */}
@@ -3120,7 +3233,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   const isMarketing = route === "/features" || route.startsWith("/features/") || route === "/pricing" || route === "/support" || route === "/about";
   const isLogin = route.startsWith("/login");
   const isLanding = isLogin || isMarketing || route === "/" || route === "/privacy" || route === "/terms";
-  if(!ready&&!isLanding)return <main className="workspace-loading" role="status"><Logo size={48} thinking/><p>{loadError||"Opening your workspace…"}</p>{loadError&&<button onClick={()=>void refreshSession()}>Try again</button>}</main>;
+  if(!ready&&!isLanding)return <main className="workspace-loading" role="status"><Logo size={48} opening/><p>{loadError||"Opening your workspace…"}</p>{loadError&&<button onClick={()=>void refreshSession()}>Try again</button>}</main>;
   return (
     <>
       {isLogin ? <Login onClose={()=>{location.hash="/"}}/> : isMarketing ? <Marketing route={route}/> : isLanding ? (
@@ -3323,7 +3436,6 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                     <div className="chat-composer">
                       {chatScroll.away && <button type="button" className="jump-latest" onClick={() => chatScroll.toEnd(true)}><Icon name="down" size={15} />{running ? "Clem is writing" : "Jump to latest"}</button>}
                       {composerUI}
-                      <p className="composer-note">Your main thread. Questions about one subject or project continue in its chat.</p>
                     </div>
                   </>
                 ) : !activeChat?.messages.length ? (
@@ -3332,15 +3444,14 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                       {/* The mark leads the heading's first line, so it stays beside the first word when the heading wraps. */}
                       <h1>
                         <Logo size={47} />
-                        {temporaryNext ? "Temporary chat." : activeSpace
+                        <span className="greeting-text">{temporaryNext ? "Temporary chat." : activeSpace
                           ? `Let’s think about ${activeSpace.name}.`
-                          : `${greeting(new Date().getHours())}, ${state.name === "Thinker" ? "thinker" : state.name}.`}
+                          : `${greeting(new Date().getHours())}, ${state.name === "Thinker" ? "thinker" : state.name}.`}</span>
                       </h1>
                     </div>
                     {temporaryNext && <p className="temp-note">Not saved and never remembered. Clem can still use your files and memory.</p>}
-                    {composerUI}
-                    {!activeSpace && !temporaryNext && <HomePicker spaces={state.spaces} chats={spaceChats} onPick={(id) => newChat(id)} openSignal={homePick} onOpened={() => setHomePick(0)} />}
-                    <div className="suggestions">
+                    {(activeSpace || temporaryNext) && composerUI}
+                    {(activeSpace || temporaryNext) && <div className="suggestions">
                       {[
                         [
                           "research",
@@ -3366,12 +3477,13 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                           {label}
                         </button>
                       ))}
-                    </div>
-                    {!activeSpace && !temporaryNext && <StudyHome chats={spaceChats} spaces={state.spaces} studySets={state.studySets} plans={state.plans || []} onChat={(c) => { setChatId(c.id); setSpaceId(c.spaceId); navigate("/app"); }} onSpace={openSpace} onSubjects={() => navigate("/app/subjects")} onSearch={() => setEverything("")} />}
+                    </div>}
+                    {!activeSpace && !temporaryNext && <StudyHome chats={spaceChats} spaces={state.spaces} studySets={state.studySets} plans={state.plans || []} onChat={(c) => { setChatId(c.id); setSpaceId(c.spaceId); navigate("/app"); }} onSpace={openSpace} onSubjects={() => navigate("/app/subjects")} onSearch={() => setEverything("")} onGuc={navigate} onConnectGuc={() => setModal("guc")} />}
                   </div>
                 ) : (
                   <>
                     <Chapters chapters={chaptersOf(activeChat)} />
+                    {!isMain && <Bookmarks messages={activeChat.messages} reveal={() => setWholeChat(activeChat.id)} onRemove={(id) => toggleBookmark(activeChat.id, id)} />}
                     <VisualSaveContext.Provider value={chatVisualSaves}>
                     <div className="messages" ref={chatScroll.messages}>
                       {activeChat.messages.slice(shownFrom).map((m, shown) => renderMessage(activeChat, m, shownFrom + shown))}
@@ -3386,10 +3498,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                           <span><strong>Earlier chat</strong><small>Read-only. Move it to a subject or project to keep talking.</small></span>
                           <MoveToSpace chat={activeChat} spaces={state.spaces} onMove={(id) => { const name = state.spaces.find((x) => x.id === id)?.name; patch((s) => ({ ...s, chats: moveEarlier(s.chats, activeChat.id, id) })); setSpaceId(id); setToast(`Moved to ${name}.`); }} />
                         </div>
-                      ) : <>{composerUI}
-                      <p className="composer-note">
-                        {activeChat?.temporary ? "Temporary chat: not saved and never remembered. It disappears when you leave unless you save it." : "Make room for doubt. Check the things that matter."}
-                      </p></>}
+                      ) : composerUI}
                     </div>
                   </>
                 )}
@@ -3562,6 +3671,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                                 ? "Add files from Google Drive"
                                 : modal === "attach-existing"
                                     ? "Choose a saved file"
+                                : modal === "cms-attach"
+                                    ? "Add from GUC CMS"
                                     : "A thought for later"
           }
           onClose={() => { setModal(null); setSpacePreset(null); }}
@@ -3637,11 +3748,12 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                 if (files.length) upload(files, false, { spaceId: s.id, folderId: null });
                 setModal(null);
                 setSpacePreset(null);
-                // A new subject with GUC connected starts its setup thread; otherwise its page opens.
+                // The subject's page opens. With GUC connected Clem links its CMS course behind it when it can tell
+                // which one it is; nothing else opens and nothing is asked about what to keep.
+                openSpace(s.id);
                 const guc = s.kind === "subject" && desktop ? gucOn() : false;
-                if (guc) void gucSetup.begin(s.id);
-                else openSpace(s.id);
-                if (guc === undefined) void desktop?.invoke({ action: "gucStatus" }).then((g) => { if (g.connected) void gucSetup.begin(s.id); }).catch(() => {});
+                if (guc) void gucSetup.begin(s.id, { quiet: true });
+                if (guc === undefined) void desktop?.invoke({ action: "gucStatus" }).then((g) => { if (g.connected) void gucSetup.begin(s.id, { quiet: true }); }).catch(() => {});
               }}/>
           ) : modal === "skill-detail" && editingSkill ? (
             <><IconPicker value={editingSkill.icon} onChange={icon=>{setEditingSkill({...editingSkill,icon});patch(s=>({...s,skills:s.skills.map(x=>x.id===editingSkill.id?{...x,icon}:x)}));}}/>
@@ -3815,6 +3927,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
             <Suspense fallback={<div className="gd-picker gd-connect" aria-busy="true"><div className="gd-skeleton" /><div className="gd-skeleton" /></div>}><VpsManage files={state.files} /></Suspense>
           ) : modal === "guc" ? (
             <Suspense fallback={<div className="gd-picker gd-connect" aria-busy="true"><div className="gd-skeleton" /><div className="gd-skeleton" /></div>}><GucManage actions={gucActions} subjects={state.spaces.filter((x) => x.kind === "subject")} /></Suspense>
+          ) : modal === "cms-attach" ? (
+            <CmsFilePicker subjectId={activeSpace?.kind === "subject" ? activeSpace.id : null} busy={cmsAdding} onPick={(f) => void attachCms(f).then((ok) => { if (ok) setModal(null); })} />
           ) : modal === "attach-existing" ? (
             <SavedFilePicker files={state.files} spaceId={spaceId} attached={attachments} onPick={(f) => { setAttachments((a) => (a.includes(f.id) ? a : [...a, f.id])); setModal(null); }} />
           ) : null}
@@ -3826,14 +3940,15 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       {packShare&&<Suspense fallback={null}><ShareSheet space={packShare.space} folderId={packShare.folderId} sets={state.studySets.filter(x=>x.spaceId===packShare.space.id)} files={state.files.filter(f=>f.spaceId===packShare.space.id)} author={state.name} onClose={()=>setPackShare(null)} onDone={message=>setToast(message)}/></Suspense>}
       {cardImport&&<Suspense fallback={null}><FlashcardImport source={cardImport.source} target={cardImport.target} subjects={state.spaces.filter(x=>x.kind==='subject')} onImport={addImportedCards} onCancel={()=>setCardImport(null)}/></Suspense>}
       {packOpen&&<Suspense fallback={null}><PackPreview opened={packOpen} subjects={state.spaces.filter(x=>x.kind==='subject')} onImport={addPack} onCancel={()=>setPackOpen(null)}/></Suspense>}
-      {replyPick && <button type="button" className="reply-pick" style={{ left: replyPick.x, top: replyPick.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { setPointers((all) => [...all, { id: uid(), file: REPLY_SOURCE, text: replyPick.text }].slice(-6)); window.getSelection()?.removeAllRanges(); setReplyPick(null); setTimeout(() => composer.current?.focus(), 20); }}><Icon name="chat" size={14} />Reply</button>}
+      {replyPick && <button type="button" className="reply-pick" style={{ left: replyPick.x, top: replyPick.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { setPointers((all) => [...all, { id: uid(), file: REPLY_SOURCE, text: replyPick.text, ...(replyPick.messageId ? { messageId: replyPick.messageId } : {}) }].slice(-6)); window.getSelection()?.removeAllRanges(); setReplyPick(null); setTimeout(() => composer.current?.focus(), 20); }}><Icon name="chat" size={14} />Reply</button>}
       {savingVideo && <SaveVideoDialog places={savingVideo.choose ? [{ id: null, name: "Personal" }, ...state.spaces.map((x) => ({ id: x.id, name: x.name }))] : []} place={savingVideo.place} folderId={savingVideo.folderId ?? null} existing={state.files} store={(id, blob) => storeBlob(id, blob)} onSaved={(r) => videosSaved(r, savingVideo.folderId ?? null)} onClose={() => setSavingVideo(null)} />}
       {viewer?.video && <VideoViewer key={"video-" + viewer.id} file={viewer} onClose={() => setViewer(null)} onAsk={askAboutFile} onRefresh={refreshVideoFile} />}
-      {viewer && !viewer.video && <FilePanel key={"viewer-" + viewer.id} variant="modal" file={viewer} scope={desktopScope} selection={{model:model||undefined,reasoning:reasoning||undefined}}
-        onClose={() => setViewer(null)} onOpenExternally={(f) => void openExternally(f)} onPoint={(p) => { const f = viewer; setViewer(null); if (remoteFile(f.id)) { setPointers([p]); return; } newChat(f.spaceId); openInPanel(f); setPointers([p]); }}
+      {viewer && !viewer.video && <FilePanel key={"viewer-" + viewer.id} variant="modal" file={viewer} focus={viewerFocus} scope={desktopScope} selection={{model:model||undefined,reasoning:reasoning||undefined}}
+        onClose={() => { setViewer(null); setViewerFocus(null); }} onOpenExternally={(f) => void openExternally(f)} onPoint={(p) => { const f = viewer; setViewer(null); if (remoteFile(f.id)) { setPointers([p]); return; } newChat(f.spaceId); openInPanel(f); setPointers([p]); }}
         onChange={(next) => { if (remoteFile(next.id)) return; changedFile(next); setViewer(next); }}
         onApproved={(f) => { if (!remoteFile(f.id)) void syncToDrive(f); }} sync={syncOf(viewer.id)}
-        onEditInChat={remoteFile(viewer.id) ? undefined : (f) => { setViewer(null); newChat(f.spaceId); openInPanel(f); }} />}
+        onEditInChat={remoteFile(viewer.id) ? undefined : (f) => { setViewer(null); newChat(f.spaceId); openInPanel(f); }}
+        onMention={viewer.id.startsWith("guc_") && !cmsAdding ? (f, blob) => { setViewer(null); void attachCms({ id: f.id.slice(4), name: f.name, type: f.type }, blob); } : undefined} />}
       <Toast message={toast} onDismiss={() => setToast("")} />
     </>
   );

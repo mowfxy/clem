@@ -3,22 +3,40 @@ import { DownloadButton, SitePage, Window, megabytes, usePageTitle, useRelease }
 
 /** The home page. Every picture of Clem is a whole window of the real desktop build; nothing of the app is rebuilt. */
 export function Landing() {
-  usePageTitle('Clem: study with the AI you already pay for', 'Clem is a free Windows app for subjects, plans, flashcards and answers that cite your own files, running on the ChatGPT, Claude, Grok or Google AI plan you already have.');
+  usePageTitle('Clem: it plans your day before you ask', 'Clem is a free Windows app that plans your study day, reminds you and tells you what changed, with subjects, flashcards and answers that cite your own files, on the ChatGPT, Claude, Grok or Google AI plan you already have.');
   const release = useRelease();
   return (
     <SitePage route="/" className="cs-landing">
       <Descent
         copy={<>
-          <h1>Study with the AI you already pay&nbsp;for.</h1>
-          <p className="cs-lede">Clem is a free Windows app for subjects, plans, flashcards and answers that cite your own files. It runs on the ChatGPT, Claude, Grok or Google AI plan you have now.</p>
+          <h1>It plans your day before you&nbsp;ask.</h1>
+          <p className="cs-lede">Clem is a free Windows app that keeps your term in order: it plans each day, reminds you, tells you what changed, and answers from your own files. It runs on the ChatGPT, Claude, Grok or Google AI plan you have now.</p>
           <div className="cs-actions">
             <DownloadButton />
             <a className="cs-link" href="#/features">What it does</a>
           </div>
           <p className="cs-meta">Free · Windows 10 and 11 · {release ? `Preview ${release.version}` : 'Preview'}</p>
         </>}
-        arrival={<Window shot="home" eager alt="Clem’s home screen at night: the greeting “Late night, Sam.”, a message box, study activity, recent chats, the next exam in 11 days, and what is up next." caption={<><b>Home.</b> Your greeting, the message box, and what is due, counted from your own work.</>} />}
+        arrival={<Window shot="home" eager alt="Clem’s home screen: the greeting “Afternoon, Sam.”, a message box with New chat in Chemistry 102, Biology 101 or the op-amp report, study activity, recent chats, the next exam in 12 days and what is up next. The sidebar lists subjects and projects with their chats." caption={<><b>Home.</b> Your greeting, the message box, and what is due, counted from your own work. Tap the box and it becomes Clem’s main thread.</>} />}
       />
+
+      <section className="cs-chapter cs-split" aria-labelledby="h-first">
+        <div className="cs-words">
+          <h2 id="h-first">Clem speaks first.</h2>
+          <p>Every morning it writes your day into the plan, around your classes: what is due, what slipped, the cards worth doing before the exam. It says why in a sentence, and every change it made has Undo.</p>
+          <a className="cs-link" href="#/features/organizer">Clem’s organizer</a>
+        </div>
+        <Window shot="brief" alt="Clem’s main thread: “Morning, Sam. The osmosis write-up is due tomorrow, so it gets your first free hour.” Below it, the day planned with Undo on each block, then a cancelled Circuits lab and the Thevenin problem set moved into its slot." />
+      </section>
+
+      <section className="cs-chapter cs-split is-flipped" aria-labelledby="h-thread">
+        <div className="cs-words">
+          <h2 id="h-thread">One thread for everything else.</h2>
+          <p>Say “remind me tomorrow at 9” and it will, in Clem, on your desktop and on Telegram. Ask about one course and the answer continues in that subject’s chat, next to its files. How much it talks, quiet hours, when you study: just tell it.</p>
+          <a className="cs-link" href="#/features/organizer">How the main thread works</a>
+        </div>
+        <Window shot="thread" alt="Clem’s main thread: a reminder to submit the lab report tomorrow at 9 with Cancel, and a question about the potato in pure water continued in Biology 101." />
+      </section>
 
       <section className="cs-chapter cs-split" aria-labelledby="h-research">
         <div className="cs-words">
@@ -59,7 +77,7 @@ export function Landing() {
       <section className="cs-chapter cs-split" aria-labelledby="h-files">
         <div className="cs-words">
           <h2 id="h-files">Your work stays in Documents\Clem.</h2>
-          <p>Chats, files, flashcards and drafts are plain files on your PC. Link a folder, here or in Google Drive, and Clem reads it in place. When it wants to change a file, it shows you first.</p>
+          <p>Chats, files, flashcards and drafts are plain files on your PC. Link a folder on your PC, or pick files from Google Drive, and Clem reads them in place. When it wants to change a file, it shows you first.</p>
           <a className="cs-link" href="#/features/connected-work">Connected work</a>
         </div>
         <Window shot="files" alt="Clem’s Files page: everything you have added, kept on this PC, private to the device." />

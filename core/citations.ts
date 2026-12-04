@@ -1,6 +1,8 @@
 /** Inline source citations. Models write [[File name.pdf, p. 3]] (page optional);
  *  Clem turns each into a link the chat renders as a chip that opens the source. */
-const pattern = /\[\[([^\]\n]{1,160}?)(?:\s*[,·|]\s*(?:p\.?|pp\.?|page)\s*(\d{1,4})(?:\s*[-–]\s*\d{1,4})?)?\]\]/gi;
+// A model sometimes adds the file's address after the citation, [[notes.pdf, p. 4]](#/app/guc/cms/…), as if it were a
+// link; the chip already opens the file, so that address is dropped instead of being printed after the chip.
+const pattern = /\[\[([^\]\n]{1,160}?)(?:\s*[,·|]\s*(?:p\.?|pp\.?|page)\s*(\d{1,4})(?:\s*[-–]\s*\d{1,4})?)?\]\](?:\((?:#|\/|https?:|source:)[^\s()]*\))?/gi;
 
 export type Citation = { name: string; page?: number };
 

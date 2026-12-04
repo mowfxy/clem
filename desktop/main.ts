@@ -15,6 +15,7 @@ import {askedKind, markdownDocument, unwritten} from "./pdf-document";
 import { failureMemory } from "./repeat-guard";
 import {memoryQuery,replayBudget,retrievalQuery} from "../core/chat-context";
 import {smallTalk} from "../core/chat-intent";
+import { semesterOrder } from "../core/guc/hub";
 import {condenseConversation,briefKey,type Brief} from "./chat-condense";
 import {contextBudget} from "../core/context-budget";
 import {WorkspaceDisk} from "./workspace-disk";
@@ -86,6 +87,7 @@ import { serveHooks } from './engine/hooks';
 /** Routines' webhooks on this PC (desktop/engine/hooks.ts). */
 const HOOK_PORT = Number(process.env.CLEM_HOOK_PORT || 7718);
 import { isClemAction } from '../core/proactivity/tools';
+import { isEditAction } from '../core/workspace-edit';
 import {youtubeCaptions,youtubePlaylist} from './video-captions';
 import {runKinetraTurn,SessionLost,UsageLimit,Transient,type AnswerGates} from './kinetra-turn';
 import {LiveScreen,NOTE_HOLD} from './live-reply';
@@ -148,6 +150,11 @@ import {
   pruneMemory,
   updateMemory,
   unshareScope,
+  profileMemoryText,
+  rolloverPrompt,
+  parseRollover,
+  rolloverSemester,
+  semesterNotes,
   type Learned,
   type MemoryState,
 } from "./memory";
@@ -197,7 +204,7 @@ app.on("window-all-closed", () => app.quit());
 let quitting = false;
 let tray: Tray | undefined;
 const startedInBackground = process.argv.includes("--background");
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
   quitting = true;
   globalShortcut.unregisterAll();
   codex?.stop();
@@ -206,9 +213,18 @@ app.on("before-quit", () => {
   grokAccounts?.stop();
   antigravityAccounts?.stop();
   folderWatcher?.stop();
-  void closeEngines?.();
+  // The engine's database must close before Clem exits (an update starts the new version right after): a PGlite cut off
+  // mid-write, or opened by the new version while this one still writes, can't start again. Quit waits for it (at most
+  // ENGINE_CLOSE_MS), then quits for real; electron-updater installs on that second quit.
+  if (closeEngines && !enginesClosing) {
+    event.preventDefault();
+    enginesClosing = Promise.race([closeEngines().catch(() => {}), new Promise<void>((done) => setTimeout(done, ENGINE_CLOSE_MS))]).finally(() => app.quit());
+  }
 });
-let closeEngines: (() => Promise<void>) | undefined;
+let closeEngines: (() => Promise<void>) | undefined, enginesClosing: Promise<void> | undefined;
+const ENGINE_CLOSE_MS = 8_000;
+/** What the AI is told when the engine itself failed, instead of the raw WebAssembly error (it carries on without it). */
+const engineError = (e: Error) => /Aborted\(|RuntimeError/.test(e?.message || "") ? "Clem's local database had a problem and is being repaired; try this again in a moment. Answer from what you already know." : e?.message || "Something went wrong.";
 const workspaceRoot=app.commandLine.hasSwitch('user-data-dir')?join(app.getPath('userData'),'Workspace'):join(app.getPath('documents'),'Clem');
 const previousSession=app.getPath('sessionData');
 const durableSession=join(workspaceRoot,'Local data');
@@ -383,14 +399,16 @@ void app.whenReady().then(async () => {
    *  sign-in over (the person was signed in to that app, and Claude Code was never authorised). Its own saved session
    *  keeps the person signed in to claude.ai next time; other schemes (claude://) are never followed. */
   const signInDenied=new Set(["media","geolocation","notifications","display-capture","midi","midiSysex","idle-detection","clipboard-read","openExternal","window-management","fileSystem"]);
-  const claudeSignInPage=(url:string)=>{
-    const page=new BrowserWindow({width:520,height:760,title:"Sign in to Claude · Clem",parent:window,autoHideMenuBar:true,backgroundColor:"#1f1f1f",icon:join(__dirname,"../desktop/icon.ico"),
+  const claudeSignInPage=(url:string,landed?:(target:string)=>void,title="Sign in to Claude · Clem")=>{
+    const page=new BrowserWindow({width:520,height:760,title,parent:window,autoHideMenuBar:true,backgroundColor:"#1f1f1f",icon:join(__dirname,"../desktop/icon.ico"),
       webPreferences:{partition:"persist:claude-signin",contextIsolation:true,nodeIntegration:false,sandbox:true}});
     // A plain Chrome identity: Google refuses sign-in to pages it thinks are embedded in an app.
     page.webContents.setUserAgent(page.webContents.getUserAgent().replace(/\s(?:Electron|Clem)\/\S+/g,""));
     const allowed=(target:string)=>{try{const u=new URL(target);return u.protocol==="https:"||(u.protocol==="http:"&&["localhost","127.0.0.1"].includes(u.hostname));}catch{return false;}};
-    page.webContents.on("will-navigate",(event,target)=>{if(!allowed(target))event.preventDefault();});
-    page.webContents.on("will-redirect",(event,target)=>{if(!allowed(target))event.preventDefault();});
+    page.webContents.on("will-navigate",(event,target)=>{landed?.(target);if(!allowed(target))event.preventDefault();});
+    page.webContents.on("will-redirect",(event,target)=>{landed?.(target);if(!allowed(target))event.preventDefault();});
+    // A CLI signing in on the VPS (desktop/engine/vps/cli.ts) hears where the page lands, to pass its code to the server.
+    if(landed)page.webContents.on("did-navigate",(_event,target)=>landed(target));
     // Google and Apple sign-in may open a pop-up; it shares the window's session and rules.
     page.webContents.setWindowOpenHandler(({url:target})=>allowed(target)?{action:"allow",overrideBrowserWindowOptions:{parent:page,autoHideMenuBar:true,webPreferences:{partition:"persist:claude-signin",sandbox:true,contextIsolation:true,nodeIntegration:false}}}:{action:"deny"});
     page.webContents.on("did-create-window",(child)=>{child.webContents.on("will-navigate",(event,target)=>{if(!allowed(target))event.preventDefault();});});
@@ -844,6 +862,46 @@ void app.whenReady().then(async () => {
     }).catch((error) => console.warn("[memory] could not save what was asked:", (error as Error).message));
   }
   /**
+   * A new GUC term: last term's standing ("This semester" in memory: missed quizzes, marks, groups) is folded into a few
+   * lasting lines (desktop/memory.ts rolloverSemester), so the AI stops carrying it. The term is the season most of the
+   * active GUC courses are in; the first time it is only noted. Runs when the window asks (at start and after syncs).
+   */
+  const semesterChecks = new Map<string, Promise<{ term?: string; rolled?: boolean }>>();
+  function checkSemester(owner: string) {
+    const running = semesterChecks.get(owner);
+    if (running) return running;
+    const job = (async () => {
+      if (!engines.has(owner) && !await vault.read("guc-" + owner, undefined)) return {};
+      const courses = await (await engineFor(owner)).courses().catch(() => []);
+      const counts = new Map<string, number>();
+      for (const c of courses) if (c.active && c.season) counts.set(c.season, (counts.get(c.season) || 0) + 1);
+      const term = [...counts].sort((a, b) => b[1] - a[1] || semesterOrder(b[0]) - semesterOrder(a[0]))[0]?.[0];
+      if (!term) return {};
+      const key = "memory-term-" + owner, was = await vault.read<{ term?: string }>(key, {});
+      if (was.term === term) return { term };
+      // First run: note the term. An older term showing (a stale course list) changes nothing.
+      if (!was.term) { await vault.write(key, { term }); return { term }; }
+      if (semesterOrder(term) <= semesterOrder(was.term)) return { term: was.term };
+      const state = await vault.read<MemoryState>("memory-" + owner, await noMemory(owner));
+      const notes = semesterNotes(state);
+      let kept: string[] = [];
+      if (notes.length) {
+        const model = (await vault.read<{ model?: string }>(lastModelKey(owner), {}).catch(() => ({} as { model?: string }))).model;
+        // No answer from the model: keep everything and try again on the next check, rather than dropping the notes.
+        const answer = await quickAsk(owner, model, rolloverPrompt(was.term, notes)).catch(() => null);
+        if (answer === null) return { term: was.term };
+        kept = parseRollover(answer);
+      }
+      await withMemory(owner, async () => { const latest = await vault.read<MemoryState>("memory-" + owner, state); await vault.write("memory-" + owner, rolloverSemester(latest, kept)); });
+      await vault.write(key, { term });
+      if (notes.length) scheduleMemorySync(owner);
+      console.log(`[memory] new term ${term}: folded ${notes.length} notes from ${was.term} into ${kept.length}`);
+      return { term, rolled: true };
+    })().finally(() => semesterChecks.delete(owner));
+    semesterChecks.set(owner, job);
+    return job;
+  }
+  /**
    * After a reply, a short low-effort pass notes durable facts the person shared about themselves.
    * It runs only when the message talks about them, never blocks the chat, and stores learned
    * items as unconfirmed until the person keeps them; "remember that…" is saved as confirmed.
@@ -1154,6 +1212,9 @@ void app.whenReady().then(async () => {
   });
   window = new BrowserWindow({
     show: !startedInBackground,
+    // Started in the tray (--background, the login launch): the page loads and answers but stays hidden until the
+    // window is opened. Electron's default paints it as if on screen, which kept the GPU animating the glass for no one.
+    paintWhenInitiallyHidden: !startedInBackground,
     width: 1440,
     height: 960,
     minWidth: 800,
@@ -1248,8 +1309,18 @@ void app.whenReady().then(async () => {
     vps: () => (vpsSet.get(owner) ? { files: vpsModes.get(owner) === "vps" } : undefined),
     hookBase: () => "http://127.0.0.1:" + HOOK_PORT,
   });
-  const rawEngineFor = (owner: string) => {
+  const rawEngineFor = (owner: string): Promise<Engine> => {
     let engine = engines.get(owner);
+    if (engine && !enginesClosing) {
+      // PGlite crashed while running: that instance can't run a query again, so it's dropped and opened afresh (and
+      // repaired if Postgres can't start: desktop/engine/db.ts openPgliteRepairing).
+      const current = engine;
+      return current.then((e) => {
+        if (!e.broken) return e;
+        if (engines.get(owner) === current) { engines.delete(owner); console.warn("[engine] the database crashed; opening it again"); void e.close().catch(() => {}); }
+        return rawEngineFor(owner);
+      });
+    }
     if (!engine) {
       engine = Engine.open(owner, engineHost(owner));
       engines.set(owner, engine);
@@ -1269,10 +1340,19 @@ void app.whenReady().then(async () => {
         bundle: join(__dirname, "worker"), accountService: config.service, version: app.isPackaged ? app.getVersion() : undefined,
         engineToken: async () => { if ((await auth.user(false))?.id !== owner) return undefined; const r = await auth.cloudFetch("/engine/token", { method: "POST" }); return r.ok ? (await r.json() as { token?: string }).token : undefined; },
         log: (msg) => console.warn(msg),
+        openSignIn: claudeSignInPage,
+        // The provider of the model this PC chats with now; else whichever CLI is signed in here.
+        preferredCli: async () => {
+          const last = (await vault.read<{ model?: string }>(lastModelKey(owner), {}).catch(() => ({} as { model?: string }))).model;
+          if (last) return last.startsWith(GROK_PREFIX) ? "grok" : last.startsWith(ANTIGRAVITY_PREFIX) ? "antigravity" : last.startsWith("claude:") ? "claude" : "codex";
+          return (await (await claudeFor(owner)).status().catch(() => null))?.connected ? "claude" : (await codex.status().catch(() => false)) ? "codex" : undefined;
+        },
         changed: (what) => { void m!.mode().then((mode) => vpsModes.set(owner, mode)); vpsEvent(what); },
         notify: (n) => engineHost(owner).notify(n as Parameters<EngineHost["notify"]>[0]),
       });
       m.workspaceState = () => disk.readState(owner);
+      // The worker's agent answers from the same memory as this PC: what Clem knows about the person goes with the workspace.
+      m.memoryText = async () => profileMemoryText(pruneMemory(await vault.read<MemoryState>("memory-" + owner, await noMemory(owner))));
       vpsManagers.set(owner, m);
     }
     return m;
@@ -1285,6 +1365,8 @@ void app.whenReady().then(async () => {
   routerFor = async (owner) => (await vpsConfigured(owner) ? vpsFor(owner).router() : undefined);
   /** The engine the window's requests reach: the worker's (through the tunnel) while it runs Clem's jobs, else this
    *  one. Only RPC_METHODS go over; everything else is local. */
+  /** CMS files brought from the VPS worker for viewing, per owner and file (see engineFor's `file`). */
+  const remoteFiles = new Map<string, Promise<import("../core/guc/hub").HubFile & { path: string }>>();
   const engineFor = async (owner: string): Promise<Engine> => {
     const engine = await rawEngineFor(owner);
     if (!vpsManagers.has(owner)) return engine;
@@ -1297,10 +1379,27 @@ void app.whenReady().then(async () => {
         if (path === "file") return async (id: string) => {
           const remote = await vpsManagers.get(owner)?.remote();
           if (!remote) return v.call(t, id);
-          const f = await remote.call<{ id: string; name: string; type: string; size: number; stored: boolean; data: string }>("fileBytes", [id]);
-          const dir = join(app.getPath("temp"), "clem-guc", owner); await mkdir(dir, { recursive: true });
-          const p = join(dir, id.replace(/[^\w-]/g, "_") + extname(f.name)); await writeFile(p, Buffer.from(f.data, "base64"));
-          const { data: _data, ...rest } = f; return { ...rest, path: p };
+          // Brought over the tunnel once per file: the hover's warm-up and the click share one transfer, and the copy
+          // is reused while it is still in the temp folder.
+          const key = owner + "\n" + id, held = remoteFiles.get(key);
+          if (held) {
+            const ready = await held.then((f) => statFile(f.path).then(() => f, () => null), () => null);
+            if (ready) return ready;
+            if (remoteFiles.get(key) === held) remoteFiles.delete(key);
+          }
+          let job = remoteFiles.get(key);
+          if (!job) {
+            job = (async () => {
+              const f = await remote.call<{ id: string; name: string; type: string; size: number; stored: boolean; data: string }>("fileBytes", [id]);
+              const dir = join(app.getPath("temp"), "clem-guc", owner); await mkdir(dir, { recursive: true });
+              const p = join(dir, id.replace(/[^\w-]/g, "_") + extname(f.name)); await writeFile(p, Buffer.from(f.data, "base64"));
+              const { data: _data, ...rest } = f; return { ...rest, path: p };
+            })();
+            remoteFiles.set(key, job);
+            const mine = job; mine.catch(() => { if (remoteFiles.get(key) === mine) remoteFiles.delete(key); });
+            if (remoteFiles.size > 200) remoteFiles.delete(remoteFiles.keys().next().value!);
+          }
+          return job;
         };
         if (typeof v !== "function" || !RPC_METHODS.has(path)) return typeof v === "function" ? v.bind(t) : v;
         return async (...args: unknown[]) => { const remote = await vpsManagers.get(owner)?.remote(); return remote ? remote.call(path, args) : v.apply(t, args); };
@@ -1576,6 +1675,8 @@ void app.whenReady().then(async () => {
       if (request.action === "vpsGenerateKey") return m.generate();
       if (request.action === "vpsPasteKey") return m.pasteKey(request.privateKey, request.passphrase);
       if (request.action === "vpsTest") { const t = await m.test(); await reset(); return t; }
+      if (request.action === "vpsCli") return m.connectCli(request.cli);
+      if (request.action === "vpsCliCode") return m.pasteCliCode(request.code);
       if (request.action === "vpsForget") { const r = await m.forget(); vpsManagers.delete(user.id); await reset(); return r; }
       if (request.action === "vpsMove") { const r = await m.move(request.direction); vpsModes.set(user.id, request.direction === "up" ? "vps" : "device"); return r; }
       if (request.action === "vpsAbortMove") { const r = await m.abortMove(); vpsModes.set(user.id, await m.mode()); return r; }
@@ -1586,6 +1687,11 @@ void app.whenReady().then(async () => {
       if (request.action === "vpsModelKey") return m.setModelKey(request.key ? { key: request.key, model: request.model } : undefined);
       if (request.action === "vpsConfirm") return m.tools.confirm(user.id, request.id);
       if (request.action === "vpsCancel") return m.tools.cancel(user.id, request.id);
+      // What the full agent changed on the worker while this PC was off (core/workspace-ops.ts): the window applies it.
+      if (request.action === "vpsOps") return (await vpsConfigured(user.id)) ? m.pullOps(Number(request.after) || 0) : [];
+      if (request.action === "vpsAckOps") return m.ackOps(Number(request.seq) || 0);
+      if (request.action === "vpsPlaceFile") return m.placeVpsFile(String(request.id), String(request.hash), String(request.ext), Number(request.size) || 0);
+      if (request.action === "vpsTexts") return (await vpsConfigured(user.id)) ? m.pushTexts(request.texts && typeof request.texts === "object" ? request.texts : {}) : false;
     }
     // Clem's organizer (desktop/engine/organizer.ts): settings, the window's inbox and Undo, the log, mutes and watches.
     if (request.action.startsWith("pro")) {
@@ -1636,6 +1742,7 @@ void app.whenReady().then(async () => {
         if (request.action === "gucOverview") return { connected: false, syncing: false, counts: { courses: 0, unread: 0, materials: 0, deadlines: 0, grades: 0 } };
         if (request.action === "gucLinks" || request.action === "gucNewCourses" || request.action === "gucInbox") return [];
         if (request.action === "gucNow") return null;
+        if (request.action === "gucSourceExcerpts") return "";
         if (request.action === "gucForgetSubject") return null;
         throw Error("Connect GUC first.");
       }
@@ -1645,12 +1752,19 @@ void app.whenReady().then(async () => {
       if (request.action === "gucSchedule") return engine.schedule(request.weekStart);
       if (request.action === "gucAnnouncements") return engine.announcements({ courseKey: request.courseId, cursor: request.cursor });
       if (request.action === "gucMarkRead") return engine.markRead(request.ids);
+      if (request.action === "gucMarkAllRead") return engine.markAllRead(request.courseId);
+      if (request.action === "gucGradesSeen") return engine.markGradesSeen();
       if (request.action === "gucMaterials") return engine.materials(request.courseId);
       if (request.action === "gucSearch") return engine.search(request.query);
+      if (request.action === "gucSourceExcerpts") return (await engine.status()).connected ? engine.sourceExcerpts(request.answer, request.subjectId) : "";
       if (request.action === "gucGrades") return engine.grades(request.courseId);
       if (request.action === "gucDeadlines") return engine.deadlines();
       if (request.action === "gucTerm") return engine.term();
+      if (request.action === "gucGradePlans") return engine.gradePlans(request.courseId);
+      if (request.action === "gucSaveGradePlan") return engine.saveGradePlan(request.courseId, request.plan ?? null, "you");
+      if (request.action === "gucEditGradeItem") return engine.editGradeItem(request.courseId, request.part, request.item, request.change, "you");
       if (request.action === "gucMail") return engine.mail();
+      if (request.action === "gucMailMessage") return engine.mailMessage(request.id);
       if (request.action === "gucNow") return (await engine.status()).connected ? engine.now() : null;
       if (request.action === "gucFile") { const { path: _path, ...file } = await engine.file(request.materialId); return file; }
       if (request.action === "gucLinks") return engine.links();
@@ -1867,6 +1981,7 @@ void app.whenReady().then(async () => {
       await changeMemory((state) => forgetMemory(state, [request.ids || request.id].flat()));
       return { ok: true };
     }
+    if (request.action === "memorySemester") return checkSemester(user.id);
     if (request.action === "memoryForgetNotes") {
       await changeMemory((state) => request.items.reduce((next, item) => forgetNotes(next, item.id, item.notes), state));
       return { ok: true };
@@ -2546,23 +2661,23 @@ void app.whenReady().then(async () => {
       };
       const renderPages = async (bytes: Uint8Array, pages: number[], name = "edited PDF", size?: number) => (await windowTask("render", { bytes, pages, name, size })).images.map((i) => ({ name: i.name, image: new Uint8Array(Buffer.from(i.data, "base64")) }));
       const tools = async (tool: any) => {
-        // A watch ("tell me when the midterm room is posted"): kept by the organizer, answered with its card.
-        if (tool?.action === "clem.watch" || tool?.action === "clem.unwatch") {
-          const o = (await engineFor(user.id)).organizer;
-          if (tool.action === "clem.unwatch") { await o.stopWatch(String(tool.id || "")); return { ok: true }; }
-          if (typeof tool.text !== "string" || tool.text.trim().length < 3) return { error: "Say what to watch for in \"text\"." };
-          const spaces = ((await disk.readState(user.id).catch(() => null))?.spaces || []) as { id: string; name: string; kind?: string; description?: string }[];
-          const w = await o.watch(tool.text.slice(0, 300), spaces.map((s) => ({ id: s.id, name: s.name, ...(/^[A-Z]{2,5} ?\d{3}/.test(s.description || "") ? { code: s.description!.match(/^[A-Z]{2,5} ?\d{3}/)![0] } : {}) })), { repeat: tool.repeat === true, channel: tool.push === false ? "app" : "push" });
-          return { ok: true, watch: w, card: "Put this card in your reply so they can stop it:\n```clem-card\n" + JSON.stringify({ type: "watch", id: w.id, text: w.text }) + "\n```" };
+        // Schedule, reminders, study time, watches, routines, and what the person steers by text (mute, unmute, undo):
+        // the organizer runs them (core/proactivity/tools.ts), the same way from Telegram and on the VPS worker.
+        // Files, folders, subjects and projects, plan tasks (core/workspace-edit.ts): the window owns the workspace, so it
+        // applies the change and says what it did.
+        if (isEditAction(tool?.action)) {
+          try { return (await windowTask("edit", { ...tool, here: spaceOf ?? null })).data; }
+          catch (e) { return { error: (e as Error).message || "Clem couldn't make that change." }; }
         }
-        // Schedule, reminders and study time (core/proactivity/tools.ts): the organizer runs them.
         if (isClemAction(tool?.action)) {
-          return (await engineFor(user.id)).organizer.tool(tool, { scope: spaceOf }).catch((e: Error) => ({ error: e.message }));
+          return engineFor(user.id).then((e) => e.organizer.tool(tool, { scope: spaceOf })).catch((e: Error) => ({ error: engineError(e) }));
         }
         // Telegram: the pair card, and a CMS file sent to the paired chat ("send me lecture 3 slides").
         if (typeof tool?.action === "string" && tool.action.startsWith("telegram.")) {
           const spaces = ((await disk.readState(user.id).catch(() => null))?.spaces || []) as { id: string; name: string; kind?: string; description?: string; examDate?: string }[];
-          return runTelegramTool({ engine: await engineFor(user.id), owner: user.id, subjects: spaces.filter((s) => s.kind === "subject"), scope: request.scope?.startsWith("subject:") ? spaceOf : undefined }, tool);
+          const engine = await engineFor(user.id).catch((e: Error) => e);
+          if (engine instanceof Error) return { error: engineError(engine) };
+          return runTelegramTool({ engine, owner: user.id, subjects: spaces.filter((s) => s.kind === "subject"), scope: request.scope?.startsWith("subject:") ? spaceOf : undefined }, tool);
         }
         // The person's VPS (desktop/engine/vps/tools.ts): anything that could change it waits for their tap on a card.
         if (isVpsAction(tool?.action)) {
@@ -2573,7 +2688,9 @@ void app.whenReady().then(async () => {
         if (isGucAction(tool?.action)) {
           if (!engines.has(user.id) && !await vault.read("guc-" + user.id, undefined)) return { error: "GUC isn't connected. The person can connect it in Settings → Connectors → GUC." };
           const spaces = ((await disk.readState(user.id).catch(() => null))?.spaces || []) as { id: string; name: string; kind?: string; description?: string; examDate?: string }[];
-          return runGucTool({ engine: await engineFor(user.id), owner: user.id, subjects: spaces.filter((s) => s.kind === "subject"), scope: request.scope?.startsWith("subject:") ? spaceOf : undefined, changed: () => gucProgress({ phase: "done", done: 1, total: 1, label: "Up to date" }) }, tool);
+          const engine = await engineFor(user.id).catch((e: Error) => e);
+          if (engine instanceof Error) return { error: engineError(engine) };
+          return runGucTool({ engine, owner: user.id, subjects: spaces.filter((s) => s.kind === "subject"), scope: request.scope?.startsWith("subject:") ? spaceOf : undefined, changed: () => gucProgress({ phase: "done", done: 1, total: 1, label: "Up to date" }) }, tool);
         }
         // A file named by its path in the working folder ("Subjects/Physics/Week 1/notes.pdf") is that Clem file, whichever
         // subject or project it is in: the window opens it by its id. Any other path is the file of that name.

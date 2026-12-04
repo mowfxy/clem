@@ -5,7 +5,8 @@
 .picker-trigger:disabled{opacity:.5;cursor:default}
 .picker-trigger>svg{color:#8f8e87;flex:none;transition:transform .2s}
 .picker-trigger[aria-expanded=true]>svg{transform:rotate(180deg)}
-.picker-trigger-name{overflow:hidden;text-overflow:ellipsis;max-width:170px}
+/* Its own line height: the trigger's 1 would make the clipping box as tall as the letters, cutting off g, y and p. */
+.picker-trigger-name{overflow:hidden;text-overflow:ellipsis;max-width:170px;line-height:1.4}
 .picker-trigger-effort{flex:none;padding:3px 7px;border-radius:6px;background:#ffffff0d;color:#aeada5;font-size:12px;line-height:1}
 .picker-trigger-effort[data-level=high],.picker-trigger-effort[data-level=xhigh],.picker-trigger-effort[data-level=ultra]{background:#ffffff1a;color:#f4f3ee}
 .picker-trigger-effort[data-level=low],.picker-trigger-effort[data-level=minimal]{background:#ffffff08;color:#8f8e87}

@@ -73,6 +73,18 @@ test('every maths dialect becomes remark-math dollars, prices and code stay as w
   assert.match(normalizeMath('\\begin{align}\na &= b\n\\end{align}'), /^\n\$\$\n\\begin\{align\}/);
 });
 
+test('display maths in a list item keeps the item indentation, so the next line is not turned into a code block', () => {
+  const out = normalizeMath('- **Open pipe:**\n    $$f_n = n f_1$$\n    *(At $n=1$, the centre.)*\n- **Closed:** \\[ f = 3f_1 \\]\n  Next.');
+  assert.match(out, /\n {4}\$\$\n {4}f_n = n f_1\n {4}\$\$\n/);
+  assert.match(out, /\n {2}\$\$\n {2}f = 3f_1\n {2}\$\$\n/);
+  assert.doesNotMatch(out, /\n\$\$/);
+});
+
+test('an address the model adds after a citation is dropped, not printed after the chip', async () => {
+  const { linkCitations } = await import('../core/citations.ts');
+  assert.equal(linkCitations('mode [[Chapter 18 notes, p. 4]](#/app/guc/cms/399%3A70/286010).'), 'mode [Chapter 18 notes · p. 4](source:Chapter%2018%20notes#p=4).');
+});
+
 test('chats get a one-line summary from a hidden marker, with a readable fallback', () => {
   const reply = takeTitle('Answer.\n\n<!--title: Partial Derivatives-->\n<!--summary: Why $\\partial z/\\partial x$ is a slope along x, with an example at (1, 1).-->');
   assert.equal(reply.content, 'Answer.'); assert.equal(reply.title, 'Partial Derivatives');

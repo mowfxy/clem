@@ -23,7 +23,7 @@ async function open(o: { owner?: string; text?: TextCacheOptions } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "clem-ai-")), owner = o.owner || "owner-a";
   const files = { [U("lecture-3.pdf")]: await fixtureBytes("lecture.pdf"), [U("lecture-1.pdf")]: await fixtureBytes("lecture.pdf"), [U("deck.pptx")]: await fixtureBytes("deck.pptx") };
   const guc = fakeGuc(site(), { files });
-  const engine = await Engine.open(owner, host({ files: join(dir, "Files"), temp: join(dir, "temp") }), { http: guc.http, sleep: noWait, memory: true, jobs: false, text: o.text });
+  const engine = await Engine.open(owner, host({ files: join(dir, "Files"), temp: join(dir, "temp"), reader: true }), { http: guc.http, sleep: noWait, memory: true, jobs: false, text: o.text });
   await engine.connect("student.name", "secret");
   await engine.link("subj-emb", "1201:64");
   await engine.link("subj-mp", "1202:64");
@@ -233,4 +233,67 @@ test("end to end: a CLI's kinetra tool call over MCP reaches the GUC tools", asy
     assert.equal(body.result.isError, false);
     assert.match(body.result.content[0].text, /CSEN 701[^]*Lecture 3\.pdf/);
   } finally { endpoint.close(); kinetraMcp.close(); await t.close(); }
+});
+
+test("save: a CMS file is saved only when asked (guc.save), once; reading never saves", async () => {
+  const t = await open();
+  try {
+    await t.run({ action: "guc.read", file: "900301" });
+    assert.equal((await t.engine.db.query("select * from file_objects")).length, 0, "guc.read saves nothing");
+    const saved = await t.run({ action: "guc.save", file: "900301" }) as string;
+    assert.match(saved, /^Saved Lecture 3\.pdf to their files \(under its subject\)/);
+    const rows = await t.engine.db.query<{ subject_id: string }>("select subject_id from file_objects");
+    assert.deepEqual(rows.map((r) => r.subject_id), ["subj-emb"], "only the file asked for, under the course's subject");
+    const before = t.binaries();
+    assert.match(await t.run({ action: "guc.save", file: "900301" }) as string, /^Already saved/);
+    assert.equal(t.binaries(), before, "saved and unchanged: not downloaded again");
+    assert.match(String((await t.run({ action: "guc.save", file: "deck1", drive: "Uni/CSEN 701" }) as { error: string }).error), /Google Drive isn't connected/, "Drive needs connecting; the file is still saved");
+  } finally { await t.close(); }
+});
+
+test("mail: the Inbox lists with previews (the baseline too) and one message opens in full", async () => {
+  const t = await open();
+  try {
+    const list = await t.run({ action: "guc.mail" }) as string;
+    assert.match(list, /Student Affairs: Welcome back[^\n]*— Classes start Saturday\./);
+    const id = /^- ([\w-]+) ·/m.exec(list)![1];
+    const one = await t.run({ action: "guc.mail", id }) as string;
+    assert.match(one, /^From: Student Affairs[^]*Subject: Welcome back[^]*\n\nClasses start Saturday\.$/);
+    assert.ok("error" in (await t.run({ action: "guc.mail", id: "nope" }) as object));
+  } finally { await t.close(); }
+});
+
+test("guc.settings everywhere: one answer covers every linked course and the ones linked later", async () => {
+  const t = await open();
+  try {
+    const out = await t.run({ action: "guc.settings", everywhere: true, saveText: "everything" }) as string;
+    assert.match(out, /^Updated all 2 linked courses, and every course linked later/, out);
+    for (const id of ["subj-emb", "subj-mp"]) assert.equal((await t.engine.subject(id)).settings.save.kinds.videos, true, id);
+    assert.equal((await t.engine.subject("subj-never-seen")).settings.save.kinds.videos, true, "a subject with no settings of its own starts from it");
+    // One subject can still differ, and the rest keep the answer for all.
+    await t.run({ action: "guc.settings", subject: "Embedded", save: { videos: false } });
+    assert.equal((await t.engine.subject("subj-emb")).settings.save.kinds.videos, false);
+    assert.equal((await t.engine.subject("subj-mp")).settings.save.kinds.videos, true);
+    assert.equal((await t.engine.subject("subj-never-seen")).settings.save.kinds.videos, true);
+    assert.match((await t.run({ action: "guc.settings", everywhere: true, checkText: "every day at 9pm" }) as { error: string }).error, /For every course/);
+    assert.match((await t.run({ action: "guc.settings", everywhere: true, saveText: "the blue ones" }) as { error: string }).error, /couldn't read/);
+  } finally { await t.close(); }
+});
+
+test("guc.fix corrects a Coming up item the person asked about, and says plainly when there is none", async () => {
+  const t = await open();
+  try {
+    assert.equal(gucAction("guc.update_deadline"), "guc.fix");
+    const said = await t.run({ action: "guc.fix", id: "#/app/guc/deadlines/d2", title: "Quiz 2", due: "2026-11-26 16:30", place: "H17" }) as string;
+    assert.match(said, /^Updated in Coming up: Quiz 2 · Thursday 26 Nov at 16:30 · H17/);
+    const d2 = (await t.engine.deadlines()).find((d) => d.id === "d2")!;
+    assert.equal(d2.kind, "quiz");
+    assert.equal(d2.timeKnown, true);
+    assert.equal(d2.place, "H17");
+    assert.match(await t.run({ action: "guc.deadlines", range: "month" }) as string, /\[quiz\] Quiz 2 · [^\n]*H17/);
+    const none = await t.run({ action: "guc.fix", id: "nope", due: "2026-11-26" }) as { error: string };
+    assert.match(none.error, /No Coming up item[^]*don't say anything changed/);
+    assert.ok("error" in (await t.run({ action: "guc.fix", id: "d2" }) as object), "nothing to change is an error");
+    assert.ok("error" in (await t.run({ action: "guc.fix", id: "d2", due: "26/11" }) as object), "a date it can't read is an error");
+  } finally { await t.close(); }
 });

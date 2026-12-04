@@ -109,6 +109,8 @@
 /* Before the first message the box sits right under the introduction, as on a new chat, instead of at the window's foot. */
 .pj .pj-chat.is-empty{min-height:0}
 .pj .pj-chat.is-empty .pj-composer{position:relative;margin-top:6px}
+/* The blurred veil fades messages out under a box at the window's foot; mid-page it only draws a dark band with a hard edge. */
+.pj .pj-chat.is-empty .pj-composer::before{display:none}
 .pj-intro-art{width:220px;height:auto;margin:0 auto -4px;color:#dcdad2}
 .pj-intro-art svg{display:block;width:100%;height:auto}
 .pj-intro h2{margin:0;font:400 28px/1.2 var(--serif-display);color:var(--pj-ink);letter-spacing:var(--track-display,0)}

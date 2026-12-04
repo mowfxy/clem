@@ -73,6 +73,28 @@ const ch4 = { id: "c-methane", title: "Why methane is a tetrahedron", spaceId: "
   { id: "m1", role: "user", at: now - 1900e3, content: "/visual why is methane shaped like a tetrahedron?" },
   { id: "m2", role: "assistant", at: now - 1800e3, model: "claude:sonnet", content: "The four bonding pairs around carbon push each other as far apart as they can, which puts the hydrogens at the corners of a tetrahedron, 109.5° apart. Turn it and look down any bond.\n\n```visual\n" + JSON.stringify(methane) + "\n```" },
 ] };
+// The main thread: one long conversation with Clem's organizer, as a day of it reads by late afternoon. Every post is
+// what the organizer posts (Clem's words above its card); the line statuses come from proStatus below.
+const at = (h, m = 0, plusDays = 0) => { const d = new Date(now + plusDays * DAY); d.setHours(h, m, 0, 0); return d; };
+const weekday = new Date(now).toLocaleDateString("en-GB", { weekday: "long" });
+const card = (c) => "```clem-card\n" + JSON.stringify(c) + "\n```";
+const mainThread = { id: "main-sam", kind: "main", title: "Clem", titled: true, renamed: true, pinned: true, spaceId: null, updated: now - 15 * 60e3, messages: [
+  { id: "mt1", role: "assistant", at: +at(7, 30), content: "Morning, Sam. The osmosis write-up is due tomorrow, so it gets your first free hour. Biology is twelve days out, so your six due cards are in today too.\n\n" + card({ type: "organizer", title: `Your ${weekday}, planned`, when: "morning", lines: [
+    { time: "09:00", text: "Osmosis lab write-up", space: "Biology 101", key: "block:osmosis" },
+    { time: "11:30", text: "Review 6 flashcards", space: "Biology 101", key: "block:cards" },
+    { time: "14:00", text: "Circuits lab", space: "Circuits" },
+    { time: "16:00", text: "Ratio test problem set", space: "Calculus II", key: "block:ratio" },
+  ] }) },
+  { id: "mt2", role: "assistant", at: +at(10, 5), content: "Your Circuits lab today is off, so I gave its slot to the Thevenin problem set. The make-up date isn’t out yet; I’ll tell you when it is.\n\n" + card({ type: "organizer", title: "Since you last looked", when: "event", lines: [
+    { text: "Today’s Circuits lab is cancelled. A make-up will be announced.", space: "Circuits", key: "change:lab" },
+    { time: "14:00", text: "Thevenin problem set, moved into the free slot", space: "Circuits", key: "move:thevenin" },
+    { text: "Also new: Lecture 6 slides in Circuits" },
+  ] }) },
+  { id: "mt3", role: "user", at: now - 2 * 3600e3, content: "remind me to submit the lab report tomorrow at 9" },
+  { id: "mt4", role: "assistant", at: now - 2 * 3600e3 + 4000, content: "Done. I’ll remind you here, on your desktop and on Telegram.\n\n" + card({ type: "reminder", title: "Submit the lab report", id: "r-lab", at: at(9, 0, 1).toISOString(), space: "Biology 101" }) },
+  { id: "mt5", role: "user", at: now - 20 * 60e3, content: "why did my potato gain mass in pure water?" },
+  { id: "mt6", role: "assistant", at: now - 20 * 60e3 + 3000, content: "That’s your osmosis lab, so I’m answering in Biology 101, next to your handout.\n\n" + card({ type: "handoff", spaceId: "bio", spaceName: "Biology 101", spaceKind: "subject", chatId: "c-osmosis", title: "Why did the potato gain mass in pure water?", reason: "match" }) },
+] };
 const seed = (title, spaceId, ago, question, answer) => ({ id: id("c"), title, spaceId, titled: true, updated: now - ago * DAY, messages: [{ id: id("m"), role: "user", content: question, at: now - ago * DAY }, { id: id("m"), role: "assistant", content: answer, at: now - ago * DAY }] });
 const workspace = {
   name: "Sam",
@@ -90,7 +112,7 @@ const workspace = {
     { id: "draft", name: "Stability report draft.docx", size: 240e3, type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", created: now - 2 * DAY, spaceId: "report" },
   ],
   chats: [
-    ch4, osmosis, cable,
+    mainThread, ch4, osmosis, cable,
     seed("Krebs cycle in plain words", "bio", 1, "Explain the Krebs cycle simply.", "The Krebs cycle runs inside mitochondria and strips energy from acetyl-CoA."),
     seed("Ratio test or root test?", "calc", 2, "When do I use the ratio test?", "Reach for it when factorials or exponentials appear."),
     seed("Phase margin against load", "report", 3, "How much margin is enough?", "Aim for about 60 degrees."),
@@ -156,6 +178,15 @@ try {
       if (r.action === "models") return models;
       if (r.action === "memoryAll") return { enabled: true, records: [] };
       if (r.action === "folders" || r.action === "foldersAll" || r.action === "folderChanges") return [];
+      // The engine, as scripts/verify/fixture-engine.mjs answers it, with the organizer's line statuses for the thread.
+      const counts = { courses: 0, unread: 0, materials: 0, deadlines: 0, grades: 0 }, off = { connected: false, syncing: false, courses: 0, linked: 0, counts };
+      if (r.action === "proStatus") return Object.fromEntries((r.keys || []).map((k) => [k, /^change:/.test(k) ? "said" : "applied"]));
+      if (r.action === "proInbox") return { posts: [], apply: [] };
+      if (r.action === "proReminders") { const d = new Date(Date.now() + 864e5); d.setHours(9, 0, 0, 0); return [{ id: "r-lab", text: "Submit the lab report", at: +d, spaceId: "bio" }]; }
+      if (["proLog", "proWatches", "proMutes", "gucInbox", "gucNewCourses", "gucLinks", "gucCourses"].includes(r.action)) return [];
+      if (r.action === "gucStatus" || r.action === "gucOverview") return off;
+      if (r.action === "tgStatus") return { configured: true, paired: { username: "sam" } };
+      if (r.action === "vpsStatus") return { connected: false, storage: { mode: "device", device: 0, vps: 0, cache: 0, cap: 2 * 1024 ** 3, pinned: 0, files: { device: 0, vps: 0 } }, worker: { enabled: false, installed: false, runner: "desktop", model: "none" }, passwordAllowed: false };
       return {};
     });
     protocol.unhandle("clem");
@@ -176,8 +207,21 @@ try {
   const nav = (label) => page.locator(".sidebar .nav-item", { hasText: label }).click({ timeout: 4000 }).catch((e) => log.push(String(e.message).split("\n")[0]));
   const open = (title) => page.locator(".history-title", { hasText: title }).first().click({ timeout: 4000 }).catch((e) => log.push(String(e.message).split("\n")[0]));
   const tour = async (suffix) => {
-    await nav("New chat");
+    await nav("Home");
     await capture("home" + suffix);
+    await nav("Clem");
+    await page.locator(".chat-view.main-thread").waitFor({ timeout: 6000 }).catch(() => log.push("no main thread"));
+    for (let i = 0; i < 6; i++) { await page.locator(".workspace").evaluate((el) => { el.scrollTop = el.scrollHeight; }).catch(() => {}); await page.waitForTimeout(300); }
+    await page.getByRole("button", { name: /Jump to latest/ }).click({ timeout: 1500 }).catch(() => {});
+    await page.waitForTimeout(1200);
+    await capture("thread" + suffix);
+    await page.locator(".workspace").evaluate((el) => { el.scrollTop = 0; }).catch(() => {});
+    await page.waitForTimeout(900);
+    await capture("brief" + suffix);
+    await page.keyboard.press("Control+,");
+    await page.locator(".st-nav button", { hasText: "Proactivity" }).click({ timeout: 4000 }).catch(() => log.push("no Proactivity"));
+    await capture("proactivity" + suffix);
+    await page.keyboard.press("Escape");
     await open("Osmosis lab");
     await page.waitForTimeout(700);
     await page.getByText("Source check").first().click({ timeout: 3000 }).catch(() => log.push("no source check"));
@@ -210,14 +254,11 @@ try {
     await capture("models" + suffix);
     await page.keyboard.press("Escape");
   };
-  await page.evaluate(() => { localStorage.setItem("clem-theme", "dark"); location.reload(); });
+  // The website is night only. Biology, Chemistry and the report are unfolded in the sidebar, so their chats show.
+  await page.evaluate(() => { localStorage.setItem("clem-theme", "dark"); localStorage.setItem("clem-sidebar-open", JSON.stringify(["bio", "chem", "report"])); location.reload(); });
   await page.waitForTimeout(1200);
   await page.locator(".greeting-row").waitFor({ timeout: 20000 }).catch(() => {});
-  await tour("-dark");
-  await page.evaluate(() => { localStorage.setItem("clem-theme", "light"); location.reload(); });
-  await page.waitForTimeout(1200);
-  await page.locator(".greeting-row").waitFor({ timeout: 20000 }).catch(() => {});
-  await tour("-light");
+  await tour("");
 } finally {
   console.log(log.length ? log.slice(0, 30).join("\n") : "no problems logged");
   await app.close().catch(() => {});

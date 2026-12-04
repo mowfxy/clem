@@ -58,7 +58,7 @@ export function toolRequest(text: string): Record<string, unknown> | null {
   }
 }
 // Kinetra's own actions, the file tools (core/file-tools.ts) and GUC's (core/guc/ai-tools.ts).
-export const ACTIONS = new Set(["call", "pdf", "docx", "pptx", "xlsx", "file", "image", "open", "recipes", "api", "skill", "help", "files", "read", "search", "look", "regions", "crop", "editpdf", "find", "attach", "batch", ...GUC_ACTIONS, "clem.watch", "clem.unwatch", ...CLEM_ACTIONS, ...TELEGRAM_ACTIONS, ...VPS_ACTIONS]);
+export const ACTIONS = new Set(["call", "pdf", "docx", "pptx", "xlsx", "file", "image", "open", "recipes", "api", "skill", "help", "files", "read", "search", "look", "regions", "crop", "editpdf", "find", "attach", "batch", "study", ...GUC_ACTIONS, "clem.watch", "clem.unwatch", ...CLEM_ACTIONS, ...TELEGRAM_ACTIONS, ...VPS_ACTIONS]);
 const START = /(?:```(?:json)?\s*)?\{\s*"kinetra"\s*:/g;
 /** Index just past the JSON object that opens at `start`, or -1 when it never closes. Strings are skipped. */
 function objectEnd(text: string, start: number) {
@@ -357,7 +357,7 @@ export const BATCH_NOTE = "Your last steps each asked for one request. Each step
 /** Requests that only read or compute: quick, and never depend on a file being made. */
 /** A result with a note for the model added to it. */
 const withNote = (r: any, note: string) => r && typeof r === "object" && !Array.isArray(r) ? { ...r, note: typeof r.note === "string" ? r.note + " " + note : note } : { result: r, note };
-const QUICK = new Set(["call", "read", "search", "files", "look", "regions", "crop", "recipes", "find", "help", "api", "skill", "open", ...GUC_ACTIONS.filter((a) => a !== "guc.settings"), "clem.calendar", "clem.reminders", "vps.service_status", "vps.read_file"]);
+const QUICK = new Set(["call", "read", "search", "files", "look", "regions", "crop", "recipes", "find", "help", "api", "skill", "open", ...GUC_ACTIONS.filter((a) => a !== "guc.settings" && a !== "guc.fix"), "clem.calendar", "clem.reminders", "vps.service_status", "vps.read_file"]);
 // editpdf makes or revises a file like the others: two at once would both read the same stored edits and Undo copy.
 const IN_ORDER = new Set(["pdf", "docx", "pptx", "xlsx", "file", "image", "editpdf", "look", "open", "attach"]);
 /**

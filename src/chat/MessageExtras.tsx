@@ -19,7 +19,7 @@ export function exportTitle(content: string, fallback: string) {
   return (heading || fallback || 'Clem document').replace(/[*_`#]/g, '').trim().slice(0, 120);
 }
 
-export function MessageTools({ content, models, model, onReview, onVerify, canVerify, busy, title = '', onExport, at }: { at?: number; content: string; models: Model[]; model?: string; onReview: (model: string) => void; onVerify?: () => void; canVerify: boolean; busy: boolean; title?: string; onExport?: (format: 'pdf' | 'docx' | 'pptx', content: string, title: string) => Promise<void> }) {
+export function MessageTools({ content, models, model, onReview, onVerify, canVerify, busy, title = '', onExport, at, bookmarked, onBookmark }: { bookmarked?: boolean; onBookmark?: () => void; at?: number; content: string; models: Model[]; model?: string; onReview?: (model: string) => void; onVerify?: () => void; canVerify: boolean; busy: boolean; title?: string; onExport?: (format: 'pdf' | 'docx' | 'pptx', content: string, title: string) => Promise<void> }) {
   const [copied, setCopied] = useState(false), [menu, setMenu] = useState(false), [exporting, setExporting] = useState<'menu' | 'pdf' | 'docx' | 'pptx' | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   // Menus open upward when the answer sits low in the window, so they are never hidden under the composer.
@@ -31,9 +31,10 @@ export function MessageTools({ content, models, model, onReview, onVerify, canVe
   const plain = content.replace(/```(?:visual|check|edit)[\s\S]*?(?:```|$)/g, '').trim();
   return <div className="message-tools" ref={wrap}>
     <button type="button" aria-label={copied ? 'Copied' : 'Copy answer'} aria-description="Copy" onClick={() => void copyText(plain).then(ok => { if (!ok) return; setCopied(true); setTimeout(() => setCopied(false), 1400); })}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
-    {reviewers.length > 0 && <button type="button" aria-label="Second opinion" aria-description="Second opinion" aria-expanded={menu} disabled={busy} onClick={() => { place(); setMenu(!menu); }}><Icon name="compare" size={16} /><span>Second opinion</span></button>}
+    {onReview && reviewers.length > 0 && <button type="button" aria-label="Second opinion" aria-description="Second opinion" aria-expanded={menu} disabled={busy} onClick={() => { place(); setMenu(!menu); }}><Icon name="compare" size={16} /><span>Second opinion</span></button>}
     {canVerify && onVerify && <button type="button" aria-label="Check against sources" aria-description="Check against your sources" disabled={busy} onClick={onVerify}><Icon name="verify" size={16} /><span>Check sources</span></button>}
     {onExport && <button type="button" aria-label="Export" aria-description="Export as a document" aria-expanded={exporting === 'menu'} disabled={busy || (!!exporting && exporting !== 'menu')} onClick={() => { place(); setMenu(false); setExporting(exporting === 'menu' ? null : 'menu'); }}><Icon name="download" size={16} /><span>{exporting && exporting !== 'menu' ? 'Exporting…' : 'Export'}</span></button>}
+    {onBookmark && <BookmarkButton on={!!bookmarked} onToggle={onBookmark} />}
     {exporting === 'menu' && <div className={'review-menu export-menu' + (up ? ' up' : '')} role="menu">
       <p>Save this answer as a formatted document</p>
       <button role="menuitem" onClick={() => void exportAs('pdf')}><span>PDF document</span><small>Typeset, A4</small></button>
@@ -42,7 +43,7 @@ export function MessageTools({ content, models, model, onReview, onVerify, canVe
     </div>}
     {menu && <div className={'review-menu' + (up ? ' up' : '')} role="menu">
       <p>Ask another model to review this answer</p>
-      {reviewers.slice(0, 6).map((m, i) => <button key={m.id} role="menuitem" onClick={() => { setMenu(false); onReview(m.id); }}><span>{m.name}</span>{i === 0 && <small>{m.provider !== models.find(x => x.id === model)?.provider ? 'Different provider' : m.id !== model ? 'Different model' : 'Fresh context'}</small>}</button>)}
+      {reviewers.slice(0, 6).map((m, i) => <button key={m.id} role="menuitem" onClick={() => { setMenu(false); onReview?.(m.id); }}><span>{m.name}</span>{i === 0 && <small>{m.provider !== models.find(x => x.id === model)?.provider ? 'Different provider' : m.id !== model ? 'Different model' : 'Fresh context'}</small>}</button>)}
     </div>}
     <MessageTime at={at} />
   </div>;
@@ -105,13 +106,14 @@ export function MessageTime({ at }: { at?: number }) {
 }
 
 /** Copy, retry and edit under a message the person sent. Retry and Edit answer it again, interrupting a running answer. */
-export function UserMessageTools({ content, onRetry, onEdit, at }: { content: string; onRetry: () => void; onEdit: () => void; at?: number }) {
+export function UserMessageTools({ content, onRetry, onEdit, at, bookmarked, onBookmark }: { content: string; onRetry: () => void; onEdit: () => void; at?: number; bookmarked?: boolean; onBookmark?: () => void }) {
   const [copied, setCopied] = useState(false);
   return <div className="message-tools user-tools">
     <MessageTime at={at} />
     <button type="button" aria-label={copied ? 'Copied' : 'Copy message'} aria-description="Copy" onClick={() => void copyText(content).then(ok => { if (!ok) return; setCopied(true); setTimeout(() => setCopied(false), 1400); })}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
     <button type="button" aria-label="Retry" aria-description="Answer this again" onClick={onRetry}><Icon name="refresh" size={16} /></button>
     <button type="button" aria-label="Edit" aria-description="Edit and send again" onClick={onEdit}><Icon name="rename" size={16} /></button>
+    {onBookmark && <BookmarkButton on={!!bookmarked} onToggle={onBookmark} />}
   </div>;
 }
 
@@ -131,4 +133,9 @@ export function UserMessageEdit({ content, onCancel, onSend }: { content: string
       <button type="button" className="send" disabled={!ready} onClick={() => onSend(text)}>Send</button>
     </div>
   </div>;
+}
+
+/** Bookmarks a message: it joins the list in the chat's top-right corner (src/chat/Bookmarks.tsx). */
+function BookmarkButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return <button type="button" className={`bookmark-toggle ${on ? 'on' : ''}`} aria-pressed={on} aria-label={on ? 'Remove bookmark' : 'Bookmark'} aria-description={on ? 'Remove bookmark' : 'Bookmark this message'} onClick={onToggle}><Icon name="bookmark" size={16} /></button>;
 }

@@ -104,7 +104,7 @@ export function SitePage({ route, children, className = '' }: { route: string; c
   );
 }
 
-export type Shot = 'home' | 'chat' | 'cited' | 'visual' | 'ringing' | 'subjects' | 'subject' | 'flashcards' | 'plan' | 'visuals' | 'files' | 'models' | 'welcome';
+export type Shot = 'home' | 'thread' | 'brief' | 'proactivity' | 'chat' | 'cited' | 'visual' | 'ringing' | 'subjects' | 'subject' | 'flashcards' | 'plan' | 'visuals' | 'files' | 'models' | 'welcome';
 
 /** A real capture of the desktop app: always the whole window, never cropped. */
 export function Window({ shot, alt, caption, eager = false, className = '' }: { shot: Shot; alt: string; caption?: ReactNode; eager?: boolean; className?: string }) {
