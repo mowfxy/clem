@@ -34,7 +34,7 @@ for (const [what, n, when] of rows) console.log(`  ${String(n).padStart(6)}  ${w
 
 // A loop that fires as fast as the model answers (one call every 5 s) for an hour, before and after the guard.
 console.log("\nA runaway loop for one hour (a call every 5 s, each the same request), tokens spent:");
-const perCall: Record<UsageSource, number> = { telegram: t(systemPrompt(telegramGuide())) + t(tgPrompt), briefing: t(systemPrompt(ownGuide())) + t(tgPrompt), sweep: t(systemPrompt(ORGANIZER_GUIDE)) + 1500, reader: 6000, side: t(extractionInstructions) + 300, condense: t(fold.map((m) => m.content).join("\n")), job: t(systemPrompt(ROUTINE_SYSTEM)) + 1000 };
+const perCall: Record<UsageSource, number> = { telegram: t(systemPrompt(telegramGuide())) + t(tgPrompt), briefing: t(systemPrompt(ownGuide())) + t(tgPrompt), sweep: t(systemPrompt(ORGANIZER_GUIDE)) + 1500, reader: 6000, side: t(extractionInstructions) + 300, naming: 900, condense: t(fold.map((m) => m.content).join("\n")), job: t(systemPrompt(ROUTINE_SYSTEM)) + 1000 };
 for (const source of Object.keys(LIMITS) as UsageSource[]) {
   for (const same of [true, false]) {
     let clock = 0, ran = 0;

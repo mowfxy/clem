@@ -5,7 +5,7 @@ import { estimate, fingerprint, LIMITS, UsageBlocked, UsageGuard, weigh, type Us
 const clock = () => { let t = 1_000_000; return { now: () => t, add: (ms: number) => { t += ms; } }; };
 const only = (l: Partial<UsageLimits>): Record<UsageSource, UsageLimits> => {
   const base = { perMinute: 1000, perHour: 10_000, tokensPerHour: 1e12, maxRepeats: 1000, ...l };
-  return { telegram: base, briefing: base, sweep: base, reader: base, side: base, condense: base, job: base };
+  return { telegram: base, briefing: base, sweep: base, reader: base, side: base, naming: base, condense: base, job: base };
 };
 const blocked = (fn: () => unknown, why: string) => assert.throws(fn, (e: unknown) => e instanceof UsageBlocked && e.why === why);
 
@@ -97,4 +97,20 @@ test("the VPS worker's model: a loop is held back before it reaches the AI, and 
   // The rules are counted once per conversation: a kept conversation's follow-up costs only what it adds.
   const before = guard.snapshot().sweep!.tokens;
   assert.ok(before >= 2 * Math.ceil(ORGANIZER_GUIDE.length / 4));
+});
+
+test("the person's Telegram messages are never capped by rate or budget: a burst of ten tool-heavy messages in a minute goes through", () => {
+  const c = clock(), g = new UsageGuard(LIMITS, c.now);
+  for (let m = 0; m < 10; m++) for (let s = 0; s < 6; s++) { g.begin("telegram", fingerprint("tg", String(m), String(s))); g.spend("telegram", 40_000); c.add(900); }
+  // A whole evening of heavy use: still nothing refused.
+  for (let i = 0; i < 2000; i++) { g.begin("telegram", fingerprint("evening", String(i))); g.spend("telegram", 20_000); c.add(3000); }
+  // The same step sent again and again is still a loop.
+  const key = fingerprint("tg", "stuck");
+  for (let i = 0; i < 3; i++) g.begin("telegram", key);
+  blocked(() => g.begin("telegram", key), "repeat");
+});
+
+test("naming a folder of dropped files at once is not refused", () => {
+  const g = new UsageGuard(LIMITS, () => 0);
+  for (let i = 0; i < 60; i++) g.begin("naming", fingerprint("name", String(i)));
 });

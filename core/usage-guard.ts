@@ -1,12 +1,14 @@
 // A ceiling on the AI work Clem starts by itself, so a loop can never burn the person's plan (docs/AI-USAGE.md). The
-// person's own chat messages are never refused here: only what runs without them (sweeps, briefings, side jobs, the VPS
-// worker's jobs) and Telegram's model steps, which a relay that keeps redelivering could repeat. Pure and in memory: a
+// person's own chat messages are never refused here, and their Telegram messages only when a step loops (the same request
+// again and again, or a redelivery storm); the rest is what runs without them (sweeps, briefings, side jobs, file names,
+// the VPS worker's jobs). Pure and in memory: a
 // restart starts fresh, which is fine, as every limit here is per minute or per hour.
 
 /** Where a model call comes from. */
 /** Where a model call comes from: a Telegram step, Clem's briefing (speaking by itself), an organizer sweep, GUC's
- *  deadline reader, a side job (memory notes, names, titles), condensing a long chat, a routine or scheduled job. */
-export type UsageSource = "telegram" | "briefing" | "sweep" | "reader" | "side" | "condense" | "job";
+ *  deadline reader, a side job (memory notes, topic tidying, the term's rollover), naming the files the person drops in,
+ *  condensing a long chat, a routine or scheduled job. */
+export type UsageSource = "telegram" | "briefing" | "sweep" | "reader" | "side" | "naming" | "condense" | "job";
 export type UsageLimits = {
   /** Calls started in any rolling minute, and in any rolling hour. */
   perMinute: number; perHour: number;
@@ -19,12 +21,16 @@ export const REPEAT_MS = 10 * 60_000;
 const HOUR = 3600_000, MINUTE = 60_000;
 /** Generous for real use (a busy Telegram evening is a few dozen steps), tight enough that a loop stops within minutes. */
 export const LIMITS: Record<UsageSource, UsageLimits> = {
-  telegram: { perMinute: 30, perHour: 240, tokensPerHour: 3_000_000, maxRepeats: 3 },
+  // Telegram is the person's own messages: only loops are stopped (the same step sent again and again, or a relay
+  // redelivering in a storm far past anyone's typing). No hourly or token cap ever refuses what they ask.
+  telegram: { perMinute: 120, perHour: Infinity, tokensPerHour: Infinity, maxRepeats: 3 },
   briefing: { perMinute: 6, perHour: 30, tokensPerHour: 1_200_000, maxRepeats: 2 },
   sweep: { perMinute: 4, perHour: 20, tokensPerHour: 600_000, maxRepeats: 2 },
   // A first sync reads every course at once (desktop/engine/guc-sync.ts runs a few side by side), so it gets room.
   reader: { perMinute: 20, perHour: 200, tokensPerHour: 4_000_000, maxRepeats: 3 },
   side: { perMinute: 20, perHour: 200, tokensPerHour: 1_000_000, maxRepeats: 3 },
+  // One name per file the person drops in: a folder of files at once is normal.
+  naming: { perMinute: 120, perHour: 1000, tokensPerHour: 3_000_000, maxRepeats: 3 },
   condense: { perMinute: 6, perHour: 40, tokensPerHour: 1_500_000, maxRepeats: 2 },
   job: { perMinute: 4, perHour: 30, tokensPerHour: 1_000_000, maxRepeats: 3 },
 };

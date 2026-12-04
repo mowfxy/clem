@@ -12,7 +12,8 @@ Decided 2026-12-04 (ai-usage work): Clem's AI use must never explode, whatever l
 | GUC deadline reader | `desktop/engine/guc-sync.ts` → `host.complete` | `reader` |
 | Routines | `ROUTINE_SYSTEM` → `host.complete` | `job` |
 | Deadline reminders' wording | `REMINDER_SYSTEM` → `host.complete` | `reader` (anything not a sweep or routine) |
-| Side jobs (memory notes, topic tidying, file names, term rollover) | `quickAsk` (Haiku / the lightest model) | `side` |
+| Side jobs (memory notes, topic tidying, term rollover) | `quickAsk` (Haiku / the lightest model) | `side` |
+| Naming the files the person drops in | `quickAsk` | `naming` (a folder at once is normal: 120 a minute) |
 | Condensing a long chat | `desktop/chat-condense.ts` via `quickAsk` | `condense` |
 | Main-thread folding | `src/main-thread/useFolding.ts` → chat request `fold-…` | `condense` |
 | VPS worker (Telegram, briefings, sweeps, reader, scheduled tasks) | `worker/index.ts` → `guardedComplete` (`desktop/engine/vps/headless.ts`) | by its rules (`sourceOf`) |
@@ -22,6 +23,8 @@ One per owner in the desktop app, one in the VPS worker, in memory. Before each 
 - **calls per minute and per hour**;
 - **tokens per hour** (provider counts where known, else about four characters a token; cache reads count a tenth);
 - **repeats**: the same request byte for byte more than a few times in 10 minutes is a loop.
+
+**Telegram is the person's own messages**: only its loop guards apply (the same step repeated, or more than 120 steps in a minute, a redelivery storm); no hourly or token cap ever refuses it.
 
 A held-back call throws `UsageBlocked` and fails like any failed answer: sweeps go on by rules, a briefing is kept for
 later, Telegram says it couldn't answer, a fold waits for the next change. It is logged once per stretch

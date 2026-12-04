@@ -1929,7 +1929,7 @@ void app.whenReady().then(async () => {
       const ext = request.original.match(/\.[^.\s]{1,6}$/)?.[0] || "";
       const chosen = await vault.read<{ model?: string }>(lastModelKey(user.id), {});
       const reply = await Promise.race([
-        quickAsk(user.id, chosen.model, namingPrompt({ ...request, page: !!request.page }), request.page ? { pdf: { name: request.original.replace(/\.[^.\s]{1,6}$/, "") + " (first page).pdf", data: request.page.pdf }, picture: request.page.picture } : {}).catch(() => ""),
+        quickAsk(user.id, chosen.model, namingPrompt({ ...request, page: !!request.page }), request.page ? { pdf: { name: request.original.replace(/\.[^.\s]{1,6}$/, "") + " (first page).pdf", data: request.page.pdf }, picture: request.page.picture } : {}, "naming").catch(() => ""),
         // Reading the pages and naming the file to fit its neighbours can take a slower chosen model a while.
         new Promise<string>((done) => setTimeout(() => done(""), 60000)),
       ]);
