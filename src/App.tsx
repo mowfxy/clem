@@ -2235,9 +2235,13 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     patchMessage(chat.id,messageId,m=>({...m,verify:{status:"running"}}));
     const controller=begin(chat.id);
     try{
-      const [sources,pdfs]=await Promise.all([chatSources(chat,answer.content,controller.signal,connected.id,undefined,20000),chatPdfs(chat,answer.content,connected.id,controller.signal)]);
-      if(!sources.trim()&&!pdfs.notes.length)throw Error("This conversation has no readable sources to check against.");
-      const raw=await streamChat([{role:"system",content:verifyInstructions},{role:"user",content:JSON.stringify({answer:answer.content.replace(/```(?:visual|check|edit|automation|plan)[\s\S]*?```/g,"").slice(0,20000),sources:sources.slice(0,20000)})}],connected.id,controller.signal,()=>{},"step",undefined,pdfs.pictures,{chat:chat.id,side:true,plain:true,pdfs:pdfs.files,pdfNotes:pdfs.notes});
+      const said=answer.content.replace(/```(?:visual|check|edit|automation|plan)[\s\S]*?```/g,"").slice(0,20000);
+      // The CMS too, when GUC is connected: the subject's course (or the course the answer matches), its matching
+      // announcements and at most two of its files by title (core/guc/source-check.ts), never the whole course.
+      const subject=state.spaces.find(s=>s.id===chat.spaceId&&s.kind==="subject")?.id;
+      const [sources,pdfs,cms]=await Promise.all([chatSources(chat,answer.content,controller.signal,connected.id,undefined,20000),chatPdfs(chat,answer.content,connected.id,controller.signal),desktop&&gucConnected?(desktop.invoke({action:"gucSourceExcerpts",answer:said,...(subject?{subjectId:subject}:{})}) as Promise<string>).catch(()=>""):Promise.resolve("")]);
+      if(!sources.trim()&&!pdfs.notes.length&&!cms.trim())throw Error(gucConnected?"Nothing in this conversation or on the CMS matches this answer to check it against.":"This conversation has no readable sources to check against.");
+      const raw=await streamChat([{role:"system",content:verifyInstructions},{role:"user",content:JSON.stringify({answer:said,sources:sources.slice(0,20000),...(cms.trim()?{cms:cms.slice(0,14000)}:{})})}],connected.id,controller.signal,()=>{},"step",undefined,pdfs.pictures,{chat:chat.id,side:true,plain:true,pdfs:pdfs.files,pdfNotes:pdfs.notes});
       const claims=parseClaims(raw);
       patchMessage(chat.id,messageId,m=>({...m,verify:{status:"done",claims}}));
     }catch(e){
@@ -3209,11 +3213,11 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       {m.review && <ReviewPanel review={m.review} models={models}/>}
       {m.verify && <VerifyPanel verify={m.verify} onCite={openCitation} canCite={canCite}/>}
       {assistantTools && (
-        <MessageTools react={reactable && <ReactButton reactions={m.reactions} side="assistant" onToggle={react} />} content={m.content} title={chat.title} onExport={exportAnswer} models={models} model={m.model || model} busy={chat.id in runs} canVerify={sources.length > 0} at={m.at} bookmarked={!!m.bookmark} onBookmark={() => toggleBookmark(chat.id, m.id)} onReview={(reviewer) => void secondOpinion(chat, m.id, reviewer)} onVerify={() => void verifySources(chat, m.id)} />
+        <MessageTools react={reactable && <ReactButton reactions={m.reactions} side="assistant" onToggle={react} />} content={m.content} title={chat.title} onExport={exportAnswer} models={models} model={m.model || model} busy={chat.id in runs} canVerify={sources.length > 0 || gucConnected} at={m.at} bookmarked={!!m.bookmark} onBookmark={chat.kind === "main" ? undefined : () => toggleBookmark(chat.id, m.id)} onReview={chat.kind === "main" ? undefined : (reviewer) => void secondOpinion(chat, m.id, reviewer)} onVerify={() => void verifySources(chat, m.id)} />
       )}
       {reactable && <ChatReactions reactions={m.reactions} side={m.role} onToggle={react} button={!assistantTools && !userTools} />}
       {!waiting && mark}
-      {userTools && <UserMessageTools react={reactable && <ReactButton reactions={m.reactions} side="user" onToggle={react} />} bookmarked={!!m.bookmark} onBookmark={() => toggleBookmark(chat.id, m.id)} at={m.at} content={m.content} onRetry={() => resend(chat.id, m.id, m.content)} onEdit={() => setEditingMessage(m.id)} />}
+      {userTools && <UserMessageTools react={reactable && <ReactButton reactions={m.reactions} side="user" onToggle={react} />} bookmarked={!!m.bookmark} onBookmark={chat.kind === "main" ? undefined : () => toggleBookmark(chat.id, m.id)} at={m.at} content={m.content} onRetry={() => resend(chat.id, m.id, m.content)} onEdit={() => setEditingMessage(m.id)} />}
     </article>
     );
   };
@@ -3588,7 +3592,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                 ) : (
                   <>
                     <Chapters chapters={chaptersOf(activeChat)} />
-                    <Bookmarks messages={activeChat.messages} reveal={() => setWholeChat(activeChat.id)} onRemove={(id) => toggleBookmark(activeChat.id, id)} />
+                    {!isMain && <Bookmarks messages={activeChat.messages} reveal={() => setWholeChat(activeChat.id)} onRemove={(id) => toggleBookmark(activeChat.id, id)} />}
                     <VisualSaveContext.Provider value={chatVisualSaves}>
                     <div className="messages" ref={chatScroll.messages}>
                       {activeChat.messages.slice(shownFrom).map((m, shown) => renderMessage(activeChat, m, shownFrom + shown))}
