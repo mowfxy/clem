@@ -46,8 +46,14 @@ test("a topic the message names goes whole; one that matches nothing sends only 
   const exams = notesSent(s, "list my exams");
   assert.ok(["DSA midterm: Oct 22", "Networks midterm: Oct 25", "Physics final: Dec 20"].every((n) => exams.includes(n)));
   const background = notesSent(s, "explain recursion").filter((n) => allNotes(s).includes(n) && /Cairo|commutes|cafe|football|Arabic|brother|Windows/.test(n));
-  assert.ok(background.length <= UNMATCHED_PROFILE_NOTES, `at most ${UNMATCHED_PROFILE_NOTES} unmatched notes, got ${background.length}`);
-  assert.ok(background.includes("uses a Windows laptop"), "the newest notes are the ones kept");
+  assert.equal(background.length, 7, "who the person is (Background, Studies, Work, Language) goes whole");
+  const goals = notesSent(s, "explain recursion").filter((n) => /GPA|internship|Hana|Omar/.test(n));
+  assert.ok(goals.length <= 2 * UNMATCHED_PROFILE_NOTES);
+  let many = s;
+  for (let i = 0; i < 9; i++) many = learn(many, [user("Hobbies", `hobby number ${i}`)], 10 + i);
+  const hobbies = notesSent(many, "explain recursion").filter((n) => /hobby number/.test(n));
+  assert.ok(hobbies.length <= UNMATCHED_PROFILE_NOTES, `at most ${UNMATCHED_PROFILE_NOTES} unmatched notes, got ${hobbies.length}`);
+  assert.ok(hobbies.includes("hobby number 8"), "the newest notes are the ones kept");
 });
 
 test("targeted recall sends far less than the whole memory", () => {
@@ -56,7 +62,7 @@ test("targeted recall sends far less than the whole memory", () => {
   for (let i = 0; i < 60; i++) s = learn(s, [user(["Studies", "Background", "Goals", "Projects"][i % 4], `fact number ${i} about thing${i}`)], 8 + (i % 20));
   const whole = allNotes(s).join("; ").length;
   const asked = memoryLines(retrieveMemory(s, "chat:main", "what do I need in the DSA final to pass?", { now: Date.parse(at(28)) }), "chat:main");
-  assert.ok(asked.length * 2 < whole, `targeted ${asked.length} chars vs ${whole} stored`);
+  assert.ok(asked.length < whole, `targeted ${asked.length} chars vs ${whole} stored`);
   assert.ok(asked.length <= 3600);
   assert.match(asked, /DSA midterm: Oct 22/);
   assert.match(asked, /CSEN 701 quiz 2: will miss/);
@@ -88,6 +94,14 @@ test("different things that only look alike both stay", () => {
   assert.equal(sameSlot("lab Oct 3", "lab Oct 10"), false, "one word left is too little to know it is the same lab");
   assert.equal(sameSlot("DSA midterm Oct 22", "DSA midterm Oct 22"), false);
   assert.equal(sameSlot("DSA midterm: Oct 22", "DSA midterm: Oct 25"), true);
+  // Labels that can hold two values at once keep both.
+  assert.equal(sameSlot("Study partner: Omar", "Study partner: Ali"), false);
+  assert.equal(sameSlot("Office hours: Sun 2pm", "Office hours: Tue 4pm"), false);
+  assert.equal(sameSlot("Group project: X", "Group project: Y"), false);
+  assert.equal(sameSlot("office hours Sunday", "office hours Tuesday"), false, "a weekday is not a date");
+  let partners = learn(base, [user("People", "Study partner: Omar")], 1);
+  partners = learn(partners, [user("People", "Study partner: Ali")], 2);
+  assert.deepEqual(allNotes(partners), ["Study partner: Omar", "Study partner: Ali"]);
   let s = learn(base, [user("This semester", "CSEN 701 quiz 1: got 7/10")], 1);
   s = learn(s, [user("This semester", "CSEN 701 quiz 2: got 9/10")], 2);
   assert.equal(allNotes(s).length, 2);
@@ -113,9 +127,9 @@ test("no false recall: a project's facts stay out of other places; an unrelated 
 });
 
 test("the memory pass skips questions and requests, and still runs for what tells Clem something", () => {
-  for (const ask of ["what do I need in the final?", "when is my exam?", "show my grades", "can you open my notes", "how many absences do I have left?", "explain entropy with an example", "ok thanks", "Help me plan my week."])
+  for (const ask of ["what do I need in the final?", "when is my exam?", "show my grades", "can you open my notes", "how many absences do I have left?", "explain entropy with an example", "ok thanks", "Help me plan my week.", "Can I still pass DSA, given my marks?"])
     assert.equal(mayConcernUser(ask), false, ask);
-  for (const tell of ["I'm 3rd year now", "my exam moved to Friday", "forget that I'm vegetarian", "what do I need if I missed quiz 2?", "the DSA midterm was moved to Oct 29", "Dr. Hana teaches CSEN 701", "actually it's on the 25th", "I prefer short answers", "remember: my TA is Omar", "my midterm went badly. what now?", "can you save this to the project memory?", "from now on answer in Arabic", "أنا في سنة تالتة"])
+  for (const tell of ["I'm 3rd year now", "my exam moved to Friday", "forget that I'm vegetarian", "what do I need if I missed quiz 2?", "the DSA midterm was moved to Oct 29", "Dr. Hana teaches CSEN 701", "actually it's on the 25th", "I prefer short answers", "remember: my TA is Omar", "my midterm went badly. what now?", "can you save this to the project memory?", "from now on answer in Arabic", "أنا في سنة تالتة", "I'm a 3rd-year CS student at GUC, can you help me with DSA?", "My exam is on the 22nd, what should I revise?"])
     assert.equal(mayConcernUser(tell), true, tell);
 });
 

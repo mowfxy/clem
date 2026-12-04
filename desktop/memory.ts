@@ -184,6 +184,8 @@ function cosine(a: number[], b: number[]) {
 /** A topic that shares no word with the message sends only its newest notes: enough to know the person, not the whole file. */
 export const UNMATCHED_PROFILE_NOTES = 5;
 export const UNMATCHED_SPACE_NOTES = 3;
+/** Who the person is (year, major, university, job, language) goes whole with every request, as before. */
+const IDENTITY = /^(?:background|studies|work|language)\b/i;
 /**
  * Memory for one request. Preferences and profile facts always apply (they describe the person, not the
  * topic) and so do this space's own facts, but each kind has its own share of the budget so one kind never
@@ -240,7 +242,7 @@ export function retrieveMemory(
       const overlap = Math.max(0, ...scores) + named + 0.25 * Math.max(0, matching.length - 1);
       // What goes: every note of a topic that must always go (this term, how to answer), that the message names, or when
       // there is no message to match; otherwise the notes that match; a topic that matches nothing sends its newest few.
-      const whole = !isTopicKey(m.key) || term || group === "preference" || !wanted.length || named > 0 || (close > 0.3 && !matching.length);
+      const whole = !isTopicKey(m.key) || term || group === "preference" || (group === "profile" && IDENTITY.test(topicName(m.key))) || !wanted.length || named > 0 || (close > 0.3 && !matching.length);
       const chosen = whole ? notes : matching.length ? matching : notes.slice(-(group === "profile" ? UNMATCHED_PROFILE_NOTES : UNMATCHED_SPACE_NOTES));
       const memory = chosen.length === notes.length ? m : { ...m, text: joinNotes(chosen) };
       const score =
@@ -390,7 +392,12 @@ export function mayConcernUser(text: string) {
   // those, and each would cost a side call that stores nothing. A sentence that states something ("my midterm went
   // badly", "I prefer short answers") still goes.
   const me = /\b(?:i|i'?m|i'?ve|i'?d|i'?ll|my|mine|myself)\b/i;
-  return (text.match(/[^.!?\n]+[.!?]*/g) || []).some((s) => (me.test(s) || mentionsSelf(s)) && !asksOnly(s));
+  // Clause by clause: "My exam is on the 22nd, what should I revise?" states a date before it asks.
+  return (text.match(/[^.!?\n]+[.!?]*/g) || []).some((sentence) => {
+    const clauses = sentence.split(/[,;:]\s*|\s+(?:and|but|so|because|since)\s+/i).filter((c) => c.trim());
+    const question = /\?\s*$/.test(sentence);
+    return clauses.some((c, i) => (me.test(c) || mentionsSelf(c)) && !asksOnly(c) && !(question && i === clauses.length - 1));
+  });
 }
 /** One sentence that is a question or a request, not a statement. */
 function asksOnly(sentence: string) {
