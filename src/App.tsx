@@ -2197,7 +2197,6 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     // A new chat in the subject with the saved file attached and the request typed, ready to send.
     summarize:(id,file)=>{setTemporaryNext(false);setSpaceId(id);setChatId(null);navigate('/app');setAttachments([file.id]);setDraft(`Summarize ${file.name}: the main ideas, then what I should remember for the exam.`);setTimeout(()=>composer.current?.focus(),80);},
     toast:setToast,
-    askMain:text=>{const main=mainThreadOf(stateRef.current.chats);if(!main){setToast("Clem's main thread isn't ready yet.");return;}setQueued({prompt:text,chat:main.id,carry:{attachments:[],drive:[]}});},
   });
   function bodyHandlers(chat:Chat,message:Chat["messages"][number]):BodyHandlers{
     return {

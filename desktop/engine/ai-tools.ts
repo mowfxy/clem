@@ -10,7 +10,7 @@ import { describeChecks } from "../../core/guc/schedule-rules.ts";
 import { ALL_SUBJECTS, settingsPatch, type SubjectView } from "../../core/guc/settings.ts";
 import { updatePatch } from "../../core/guc/setup-flow.ts";
 import { asGucError, GucError } from "./errors.ts";
-import { changeItem, computePlan, planText, portalFor, readMark, type GradePlan, type ItemChange } from "../../core/guc/grade-plan.ts";
+import { changeItem, computePlan, planText, portalFor, readMark, unlinkedMarks, type GradePlan, type ItemChange } from "../../core/guc/grade-plan.ts";
 import type { Engine } from "./index.ts";
 
 export type GucToolContext = {
@@ -165,9 +165,12 @@ async function grading(ctx: GucToolContext, a: Record<string, any>, course?: Res
   if (writes) ctx.changed?.();
   const views = await e.gradePlans(course?.courseKey);
   if (!views.length) return { error: course ? `${label(course)} isn't one of this term's GUC courses.` : "No GUC courses this term yet." };
-  const term = a.suppose ? await e.term() : undefined;
+  const term = a.suppose || views.some((v) => !v.plan) ? await e.term() : undefined;
   const out = views.map((v) => {
-    if (!v.plan || !v.result) return `${v.code} ${v.name}: no grade plan yet. Ask how it's graded (parts, weights, best-of), then send "set" ${link("planner", v.courseKey)}.`;
+    if (!v.plan || !v.result) {
+      const seen = term ? unlinkedMarks(null, portalFor(v.code, term)) : [];
+      return `${v.code} ${v.name}: no grade plan yet. Ask how it's graded (parts, weights, best-of), then send "set" ${link("planner", v.courseKey)}.${seen.length ? ` The portal already lists: ${seen.join("; ")}. Name the items so they match these, and the marks fill in by themselves.` : ""}`;
+    }
     if (!a.suppose || !term) return planText(v.plan, v.result, link("planner", v.courseKey));
     let plan: GradePlan = v.plan;
     const unknown: string[] = [];

@@ -40,8 +40,6 @@ export type GucActions = {
   showFiles: (subjectId: string) => void;
   summarize: (subjectId: string, file: { id: string; name: string }) => void;
   toast: (message: string) => void;
-  /** Sends a request to Clem in the main thread (the Grade planner's "Set up with Clem"). */
-  askMain?: (text: string) => void;
 };
 type GucCard = Extract<ClemCard, { type: "course_link" | "save_rules" | "check_schedule" | "drive_folder" | "storage" | "setup_done" | "settings_update" | "new_courses" | "file_saved" | "announcement" | "grade" | "deadline" }>;
 export const GUC_CARDS = new Set<string>(["course_link", "save_rules", "check_schedule", "drive_folder", "storage", "setup_done", "settings_update", "new_courses", "file_saved", "announcement", "grade", "deadline"]);

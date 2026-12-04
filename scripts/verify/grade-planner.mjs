@@ -25,6 +25,7 @@ await engine.db.query("insert into subject_links (owner_id, subject_id, course_k
 await engine.saveGradePlan("1201:64", { parts: [{ name: "Quizzes", weight: 20, count: 3, best: 2 }, { name: "Assignments", weight: 10, items: [{ name: "Assignment 1" }, { name: "Assignment 2" }] }, { name: "Midterm", weight: 30 }, { name: "Final exam", weight: 40 }] }, "clem");
 await engine.editGradeItem("1201:64", "", "Quiz 2", { status: "missed" });
 await engine.editGradeItem("1201:64", "", "Midterm", { score: 21, outOf: 25 });
+await engine.editGradeItem("1201:64", "", "Quiz 3", { whatIf: 1 }, "clem");
 
 const read = {
   gucOverview: () => engine.overview(), gucCourses: () => engine.courses(), gucSchedule: (r) => engine.schedule(r.weekStart),
@@ -118,17 +119,11 @@ try {
       check(await page.locator(".gp-needs li").count() > 0, `${theme}: what each letter needs`);
       await page.waitForTimeout(500);
       await page.screenshot({ path: join(out, `planner-${theme}.png`), fullPage: true });
-      // A what-if on Quiz 3: then only the assignments and final are left to solve for.
-      await page.locator(".gp-row", { hasText: "Quiz 3" }).click();
-      await page.getByLabel("What-if percent").fill("100");
-      await page.getByRole("button", { name: "Try it" }).click();
-      await page.locator(".gp-row.is-whatif").waitFor({ timeout: 5000 });
-      check(true, `${theme}: a what-if is saved and shown`);
+      check(await page.locator(".gp-course input, .gp-course button, .gp-course textarea").count() === 0, `${theme}: read only: nothing to type or click in the planner`);
+      check(await page.locator(".gp-row.is-whatif").count() === 1, `${theme}: Clem's saved what-if on Quiz 3 is shown`);
       const needs = await page.locator(".gp-needs-head").first().innerText();
-      check(!/Quiz 3/.test(needs), `${theme}: needs are now solved without Quiz 3: ${needs}`);
-      await page.waitForTimeout(400);
-      await page.locator(".gp-course").first().screenshot({ path: join(out, `planner-whatif-${theme}.png`) });
-      await page.getByRole("button", { name: "Clear" }).last().click();
+      check(!/Quiz 3/.test(needs), `${theme}: needs are solved without Quiz 3: ${needs}`);
+      await page.locator(".gp-course").first().screenshot({ path: join(out, `planner-course-${theme}.png`) });
       check(errors.length === 0, `${theme}: no page errors ${errors.join(" | ")}`);
     } finally { await context.close(); }
   }

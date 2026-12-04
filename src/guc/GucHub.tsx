@@ -124,7 +124,7 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
         : route.tab === "announcements" ? <Announcements focus={route.id} onConnect={onConnect} />
         : route.tab === "cms" ? <Cms course={route.id} material={route.sub} go={go} onOpenFile={onOpenFile} onConnect={onConnect} onToast={onToast} actions={actions} subjects={subjects} />
         : route.tab === "grades" ? <><ThisTerm onConnect={onConnect} /><Attendance quiet onConnect={onConnect} /><Grades onConnect={onConnect} /></>
-        : route.tab === "planner" ? <GradePlanner focus={route.id} onConnect={onConnect} actions={actions} onToast={onToast} />
+        : route.tab === "planner" ? <GradePlanner focus={route.id} onConnect={onConnect} />
         : route.tab === "exams" ? <Deadlines onConnect={onConnect} />
         : route.tab === "mail" ? <Mail onConnect={onConnect} />
         : <Deadlines focus={route.id} onConnect={onConnect} />}

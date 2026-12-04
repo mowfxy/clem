@@ -133,6 +133,8 @@ export type PlanResult = {
   needs: Need[];
   /** Nothing open is left: the final total. */
   final?: number;
+  /** Portal marks no item reads ("Quiz 4 (7 / 10)"): Clem links them (items[].portal) or adds them to the plan. */
+  unlinked: string[];
 };
 
 /** Everything the planner shows for one course. `portal`: this course's coursework and midterm from the portal. */
@@ -158,7 +160,16 @@ export function computePlan(plan: Pick<GradePlan, "parts">, portal: { work?: Guc
     return { letter: s.letter, min: s.min, points: s.points, need: Math.ceil(hi * 1000) / 1000 };
   });
   const anyOpen = parts.some((p) => p.items.some((i) => i.state === "pending"));
-  return { parts, weightSum: plan.parts.reduce((n, p) => n + p.weight, 0), max, secured, open, needs, ...(anyOpen ? {} : { final: max }) };
+  return { parts, weightSum: plan.parts.reduce((n, p) => n + p.weight, 0), max, secured, open, needs, unlinked: unlinkedMarks(plan, portal), ...(anyOpen ? {} : { final: max }) };
+}
+
+/** The portal's marks for a course that no item of the plan reads. */
+export function unlinkedMarks(plan: Pick<GradePlan, "parts"> | null, portal: { work?: GucCoursework; midterm?: GucMidterm }) {
+  const wants = plan ? plan.parts.flatMap((p) => p.items.map((i) => i.portal || i.name)) : [];
+  const out = (portal.work?.entries || []).filter((e) => !wants.some((w) => sameAssessment(e.name, w) || (e.elements.length === 1 && sameAssessment(e.elements[0].name, w))))
+    .map((e) => `${e.name} (${e.elements.map((x) => `${x.name !== e.name ? x.name + " " : ""}${x.grade || "no mark"}`).join(", ")})`);
+  if (portal.midterm?.grade && !(plan?.parts.some((p) => MIDTERM.test(p.name) || p.items.some((i) => MIDTERM.test(i.portal || i.name))))) out.push(`Midterm (${portal.midterm.grade})`);
+  return out;
 }
 
 /** One course's portal marks: its coursework and midterm, matched by course code. */
@@ -187,6 +198,7 @@ export function planText(plan: GradePlan, r: PlanResult, link: string) {
     ...lines,
     r.weightSum !== 100 ? `Weights add up to ${pct(r.weightSum)}%, not 100: totals are read as shares of that. Ask the person which part is off.` : "",
     r.final !== undefined ? `Final total: ${pct(r.final)} → ${letterOf(r.final).letter}.` : `Highest possible: ${pct(r.max)} (${letterOf(r.max).letter}). Secured: ${pct(r.secured)}.`,
+    r.unlinked.length ? `On the portal but in no item (link each with "portal" on an item, or add it to the plan, then tell the person): ${r.unlinked.join("; ")}.` : "",
     r.open.length ? `Open, without a what-if: ${r.open.map((o) => `${o.part} › ${o.item}`).join(", ")}.` : "",
     reach.length ? "Per letter (the same share on every open item without a what-if):\n" + reach.map((x) => "  " + x).join("\n") : "No letter above F is reachable any more.",
   ].filter(Boolean).join("\n");

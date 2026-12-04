@@ -83,6 +83,9 @@ test("portal marks fill items by name, parts added up; a typed mark wins", () =>
   const r = computePlan(p, { work, midterm });
   const items = r.parts.flatMap((x) => x.items);
   assert.deepEqual(items.map((i) => [i.name, i.state, i.score, i.outOf]), [["Quiz 1", "graded", 8, 10], ["Quiz 2", "pending", undefined, 10], ["Assignment 1", "graded", 9, 10], ["Midterm", "graded", 17, 20], ["Final exam", "pending", undefined, undefined]]);
+  assert.deepEqual(r.unlinked, [], "every portal mark has its item");
+  const extra = { ...work, entries: [...work.entries, { name: "Bonus sheet", elements: [{ name: "Bonus sheet", grade: "3 / 5", professor: "" }] }] };
+  assert.deepEqual(computePlan(p, { work: extra, midterm }).unlinked, ["Bonus sheet (3 / 5)"], "a portal mark no item reads is listed for Clem");
   const typed = changeItem(p, "", "Quiz 1", { score: 10, outOf: 10 }, "you") as GradePlan;
   assert.equal(computePlan(typed, { work }).parts[0].items[0].score, 10);
 });

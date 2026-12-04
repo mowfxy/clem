@@ -1,50 +1,35 @@
 // The GUC hub's Grade planner (#/app/guc/planner/<course>): each course this term, how it is graded, every mark so far
 // (portal marks read in), the highest total still reachable, what is secured, and what the open work needs for each
-// letter. Clem sets a course up from the person's words (guc.grading); marks, missed or excused, and what-ifs are edited
-// here too. The numbers come from core/guc/grade-plan.ts, worked out by the engine.
-import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
-import { GUC_SCALE, letterOf, pct, sameAssessment, type Filled, type FilledPart, type HubPlan, type ItemChange, type Need, type PlanResult } from "../../core/guc/grade-plan";
+// letter. Read only: marks come from the portal, and Clem (guc.grading, main thread) sets up and changes everything else.
+// The numbers come from core/guc/grade-plan.ts, worked out by the engine.
+import { useEffect, useRef } from "react";
+import { GUC_SCALE, letterOf, pct, sameAssessment, type Filled, type FilledPart, type HubPlan, type Need, type PlanResult } from "../../core/guc/grade-plan";
 import { Icon } from "../Icons";
 import { EmptyState } from "../ui/Calm";
-import type { GucActions } from "./GucCards";
-import { gucAsk, gucCache, useGuc } from "./useGuc";
+import { useGuc } from "./useGuc";
 import { Problem, Skeleton } from "./GucHub";
 
-const clean = (e: unknown) => String((e as Error)?.message || e || "").replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "");
-
-export function GradePlanner({ focus, onConnect, actions, onToast }: { focus?: string; onConnect: () => void; actions?: GucActions; onToast: (m: string) => void }) {
+export function GradePlanner({ focus, onConnect }: { focus?: string; onConnect: () => void }) {
   const plans = useGuc<HubPlan[]>({ action: "gucGradePlans" });
   if (!plans.data) return plans.error ? <Problem message={plans.error} onRetry={() => void plans.reload()} onConnect={onConnect} /> : <Skeleton rows={4} tall />;
   if (!plans.data.length) return <EmptyState scene="checklist" line="Your courses for this term show here once GUC lists them." />;
-  const ready = plans.data.filter((p) => p.plan).length;
   return <>
-    <p className="gp-lede">{ready ? "The highest grade you can still reach in each course, and what you need on what's left." : "Tell Clem how each course is graded and it works out the highest grade you can still reach, and what you need on what's left."} Marks come in from the portal by themselves.</p>
-    {plans.data.map((p) => <Course key={p.courseKey} view={p} open={focus === p.courseKey} actions={actions} onToast={onToast} onChanged={() => void plans.reload().then(() => gucCache.revalidateAll())} />)}
+    <p className="gp-lede">The highest grade you can still reach in each course, and what you need on what's left. Marks come in from the portal by themselves; to set up a course or fix anything, tell Clem in the main thread.</p>
+    {plans.data.map((p) => <Course key={p.courseKey} view={p} open={focus === p.courseKey} />)}
   </>;
 }
 
-function Course({ view, open, actions, onToast, onChanged }: { view: HubPlan; open: boolean; actions?: GucActions; onToast: (m: string) => void; onChanged: () => void }) {
+function Course({ view, open }: { view: HubPlan; open: boolean }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => { if (open) ref.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }, [open]);
-  const [picked, setPicked] = useState<{ part: string; item: string } | null>(null);
-  const edit = async (part: string, item: string, change: ItemChange) => {
-    try { await gucAsk({ action: "gucEditGradeItem", courseId: view.courseKey, part, item, change }); onChanged(); }
-    catch (e) { onToast(clean(e) || "That didn't save. Try again."); }
-  };
   const r = view.result, plan = view.plan;
-  const isPicked = (p: string, i: string) => picked?.part === p && picked.item === i;
-  const row = (p: FilledPart, i: Filled, single: boolean) => <Fragment key={i.id}>
-    <button type="button" className={`gp-row is-${i.state} ${i.whatIf !== undefined && i.state === "pending" ? "is-whatif" : ""} ${single ? "" : "is-sub"}`} aria-expanded={isPicked(p.id, i.id)}
-      onClick={() => setPicked(isPicked(p.id, i.id) ? null : { part: p.id, item: i.id })}>
-      <span>{single ? <><b>{p.name}</b><small>{pct(p.weight)}%</small></> : i.name}</span>
-      {i.source === "portal" && <em>portal</em>}
-      <strong>{itemMark(i)}</strong>
-    </button>
-    {isPicked(p.id, i.id) && <ItemEditor key={i.id} item={i} onChange={(c) => void edit(p.id, i.id, c)} onClose={() => setPicked(null)} />}
-  </Fragment>;
+  const row = (p: FilledPart, i: Filled, single: boolean) => <div key={i.id} className={`gp-row is-${i.state} ${i.whatIf !== undefined && i.state === "pending" ? "is-whatif" : ""} ${single ? "" : "is-sub"}`}>
+    <span>{single ? <><b>{p.name}</b><small>{pct(p.weight)}%</small></> : i.name}</span>
+    <strong>{itemMark(i)}</strong>
+  </div>;
   return <section ref={ref} className={`gp-course ${plan ? "" : "is-empty"}`} aria-label={`${view.code} ${view.name}`}>
     <header className="gp-head">
-      <span className="gp-title"><b>{view.code}</b><span>{view.name}</span>{!plan && <small>Not set up yet</small>}</span>
+      <span className="gp-title"><b>{view.code}</b><span>{view.name}</span>{!plan && <small>Not set up yet. Tell Clem how it's graded.</small>}</span>
       {r && <Headline r={r} />}
     </header>
     {r && <Range r={r} />}
@@ -64,7 +49,6 @@ function Course({ view, open, actions, onToast, onChanged }: { view: HubPlan; op
       <Needs r={r} />
     </div>}
     {r && r.weightSum !== 100 && <p className="gp-warn"><Icon name="alert" size={14} />The parts add up to {pct(r.weightSum)}%, not 100%. Tell Clem what's missing.</p>}
-    <Ask view={view} actions={actions} onToast={onToast} onRemoved={onChanged} />
   </section>;
 }
 
@@ -108,67 +92,6 @@ function Needs({ r }: { r: PlanResult }) {
     <ol>{shown.map((n) => <li key={n.letter} className={n.need === "secured" ? "is-secured" : n === top ? "is-top" : ""}>
       <span className={`gp-letter l-${n.letter[0]}`}>{n.letter}</span><small>{n.min}+</small><span>{value(n)}</span>
     </li>)}</ol>
-    {r.open.length > 1 && <p className="gp-hint">Click an item and set a what-if (like 100% on a quiz) to see what the rest needs.</p>}
+    {r.open.length > 1 && <p className="gp-hint">Ask Clem “what if I get full marks in the next quiz?” to see what the rest needs.</p>}
   </aside>;
-}
-
-/** One item: its mark (when the portal hasn't one), missed or excused, or a what-if for open work. */
-function ItemEditor({ item, onChange, onClose }: { item: Filled; onChange: (c: ItemChange) => void; onClose: () => void }) {
-  const [mark, setMark] = useState(item.source === "typed" ? `${item.score} / ${item.outOf ?? 100}` : "");
-  const [whatIf, setWhatIf] = useState(item.whatIf !== undefined ? String(Math.round(item.whatIf * 1000) / 10) : "");
-  const saveMark = (e: FormEvent) => {
-    e.preventDefault();
-    const m = /^\s*(\d+(?:[.,]\d+)?)\s*(?:\/\s*(\d+(?:[.,]\d+)?))?\s*$/.exec(mark);
-    if (!m) return;
-    const n = (s: string) => Number(s.replace(",", "."));
-    onChange({ score: n(m[1]), outOf: m[2] ? n(m[2]) : item.outOf ?? 100, status: "graded" });
-    onClose();
-  };
-  const saveWhatIf = (e: FormEvent) => { e.preventDefault(); const n = Number(whatIf.replace(",", ".")); if (whatIf.trim() && Number.isFinite(n)) onChange({ whatIf: Math.max(0, Math.min(100, n)) / 100 }); };
-  return <div className="gp-editor" role="group" aria-label={item.name}>
-    <div className="gp-editor-row">
-            <div className="gp-seg" role="radiogroup" aria-label="Status">
-        {(["pending", "missed", "excused"] as const).map((s) => <button key={s} type="button" role="radio" aria-checked={item.state === s || (s === "pending" && item.state === "graded")} className={item.state === s || (s === "pending" && item.state === "graded") ? "on" : ""}
-          onClick={() => onChange({ status: s === "pending" ? null : s, ...(s !== "pending" ? { whatIf: null } : {}) })}>{s === "pending" ? (item.state === "graded" ? "Marked" : "Open") : s === "missed" ? "Missed" : "Excused"}</button>)}
-      </div>
-      <button type="button" className="icon-button gp-close" aria-label="Close" onClick={onClose}><Icon name="close" size={14} /></button>
-    </div>
-    {item.source === "portal" ? <p className="gp-editor-note">{pct(item.score!)} / {item.outOf} from the GUC portal.</p>
-      : <form className="gp-editor-row" onSubmit={saveMark}>
-        <label>Mark<input value={mark} onChange={(e) => setMark(e.target.value)} placeholder={`8 / ${item.outOf ?? 10}`} inputMode="decimal" aria-label="Mark, like 8 / 10" /></label>
-        <button type="submit" className="lib-btn" disabled={!mark.trim()}>Save mark</button>
-        {item.source === "typed" && <button type="button" className="lib-btn" onClick={() => { onChange({ score: null, status: null }); onClose(); }}>Clear</button>}
-      </form>}
-    {item.state === "pending" && <form className="gp-editor-row" onSubmit={saveWhatIf}>
-      <label>What if<input value={whatIf} onChange={(e) => setWhatIf(e.target.value)} placeholder="100" inputMode="decimal" aria-label="What-if percent" /><span>%</span></label>
-      <button type="submit" className="lib-btn" disabled={!whatIf.trim()}>Try it</button>
-      {item.whatIf !== undefined && <button type="button" className="lib-btn" onClick={() => { setWhatIf(""); onChange({ whatIf: null }); }}>Clear</button>}
-    </form>}
-  </div>;
-}
-
-/** Set up or change a course in words: it goes to Clem in the main thread, which saves it with guc.grading. */
-function Ask({ view, actions, onToast, onRemoved }: { view: HubPlan; actions?: GucActions; onToast: (m: string) => void; onRemoved: () => void }) {
-  const [text, setText] = useState("");
-  const send = (e: FormEvent) => {
-    e.preventDefault();
-    const t = text.trim();
-    if (!t || !actions?.askMain) return;
-    actions.askMain(`${view.plan ? "Update" : "Set up"} the grade plan for ${view.code} ${view.name}: ${t}`);
-    setText("");
-  };
-  const [armed, setArmed] = useState(false);
-  useEffect(() => { if (!armed) return; const t = setTimeout(() => setArmed(false), 4000); return () => clearTimeout(t); }, [armed]);
-  const remove = async () => {
-    if (!armed) { setArmed(true); return; }
-    setArmed(false);
-    try { await gucAsk({ action: "gucSaveGradePlan", courseId: view.courseKey, plan: null }); onRemoved(); onToast(`Removed ${view.code}'s grade plan.`); }
-    catch (e) { onToast(clean(e) || "That didn't save. Try again."); }
-  };
-  return <form className="gp-ask" onSubmit={send}>
-    <input value={text} onChange={(e) => setText(e.target.value)} aria-label={`How ${view.code} is graded`}
-      placeholder={view.plan ? "Change it, e.g. “assignments are best 3 of 4”" : "How is it graded? e.g. “quizzes 15% best 2 of 3, midterm 25%, final 45%…”"} />
-    <button type="submit" className="lib-btn strong" disabled={!text.trim() || !actions?.askMain}><Icon name="send" size={14} />{view.plan ? "Ask Clem" : "Set up with Clem"}</button>
-    {view.plan && <button type="button" className={`lib-btn gp-remove ${armed ? "is-armed" : ""}`} onClick={() => void remove()} title="Remove this course's plan">{armed ? "Remove plan?" : "Remove"}</button>}
-  </form>;
 }
