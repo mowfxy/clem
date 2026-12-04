@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { TOPIC_CHARS, cleanTopic, isLearned, isTopicKey, joinNotes, keptMark, liveNotes, markFor, notesMarks, notesOf, sameNote, sameTopic, sameWords, settle, topicKey, topicName, topicSlot } from "../core/memory-topics.ts";
+import { TOPIC_CHARS, cleanTopic, isLearned, isTopicKey, joinNotes, keptMark, liveNotes, markFor, notesMarks, notesOf, sameNote, sameSlot, sameTopic, sameWords, settle, topicKey, topicName, topicSlot } from "../core/memory-topics.ts";
 export type MemoryKind = "fact" | "preference" | "inference" | "temporary";
 export type Memory = {
   id: string;
@@ -164,7 +164,9 @@ export const PROFILE_SCOPE = "user:me";
 const STOP = new Set("the a an and or but of to in on for with at by from is are was were be been it this that these those what which who how why when where can could would should do does did i me my you your we our they them their he she his her its as if then than so not no yes please about into over under up down out just also very more most some any all each user users has have had".split(" "));
 /** Crude stemming: "explanations"/"explaining" and "explain" should meet. */
 const stem = (w: string) => w.replace(/(?:ations?|ings?|ers?|ies|es|s|ed|ly|ment)$/u, "") || w;
-const terms = (text: string) => [...new Set((text.toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu) || []).filter((t) => !STOP.has(t)).map(stem).filter((t) => t.length > 1))];
+/** A course code however it is written ("CSEN 701", "csen701", "CSEN-701") is one word: "csen701". */
+const codes = (text: string) => text.replace(/\b([a-z]{2,5})[\s-]?(\d{3,4})\b/giu, "$1$2");
+const terms = (text: string) => [...new Set((codes(text).toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu) || []).filter((t) => !STOP.has(t)).map(stem).filter((t) => t.length > 1))];
 /** Share of meaningful words two sentences have in common (0 to 1). */
 export function similarity(a: string, b: string) {
   const x = new Set(terms(a)), y = new Set(terms(b));
@@ -179,6 +181,9 @@ function cosine(a: number[], b: number[]) {
     norm = Math.hypot(...a) * Math.hypot(...b);
   return norm ? dot / norm : 0;
 }
+/** A topic that shares no word with the message sends only its newest notes: enough to know the person, not the whole file. */
+export const UNMATCHED_PROFILE_NOTES = 5;
+export const UNMATCHED_SPACE_NOTES = 3;
 /**
  * Memory for one request. Preferences and profile facts always apply (they describe the person, not the
  * topic) and so do this space's own facts, but each kind has its own share of the budget so one kind never
@@ -208,19 +213,39 @@ export function retrieveMemory(
       if (!held || m.updatedAt > held.updatedAt) newest.set(slot, m);
     }
   type Group = "preference" | "profile" | "space";
-  const ranked = [...newest.values()]
-    .map((m) => {
-      const words = terms(m.text + " " + (isTopicKey(m.key) ? topicName(m.key) : m.key));
-      const overlap = wanted.reduce((n, t) => n + (words.some((w) => w === t || (t.length > 3 && w.length > 3 && (w.startsWith(t) || t.startsWith(w)))) ? 1 : 0), 0);
+  const hit = (words: string[], t: string) => words.some((w) => w === t || (t.length > 3 && w.length > 3 && (w.startsWith(t) || t.startsWith(w))));
+  // Notes, not whole topics, are what match: each note is scored on its own words (rare words count more than ones
+  // every note has), so "CSEN 701 quiz 2" brings that note and not the whole "This semester" or "Exams" topic.
+  const candidates = [...newest.values()].map((m) => {
+    const notes = isTopicKey(m.key) ? notesOf(m.text) : [m.text];
+    return { m, notes, noteWords: notes.map((n) => terms(n)), nameWords: terms(isTopicKey(m.key) ? topicName(m.key) : m.key) };
+  });
+  const df = new Map<string, number>();
+  let total = 0;
+  for (const c of candidates) for (const w of c.noteWords) { total++; for (const t of wanted) if (hit(w, t)) df.set(t, (df.get(t) || 0) + 1); }
+  const idf = (t: string) => Math.log(1 + (total + 1) / ((df.get(t) || 0) + 0.5));
+  const scoreOf = (words: string[]) => wanted.reduce((n, t) => n + (hit(words, t) ? idf(t) : 0), 0);
+  const ranked = candidates
+    .map(({ m, notes, noteWords, nameWords }) => {
       const group: Group = isPreference(m) ? "preference" : m.scope === PROFILE_SCOPE ? "profile" : "space";
       const ageDays = (now - Date.parse(m.updatedAt)) / 86_400_000;
       const close = embedding && m.embedding ? Math.max(0, cosine(embedding, m.embedding)) : 0;
       // Where the person stands this term (a quiz they'll miss, a mark they got) goes with every request: a grade
       // worked out without it is wrong, and the question rarely names it ("what do I need in the final?").
       const term = m.scope === PROFILE_SCOPE && isSemesterKey(m.key);
+      const scores = noteWords.map(scoreOf), named = scoreOf(nameWords);
+      // A note sharing only a common word with the best one ("midterm" when "DSA midterm" was asked) stays out.
+      const best = Math.max(0, ...scores);
+      const matching = notes.filter((_, i) => scores[i] > 0 && scores[i] >= best * 0.6);
+      const overlap = Math.max(0, ...scores) + named + 0.25 * Math.max(0, matching.length - 1);
+      // What goes: every note of a topic that must always go (this term, how to answer), that the message names, or when
+      // there is no message to match; otherwise the notes that match; a topic that matches nothing sends its newest few.
+      const whole = !isTopicKey(m.key) || term || group === "preference" || !wanted.length || named > 0 || (close > 0.3 && !matching.length);
+      const chosen = whole ? notes : matching.length ? matching : notes.slice(-(group === "profile" ? UNMATCHED_PROFILE_NOTES : UNMATCHED_SPACE_NOTES));
+      const memory = chosen.length === notes.length ? m : { ...m, text: joinNotes(chosen) };
       const score =
         (term ? 10 : 0) + (group === "preference" ? 3 : group === "profile" ? 1 : 0) + overlap * 1.5 + (m.confirmed ? 0.5 : 0) + Math.max(0, 0.5 - ageDays / 120) + close * 3;
-      return { memory: m, score, group, matched: term || overlap > 0 || close > 0.3 };
+      return { memory, score, group, matched: term || overlap > 0 || close > 0.3 };
     })
     .sort((a, b) => b.score - a.score || b.memory.updatedAt.localeCompare(a.memory.updatedAt));
   // Records that do not match the request may use at most this share of the budget per kind.
@@ -228,7 +253,14 @@ export function retrieveMemory(
   const usedBy: Record<Group, number> = { preference: 0, profile: 0, space: 0 };
   let used = 0;
   const seen = new Set<string>(), kept: string[] = [];
-  return ranked.flatMap(({ memory, group, matched }) => {
+  return ranked.flatMap(({ memory: whole, group, matched }) => {
+    let memory = whole;
+    // A matching topic too big for what is left sends its newest notes that fit, rather than nothing.
+    if (matched && isTopicKey(whole.key) && used + whole.text.length + topicName(whole.key).length + 2 > budget) {
+      const room = budget - used - topicName(whole.key).length - 2, fit: string[] = [];
+      for (const n of notesOf(whole.text).reverse()) { if (joinNotes([n, ...fit]).length > room) break; fit.unshift(n); }
+      if (fit.length) memory = { ...whole, text: joinNotes(fit) };
+    }
     const text = memory.text.trim().toLowerCase(), size = memory.text.length + (isTopicKey(memory.key) ? topicName(memory.key).length + 2 : 0);
     // The same thing under two keys (said in two chats) is sent once: the higher-ranked one.
     if (seen.has(text) || used + size > budget || kept.some((k) => similarity(k, text) >= 0.8)) return [];
@@ -350,7 +382,28 @@ export function termStanding(text: string) {
  * first person ("explain entropy", "summarise this PDF") cannot tell Clem about the person and skip the call.
  */
 export function mayConcernUser(text: string) {
-  return mentionsSelf(text) || /\b(?:i|i'?m|i'?ve|i'?d|i'?ll|my|mine|myself)\b/i.test(text) || /(?:^|[\s،.؟!"'(])(?:أنا|انا|عندي|لدي)/u.test(text) || /(?:^|\s)(?:je|j'|mon|ma|mes|yo|mi|mis|ich|mein|meine)(?=\s|$)/iu.test(text);
+  // Where they stand this term, a correction, a "remember…" or a standing rule always goes, even asked as a question.
+  if (termStanding(text) || correctsStyle(text) || explicitRemember(text) || standingInstruction(text) || changedFact(text) || namesPerson(text)) return true;
+  if (otherLanguages.some((cue) => cue.test(text)) || /(?:^|[\s،.؟!"'(])(?:أنا|انا|عندي|لدي)/u.test(text) || /(?:^|\s)(?:je|j'|mon|ma|mes|yo|mi|mis|ich|mein|meine)(?=\s|$)/iu.test(text)) return true;
+  // In English, a sentence in the first person that only asks for something ("what do I need in the final?", "when is my
+  // exam?", "show my grades", "can you open my notes") tells nothing about the person: grade-planner users send many of
+  // those, and each would cost a side call that stores nothing. A sentence that states something ("my midterm went
+  // badly", "I prefer short answers") still goes.
+  const me = /\b(?:i|i'?m|i'?ve|i'?d|i'?ll|my|mine|myself)\b/i;
+  return (text.match(/[^.!?\n]+[.!?]*/g) || []).some((s) => (me.test(s) || mentionsSelf(s)) && !asksOnly(s));
+}
+/** One sentence that is a question or a request, not a statement. */
+function asksOnly(sentence: string) {
+  const s = sentence.trim();
+  return /\?\s*$/.test(s) || /^(?:please\s+|pls\s+|ok(?:ay)?[,\s]+|so[,\s]+|and\s+|now\s+|hey[,\s]+)?(?:what|what's|whats|how|when|where|which|who|why|can|could|would|will|should|is|are|am|do|does|did|show|open|give|tell|list|make|create|add|remind|set|send|explain|help|summari[sz]e|calculate|compute|work out|check|find|plan|draft|write|translate|quiz|test me|go|let'?s|let me)\b/i.test(s);
+}
+/** A fact that changed: "the midterm was moved to Oct 30", "actually it's quiz 3", "correction: …". */
+export function changedFact(text: string) {
+  return /\b(?:actually|correction|i meant|(?:was|is|got|been|has been) (?:moved|postponed|rescheduled|changed|cancell?ed|brought forward)|(?:moved|postponed|rescheduled|changed|pushed) (?:to|back|forward))\b/i.test(text);
+}
+/** Someone in the person's studies or work named with their role: "Dr. Hana teaches CSEN 701", "my TA is Omar". */
+export function namesPerson(text: string) {
+  return /\b(?:[Dd]r|[Pp]rof(?:essor)?|[Dd]octor|[Ee]ng|TA|[Ii]nstructor|[Ll]ecturer|[Ss]upervisor|[Aa]dvisor|[Tt]utor|[Mm]entor)\.?\s+[A-Z][\p{L}'-]+/u.test(text) && !asksOnly(text);
 }
 /** Corrections and standing instructions about answers ("shorter please", "stop using bullet points", "answer in Arabic"). */
 export function correctsStyle(text: string) {
@@ -400,9 +453,9 @@ export function standingInstruction(text: string) {
 }
 export { looksSecret } from "../core/secrets.ts";
 import { looksSecret } from "../core/secrets.ts";
-export const extractionInstructions = `You keep a private memory about the user, organised by topic, so future answers fit them. From the user's latest message, take only lasting information about the USER: identity (name, role, field, level, school/company), lasting goals (a degree, a career aim), fixed dates of exams and similar milestones, and stable preferences about how they want answers (length, tone, language, format, units, level of detail, words or styles to avoid). A correction of the previous answer ("too long", "stop using bullet points", "answer in Arabic") is a preference when it reads as a standing wish rather than a one-off edit. The previous answer is given only so corrections make sense; never store anything the assistant said. Ignore the topic of the question itself and one-off requests. A request is not a preference: how they want THIS answer, plan, document or task built ("make the plan work backward from my deadlines", "one block per subject", "use worksheets 1–5") describes that one piece of work, so store nothing from it; only a wish stated for answers in general ("always…", "from now on…", "I prefer…" about how Clem answers) is a preference. Never store plans, schedules, study timetables, to-do lists, steps, outlines, drafts or what they intend to do when; from such a message keep at most the fixed facts underneath it (an exam and its date). A deadline for one piece of work (a lab report due tomorrow, an assignment, a project due on the 3rd) belongs to that task, not to memory. When unsure whether something will still matter in a month, leave it out. One exception, because a grade worked out without it is wrong: where the user stands in a course THIS TERM is always kept, even when said in passing or in the future tense: an assessment they missed, will miss, skipped or were excused from ("I'll miss quiz 2 in CSEN 701"), a mark they got that they tell you, a course they dropped, are retaking or are auditing, their tutorial or lab group, an agreed make-up or replacement. File it under the topic "This semester", "about":"user", as a fragment that names the course and the assessment ("CSEN 701 quiz 2: will miss", "MATH 203 midterm: got 18/25"); when it changes ("I did make quiz 2 after all"), copy the old note into "replaces". All this applies except when the user explicitly asks to remember, save or note something ("remember this", "save this to the project memory", "don't forget that…"): then store exactly what they asked to keep, even about the topic or the project, resolving "this" or "that" from the previous answer, as "space" when they name the project or subject memory or it is about the course or project rather than about them. Never store secrets, passwords, health, financial, or other sensitive details unless the user explicitly asked you to remember them. The message may be in any language: write "topic" and "note" in the language the user wrote in, except the topic "This semester", which is always written exactly so, in English.
+export const extractionInstructions = `You keep a private memory about the user, organised by topic, so future answers fit them. From the user's latest message, take only lasting information about the USER: identity (name, role, field, level, school/company), lasting goals (a degree, a career aim), fixed dates of exams and similar milestones, the grade or GPA they are aiming for ("Target GPA: 3.3", "CSEN 701 target: A"), people in their studies or work named with their role ("Dr. Hana: CSEN 701 lecturer", "Omar: study partner"), decisions about their studies or work that stay in force ("dropping MATH 203", "thesis on graph neural networks"), and stable preferences about how they want answers (length, tone, language, format, units, level of detail, words or styles to avoid). A correction of the previous answer ("too long", "stop using bullet points", "answer in Arabic") is a preference when it reads as a standing wish rather than a one-off edit. The previous answer is given only so corrections make sense; never store anything the assistant said. Ignore the topic of the question itself and one-off requests. A request is not a preference: how they want THIS answer, plan, document or task built ("make the plan work backward from my deadlines", "one block per subject", "use worksheets 1–5") describes that one piece of work, so store nothing from it; only a wish stated for answers in general ("always…", "from now on…", "I prefer…" about how Clem answers) is a preference. Never store plans, schedules, study timetables, to-do lists, steps, outlines, drafts or what they intend to do when; from such a message keep at most the fixed facts underneath it (an exam and its date). A deadline for one piece of work (a lab report due tomorrow, an assignment, a project due on the 3rd) belongs to that task, not to memory. When unsure whether something will still matter in a month, leave it out. One exception, because a grade worked out without it is wrong: where the user stands in a course THIS TERM is always kept, even when said in passing or in the future tense: an assessment they missed, will miss, skipped or were excused from ("I'll miss quiz 2 in CSEN 701"), a mark they got that they tell you, a course they dropped, are retaking or are auditing, their tutorial or lab group, an agreed make-up or replacement. File it under the topic "This semester", "about":"user", as a fragment that names the course and the assessment ("CSEN 701 quiz 2: will miss", "MATH 203 midterm: got 18/25"); when it changes ("I did make quiz 2 after all"), copy the old note into "replaces". All this applies except when the user explicitly asks to remember, save or note something ("remember this", "save this to the project memory", "don't forget that…"): then store exactly what they asked to keep, even about the topic or the project, resolving "this" or "that" from the previous answer, as "space" when they name the project or subject memory or it is about the course or project rather than about them. Never store secrets, passwords, health, financial, or other sensitive details unless the user explicitly asked you to remember them. The message may be in any language: write "topic" and "note" in the language the user wrote in, except the topic "This semester", which is always written exactly so, in English.
 Topics, not time: file each thing under what it is about, never under when it was said. When a known topic fits, use its exact name, even though the detail came from another chat. Open a new topic only when none fits.
-Notes are labels, not sentences: a fragment of at most 10 words, such as "2nd-year physics", "DSA midterm Oct 22", "no bullet points". Never write "The user", never a full sentence, one fact per note. Skip what a known note already says. When the new fact corrects a known note, copy that note's words into "replaces".
+Notes are labels, not sentences: a fragment of at most 10 words, such as "2nd-year physics", "DSA midterm Oct 22", "no bullet points". When a fact has a value that can change (a date, a mark, a target, a group), write it as "what: value" ("DSA midterm: Oct 22", "CSEN 701 quiz 2: got 8/10") so a later value replaces it. Never write "The user", never a full sentence, one fact per note. Skip what a known note already says. When the new fact corrects a known note, copy that note's words into "replaces". A message that corrects or updates something you know ("actually it's on the 25th", "the midterm was moved") is always worth a note, with "replaces".
 Return ONLY JSON: {"memories":[{"topic":"name of 1 to 4 words","note":"the fragment","replaces":"known note it corrects (optional)","kind":"fact"|"preference","about":"user"|"space","until":"YYYY-MM-DD (optional)","kept":true (optional)}]}. Set "kept":true only when the user stated it as something to keep: they asked to remember, save or note it, or gave a standing instruction for all future answers ("from now on…", "always…", "never…"); leave it out for what you only noticed in passing. "about":"space" only for facts tied to the current project or subject. For time-bound facts (an exam, a thesis defence, a trip) set "until" to the day after it ends; leave it out for lasting facts. Return {"memories":[]} when there is nothing durable. At most 5 items.`;
 /** How finely a place divides memory: broad about the person, narrow in a subject, one area of work in a project. */
 const BROAD = `"about":"user" topics are broad, a handful for a whole person: Background, Studies, Work, Goals, Exams, Language, Answer style.`;
@@ -486,6 +539,9 @@ type Adding = {
   /** Keep these times instead of `now` (moved memories stay as old as they were). */
   at?: { createdAt: string; updatedAt: string };
   chars?: number;
+  /** Memory before this save: only a note already there can be replaced by a new value (sameSlot), so two dates said in
+   *  one message are two notes. */
+  before?: MemoryState;
 };
 const sameList = (a: string[], b: string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const liveTopics = (state: MemoryState, scope: string) => state.records.filter((m) => m.scope === scope && isTopicKey(m.key) && !m.supersededBy);
@@ -522,6 +578,14 @@ function addNote(state: MemoryState, add: Adding, note: string): MemoryState {
 /** Files notes under their topic. A correction takes the note it replaces out, wherever in this scope it is. */
 function addNotes(state: MemoryState, add: Adding) {
   for (const note of add.notes) state = addNote(state, add, note);
+  // A new value for something already noted (a moved exam date, a mark that came in for a quiz they'd miss) replaces the
+  // old note even when the AI left "replaces" out, so memory never holds both. Moving old memories changes nothing.
+  const older = new Set((add.before || state).records.flatMap((m) => notesOf(m.text)));
+  if (!add.exact) for (const m of liveTopics(state, add.scope)) {
+    if (isPreference(m) !== add.preference) continue;
+    const stale = notesOf(m.text).filter((n) => older.has(n) && !add.notes.some((fresh) => sameWords(fresh, n)) && add.notes.some((fresh) => sameSlot(n, fresh)));
+    if (stale.length) state = forgetNotes(state, m.id, stale);
+  }
   if (!add.replaces) return state;
   const old = add.replaces;
   for (const m of liveTopics(state, add.scope)) {
@@ -553,6 +617,7 @@ function homeFor(state: MemoryState, scope: string, text: string, preference: bo
 export function learnMemories(state: MemoryState, items: Learned[], context: { scope: string; sourceId: string; explicit: boolean | "preferences"; now?: string }) {
   if (!state.enabled) return state;
   const now = context.now || new Date().toISOString();
+  const before = state;
   for (const item of items) {
     if (looksSecret(item.text)) continue;
     const confirmed = context.explicit === true || (context.explicit === "preferences" && item.kind === "preference") || item.kept === true;
@@ -565,7 +630,7 @@ export function learnMemories(state: MemoryState, items: Learned[], context: { s
     // The person's own words, or a block that named no topic, carry an old-style key rather than a name.
     const name = OLD_KEY.test(item.key) || !item.key.trim() ? homeFor(state, scope, item.text, preference) : cleanTopic(item.key);
     state = addNotes(state, {
-      scope, name, preference, notes: notesOf(shorten(item.text)), kept: confirmed, ...(until ? { until } : {}), ...(item.replaces ? { replaces: item.replaces } : {}), now,
+      scope, name, preference, notes: notesOf(shorten(item.text)), kept: confirmed, ...(until ? { until } : {}), ...(item.replaces ? { replaces: item.replaces } : {}), now, before,
       source: { id: context.sourceId, locator: confirmed ? "You asked Clem to remember this in a chat" : "Learned from your message in a chat", at: now },
     });
   }
