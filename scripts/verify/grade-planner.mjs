@@ -38,6 +38,9 @@ const read = {
   gucClearWhatIfs: (r) => engine.clearWhatIfs(r.courseId),
   // The planner box's pre-read, as desktop/main.ts answers it: what guc.planner tells the AI.
   gucPlannerRead: async (r) => { const out = await runGucTool({ engine, owner: OWNER, subjects: state.spaces.filter((x) => x.kind === "subject") }, { action: "guc.planner", subject: r.subject }); return typeof out === "string" ? out : ""; },
+  // A message that tells and asks ("I got 7/10 on assignment 2, what do I need?"): the "AI" records the guess through
+  // guc.planner first and answers from that tool result, as the box's note says.
+  aiGuess: async () => { await engine.editGradeItem("1201:64", "", "Assignment 2", { score: 7, outOf: 10 }, "clem"); return read.gucPlannerRead({ subject: "CSEN 701" }); },
   aiWhatIf: () => engine.editGradeItem("1201:64", "", "Final exam", { whatIf: 0.9 }, "clem"),
   gucSubject: (r) => engine.subject(r.subjectId), gucLinks: () => engine.links(), gucNewCourses: () => engine.newCourses(),
 };
@@ -81,6 +84,15 @@ try {
           if (r.action === "chat") {
             window.chats = [...(window.chats || []), { ...r, sentAt: performance.now() }];
             // A model that writes its first words after FIRST_MS and finishes MODEL_MS later, so streaming shows.
+            const asked = r.messages.at(-1)?.content || "";
+            if (/I got 7\/10 on assignment 2/i.test(asked)) {
+              setTimeout(async () => {
+                const after = JSON.parse(await window.__guc(JSON.stringify({ action: "aiGuess" })));
+                const line = after.split(String.fromCharCode(10)).find((l) => /Assignment 2 guess/.test(l)) || after.slice(0, 200);
+                for (const fn of chat) { fn({ id: r.id, type: "delta", text: "Saved your guess. " + line }); fn({ id: r.id, type: "done" }); }
+              }, 100);
+              return {};
+            }
             setTimeout(async () => {
               for (const fn of chat) fn({ id: r.id, type: "delta", text: "If you get 90% on the final," });
               await new Promise((d) => setTimeout(d, 600));
@@ -198,7 +210,20 @@ try {
         check(streamed.every(Boolean), `burst: every reply streams in before Clem finishes (${streamed.filter(Boolean).length}/${asks.length})`);
         check(systems.size === 1, `burst: one byte-stable system note for all ${asks.length} messages (${systems.size})`);
         check(burst.every((r) => r.messages.filter((m) => m.role !== "system" && !m.content.startsWith("Source material")).length <= 7), "burst: the history stays a short window (≤ 6 turns + the question)");
-        check(burst.every((r) => r.messages.some((m) => m.content.includes("Grade planner now"))), "burst: every message carries the planner read just now");
+        check(burst.every((r) => r.messages.some((m) => m.role === "user" && m.content.includes("Grade planner now"))), "burst: every message carries the planner read just now");
+        check(new Set(burst.map((r) => r.messages.find((m) => m.role === "user" && m.content.includes("Grade planner now"))?.content)).size === asks.length, "burst: each message's planner read is its own (a kept session sends it even when the plan is back to an earlier state)");
+        // Tell-and-ask: the write goes through guc.planner and the answer comes from its result, not the pre-read.
+        const guesses = await page.locator(".gp-row.is-guess").count();
+        await course.locator(".gp-ask input").fill("I got 7/10 on assignment 2, what do I need in the final?");
+        await course.locator(".gp-ask-send").click();
+        await course.locator(".gp-ask:not(.busy)").waitFor({ timeout: 8000 });
+        const mixed = await page.evaluate(() => window.chats.at(-1));
+        const preRead = mixed.messages.find((m) => m.role === "user" && m.content.includes("Grade planner now"))?.content || "";
+        const answer = await course.locator(".gp-reply").innerText();
+        check(!/Assignment 2 guess/.test(preRead) && /Assignment 2 guess 7\/10/.test(answer), `tell-and-ask: the answer comes from guc.planner's result after the write (${answer.slice(0, 80)})`);
+        await page.waitForFunction((n) => document.querySelectorAll(".gp-row.is-guess").length > n, guesses, { timeout: 5000 }).catch(() => {});
+        check(await page.locator(".gp-row.is-guess").count() === guesses + 1, "tell-and-ask: the planner shows the new guess");
+        await engine.editGradeItem("1201:64", "", "Assignment 2", { score: null }, "clem");
       }
       // Back to the starting what-if for the next theme.
       await engine.clearWhatIfs("1201:64"); await engine.editGradeItem("1201:64", "", "Quiz 3", { whatIf: 1 }, "clem");

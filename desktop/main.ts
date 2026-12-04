@@ -1463,6 +1463,8 @@ void app.whenReady().then(async () => {
   /** What the Telegram main thread's actions need on this PC: the subjects, the person's files (their bytes here or on
    *  the VPS), and the VPS with server changes asked in words, as on the worker. */
   /** guc.* on the VPS worker while it runs Clem's jobs: its database is the one the hub reads (ai-tools.ts remote). */
+  /** The subjects the planner box's pre-read last used, per person (gucPlannerRead), kept for a burst of messages. */
+  const plannerSubjects = new Map<string, { at: number; subjects: GucToolContext["subjects"] }>();
   const gucRemote = (owner: string): GucToolContext["remote"] => async (request, ctx) => {
     const remote = await vpsManagers.get(owner)?.remote();
     if (!remote) throw Error("No such method: no worker running");
@@ -1867,8 +1869,13 @@ void app.whenReady().then(async () => {
       if (request.action === "gucGradePlans") return engine.gradePlans(request.courseId);
       if (request.action === "gucClearWhatIfs") return engine.clearWhatIfs(request.courseId);
       if (request.action === "gucPlannerRead") {
-        const spaces = ((await disk.readState(user.id).catch(() => null))?.spaces || []) as { id: string; name: string; kind?: string; description?: string; examDate?: string }[];
-        const out = await runGucTool({ engine, owner: user.id, subjects: spaces.filter((s) => s.kind === "subject"), remote: gucRemote(user.id) }, { action: "guc.planner", subject: request.subject });
+        // The planner box's pre-read, once per message: a burst of messages reads the workspace's subjects once.
+        const was = plannerSubjects.get(user.id);
+        const subjects = was && Date.now() - was.at < 15_000 ? was.subjects
+          : (((await disk.readState(user.id).catch(() => null))?.spaces || []) as { id: string; name: string; kind?: string; description?: string; examDate?: string }[])
+            .filter((s) => s.kind === "subject").map(({ id, name, description, examDate }) => ({ id, name, description, examDate }));
+        plannerSubjects.set(user.id, { at: Date.now(), subjects });
+        const out = await runGucTool({ engine, owner: user.id, subjects, remote: gucRemote(user.id) }, { action: "guc.planner", subject: request.subject });
         return typeof out === "string" ? out : "";
       }
       if (request.action === "gucDeadlines") return engine.deadlines();

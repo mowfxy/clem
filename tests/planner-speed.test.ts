@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { plannerAsk, plannerMessages, plannerReply, plannerSystem, soon, PLANNER_NOW, type PlannerTurn } from "../src/guc/planner-ask.ts";
 import { historyPrints, spokenTurns } from "../desktop/kept-history.ts";
+import { attachedSources } from "../desktop/prompt.ts";
+import { sourcePrint } from "../desktop/chat-sessions.ts";
 import { requestSchema } from "../desktop/contracts.ts";
 
 const course = { courseKey: "1201:64", code: "CSEN 701", name: "Embedded Systems" };
@@ -58,4 +60,21 @@ test("a slow pre-read never holds the question up", async () => {
 test("the streamed reply leaves out the notes before a tool and any tool request", () => {
   assert.equal(plannerReply("Let me check.```json\n{\"kinetra\":{}}\n```You need 78% in the final.", 13), "You need 78% in the final.");
   assert.equal(plannerReply("You need ```json\n{\"kinetra\":"), "You need");
+});
+
+test("a planner back to an earlier state is sent again on the kept session (A, B, A)", () => {
+  // desktop/main.ts sends a continued session only the sources it hasn't had, by sourcePrint.
+  const sent = new Set<string>();
+  const turn = (snapshot: string, at: number) => {
+    const fresh = attachedSources(plannerMessages(course, "what do I need?", [], snapshot, at)).map(sourcePrint).filter((p) => !sent.has(p));
+    fresh.forEach((p) => sent.add(p));
+    return fresh.length;
+  };
+  assert.equal(turn("plan A", 1_000), 1);
+  assert.equal(turn("plan B (what-if on Quiz 3)", 61_000), 1);
+  assert.equal(turn("plan A", 121_000), 1, "after the reset the planner is A again, and the session must get it");
+});
+
+test("a message that tells and asks changes the planner first and answers from that result", () => {
+  assert.match(plannerSystem(course), /both tells you something .* and asks, change it with guc\.planner first and answer from that result/);
 });
