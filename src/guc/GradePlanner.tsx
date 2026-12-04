@@ -8,6 +8,7 @@ import { GUC_SCALE, letterOf, needMark, pct, sameAssessment, type Filled, type F
 import { Icon } from "../Icons";
 import { EmptyState } from "../ui/Calm";
 import { gucAsk, useGuc } from "./useGuc";
+import { plannerAsk } from "./planner-ask";
 import { Problem, Skeleton } from "./GucHub";
 import type { GucActions } from "./GucCards";
 
@@ -134,8 +135,9 @@ function Ask({ view, actions, onChanged }: { view: HubPlan; actions?: GucActions
     if (!message || busy || !actions?.askPlanner) return;
     setBusy(true); setReply(null); setText("");
     try {
-      const answer = await actions.askPlanner(view, message, history.current.slice(-6));
-      history.current = [...history.current, { role: "user" as const, content: message }, { role: "assistant" as const, content: answer }].slice(-8);
+      // The reply streams in as Clem writes it; the history keeps what was sent, so the box's kept session is matched.
+      const answer = await actions.askPlanner(view, message, history.current.slice(-6), (partial) => { if (live.current && partial) setReply({ text: partial }); });
+      history.current = [...history.current, { role: "user" as const, content: plannerAsk(view, message) }, { role: "assistant" as const, content: answer }].slice(-8);
       if (live.current) setReply({ text: answer || "Done." });
     } catch (err) {
       if (live.current) { setReply({ text: String((err as Error)?.message || "That didn't go through. Try again."), error: true }); setText(message); }
@@ -162,7 +164,7 @@ function Ask({ view, actions, onChanged }: { view: HubPlan; actions?: GucActions
       {whatIfs > 0 && <button type="button" className="gp-reset" onClick={() => void reset()} disabled={resetting || busy}
         aria-label={`Clear ${whatIfs} what-if${whatIfs === 1 ? "" : "s"}; your guesses stay`} title="Back to the normal view: clears the what-ifs, keeps your guesses"><Icon name="restart" size={15} /></button>}
     </div>
-    {busy && <p className="gp-reply working" role="status">Clem is working it out…</p>}
+    {busy && !reply && <p className="gp-reply working" role="status">Clem is working it out…</p>}
     {reply && <p className={`gp-reply ${reply.error ? "error" : ""}`} role="status"><span>{reply.text}</span><button type="button" aria-label="Dismiss" onClick={() => setReply(null)}><Icon name="close" size={12} /></button></p>}
   </div>;
 }

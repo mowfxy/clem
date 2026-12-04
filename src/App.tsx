@@ -46,6 +46,7 @@ import {LinkifiedText} from "./chat/Links";
 import {youtubeReferences} from "./youtube";
 import {isMediaType, stamp, videoContentIntent, videoContext, type VideoCaptions} from "../core/captions";
 import {desktop,desktopChat,LimitReached,setWorkspaceEditor} from './desktop/bridge';
+import {plannerMessages,plannerReply,soon as soonPlanner} from './guc/planner-ask';
 import {applyEdit} from '../core/workspace-edit';
 import {conversationPictures,NO_PDF_VIEW,pageImages,pdfView,type PdfView} from './desktop/page-images';
 import type {Finder} from './files/finder';
@@ -2313,16 +2314,20 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     toast:setToast,
     askPlanner:askPlanner,
   });
-  /** The Grade planner's box under a course: one turn with Clem, its GUC tools on, about that course only. */
-  async function askPlanner(course:{courseKey:string;code:string;name:string;plan:unknown},text:string,history:{role:'user'|'assistant';content:string}[]){
+  /** The Grade planner's box under a course: one turn with Clem, its GUC tools on, about that course only. Built for many
+   *  messages in a row (src/guc/planner-ask.ts): the planner is read before the AI is asked, the box keeps its own CLI
+   *  session, and the reply streams into the box. */
+  async function askPlanner(course:{courseKey:string;code:string;name:string;plan:unknown},text:string,history:{role:'user'|'assistant';content:string}[],onText?:(partial:string)=>void){
     if(offline)throw Error('You’re offline. Clem needs a connection.');
     if(!desktop)throw Error('This works in the Clem desktop app.');
     const models=modelsRef.current,s=stateRef.current,ok=(m?:string)=>m&&models.some(x=>x.id===m&&x.connected)?m:undefined;
     const chosen=ok(s.organizer?.model)||ok(defaultModel)||models.find(m=>m.connected)?.id;
     if(!chosen)throw Error('Connect an AI in Settings → Models first.');
-    const system=`You are Clem. The person is typing in the small box under ${course.code} ${course.name} on the GUC hub's Grade planner, so everything they say is about this course (subject "${course.code}") unless they name another. Read it first with {"kinetra":{"action":"guc.planner","subject":"${course.code}"}} and do what they ask through guc.planner: ${course.plan?'':'it has no grade plan yet, so set it up (from what they say, or its outline via guc.grading) with "set". '}"I think I got / I'll probably get 7/10 on Quiz 3" is a guess ("item" + "score" + "outOf"), "what if I get 10/10 in Quiz 3?" is a what-if ("item" + "whatIf" percent, saved so the planner shows it); only the portal makes a mark real. Then answer in one to three short plain sentences with the numbers from the tool's result (the highest possible and what the rest needs). No headings, lists or Markdown.`;
-    const reply=await desktopChat([{role:'system',content:system},...history,{role:'user',content:`About ${course.code} (grade planner): ${text}`}],'chat:planner-'+course.courseKey.replace(/[^\w-]/g,'-'),new AbortController().signal,()=>{},{model:chosen,chat:'planner-'+course.courseKey.replace(/[^\w-]/g,'-'),side:true});
-    return reply.replace(/```[\s\S]*?```/g,'').trim().slice(0,900);
+    const queuedSince=Date.now();
+    const snapshot=await soonPlanner(desktop.invoke({action:'gucPlannerRead',subject:course.code}) as Promise<string>);
+    const chat='planner-'+course.courseKey.replace(/[^\w-]/g,'-');
+    const reply=await desktopChat(plannerMessages(course,text,history,snapshot),'chat:'+chat,new AbortController().signal,(t,work)=>onText?.(plannerReply(t,work)),{model:chosen,chat,side:true,own:true,queuedSince});
+    return plannerReply(reply);
   }
   function bodyHandlers(chat:Chat,message:Chat["messages"][number]):BodyHandlers{
     return {
