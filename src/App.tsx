@@ -61,6 +61,7 @@ import {PACK_EXTENSION} from '../core/study-pack';
 import {FileCard,DocumentCard} from './FileCard';
 import {withMainThread,mainThreadOf,isSpaceChat,earlierChats,moveEarlier} from '../core/main-thread/migrate';
 import {carriedNote} from '../core/main-thread/route';
+import {sameText} from '../core/main-thread/once';
 import {spaceHints,TO_MAIN_GUIDE,SENT_UP,SPACE_POST_GUIDE,resolveSpace as spaceNamed,lastUsedModel,taskTitle,spaceThreads,threadLines,carriedFrom,carriedLabel,handoffResult} from '../core/main-thread/handoff';
 import {buildContext,localNowCard,withGuc,type NowCard} from '../core/main-thread/context';
 import type {GucNow} from '../core/guc/ai-tools';
@@ -1105,7 +1106,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     // An @mention is the person's own choice of space: a hand-off of that message goes there, never elsewhere.
     const chosen = (o.mentioned || []).map((id) => spaces.find((s) => s.id === id)).filter((s): s is Space => !!s);
     if (chosen.length && !chosen.some((s) => s.id === space.id)) return { error: `The person @mentioned ${chosen.map((s) => s.name).join(" and ")} for this message, so hand it off there, or answer here.` };
-    const key = `${space.id}|${thread?.id ?? "new"}|${task.toLowerCase()}`;
+    const key = `${space.id}|${thread?.id ?? "new"}|${sameText(task)}`;
     if (o.done?.has(key)) return o.done.get(key);
     const from = chats.find((c) => c.id === chat.id) || chat;
     startHandoff(from, space, task, { carry: o.carry, thread });
@@ -1121,7 +1122,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     if (!task) return { error: 'clem.toMain needs "task": the request, complete.' };
     if (chat.kind === "main") return { error: "You are the main thread: do it here with your own tools." };
     if (!main || chat.setup || chat.temporary) return { error: "There is no main thread to send this to from this chat. Do what you can here, or tell the person to ask in their main thread." };
-    const key = "main|" + task.toLowerCase();
+    const key = "main|" + sameText(task);
     if (done?.has(key)) return done.get(key);
     const user = uid();
     handoffRuns.current.set(user, { chat: main.id, back: chat.id, space: null, name: "your main thread", task, up: true });

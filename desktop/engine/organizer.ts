@@ -24,6 +24,7 @@ import { grounded, planSweep, readReply, sweepMessages, type RatedChange, type S
 import { parseModelJson } from "../../core/model-json.ts";
 import { live, parseWatch, type Watch } from "../../core/proactivity/watches.ts";
 import { cronTooOften, describeTrigger, matchChange, pageText, readRoutineReply, ROUTINE_SYSTEM, routineInput, routineLive, type Routine, type RoutineChange, type RoutineInput, type Trigger } from "../../core/proactivity/routines.ts";
+import { requestKey, sameText } from "../../core/main-thread/once.ts";
 import type { Db } from "./db.ts";
 import type { EngineHost } from "./host.ts";
 import type { Jobs } from "./jobs.ts";
@@ -519,6 +520,11 @@ export class Organizer {
   // ---------- Reminders and study time (docs/MAIN-THREAD.md) ----------
   /** A reminder at `at`. It rings in the main thread and, for the person's own, on the desktop and Telegram. */
   async remind(o: { text: string; at: number; spaceId?: string; repeat?: "daily" | "weekly"; source?: "person" | "study" }) {
+    // The same reminder asked again (a retried turn, the same message from the app and Telegram) is the one already set:
+    // two rows rang twice.
+    const same = (await this.db.query<{ id: string; text: string }>("select id, text from organizer_reminders where owner_id = $1 and not cancelled and fired_at is null and at = $2 and coalesce(space_id, '') = $3 and coalesce(repeat, '') = $4",
+      [this.owner, new Date(o.at), o.spaceId ?? "", o.repeat ?? ""])).find((r) => sameText(r.text) === sameText(o.text.slice(0, 300)));
+    if (same) return { id: same.id, text: same.text, at: o.at, already: true as const, ...(o.repeat ? { repeat: o.repeat } : {}), ...(o.spaceId ? { spaceId: o.spaceId } : {}) };
     const id = "r" + randomUUID().replace(/-/g, "").slice(0, 16);
     await this.db.query("insert into organizer_reminders (owner_id, id, text, at, space_id, repeat, source) values ($1, $2, $3, $4, $5, $6, $7)",
       [this.owner, id, o.text.slice(0, 300), new Date(o.at), o.spaceId ?? null, o.repeat ?? null, o.source || "person"]);
@@ -618,7 +624,7 @@ export class Organizer {
       if (when <= now) return { error: "That reminder would ring in the past. Pick a later time or a shorter \"before\"." };
       const space = spaceArg(args.subject);
       const r = await this.remind({ text: args.text, at: when, spaceId: space?.id, repeat: args.repeat });
-      return { ok: true, id: r.id, text: r.text, rings: at(when), ...(args.repeat ? { repeats: args.repeat === "daily" ? "every day" : "every week" } : {}), ...(space ? { subject: space.name } : {}) };
+      return { ok: true, ...("already" in r ? { already: "This reminder was already set; nothing new was added. Say it's set, once." } : {}), id: r.id, text: r.text, rings: at(when), ...(args.repeat ? { repeats: args.repeat === "daily" ? "every day" : "every week" } : {}), ...(space ? { subject: space.name } : {}) };
     }
     if (action === "clem.reminders") return { text: remindersText((await this.reminders()).map((r) => ({ ...r, ...(nameOf(r.spaceId) ? { space: nameOf(r.spaceId) } : {}) }))) };
     if (action === "clem.unremind") return (await this.cancelReminder(args.id)).ok ? { ok: true } : { error: "No upcoming reminder has that id." };
@@ -627,7 +633,7 @@ export class Organizer {
       const made = await this.addRoutine(args as RoutineInput);
       if ("error" in made) return { error: made.error };
       const r = made.routine;
-      return { ok: true, id: r.id, title: r.title, runs: describeTrigger(r.trigger), does: [r.tell ? (r.think ? "Clem decides what to tell them" : "tells them") : "", r.post ? "posts to their webhook" : ""].filter(Boolean).join(" and "), ...(made.hook ? { webhook: made.hook, note: "Give them this URL: other apps POST JSON or text to it to run the routine. Keep the key private." } : {}) };
+      return { ok: true, ...("already" in made ? { already: "This routine already runs; nothing new was added." } : {}), id: r.id, title: r.title, runs: describeTrigger(r.trigger), does: [r.tell ? (r.think ? "Clem decides what to tell them" : "tells them") : "", r.post ? "posts to their webhook" : ""].filter(Boolean).join(" and "), ...(made.hook ? { webhook: made.hook, note: "Give them this URL: other apps POST JSON or text to it to run the routine. Keep the key private." } : {}) };
     }
     if (action === "clem.routines") {
       const list = (await this.routines()).filter((r) => !r.stopped);
@@ -637,7 +643,7 @@ export class Organizer {
     if (action === "clem.run_routine") return this.runRoutine(args.id, { kind: "manual" });
     if (action === "clem.watch") {
       const w = await this.watch(args.text, spaces, { repeat: args.repeat === true, channel: args.push === false ? "app" : "push" });
-      return { ok: true, id: w.id, watching: w.text, ...(w.subjectId ? { subject: nameOf(w.subjectId) } : {}), ...(w.until ? { until: w.until } : {}), tells: w.repeat ? "every time" : "once" };
+      return { ok: true, ...("already" in w ? { already: "Clem was already watching for this; nothing new was added." } : {}), id: w.id, watching: w.text, ...(w.subjectId ? { subject: nameOf(w.subjectId) } : {}), ...(w.until ? { until: w.until } : {}), tells: w.repeat ? "every time" : "once" };
     }
     if (action === "clem.unwatch") {
       const was = (await this.watches()).find((w) => w.id === args.id);
@@ -692,6 +698,10 @@ export class Organizer {
     if (r.trigger.type === "schedule" && cronTooOften(r.trigger.cron)) return { error: "That schedule runs more often than every 15 minutes. Use a \"change\" trigger to hear about GUC news the moment it lands, or a slower schedule." };
     if (r.trigger.type === "at") { const at = whenOf(r.trigger.at, this.clock()); if (at === null) return { error: `"${r.trigger.at}" isn't a future time Clem can read.` }; r.trigger = { type: "at", at: new Date(at).toISOString() }; }
     if (!r.tell && !r.post) return { error: "A routine must tell the person (\"tell\": true) or post somewhere (\"post\")." };
+    // The same routine asked again is the one already running, not a second that would say everything twice.
+    const { id: _id, ...asked } = r;
+    const twin = (await this.routines()).find((x) => !x.stopped && x.live && requestKey(routineOf(x)) === requestKey(asked));
+    if (twin) return { routine: { id: twin.id, ...routineOf(twin) } as Routine, already: true as const, ...(twin.hook ? { hook: twin.hook } : {}) };
     // Telling them about GUC changes is what Clem does by itself, judged and in its own words: a routine would repeat it.
     if (r.trigger.type === "change" && !r.post) return { error: "Clem already reads every GUC change and tells the person what matters in its own words, so this routine would only repeat it. Don't make one: say you're on it, and use clem.watch for something specific they want to hear about." };
     const [{ n }] = await this.db.query<{ n: number }>("select count(*)::int as n from organizer_routines where owner_id = $1 and not stopped", [this.owner]);
@@ -835,6 +845,9 @@ export class Organizer {
   }
   /** A watch from the person's words (the AI's clem.watch, or a card). */
   async watch(text: string, spaces: { id: string; name: string; code?: string }[], o: { repeat?: boolean; channel?: "app" | "push" } = {}) {
+    // Already watching for the same words: that watch, not a second one that would tell the same news twice.
+    const same = (await this.watches()).find((x) => x.live && sameText(x.text) === sameText(text) && !!x.repeat === !!o.repeat);
+    if (same) return { ...same, already: true as const };
     const w = parseWatch(text, spaces, this.clock(), "w" + randomUUID().replace(/-/g, "").slice(0, 16));
     const watch: Watch = { ...w, ...(o.repeat ? { repeat: true } : {}), ...(o.channel ? { channel: o.channel } : {}) };
     await this.db.query("insert into organizer_watches (owner_id, id, watch) values ($1, $2, $3)", [this.owner, watch.id, watch]);
@@ -879,3 +892,9 @@ export function reminderBrief(now: number, due: { text: string; deadline: { id: 
 }
 /** The drafts a briefing carries, last and machine-readable: facts for the AI, never sent as they are. */
 export const draftsLine = (drafts: string[]) => "Drafts (JSON, facts only): " + JSON.stringify(drafts);
+
+/** A routine as the person asked for it: without its id and what running it recorded (runs, last result, its hook). */
+function routineOf(r: Record<string, unknown>) {
+  const { id: _id, runs: _r, lastRun: _l, lastResult: _lr, stopped: _s, live: _lv, hook: _h, ...rest } = r;
+  return rest;
+}
