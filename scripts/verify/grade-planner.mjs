@@ -24,6 +24,7 @@ await engine.connect("student.name", "secret");
 await engine.db.query("insert into subject_links (owner_id, subject_id, course_key) values ($1, 'embedded', '1201:64')", [OWNER]);
 await engine.saveGradePlan("1201:64", { parts: [{ name: "Quizzes", weight: 20, count: 3, best: 2 }, { name: "Assignments", weight: 10, items: [{ name: "Assignment 1" }, { name: "Assignment 2" }] }, { name: "Midterm", weight: 30 }, { name: "Final exam", weight: 40 }] }, "clem");
 await engine.editGradeItem("1201:64", "", "Quiz 2", { status: "missed" });
+// "I think I got 21/25 in the midterm": a guess, shown as an if until the portal posts it.
 await engine.editGradeItem("1201:64", "", "Midterm", { score: 21, outOf: 25 });
 await engine.editGradeItem("1201:64", "", "Quiz 3", { whatIf: 1 }, "clem");
 
@@ -33,6 +34,7 @@ const read = {
   gucMaterials: (r) => engine.materials(r.courseId), gucSearch: (r) => engine.search(r.query), gucGrades: (r) => engine.grades(r.courseId),
   gucDeadlines: () => engine.deadlines(), gucTerm: () => engine.term(), gucMail: () => engine.mail(), gucFile: async (r) => { const { path, ...f } = await engine.file(r.materialId); return f; },
   gucStatus: () => engine.status(), gucGradePlans: (r) => engine.gradePlans(r.courseId), gucEditGradeItem: (r) => engine.editGradeItem(r.courseId, r.part, r.item, r.change), gucSaveGradePlan: (r) => engine.saveGradePlan(r.courseId, r.plan ?? null), gucSync: () => engine.status(),
+  gucClearWhatIfs: (r) => engine.clearWhatIfs(r.courseId), aiWhatIf: () => engine.editGradeItem("1201:64", "", "Final exam", { whatIf: 0.9 }, "clem"),
   gucSubject: (r) => engine.subject(r.subjectId), gucLinks: () => engine.links(), gucNewCourses: () => engine.newCourses(),
 };
 const server = await createServer({ server: { host: "127.0.0.1", port: 5234, strictPort: true }, logLevel: "error" });
@@ -58,11 +60,11 @@ try {
     await page.exposeFunction("__guc", async (json) => { const r = JSON.parse(json); await new Promise((d) => setTimeout(d, LATENCY)); const f = read[r.action]; return JSON.stringify(f ? await f(r) : null); });
     await page.addInitScript(({ theme }) => {
       try { localStorage.setItem("clem-theme", theme); } catch {}
-      const guc = new Set();
+      const guc = new Set(), chat = new Set();
       window.requests = [];
       window.fireGuc = (p) => { for (const fn of guc) fn(p); };
       window.clemDesktop = {
-        onAuth: () => () => {}, onChat: () => () => {},
+        onAuth: () => () => {}, onChat: (fn) => { chat.add(fn); return () => chat.delete(fn); },
         onGuc: (fn) => { guc.add(fn); return () => guc.delete(fn); },
         invoke: async (r) => {
           window.requests.push(r);
@@ -70,6 +72,15 @@ try {
             const result = JSON.parse(await window.__guc(JSON.stringify(r)));
             if (r.action === "gucSync") window.fireGuc({ phase: "done", done: 1, total: 1, label: "Up to date" });
             return result;
+          }
+          // The planner box's turn: the "AI" saves a what-if through the engine, then answers.
+          if (r.action === "chat") {
+            window.chats = [...(window.chats || []), r];
+            setTimeout(async () => {
+              await window.__guc(JSON.stringify({ action: "aiWhatIf" }));
+              for (const fn of chat) { fn({ id: r.id, type: "delta", text: "If you get 90% on the final, the highest you can reach is an A-." }); fn({ id: r.id, type: "done" }); }
+            }, 300);
+            return {};
           }
           if (r.action === "folders") return [];
           if (r.action === "memoryList") return { enabled: true, records: [] };
@@ -83,7 +94,7 @@ try {
     await page.route("**/api/**", (r) => {
       const path = new URL(r.request().url()).pathname;
       if (path.includes("/api/local/")) return r.fallback();
-      return r.fulfill({ json: path.endsWith("auth/session") ? { user: { id: OWNER, email: "sam@example.com" }, auth: true } : path.endsWith("models") ? [] : {} });
+      return r.fulfill({ json: path.endsWith("auth/session") ? { user: { id: OWNER, email: "sam@example.com" }, auth: true } : path.endsWith("models") ? [{ id: "codex", name: "Codex", connected: true }] : {} });
     });
     await mockLocalStorage(page);
     // CMS files through the engine, as desktop/main.ts serves clem://app/api/local/guc/file/<id>.
@@ -115,15 +126,40 @@ try {
       const head = await page.locator(".gp-course").first().locator(".gp-headline").innerText();
       check(/Highest possible/.test(head) && /secured/.test(head), `${theme}: highest possible and secured shown: ${head.replace(/\s+/g, " ")}`);
       check(await page.locator(".gp-row.is-missed").count() === 1, `${theme}: Quiz 2 shows missed`);
-      check(await page.locator(".gp-row.is-graded").count() >= 2, `${theme}: portal and typed marks are in`);
+      check(await page.locator(".gp-row.is-graded").count() >= 1, `${theme}: portal marks are in`);
+      check(await page.locator(".gp-row.is-guess").count() === 1 && /if 21 \/ 25/.test(await page.locator(".gp-row.is-guess").innerText()), `${theme}: the typed midterm is a guess, shown as an if`);
       check(await page.locator(".gp-needs li").count() > 0, `${theme}: what each letter needs`);
+      const order = await page.locator(".gp-course").evaluateAll((els) => els.map((e) => e.classList.contains("is-empty")));
+      check(order.indexOf(true) === -1 || order.slice(order.indexOf(true)).every(Boolean), `${theme}: courses not set up come last (${order.join(",")})`);
+      const gaps = await page.locator(".guc-tabs").evaluate((bar) => { const b = bar.getBoundingClientRect(), t = [...bar.querySelectorAll("[role=tab]")].map((x) => x.getBoundingClientRect()); return [t[0].left - b.left, b.right - t.at(-1).right]; });
+      check(Math.abs(gaps[0] - gaps[1]) <= 2, `${theme}: tabs centred (${gaps.map(Math.round).join(" / ")})`);
+      const widths = await page.evaluate(() => [document.querySelector(".gp-lede").getBoundingClientRect().right, document.querySelector(".gp-course").getBoundingClientRect().right]);
+      check(widths[1] - widths[0] < 8, `${theme}: the intro runs the full width (${widths.map(Math.round).join(" / ")})`);
+      check(await page.locator(".gp-ask").count() === n, `${theme}: a box to Clem under every course`);
       await page.waitForTimeout(500);
       await page.screenshot({ path: join(out, `planner-${theme}.png`), fullPage: true });
-      check(await page.locator(".gp-course input, .gp-course button, .gp-course textarea").count() === 0, `${theme}: read only: nothing to type or click in the planner`);
       check(await page.locator(".gp-row.is-whatif").count() === 1, `${theme}: Clem's saved what-if on Quiz 3 is shown`);
       const needs = await page.locator(".gp-needs-head").first().innerText();
-      check(!/Quiz 3/.test(needs), `${theme}: needs are solved without Quiz 3: ${needs}`);
+      check(!/Quiz 3|Midterm/.test(needs), `${theme}: needs are solved without the ifs: ${needs}`);
       await page.locator(".gp-course").first().screenshot({ path: join(out, `planner-course-${theme}.png`) });
+      // Reset: the what-if goes, the guess stays.
+      await page.locator(".gp-reset").first().click();
+      await page.waitForFunction(() => !document.querySelector(".gp-row.is-whatif"), null, { timeout: 5000 });
+      check(await page.locator(".gp-row.is-guess").count() === 1, `${theme}: reset keeps the guess`);
+      check(await page.locator(".gp-reset").count() === 0, `${theme}: no reset button when there is nothing to reset`);
+      // The course box: Clem answers here and the planner shows its what-if.
+      const course = page.locator(".gp-course").first();
+      await course.locator(".gp-ask input").fill("what if I get 90% in the final?");
+      await course.locator(".gp-ask-send").click();
+      await course.locator(".gp-reply:not(.working)").waitFor({ timeout: 8000 });
+      check(/90% on the final/.test(await course.locator(".gp-reply").innerText()), `${theme}: Clem's answer shows under the course`);
+      await page.waitForFunction(() => document.querySelectorAll(".gp-row.is-whatif").length === 1, null, { timeout: 5000 }).catch(() => {});
+      check(/if 90/.test(await course.locator(".gp-row.is-whatif").innerText().catch(() => "")), `${theme}: the new what-if is on the planner`);
+      const sent = await page.evaluate(() => window.chats?.at(-1));
+      check(sent?.scope === "chat:planner-1201-64" && /About CSEN 701/.test(JSON.stringify(sent.messages)), `${theme}: the turn is about this course (${sent?.scope})`);
+      await course.screenshot({ path: join(out, `planner-asked-${theme}.png`) });
+      // Back to the starting what-if for the next theme.
+      await engine.clearWhatIfs("1201:64"); await engine.editGradeItem("1201:64", "", "Quiz 3", { whatIf: 1 }, "clem");
       check(errors.length === 0, `${theme}: no page errors ${errors.join(" | ")}`);
     } finally { await context.close(); }
   }

@@ -1865,6 +1865,7 @@ void app.whenReady().then(async () => {
       if (request.action === "gucSourceExcerpts") return (await engine.status()).connected ? engine.sourceExcerpts(request.answer, request.subjectId) : "";
       if (request.action === "gucGrades") return engine.grades(request.courseId);
       if (request.action === "gucGradePlans") return engine.gradePlans(request.courseId);
+      if (request.action === "gucClearWhatIfs") return engine.clearWhatIfs(request.courseId);
       if (request.action === "gucDeadlines") return engine.deadlines();
       if (request.action === "gucTerm") return engine.term();
       if (request.action === "gucMail") return engine.mail();

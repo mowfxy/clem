@@ -432,6 +432,16 @@ export class Engine {
     this.version++;
     return (await read.gradePlans(this.db, this.owner, courseKey))[0];
   }
+  /** The planner's reset: every what-if in the course goes; guesses ("I think I got 2/10") and posted marks stay. */
+  async clearWhatIfs(courseKey: string, by: GradePlan["by"] = "you") {
+    const was = await read.getGradePlan(this.db, this.owner, courseKey);
+    const n = was ? was.parts.reduce((k, p) => k + p.items.filter((i) => i.whatIf !== undefined).length, 0) : 0;
+    if (!was || !n) return 0;
+    const next: GradePlan = { ...was, by, updatedAt: new Date(this.clock()).toISOString(), parts: was.parts.map((p) => ({ ...p, items: p.items.map(({ whatIf: _w, ...i }) => i) })) };
+    await read.setGradePlan(this.db, this.owner, courseKey, next);
+    this.version++;
+    return n;
+  }
   /** The newest GUC Inbox messages (read-only). */
   mail() { return read.mail(this.db, this.owner); }
   /** One message's whole text, read from GUC now (never stored): the hub's open message and the AI's guc.mail. The
