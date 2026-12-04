@@ -3338,7 +3338,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   const isMarketing = route === "/features" || route.startsWith("/features/") || route === "/pricing" || route === "/support" || route === "/about";
   const isLogin = route.startsWith("/login");
   const isLanding = isLogin || isMarketing || route === "/" || route === "/privacy" || route === "/terms";
-  if(!ready&&!isLanding)return <main className="workspace-loading" role="status"><Logo size={48} thinking/><p>{loadError||"Opening your workspace…"}</p>{loadError&&<button onClick={()=>void refreshSession()}>Try again</button>}</main>;
+  if(!ready&&!isLanding)return <main className="workspace-loading" role="status"><Logo size={48} opening/><p>{loadError||"Opening your workspace…"}</p>{loadError&&<button onClick={()=>void refreshSession()}>Try again</button>}</main>;
   return (
     <>
       {isLogin ? <Login onClose={()=>{location.hash="/"}}/> : isMarketing ? <Marketing route={route}/> : isLanding ? (

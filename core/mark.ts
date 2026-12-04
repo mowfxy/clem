@@ -1,4 +1,4 @@
-// Clem's mark: a soft pebble with a leaf cut out of it. The mark never animates; thinking is the separate tumble below.
+// Clem's mark: a soft pebble with a leaf cut out of it. The mark never animates; working marks (thinking, opening) are drawn in core/wobble.ts.
 // Everything that draws the mark (the app's Logo, the boot screen, icons, favicons, email art, the browser sign-in page)
 // uses this file, so the geometry lives in one place. Coordinates are in a 100-unit box.
 
@@ -64,10 +64,4 @@ export function glowTileSvg({ attrs = "", scale = MARK_GLOW_SCALE }: { attrs?: s
   const tile = `<g clip-path="url(#cg-clip)"><rect width="100" height="100" fill="url(#cg-base)"/><rect width="100" height="100" fill="url(#cg-red)"/><rect width="100" height="100" fill="url(#cg-blue)"/></g>`
     + `<rect x="0.5" y="0.5" width="99" height="99" rx="22.5" fill="none" stroke="#262a38"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"${attrs}>${defs}${tile}<g transform="translate(50 50) scale(${scale}) translate(-50 -50)">${markInner(CLEM_PAPER)}</g></svg>`;
-}
-
-/** The thinking animation: one soft shape rolling a quarter turn at a time, 2.4 s a full turn. Shared CSS keyframes. */
-export const TUMBLE_PERIOD = 2.4;
-export function tumbleKeyframes(name = "clem-tumble") {
-  return `@keyframes ${name}{0%{transform:rotate(0) scale(1);border-radius:34%}25%{transform:rotate(90deg) scale(.86);border-radius:0 100% 0 100%}50%{transform:rotate(180deg) scale(1);border-radius:50%}75%{transform:rotate(270deg) scale(.86);border-radius:100% 0 100% 0}100%{transform:rotate(360deg) scale(1);border-radius:34%}}`;
 }

@@ -8,13 +8,10 @@
 
 
 .workspace-loading{min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:20px;font-size:14px;color:#aaa}
-/* Clem's mark stays still. Thinking is one soft shape tumbling: every 0.6 s it rolls a quarter turn, becoming a leaf, a
-   circle, the opposite leaf, then itself again (the keyframes match core/mark.ts). Motion off leaves the rounded square. */
+/* Clem's mark stays still. Working marks (src/WobbleMark.tsx, drawn in core/wobble.ts) are a wobbly pen line while the AI
+   thinks and a hand-drawn refresh arrow while the app opens; motion off holds their first drawing. */
 .clem-mark{flex-shrink:0;overflow:visible}
-.clem-tumble{position:relative;display:inline-block;vertical-align:middle}
-.clem-tumble i{position:absolute;inset:14%;border-radius:34%;background:currentColor;animation:clem-tumble 2.4s cubic-bezier(.65,0,.2,1) infinite}
-@keyframes clem-tumble{0%{transform:rotate(0) scale(1);border-radius:34%}25%{transform:rotate(90deg) scale(.86);border-radius:0 100% 0 100%}50%{transform:rotate(180deg) scale(1);border-radius:50%}75%{transform:rotate(270deg) scale(.86);border-radius:100% 0 100% 0}100%{transform:rotate(360deg) scale(1);border-radius:34%}}
-@media(prefers-reduced-motion:reduce){.clem-mark,.clem-mark *{animation:none!important}}[data-quiet=true] .clem-mark,[data-quiet=true] .clem-mark *{animation:none!important}
+.clem-wobble{display:inline-block;vertical-align:middle}
 /* The wordmark beside the mark is always the identity's Outfit, never the reading serif. */
 .brand .wordmark,.au-home .wordmark{font-family:var(--wordmark);font-weight:600;letter-spacing:-.03em}
 .brand .wordmark{font-size:.86em}

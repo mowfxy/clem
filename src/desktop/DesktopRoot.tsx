@@ -222,11 +222,11 @@ function SetupContent() {
             </>
           ) : !state ? (
             <>
-              <div className="setup-welcome-heading"><Logo size={36} thinking/><h1>Opening Clem…</h1></div>
+              <div className="setup-welcome-heading"><Logo size={36} opening/><h1>Opening Clem…</h1></div>
             </>
           ) : !state.user ? (
             <>
-              <div className="setup-welcome-heading"><Logo size={40} thinking={browserPending}/><h1 ref={heading} tabIndex={-1}>Welcome to Clem.</h1></div>
+              <div className="setup-welcome-heading"><Logo size={40} opening={browserPending}/><h1 ref={heading} tabIndex={-1}>Welcome to Clem.</h1></div>
               <p>
                 {browserPending
                   ? "Finish signing in in your browser. We’ll bring you back automatically."
