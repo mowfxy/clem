@@ -20,6 +20,8 @@ answer-speed, vps-ask).
 | Runaway loop, same request, 1 hour (ai-usage's script) | 0.6–8.0 M tokens | 16k–200k | **40–60× less** |
 | Grade-planner box: model steps per question | 2 | 1 | **2× fewer** |
 | Grade-planner box: first words on screen (fixture) | only when the reply ends | 653 ms median, 700 ms worst | streamed now |
+| Grade-planner box: follow-ups on the kept CLI session (10-message burst) | 0 of 9 (cold start each time) | 9 of 9 | no cold starts |
+| Grade-planner box: model steps per write ("what if…", "I got 7/10…") | 3 | 2 | 1.5× fewer |
 | Local speed on the Telegram/VPS path (prep, tools, reply) | | | unchanged (within noise) |
 
 ## What did not improve, or got worse (honest list)
@@ -43,7 +45,7 @@ answer-speed, vps-ask).
   attempt was discarded because every call said "Not logged in"; the harness now refuses to run live in that state.
 - **The window's main thread** (`src/App.tsx` mainRequest/buildContext, hand-off dedupe, the planner box itself) runs in
   the renderer, which this harness doesn't drive. ai-speed's planner-box numbers come from its fixture
-  (`scripts/verify/grade-planner.mjs`, scripted model, 350 ms engine latency). The same fixture on main can't show first
+  (`scripts/verify/grade-planner.mjs`, scripted model, 350 ms engine latency). My run at 29144d3 (quiet machine): click → request to the AI 435 / 468 ms, click → first words 653 / 700 ms (median / worst). ai-speed's runs: 429/472 and 646/705 quiet, 588/672 and 811/890 under load from other sessions. The same fixture on main can't show first
   words before the reply ends, so there is no baseline milliseconds figure and no multiplier for it.
 - A daily reminder ringing every day after the repeat guard (ai-review's concern on #174), and background spend per idle
   hour beyond ai-usage's simulated loops.
