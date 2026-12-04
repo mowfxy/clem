@@ -13,7 +13,7 @@
 // keeps it: real tool choice, answers, repeats, recall, tokens and latency.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { converse, makeAgent, memory, openBench, reminders, type Bench } from "./bench-ai/adapter.ts";
+import { converse, guarded, makeAgent, memory, openBench, reminders, type Bench } from "./bench-ai/adapter.ts";
 import { AFTER_RESTART, CHANGES, DAY, FILLER, GRADE_BURST, type Reply, type Step } from "./bench-ai/scenarios.ts";
 import { similarity } from "../desktop/memory.ts";
 import { putMessage, mainThreadOf } from "../core/workspace/apply.ts";
@@ -52,7 +52,7 @@ async function session(dataDir: string, live: boolean, choice: { model: string; 
   let step: Step | undefined;
   let calls: Call[] = [], memCalls: Call[] = [], tools: { action: string; args: Record<string, unknown>; result: string; ms: number }[] = [], prompt = "";
   const liveM = live ? (await import("./bench-ai/live.ts")).liveModel() : undefined;
-  const base: Complete = liveM ? liveM.complete : scriptedModel(() => step);
+  const base: Complete = await guarded(liveM ? liveM.complete : scriptedModel(() => step), b.clock);
   const metered = (kind: Call["kind"]): Complete => async (r) => {
     const t = Date.now();
     if (kind === "turn") prompt += (r.chat?.followUp ? "" : r.system) + "\n" + r.user;
@@ -199,7 +199,8 @@ const BETTER: Record<string, "up" | "down"> = {
 };
 function times(base: number, now: number, way: "up" | "down") {
   if (!Number.isFinite(base) || !Number.isFinite(now)) return "–";
-  if (base === now) return "same";
+  // Under half a percent apart (a few characters in 32k) is the same.
+  if (base === now || (base !== 0 && Math.abs(now - base) / Math.abs(base) < 0.005)) return "same";
   // Rates and counts where zero is reachable: compare the failures, so 0.8 → 0.95 reads as "4× fewer misses".
   const [a, b] = way === "down" ? [base, now] : [base, now];
   if (way === "down") return b === 0 ? `${a} → 0` : (a / b >= 1 ? `${(a / b).toFixed(2)}× better` : `${(b / a).toFixed(2)}× worse`);
@@ -238,6 +239,11 @@ if (flag("--compare")) {
   await mkdir(join("docs", "ai-bench"), { recursive: true });
   const saved = JSON.parse(await readFile(out, "utf8").catch(() => "{}"));
   const mode = live ? "live" : "offline";
+  if (live) {
+    // A CLI that is not signed in answers every message with "Not logged in": refuse to record that as a result.
+    const status = (await import("node:child_process")).spawnSync("claude", ["auth", "status"], { encoding: "utf8", env: { ...process.env, CLAUDE_CONFIG_DIR: undefined } as never });
+    if (!/"loggedIn":s*true/.test(status.stdout || "")) throw Error("--live needs this PC's claude CLI signed in (claude auth login); nothing was run.");
+  }
   const runs: Scored[] = [];
   for (let i = 0; i < repeats; i++) {
     const t = Date.now();

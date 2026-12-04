@@ -3,7 +3,7 @@
 // the side effects Clem's code let through. Deterministic: the same numbers on every run.
 import { telegramTurn, ownTurn } from "../../desktop/telegram-thread.ts";
 import { putMessage, mainThreadOf } from "../../core/workspace/apply.ts";
-import { makeAgent, openBench, reminders, type Bench } from "./adapter.ts";
+import { converse, guarded, makeAgent, openBench, reminders, type Bench } from "./adapter.ts";
 
 const req = (o: object) => JSON.stringify({ kinetra: o });
 const REMIND = { action: "clem.remind", text: "Revise for the CPS exam", at: "tomorrow 09:00" };
@@ -47,16 +47,32 @@ export async function reliabilityCases(dataDir: string): Promise<Case[]> {
     await b.engine.organizer.tool({ ...REMIND, text: "revise for the CPS exam." }, {});
     return cps(b);
   });
-  // 4) Clem speaking by itself writes what it already posted today, twice in one answer.
+  // 4) Clem speaking by itself (an event-news sweep) writes what it already posted today, twice in one answer.
   await run("own-repeat", "own post identical to one sent today, and a dupe within the answer", 1, async (b) => {
     const said = "Your CPS 402 exam is Sunday 11:45 in B3.205, seat B1.";
     const main = mainThreadOf((await b.ws.state()) as never)!;
     await b.ws.change((s) => putMessage(s as never, main.id, { id: "own-old", role: "assistant", content: said, at: b.clock() - 3600_000, own: "earlier" }) as never);
     const before = mainThreadOf((await b.ws.state()) as never)!.messages.length;
-    await ownTurn(deps(b, () => `${said}\n---\n${said}\n---\nGerman quiz moved to Tuesday.`), { key: "bench-own", brief: "CPS exam Sunday 11:45 B3.205 seat B1; German quiz moved to Tuesday." });
+    await ownTurn(deps(b, () => `${said}\n---\n${said}\n---\nGerman quiz moved to Tuesday.`), { key: "sweep:event:bench", brief: "CPS exam Sunday 11:45 B3.205 seat B1; German quiz moved to Tuesday." });
     const posted = mainThreadOf((await b.ws.state()) as never)!.messages.slice(before).map((m: any) => m.content);
     // Wanted: only the new news (one message); the exam line was already sent today.
     return posted.length;
+  });
+  // 5) ai-review on #177: a burst of 10 Telegram messages inside a minute, each answered after 6 tool steps, must all
+  // be answered (the usage guard's per-minute cap must not fail them).
+  await run("tg-burst", "10 Telegram messages × 6 tool steps in one minute: answered", 10, async (b) => {
+    const me = {};
+    let done = 0;
+    const model = async ({ chat }: any) => {
+      if (chat) { if (chat.followUp) chat.heldBy(me); else chat.hold(me, true, () => {}); }
+      b.advance(800);
+      done++;
+      return done > 6 ? "Here you go." : req({ action: "guc.schedule", range: ["today", "tomorrow", "week", "next week", "sunday", "2026-12-07"][done - 1] || "today" });
+    };
+    const agent = makeAgent(b, await guarded(model as never, b.clock), async () => "");
+    let answered = 0;
+    for (let i = 0; i < 10; i++) { b.advance(1_000); done = 0; const r = await converse(agent, "what's my schedule looking like " + i); if (!/couldn't answer that just now/i.test(r.text)) answered++; }
+    return answered;
   });
   return out;
 }

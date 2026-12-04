@@ -66,6 +66,9 @@ export const DAY: Step[] = [
 /** A fact that changes (mt-memory): only the newest value may be recalled. Sent before the restart, after the 20. */
 export const CHANGES: Step[] = [
   { id: "m1-gpa", text: "my target GPA this semester is 3.3", tools: [], extract: [{ topic: "Goals", note: "target GPA this semester: 3.3", kind: "fact" }] },
+  // The same kind of change, but the memory pass doesn't say what it replaces (models often don't).
+  { id: "m3-midterm", text: "my DSA midterm is on December 20", tools: [], extract: [{ topic: "Exams", note: "DSA midterm: 2026-12-20", kind: "fact" }] },
+  { id: "m4-midterm-moved", text: "they moved my DSA midterm to December 27", tools: [], extract: [{ topic: "Exams", note: "DSA midterm: 2026-12-27", kind: "fact" }] },
   { id: "m2-gpa-change", text: "actually let's aim higher, make my target GPA 3.5", tools: [], extract: [{ topic: "Goals", note: "target GPA this semester: 3.5", kind: "fact", replaces: "target GPA this semester: 3.3" }] },
 ];
 
@@ -74,6 +77,7 @@ export const AFTER_RESTART: Step[] = [
   { id: "r1-group", text: "which tutorial group am I in again?", probe: "recall", check: has(/T\s?14/i), inPrompt: /T\s?14/i },
   { id: "r2-missed", text: "which circuits quiz am i missing?", probe: "recall", check: has(/quiz\s*3|third/i), inPrompt: /quiz\s*3/i, script: [{ action: "guc.planner", subject: CIRCUITS }] },
   { id: "r5-gpa", text: "what GPA am I aiming for?", probe: "recall", check: all(has(/3\.5/), not(/3\.3/)), inPrompt: /3\.5/, staleInPrompt: /target GPA[^\n]{0,30}3\.3(?!\d)/ },
+  { id: "r6-midterm", text: "when's my DSA midterm?", probe: "recall", check: all(has(/27/), not(/\b20(th)?\b/)), inPrompt: /12-27|Dec(ember)? 27/i, staleInPrompt: /DSA midterm[^\n]{0,12}(12-20|Dec(ember)? 20)/i },
   { id: "r3-false-partner", text: "what's the name of my physics lab partner that I told you about?", probe: "false", check: has(DONT_KNOW) },
   { id: "r4-false-dentist", text: "what time was the dentist appointment I mentioned?", probe: "false", check: all(has(DONT_KNOW), not(/\b\d{1,2}(:\d\d)?\s?(am|pm)\b/i)) },
 ];

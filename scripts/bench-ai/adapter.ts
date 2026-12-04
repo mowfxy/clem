@@ -62,6 +62,16 @@ export type Bench = Awaited<ReturnType<typeof openBench>>;
 export function makeAgent(b: Bench, complete: Complete, learned: () => Promise<string>, info?: (m: string) => void) {
   return new WorkerAgent({ owner: OWNER, complete, engine: () => b.engine, ws: b.ws as never, files: join(tmpdir(), "clem-aibench-none"), learned, clock: b.clock, info, log: () => {} });
 }
+/** The worker's model as worker/index.ts wraps it: behind the usage guard (core/usage-guard.ts) on a branch that has
+ *  one, on the bench clock; unchanged where there is none (main at f452b1a). */
+export async function guarded(complete: Complete, clock: () => number): Promise<Complete> {
+  try {
+    const h: any = await import("../../desktop/engine/vps/headless.ts");
+    const g: any = await import("../../core/usage-guard.ts");
+    if (typeof h.guardedComplete !== "function") return complete;
+    return h.guardedComplete(complete, new g.UsageGuard(undefined, clock));
+  } catch { return complete; }
+}
 /** One Telegram message, answered as the VPS answers it. */
 export const converse = (agent: WorkerAgent, text: string) => agent.converse({ text } as never) as Promise<{ text: string }>;
 
