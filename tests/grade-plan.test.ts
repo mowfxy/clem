@@ -40,43 +40,97 @@ test("a plan from words: items named from a count, best-of kept, marks kept when
   assert.ok("error" in changeItem(p, "", "Quiz 9", { score: 1 }, "you"));
 });
 
+/** Marks as the portal posts them for CSEN 701: coursework by name, and the midterm. */
+const posted = (marks: Record<string, string>, midterm?: string) => ({
+  work: { id: "w", course: "CSEN 701", code: "CSEN 701", entries: Object.entries(marks).map(([name, grade]) => ({ name, elements: [{ name, grade, professor: "" }] })) },
+  ...(midterm ? { midterm: { id: "m", course: "CSEN 701", code: "CSEN 701", grade: midterm } } : {}),
+});
+const near = (a: number, b: number, d = 0.01) => assert.ok(Math.abs(a - b) < d, `${a} ≉ ${b}`);
+
 test("highest possible, secured, and what each letter needs; a missed quiz is a zero that best-of can drop", () => {
   let p = plan([{ name: "Quizzes", weight: 20, count: 3, best: 2 }, { name: "Midterm", weight: 30 }, { name: "Final exam", weight: 50 }]);
-  p = changeItem(p, "", "Quiz 1", { score: 8, outOf: 10 }, "you") as GradePlan;
-  p = changeItem(p, "", "Midterm", { score: 15, outOf: 20 }, "you") as GradePlan;
-  let r = computePlan(p);
-  assert.equal(Math.round(r.max * 10) / 10, 20 + 30 * 0.75 + 50, "Quiz 2 and 3 at full marks are the best two");
-  assert.equal(Math.round(r.secured * 10) / 10, 20 * 0.4 + 22.5, "open work at zero: best 2 of (0.8, 0, 0)");
+  const portal = posted({ "Quiz 1": "8 / 10" }, "15 / 20");
+  let r = computePlan(p, portal);
+  near(r.max, 20 + 30 * 0.75 + 50);
+  near(r.secured, 20 * 0.4 + 22.5);
   assert.equal(r.open.length, 3);
-  // Quiz 2 missed: best 2 of (0.8, 0, Quiz 3) — the zero is dropped when Quiz 3 is sat.
+  assert.equal(r.withIfs, undefined, "no ifs yet");
   p = changeItem(p, "", "Quiz 2", { status: "missed" }, "you") as GradePlan;
-  r = computePlan(p);
-  assert.equal(Math.round(r.max * 10) / 10, 90.5, "best 2 of (Quiz 1 0.8, Quiz 3 full): the missed zero is dropped");
-  // Planned 10/10 on Quiz 3: only the final is left to solve for.
+  r = computePlan(p, portal);
+  near(r.max, 90.5);
+  // What if 10/10 on Quiz 3: only the final is left to solve for, and the true ceiling doesn't move.
   p = changeItem(p, "", "Quiz 3", { whatIf: 1 }, "you") as GradePlan;
-  r = computePlan(p);
+  r = computePlan(p, portal);
   assert.deepEqual(r.open.map((o) => o.item), ["Final exam"]);
+  near(r.max, 90.5);
+  near(r.withIfs!.max, 90.5);
+  assert.equal(r.withIfs!.whatIfs, 1);
   const a = r.needs.find((n) => n.letter === "A")!;
   // 18 + 22.5 + 50x ≥ 90 → x ≥ 0.99
   assert.ok(typeof a.need === "number" && Math.abs(a.need - 0.99) < 0.002, String(a.need));
   assert.equal(r.needs.find((n) => n.letter === "A+")!.need, "out of reach");
-  assert.equal(r.needs.find((n) => n.letter === "C")!.need === "secured" ? "secured" : "needs", "needs");
-  assert.equal(r.needs.find((n) => n.letter === "D")!.need !== "out of reach", true);
+  assert.notEqual(r.needs.find((n) => n.letter === "C")!.need, "secured");
 });
+
+test("only the portal locks a mark in: a typed mark is a guess (an if) until the portal posts the real one", () => {
+  let p = plan([{ name: "Quizzes", weight: 20, count: 2 }, { name: "Final exam", weight: 80 }]);
+  p = changeItem(p, "", "Quiz 1", { score: 2, outOf: 10 }, "you") as GradePlan;
+  let r = computePlan(p, posted({}));
+  const q1 = r.parts[0].items[0];
+  assert.equal(q1.state, "pending", "a guess is not a mark");
+  assert.equal(q1.source, "typed");
+  near(r.secured, 0, 1e-9);
+  near(r.max, 100, 1e-9);
+  near(r.withIfs!.max, 10 * 0.2 + 10 + 80);
+  assert.equal(r.withIfs!.guesses, 1);
+  assert.deepEqual(r.open.map((o) => o.item), ["Quiz 2", "Final exam"], "the guess is held, the rest is solved for");
+  // The portal posts 9/10: that is the mark, whatever was guessed.
+  r = computePlan(p, posted({ "Quiz 1": "9 / 10" }));
+  assert.equal(r.parts[0].items[0].state, "graded");
+  assert.equal(r.parts[0].items[0].score, 9);
+  near(r.secured, 10 * 0.9);
+  assert.equal(r.withIfs, undefined);
+  // Every mark posted: the final total.
+  assert.equal(computePlan(p, posted({ "Quiz 1": "9 / 10", "Quiz 2": "10 / 10", "Final exam": "50 / 100" })).final, 10 * 0.9 + 10 + 40);
+});
+
+test("best 4 of 6 with five full marks: the sixth can't count, and needs are only on what can", () => {
+  // MATH 301 as the person has it: quizzes best 2 of 3 (9/10, 11/15, missed), assignments best 4 of 6 (five 2/2),
+  // midterm 51.4/100, final 45%.
+  let p = plan([{ name: "Quizzes", weight: 10, count: 3, best: 2 }, { name: "Assignments", weight: 10, count: 6, best: 4 }, { name: "Midterm", weight: 35 }, { name: "Final exam", weight: 45 }]);
+  p = changeItem(p, "", "Quiz 3", { status: "missed" }, "you") as GradePlan;
+  const portal = posted({ "Quiz 1": "9 / 10", "Quiz 2": "11 / 15", "Assignment 1": "2 / 2", "Assignment 2": "2 / 2", "Assignment 3": "2 / 2", "Assignment 4": "2 / 2", "Assignment 5": "2 / 2", "Final exam": "/ 100" }, "51.4 / 100");
+  const r = computePlan(p, portal);
+  const sixth = r.parts[1].items[5];
+  assert.equal(sixth.counts, false);
+  assert.deepEqual(r.open.map((o) => o.item), ["Final exam"], "Assignment 6 needs nothing");
+  assert.deepEqual(r.ignored.map((o) => o.item), ["Assignment 6"]);
+  near(r.secured, 10 * ((0.9 + 11 / 15) / 2) + 10 + 35 * 0.514);
+  const b = r.needs.find((n) => n.letter === "B")!;
+  // 36.157 + 45x ≥ 78 → x ≥ 0.92985: shown 93%, never 92.9.
+  assert.equal(b.need, 0.93);
+  assert.ok(computePlan(p, portal).needs.every((n) => typeof n.need !== "number" || computeAt(p, portal, n.need) >= n.min - 1e-9), "getting what is shown always reaches the letter");
+  // With two 1/2s among the five, the sixth can count again (only three full marks for best 4).
+  const lower = computePlan(p, { ...portal, work: { ...portal.work, entries: portal.work.entries.map((e) => /Assignment [45]/.test(e.name) ? { ...e, elements: [{ ...e.elements[0], grade: "1 / 2" }] } : e) } });
+  assert.equal(lower.parts[1].items[5].counts, true);
+});
+/** The total with the final at share x (what-if): checks a shown need really reaches its letter. */
+function computeAt(p: GradePlan, portal: Parameters<typeof computePlan>[1], x: number) {
+  return computePlan(changeItem(p, "", "Final exam", { whatIf: x }, "you") as GradePlan, portal).withIfs!.max;
+}
 
 test("excused: left out of its part; a part with nothing left gives its weight to the rest", () => {
   let p = plan([{ name: "Quizzes", weight: 20, count: 2 }, { name: "Final exam", weight: 80 }]);
-  p = changeItem(p, "", "Quiz 1", { score: 5, outOf: 10 }, "you") as GradePlan;
   p = changeItem(p, "", "Quiz 2", { status: "excused" }, "you") as GradePlan;
-  p = changeItem(p, "", "Final exam", { score: 100, outOf: 100 }, "you") as GradePlan;
-  let r = computePlan(p);
+  const portal = posted({ "Quiz 1": "5 / 10", "Final exam": "100 / 100" });
+  let r = computePlan(p, portal);
   assert.equal(r.final, 20 * 0.5 + 80, "Quiz 1 carries the whole part");
   p = changeItem(p, "", "Quiz 1", { status: "excused" }, "you") as GradePlan;
-  r = computePlan(p);
+  r = computePlan(p, portal);
   assert.equal(r.final, 100, "no quiz counts: the final is the whole grade");
 });
 
-test("portal marks fill items by name, parts added up; a typed mark wins", () => {
+test("portal marks fill items by name, parts added up; a typed mark never overrides the portal", () => {
   const p = plan([{ name: "Quizzes", weight: 10, count: 2 }, { name: "Assignments", weight: 10, items: [{ name: "Assignment 1" }] }, { name: "Midterm", weight: 30 }, { name: "Final exam", weight: 50 }]);
   const work = { id: "w", course: "CSEN 701", code: "CSEN 701", entries: [{ name: "Quiz 1", elements: [{ name: "Quiz 1", grade: "8 / 10", professor: "" }] }, { name: "Assignment 1", elements: [{ name: "Part A", grade: "4 / 5", professor: "" }, { name: "Part B", grade: "5 / 5", professor: "" }] }, { name: "Quiz 2", elements: [{ name: "Quiz 2", grade: "/ 10", professor: "" }] }] };
   const midterm = { id: "m", course: "CSEN 701", code: "CSEN 701", grade: "17/20" };
@@ -87,7 +141,10 @@ test("portal marks fill items by name, parts added up; a typed mark wins", () =>
   const extra = { ...work, entries: [...work.entries, { name: "Bonus sheet", elements: [{ name: "Bonus sheet", grade: "3 / 5", professor: "" }] }] };
   assert.deepEqual(computePlan(p, { work: extra, midterm }).unlinked, ["Bonus sheet (3 / 5)"], "a portal mark no item reads is listed for Clem");
   const typed = changeItem(p, "", "Quiz 1", { score: 10, outOf: 10 }, "you") as GradePlan;
-  assert.equal(computePlan(typed, { work }).parts[0].items[0].score, 10);
+  assert.equal(computePlan(typed, { work }).parts[0].items[0].score, 8, "the portal's mark stands");
+  // A guess on an unposted quiz takes the portal's full marks.
+  const guess = computePlan(changeItem(p, "", "Quiz 2", { score: 6 }, "you") as GradePlan, { work }).parts[0].items[1];
+  assert.deepEqual([guess.state, guess.score, guess.outOf, guess.source], ["pending", 6, 10, "typed"]);
 });
 
 test("guc.planner: set up from words, mark a quiz missed, what-if without saving; the window's edits share the store", async () => {
@@ -109,7 +166,7 @@ test("guc.planner: set up from words, mark a quiz missed, what-if without saving
     assert.match(missed, /Quiz 2 missed/);
     const what = await run({ action: "guc.planner", subject: "CSEN 701", suppose: { "Quiz 3": "10/10" } }) as string;
     assert.match(what, /Supposing Quiz 3 = 10\/10 \(not saved\)/);
-    assert.match(what, /Quiz 3 what-if 100%/);
+    assert.match(what, /Quiz 3 open · what-if 100%/);
     const after = (await engine.gradePlans("1201:64"))[0];
     assert.equal(after.plan!.parts[0].items[2].whatIf, undefined, "a supposition is not saved");
     // The planner's own edit, as the window sends it.
@@ -118,11 +175,17 @@ test("guc.planner: set up from words, mark a quiz missed, what-if without saving
     assert.equal((await engine.gradePlans()).length >= 1, true, "this term's courses");
     const bad = await run({ action: "guc.planner", subject: "CSEN 701", item: "Quiz 7", status: "missed" }) as { error: string };
     assert.match(bad.error, /No "Quiz 7"/);
-    // Everything in the planner is the AI's too: a typed mark (full marks known), cleared again; every what-if cleared.
-    await engine.editGradeItem("1201:64", "quizzes", "quiz-1", { score: 8, outOf: 10, status: "graded" });
-    assert.match(await run({ action: "guc.planner", subject: "CSEN 701", item: "Quiz 1", score: 9 }) as string, /Quiz 1 9\/10/);
-    assert.match(await run({ action: "guc.planner", subject: "CSEN 701", item: "Quiz 1", score: null }) as string, /Quiz 1 8\/10 \(portal\)/, "the portal mark is back");
-    assert.match(await run({ action: "guc.planner", subject: "CSEN 701", clearWhatIfs: true }) as string, /Cleared 1 what-if/);
+    // "I think I got 9/10" on a posted quiz: the portal's mark stands.
+    assert.match(await run({ action: "guc.planner", subject: "CSEN 701", item: "Quiz 1", score: 9 }) as string, /Quiz 1 8\/10 \(portal\)/);
+    // A guess on open work is an if; a what-if on another item; the reset clears the what-if and keeps the guess.
+    await engine.saveGradePlan("1201:64", { parts: [{ name: "Quizzes", weight: 20, count: 4, best: 2 }, { name: "Midterm", weight: 30 }, { name: "Final exam", weight: 50 }] }, "clem");
+    assert.match(await run({ action: "guc.planner", subject: "CSEN 701", item: "Quiz 4", score: 2, outOf: 10 }) as string, /Quiz 4 guess 2\/10/);
+    await run({ action: "guc.planner", subject: "CSEN 701", item: "Final exam", whatIf: 100 });
+    const cleared = await run({ action: "guc.planner", subject: "CSEN 701", clearWhatIfs: true }) as string;
+    assert.match(cleared, /Cleared 2 what-ifs/, "Quiz 3's earlier what-if and the final's");
+    assert.match(cleared, /Quiz 4 guess 2\/10/, "the guess stays");
+    assert.equal(await engine.clearWhatIfs("1201:64"), 0, "nothing left to clear");
+    assert.match(await run({ action: "guc.planner", subject: "CSEN 701", item: "Quiz 4", score: null }) as string, /Quiz 4 open/);
     // Plans follow the engine to the VPS worker and back.
     const raw = await engine.rawGradePlans();
     assert.equal(raw.length, 1);
@@ -130,6 +193,7 @@ test("guc.planner: set up from words, mark a quiz missed, what-if without saving
     assert.equal((await engine.gradePlans("1201:64"))[0].plan, null);
     await engine.putGradePlans(raw);
     assert.equal((await engine.gradePlans("1201:64"))[0].plan!.parts.length, 3);
+    assert.equal((await engine.gradePlans("1201:64"))[0].plan!.parts[0].items.length, 4);
     // The newer copy wins: an older one coming back doesn't undo an edit.
     await engine.editGradeItem("1201:64", "quizzes", "quiz-3", { whatIf: 0.7 });
     assert.equal(await engine.putGradePlans(raw.map((p) => ({ ...p, updatedAt: "2020-01-01T00:00:00Z" }))), 0);

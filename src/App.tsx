@@ -2310,7 +2310,19 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     // A new chat in the subject with the saved file attached and the request typed, ready to send.
     summarize:(id,file)=>{setTemporaryNext(false);setSpaceId(id);setChatId(null);navigate('/app');setAttachments([file.id]);setDraft(`Summarize ${file.name}: the main ideas, then what I should remember for the exam.`);setTimeout(()=>composer.current?.focus(),80);},
     toast:setToast,
+    askPlanner:askPlanner,
   });
+  /** The Grade planner's box under a course: one turn with Clem, its GUC tools on, about that course only. */
+  async function askPlanner(course:{courseKey:string;code:string;name:string;plan:unknown},text:string,history:{role:'user'|'assistant';content:string}[]){
+    if(offline)throw Error('You’re offline. Clem needs a connection.');
+    if(!desktop)throw Error('This works in the Clem desktop app.');
+    const models=modelsRef.current,s=stateRef.current,ok=(m?:string)=>m&&models.some(x=>x.id===m&&x.connected)?m:undefined;
+    const chosen=ok(s.organizer?.model)||ok(defaultModel)||models.find(m=>m.connected)?.id;
+    if(!chosen)throw Error('Connect an AI in Settings → Models first.');
+    const system=`You are Clem. The person is typing in the small box under ${course.code} ${course.name} on the GUC hub's Grade planner, so everything they say is about this course (subject "${course.code}") unless they name another. Read it first with {"kinetra":{"action":"guc.planner","subject":"${course.code}"}} and do what they ask through guc.planner: ${course.plan?'':'it has no grade plan yet, so set it up (from what they say, or its outline via guc.grading) with "set". '}"I think I got / I'll probably get 7/10 on Quiz 3" is a guess ("item" + "score" + "outOf"), "what if I get 10/10 in Quiz 3?" is a what-if ("item" + "whatIf" percent, saved so the planner shows it); only the portal makes a mark real. Then answer in one to three short plain sentences with the numbers from the tool's result (the highest possible and what the rest needs). No headings, lists or Markdown.`;
+    const reply=await desktopChat([{role:'system',content:system},...history,{role:'user',content:`About ${course.code} (grade planner): ${text}`}],'chat:planner-'+course.courseKey.replace(/[^\w-]/g,'-'),new AbortController().signal,()=>{},{model:chosen,chat:'planner-'+course.courseKey.replace(/[^\w-]/g,'-'),side:true});
+    return reply.replace(/```[\s\S]*?```/g,'').trim().slice(0,900);
+  }
   function bodyHandlers(chat:Chat,message:Chat["messages"][number]):BodyHandlers{
     return {
       guc:desktop?gucActions:undefined,chatSpace:chat.spaceId,pro:desktop?proActions:undefined,

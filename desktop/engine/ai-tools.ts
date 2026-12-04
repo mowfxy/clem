@@ -303,7 +303,7 @@ async function planner(ctx: GucToolContext, a: Record<string, any>, course?: Res
     did = `Saved how ${course.code} is graded${Math.abs(sum - 100) > 0.01 ? ` (weights add up to ${sum}%, not 100: ask the person what is missing)` : ""}.`;
   }
   if (course && a.item) {
-    const change: ItemChange = { ...(a.status ? { status: a.status } : {}), ...(a.score === null ? { score: null, status: a.status ?? null } : a.score !== undefined ? { score: a.score, status: "graded" as const } : {}), ...(a.outOf !== undefined ? { outOf: a.outOf } : {}), ...(a.whatIf !== undefined ? { whatIf: a.whatIf === null ? null : a.whatIf / 100 } : {}) };
+    const change: ItemChange = { ...(a.status ? { status: a.status } : {}), ...(a.score === null ? { score: null } : a.score !== undefined ? { score: a.score, status: a.status ?? null, ...(a.whatIf === undefined ? { whatIf: null } : {}) } : {}), ...(a.outOf !== undefined ? { outOf: a.outOf } : {}), ...(a.whatIf !== undefined ? { whatIf: a.whatIf === null ? null : a.whatIf / 100 } : {}) };
     if (!Object.keys(change).length) return { error: 'guc.planner: with "item", send "status", "score" (with "outOf") or "whatIf".' };
     if (typeof a.score === "number" && a.outOf === undefined) {
       // A mark needs its full marks: the item's own, or the portal's ("/ 10"); never a guessed 100.
@@ -317,10 +317,8 @@ async function planner(ctx: GucToolContext, a: Record<string, any>, course?: Res
     did += ` Updated ${a.item} in ${course.code}.`;
   }
   if (course && a.clearWhatIfs) {
-    const v = (await e.gradePlans(course.courseKey))[0];
-    const items = v?.plan?.parts.flatMap((p) => p.items.filter((i) => i.whatIf !== undefined).map((i) => [p.id, i.id] as const)) || [];
-    for (const [p, i] of items) await e.editGradeItem(course.courseKey, p, i, { whatIf: null }, "clem");
-    did += ` Cleared ${items.length} what-if${items.length === 1 ? "" : "s"} in ${course.code}.`;
+    const n = await e.clearWhatIfs(course.courseKey, "clem");
+    did += ` Cleared ${n} what-if${n === 1 ? "" : "s"} in ${course.code} (guesses kept).`;
   }
   if (writes) ctx.changed?.();
   const views = await e.gradePlans(course?.courseKey);
@@ -334,15 +332,13 @@ async function planner(ctx: GucToolContext, a: Record<string, any>, course?: Res
     if (!a.suppose || !term) return planText(v.plan, v.result, link("planner", v.courseKey));
     let plan: GradePlan = v.plan;
     const unknown: string[] = [];
-    const filled = v.result.parts.flatMap((p) => p.items);
     for (const [name, value] of Object.entries(a.suppose as Record<string, number | string>)) {
       const m = typeof value === "string" ? readMark(value) : null;
       const share = typeof value === "number" ? value / 100 : m?.score !== undefined && m.outOf ? m.score / m.outOf : NaN;
       if (!Number.isFinite(share)) { unknown.push(name); continue; }
       const x = Math.max(0, Math.min(1, share));
-      // An open item gets a what-if; one already marked, missed or excused is supposed to have that mark instead.
-      const was = filled.find((i) => i.name.toLowerCase() === name.toLowerCase() || i.id === name);
-      const next = changeItem(plan, "", name, was && was.state !== "pending" ? { score: Math.round(x * 1000) / 10, outOf: 100, status: "graded", whatIf: null } : { whatIf: x }, "clem");
+      // A what-if wins over a guess and over a posted mark, so the same works for open and marked items.
+      const next = changeItem(plan, "", name, { whatIf: x }, "clem");
       if ("error" in next) unknown.push(name); else plan = next;
     }
     const r = computePlan(plan, portalFor(v.code, term));
