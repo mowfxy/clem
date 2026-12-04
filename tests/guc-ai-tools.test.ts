@@ -346,3 +346,10 @@ test("corrections as tools: names a model may guess, checked arguments, items fo
     assert.equal((await t.engine.links()).find((l) => l.subjectId === "subj-mp")?.courseKey, "1202:64");
   } finally { await t.close(); }
 });
+
+test("the GUC skill reaches how students really ask: standing, what-ifs, absences, rooms, mail, a course code", () => {
+  const has = (q: string) => clemSkillsFor(q, { guc: true }).some((s) => s.id === "guc");
+  for (const q of ["can I still pass Math?", "what if I get 10/10 in the next one", "how many absences do I have in physics", "where's my exam room and seat?",
+    "any new email from the doctor?", "how am I doing in circuits", "MATH 301 standing", "what percentage do I need", "am I failing dsa", "show my planner"]) assert.ok(has(q), q);
+  for (const q of ["write me a poem about cats", "translate this to french", "make a logo for my startup"]) assert.ok(!has(q), q);
+});

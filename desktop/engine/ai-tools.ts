@@ -15,7 +15,7 @@ import { ALL_SUBJECTS, settingsPatch, type SubjectView } from "../../core/guc/se
 import { updatePatch } from "../../core/guc/setup-flow.ts";
 import { asGucError, GucError } from "./errors.ts";
 import type { Engine } from "./index.ts";
-import { changeItem, computePlan, planText, portalFor, readMark, unlinkedMarks, type GradePlan, type ItemChange } from "../../core/guc/grade-plan.ts";
+import { changeItem, computePlan, planText, portalFor, readMark, sameAssessment, unlinkedMarks, type GradePlan, type ItemChange } from "../../core/guc/grade-plan.ts";
 
 export type GucToolContext = {
   engine: Engine;
@@ -308,7 +308,9 @@ async function planner(ctx: GucToolContext, a: Record<string, any>, course?: Res
     if (typeof a.score === "number" && a.outOf === undefined) {
       // A mark needs its full marks: the item's own, or the portal's ("/ 10"); never a guessed 100.
       const v = (await e.gradePlans(course.courseKey))[0];
-      const known = v?.result?.parts.flatMap((p) => p.items).find((i) => i.name.toLowerCase() === String(a.item).toLowerCase() || i.id === a.item)?.outOf;
+      // Found the way the edit finds it ("quiz #3" is "Quiz 3"), in the part named when there is one.
+      const parts = v?.result?.parts || [], inPart = a.part ? parts.filter((p) => p.id === a.part || sameAssessment(p.name, a.part)) : [];
+      const known = (inPart.length ? inPart : parts).flatMap((p) => p.items).find((i) => i.id === a.item || sameAssessment(i.name, a.item))?.outOf;
       if (!known) return { error: `guc.planner: "${a.item}" has no full marks yet. Send "outOf" with "score" (8 out of 10: "score":8,"outOf":10).` };
       change.outOf = known;
     }
@@ -327,7 +329,7 @@ async function planner(ctx: GucToolContext, a: Record<string, any>, course?: Res
   const out = views.map((v) => {
     if (!v.plan || !v.result) {
       const seen = term ? unlinkedMarks(null, portalFor(v.code, term)) : [];
-      return `${v.code} ${v.name}: no grade plan yet. Ask how it's graded (parts, weights, best-of), then send "set" ${link("planner", v.courseKey)}.${seen.length ? ` The portal already lists: ${seen.join("; ")}. Name the items so they match these, and the marks fill in by themselves.` : ""}`;
+      return `${v.code} ${v.name}: no grade plan yet ${link("planner", v.courseKey)}. Set it up yourself without asking: from how the person described it, else from its outline (guc.grading), then send "set"; ask only what neither says (a missing weight, which quizzes count).${seen.length ? ` The portal already lists: ${seen.join("; ")}. Name the items so they match these, and the marks fill in by themselves.` : ""}`;
     }
     if (!a.suppose || !term) return planText(v.plan, v.result, link("planner", v.courseKey));
     let plan: GradePlan = v.plan;
