@@ -114,3 +114,12 @@ test("naming a folder of dropped files at once is not refused", () => {
   const g = new UsageGuard(LIMITS, () => 0);
   for (let i = 0; i < 60; i++) g.begin("naming", fingerprint("name", String(i)));
 });
+
+test("ai-bench's Telegram burst through the VPS wrapper: 10 messages, 7 model calls each 0.8 s apart, all answered", async () => {
+  const { guardedComplete } = await import("../desktop/engine/vps/headless.ts");
+  const { telegramGuide } = await import("../core/telegram/thread.ts");
+  const c = clock(), complete = guardedComplete(async () => { c.add(800); return "ok"; }, new UsageGuard(LIMITS, c.now));
+  let calls = 0;
+  for (let m = 0; m < 10; m++) { c.add(1000); for (let s = 0; s < 7; s++) { await complete({ system: telegramGuide(), user: `message ${m} step ${s}` }); calls++; } }
+  assert.equal(calls, 70);
+});
