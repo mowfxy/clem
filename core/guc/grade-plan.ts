@@ -157,9 +157,17 @@ export type PlanResult = {
 
 /** Everything the planner shows for one course. `portal`: this course's coursework and midterm from the portal. */
 export function computePlan(plan: Pick<GradePlan, "parts">, portal: { work?: GucCoursework; midterm?: GucMidterm } = {}): PlanResult {
-  const parts = plan.parts.map((p) => {
+  const filled = plan.parts.map((p) => {
     const isMid = MIDTERM.test(p.name) && p.items.length === 1;
-    const filled = p.items.map((i) => fillItem(i, { ...portal, isMidterm: isMid }));
+    return { ...p, items: p.items.map((i) => fillItem(i, { ...portal, isMidterm: isMid })) };
+  });
+  return resultOf(filled, unlinkedMarks(plan, portal));
+}
+
+/** What filled parts (marks already read in) work out to: computePlan's second half, also used by upToDate. */
+function resultOf(filledParts: FilledPart[], unlinked: string[]): PlanResult {
+  const parts = filledParts.map((p) => {
+    const filled = p.items;
     // An open item can't count when its part counts only the best N and N of the others are already full marks (posted,
     // or an if): best 4 of 6 with five 2/2s leaves the sixth nothing to change, whatever it gets.
     const fixed = (i: Filled) => i.state !== "excused" && !isFree(i) ? share(i, () => 0, true) : null;
@@ -188,7 +196,28 @@ export function computePlan(plan: Pick<GradePlan, "parts">, portal: { work?: Guc
     return { letter: s.letter, min: s.min, points: s.points, need: Math.min(1, Math.ceil(hi * 1000 - 1e-6) / 1000) };
   });
   const anyOpen = parts.some((p) => p.items.some((i) => i.state === "pending"));
-  return { parts, weightSum: plan.parts.reduce((n, p) => n + p.weight, 0), max, secured, ...(withIfs ? { withIfs } : {}), open, ignored, needs, unlinked: unlinkedMarks(plan, portal), ...(anyOpen ? {} : { final: max }) };
+  return { parts, weightSum: filledParts.reduce((n, p) => n + p.weight, 0), max, secured, ...(withIfs ? { withIfs } : {}), open, ignored, needs, unlinked, ...(anyOpen ? {} : { final: max }) };
+}
+
+/** A planner view as this version draws it, whoever worked it out. While Clem updates, the worker on the VPS still runs
+ *  the old version (and the window's cache holds the old version's answers), whose results can lack fields this one
+ *  reads (`ignored`, `withIfs`…). The marks it read in (each item's state, score and full marks) are all that's needed,
+ *  so the numbers are worked out again here; a view too broken for that shows as not set up instead of crashing. */
+export function upToDate(view: HubPlan): HubPlan {
+  const r = view?.result as Partial<PlanResult> | null | undefined;
+  if (!r) return { ...view, result: null };
+  try {
+    const parts = r.parts as FilledPart[] | undefined;
+    if (!Array.isArray(parts) || !parts.length || parts.some((p) => !p || typeof p.weight !== "number" || !Array.isArray(p.items) || !p.items.length || p.items.some((i) => !i || typeof i.state !== "string"))) throw Error("unreadable");
+    const clean: FilledPart[] = parts.map(({ sofar: _sofar, ...p }: FilledPart & { sofar?: unknown }) => ({ ...p, items: p.items.map(({ counts: _counts, ...i }) => i) }));
+    return { ...view, result: resultOf(clean, Array.isArray(r.unlinked) ? r.unlinked.filter((x) => typeof x === "string") : []) };
+  } catch {
+    try { return { ...view, result: view.plan ? computePlan(view.plan) : null }; } catch { return { ...view, result: null }; }
+  }
+}
+/** A gucGradePlans answer as this version draws it: always a list, each view up to date (see upToDate). */
+export function upToDatePlans(data: unknown): HubPlan[] {
+  return Array.isArray(data) ? data.filter((v): v is HubPlan => !!v && typeof v === "object" && typeof (v as HubPlan).courseKey === "string").map(upToDate) : [];
 }
 
 /** The portal's marks for a course that no item of the plan reads. */

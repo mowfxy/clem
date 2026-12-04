@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildPlan, changeItem, computePlan, letterOf, readMark, sameAssessment, type GradePlan } from "../core/guc/grade-plan.ts";
+import { buildPlan, changeItem, computePlan, letterOf, readMark, sameAssessment, upToDate, upToDatePlans, type GradePlan, type HubPlan } from "../core/guc/grade-plan.ts";
 import { Engine } from "../desktop/engine/index.ts";
 import { runGucTool } from "../desktop/engine/ai-tools.ts";
 import { fakeGuc, host, noWait, site } from "./guc-fake.ts";
@@ -118,6 +118,27 @@ test("best 4 of 6 with five full marks: the sixth can't count, and needs are onl
 function computeAt(p: GradePlan, portal: Parameters<typeof computePlan>[1], x: number) {
   return computePlan(changeItem(p, "", "Final exam", { whatIf: x }, "you") as GradePlan, portal).withIfs!.max;
 }
+
+test("while Clem updates on the VPS, an older worker's answer is redrawn with this version's numbers", () => {
+  // The MATH 301 plan from above, as a 0.3.63 worker sent it: no `ignored`, no `withIfs`, no `counts` on items.
+  let p = plan([{ name: "Quizzes", weight: 10, count: 3, best: 2 }, { name: "Assignments", weight: 10, count: 6, best: 4 }, { name: "Midterm", weight: 35 }, { name: "Final exam", weight: 45 }]);
+  p = changeItem(p, "", "Quiz 3", { status: "missed" }, "you") as GradePlan;
+  p = changeItem(p, "", "Final exam", { whatIf: 0.8 }, "you") as GradePlan;
+  const portal = posted({ "Quiz 1": "9 / 10", "Quiz 2": "11 / 15", "Assignment 1": "2 / 2", "Assignment 2": "2 / 2", "Assignment 3": "2 / 2", "Assignment 4": "2 / 2", "Assignment 5": "2 / 2", "Final exam": "/ 100" }, "51.4 / 100");
+  const now = computePlan(p, portal);
+  const { ignored: _i, withIfs: _w, ...old } = now;
+  const oldView = { ...COURSE, plan: p, result: { ...old, parts: old.parts.map((x) => ({ ...x, items: x.items.map(({ counts: _c, ...i }) => i) })) } } as unknown as HubPlan;
+  assert.throws(() => (oldView.result as any).ignored.length, TypeError, "what crashed the planner");
+  const fixed = upToDate(oldView).result!;
+  assert.deepEqual(fixed, now, "the same numbers as this version works out from the portal");
+  assert.deepEqual(upToDate({ ...COURSE, plan: p, result: now }).result, now, "a current answer is unchanged");
+  // Too broken to redraw: worked out from the plan alone, or nothing; never a crash.
+  assert.equal(upToDate({ ...COURSE, plan: null, result: { parts: "?" } as any }).result, null);
+  assert.equal(upToDate({ ...COURSE, plan: p, result: { parts: [{ weight: 10 }] } as any }).result!.parts.length, 4);
+  assert.deepEqual(upToDatePlans(null), []);
+  assert.deepEqual(upToDatePlans({ error: "No such method: gradePlans" }), [], "an old worker's refusal is no list");
+  assert.deepEqual(upToDatePlans([null, { courseKey: "x", code: "X", name: "X", plan: null, result: null }]).map((v) => v.courseKey), ["x"]);
+});
 
 test("excused: left out of its part; a part with nothing left gives its weight to the rest", () => {
   let p = plan([{ name: "Quizzes", weight: 20, count: 2 }, { name: "Final exam", weight: 80 }]);

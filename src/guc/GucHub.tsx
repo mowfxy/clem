@@ -1,6 +1,6 @@
 // The GUC hub (#/app/guc/<tab>/<id>/<sub>): schedule, announcements, CMS files, grades and deadlines from the engine's
 // database. Every tab draws its cached copy on the first frame and refreshes behind it (src/guc/useGuc.ts).
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { attendanceName, dueGroup, hubPath, markText, relativeDue, weekGrid, weekLabel, weekStart, addDays, type HubAnnouncement, type HubCourse, type HubDeadline, type HubGrade, type HubHit, type HubMail, type HubTerm, type HubMaterial, type HubMaterials, type HubOverview, type HubRoute, type HubSchedule, type HubTab, type Page } from "../../core/guc/hub";
 import type { GucProgress } from "../../core/guc/types";
@@ -48,6 +48,16 @@ export function Problem({ message, onRetry, onConnect }: { message: string; onRe
     <p>{auth ? "GUC didn't accept your password. Sign in again to see the latest." : message || "Clem couldn't read your GUC data."}</p>
     {auth ? <button type="button" className="lib-btn strong" onClick={onConnect}>Reconnect</button> : <button type="button" className="lib-btn" onClick={onRetry}><Icon name="refresh" size={15} />Try again</button>}
   </div>;
+}
+
+/** One tab that fails to draw (an answer in a shape this version doesn't expect, say from a worker still updating)
+ *  shows "Try again" in its panel instead of taking the whole window down. Trying again refreshes what the tab reads. */
+export class PanelGuard extends Component<{ children: ReactNode; onConnect: () => void }, { error: string | null }> {
+  state = { error: null as string | null };
+  static getDerivedStateFromError() { return { error: "Clem couldn't show this just now. It may still be updating." }; }
+  componentDidCatch(e: unknown) { console.error("[guc] a tab failed to draw:", e); }
+  retry = () => { void gucCache.revalidateAll(() => true); this.setState({ error: null }); };
+  render() { return this.state.error ? <Problem message={this.state.error} onRetry={this.retry} onConnect={this.props.onConnect} /> : this.props.children; }
 }
 
 /** Rows in the page's own scroll, only the ones near the view mounted. */
@@ -119,7 +129,7 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
         {label}{!!counts[id] && <span className="guc-count">{counts[id]}</span>}{id === "attendance" && <AttendanceBadge />}
       </button>)}
     </nav>
-    <section className="guc-panel" role="tabpanel" aria-label={TABS.find(([id]) => id === route.tab)?.[1]} key={route.tab}>
+    <section className="guc-panel" role="tabpanel" aria-label={TABS.find(([id]) => id === route.tab)?.[1]} key={route.tab}><PanelGuard onConnect={onConnect}>
       {route.tab === "schedule" ? <Schedule week={route.id} go={go} onConnect={onConnect} />
         : route.tab === "announcements" ? <Announcements focus={route.id} onConnect={onConnect} />
         : route.tab === "cms" ? <Cms course={route.id} material={route.sub} go={go} onOpenFile={onOpenFile} onConnect={onConnect} onToast={onToast} actions={actions} subjects={subjects} />
@@ -129,7 +139,7 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
         : route.tab === "exams" ? <Deadlines onConnect={onConnect} />
         : route.tab === "mail" ? <Mail onConnect={onConnect} />
         : <Deadlines focus={route.id} onConnect={onConnect} />}
-    </section>
+    </PanelGuard></section>
   </div>;
 }
 

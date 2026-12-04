@@ -163,6 +163,7 @@ import {
   type MemoryState,
 } from "./memory";
 import { semesterOrder } from "../core/guc/hub";
+import { upToDatePlans } from "../core/guc/grade-plan";
 /** The actions `onceEach` guards in a chat turn: Clem's organizer, GUC, Telegram, the VPS and workspace edits. */
 const ONCE_FAMILY = /^(?:clem|guc|telegram|vps|edit|ws)\./;
 
@@ -1479,6 +1480,9 @@ void app.whenReady().then(async () => {
           return job;
         };
         if (typeof v !== "function" || !RPC_METHODS.has(path)) return typeof v === "function" ? v.bind(t) : v;
+        // The worker may still run the previous version (it is rebuilt after an app update): its grade plans are worked
+        // out again here, so the planner and guc.planner read this version's shape (core/guc/grade-plan.ts upToDate).
+        if (path === "gradePlans") return async (...args: unknown[]) => { const remote = await vpsManagers.get(owner)?.remote(); return remote ? upToDatePlans(await remote.call(path, args)) : v.apply(t, args); };
         return async (...args: unknown[]) => { const remote = await vpsManagers.get(owner)?.remote(); return remote ? remote.call(path, args) : v.apply(t, args); };
       },
     });
