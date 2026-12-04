@@ -309,7 +309,11 @@ export class Engine {
   /** One sync at a time; a second call while one runs waits for it. Light syncs of one course queue behind it. */
   sync(progress?: (p: GucProgress) => void, initial = false, client?: GucClient) {
     if (!this.running) this.busySince = this.clock();
-    this.running ||= (this.light || Promise.resolve()).catch(() => {}).then(() => this.run(progress, initial, client)).finally(() => { this.running = undefined; });
+    if (!this.running) {
+      // Cleared only if it is still this run: one given up as stuck (pulse) must not clear the run that replaced it.
+      const job: Promise<GucStatus> = (this.light || Promise.resolve()).catch(() => {}).then(() => this.run(progress, initial, client)).finally(() => { if (this.running === job) this.running = undefined; });
+      this.running = job;
+    }
     return this.running;
   }
   /** A light sync of one course (just linked, "Check now", its scheduled check): its page only. */
@@ -334,8 +338,9 @@ export class Engine {
     const prev = await previousSnapshot(this.db, this.owner), now = this.clock();
     const parts = dueParts(prev.seen.lastRead, now, Number(cairo(now).time.slice(0, 2)));
     if (!parts.length) return null;
-    this.running = this.run(undefined, false, undefined, undefined, undefined, parts).finally(() => { this.running = undefined; });
-    return this.running;
+    const job: Promise<GucStatus> = this.run(undefined, false, undefined, undefined, undefined, parts).finally(() => { if (this.running === job) this.running = undefined; });
+    this.running = job;
+    return job;
   }
 
   private async run(progress: ((p: GucProgress) => void) | undefined, initial: boolean, client?: GucClient, only?: string, out?: { result?: SyncResult }, parts?: Part[]) {
