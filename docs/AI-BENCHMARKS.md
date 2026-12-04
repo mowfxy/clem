@@ -6,6 +6,11 @@ ai-speed **29144d3** (#176), ai-usage **079ec0a** (#177), and a **trial merge** 
 passes the 65 related tests (telegram-thread, main-thread-once, usage-guard, memory-*, grade-plan, telegram-speed,
 answer-speed, vps-ask).
 
+ai-review's own combined branch `review/trial` (**e60f788**, merge order 174 → 176 → 175 → 177, npm test 895/895) gives
+the same numbers as the trial merge on every reliability, accuracy and usage row (scripted cases 1/1/1/1, burst 10 of 10,
+0 duplicate reminders, 0 stale values, 3 memory side calls, 4,062 memory-pass tokens, 1,616 tokens a turn); its timings are
+within noise. Result: `docs/ai-bench/review-trial.json`. It carries #177 at 46a115d; 079ec0a only adds a test.
+
 ## What got better, in one table (trial merge vs main)
 
 | | main | all four merged | change |
@@ -27,16 +32,19 @@ answer-speed, vps-ask).
 ## What did not improve, or got worse (honest list)
 - **ai-usage, older head 0be3f88: regression, now fixed.** A burst of 10 Telegram messages × 6 tool steps inside a
   minute got only **4 of 10** answers (the rest "I couldn't answer that just now"). Head 079ec0a answers **10 of 10**.
-- **Runaway loops whose prompt changes each time are not capped for Telegram or for naming** (ai-usage's own script, on
-  the trial merge: telegram 7.98 M → 7.98 M tokens/hour, naming 0.65 M → 0.65 M, both 1×). Same-request loops
-  are capped. The other sources are capped 4–36× for changing prompts.
+- **Loops whose prompt changes each time are not capped for Telegram or for naming: not capped by design
+  (person-initiated).** ai-usage's own script on the trial merge gives telegram 7.98 M → 7.98 M tokens/hour and naming
+  0.65 M → 0.65 M (both 1×). Both run only when the person acts (a Telegram message, files dropped in), and an hourly
+  cap low enough to stop such a loop would also refuse a heavy real hour (120 messages × 6 steps = 720 steps). Same-prompt
+  loops are still capped (repeat guard, 40× less), redelivery storms hit the 120-steps-a-minute ceiling, and
+  `runKinetraTurn` bounds the steps inside one turn. The other sources are capped 4–36× for changing prompts.
 - **Normal turns use the same tokens as before.** None of the four branches changes what a normal Telegram/VPS turn
   sends (1,616 tokens a turn; mt-reliability adds 6 characters per 20 messages). The large token wins are in side calls
   and loops, not in everyday replies.
 - **Speed on the Telegram/VPS path didn't change.** Running main twice drifts up to 9%. Branch differences of 1.0–1.3× on
   millisecond timings (p95 of 20–35 ms) are noise, so none is credited.
 - **mt-memory: memory text per turn shrinks only 1.05× here.** This session holds few facts. mt-memory's own bench (45
-  turns, many facts) measures 1,444 → 915 chars (1.6×); see `scripts/verify/memory-bench.ts` on #175.
+  turns, many facts) measures 1,444 → 1,208 chars (1.2×) at ab59d60 (identity topics are sent whole again, at ai-review's request); see `scripts/verify/memory-bench.ts` on #175.
 
 ## Not measured (and why)
 - **Live model runs** (tool choice, right answers, repeated replies, recall and false recall as the model sees them,
