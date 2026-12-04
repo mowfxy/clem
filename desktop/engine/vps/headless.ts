@@ -11,12 +11,16 @@ import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { antigravityModel, installedAgy } from "./antigravity.ts";
 import { Chat, ChatLost } from "./chat.ts";
+import { estimate, fingerprint, UsageGuard, type UsageSource } from "../../../core/usage-guard.ts";
+import { ORGANIZER_GUIDE } from "../../../core/proactivity/sweep.ts";
+import { ROUTINE_SYSTEM } from "../../../core/proactivity/routines.ts";
+import { ownGuide, telegramGuide } from "../../../core/telegram/thread.ts";
 export { Chat, ChatLost };
 
 /** `model` and `reasoning` are the person's main-thread choice (State.organizer, e.g. "antigravity:gemini-4-hydrogen" and
  *  "medium"): an AI that offers that model answers with it, so the VPS answers as the PC's main thread would. */
 export type Complete = (r: CompleteRequest) => Promise<string>;
-export type CompleteRequest = { system: string; user: string; model?: string; reasoning?: string; /** A conversation kept with the model (desktop/engine/vps/agent.ts): `chat.followUp` sends only what is new on it. */ chat?: Chat };
+export type CompleteRequest = { system: string; user: string; model?: string; reasoning?: string; /** A conversation kept with the model (desktop/engine/vps/agent.ts): `chat.followUp` sends only what is new on it. */ chat?: Chat; /** Where the call comes from (core/usage-guard.ts); worked out from `system` when left out. */ source?: UsageSource };
 
 // ---------- The person's model on the server's CLIs ----------
 // The person's main-thread model and thinking level (State.organizer): "claude:<id>" runs Claude Code with it, a Codex
@@ -110,6 +114,32 @@ export function watchedComplete(base: Complete, log?: (m: string) => void): { co
     error: () => last,
   };
 }
+// ---------- The usage guard ----------
+let guides: { telegram: string; own: string } | undefined;
+/** Where a worker call comes from, by its rules: Telegram's guide, a briefing's, a sweep's, a routine's, else GUC's
+ *  deadline reader or a scheduled task (both "reader"-sized; a scheduled task names itself "job"). */
+export function sourceOf(system: string): UsageSource {
+  guides ??= { telegram: telegramGuide(), own: ownGuide() };
+  if (system === guides.telegram) return "telegram";
+  if (system === guides.own) return "briefing";
+  if (system === ORGANIZER_GUIDE) return "sweep";
+  if (system === ROUTINE_SYSTEM || system.startsWith("Complete this user-scheduled task.")) return "job";
+  return "reader";
+}
+/** The worker's model under a usage guard (core/usage-guard.ts): nothing the worker does by itself, nor a Telegram relay
+ *  that keeps redelivering, can spend the person's plan without end. A refusal fails like any failed answer: sweeps go on
+ *  by rules, a briefing is kept for later, Telegram says it couldn't answer. Tokens are estimated (a kept conversation's
+ *  follow-up does not resend the rules, so they are not counted again). */
+export function guardedComplete(base: Complete, guard: UsageGuard): Complete {
+  return async (r) => {
+    const source = r.source ?? sourceOf(r.system), followUp = !!r.chat?.followUp;
+    guard.begin(source, followUp ? undefined : fingerprint(r.system, r.user));
+    const out = await base(r);
+    guard.spend(source, estimate(followUp ? "" : r.system, r.user, out));
+    return out;
+  };
+}
+
 // ---------- Kept warm ----------
 // Starting a CLI is the slowest part of an answer (the desktop keeps its own open: desktop/claude.ts, desktop/codex.ts),
 // so the worker does the same: Claude Code with a spare process always waiting, Codex as one open app-server.
