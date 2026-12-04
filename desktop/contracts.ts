@@ -61,6 +61,7 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("gucGradesSeen") }),
   z.object({ action: z.literal("gucMaterials"), courseId: gucCourse }),
   z.object({ action: z.literal("gucSearch"), query: z.string().trim().min(2).max(200) }),
+  z.object({ action: z.literal("gucSourceExcerpts"), answer: z.string().min(1).max(40000), subjectId: gucId.optional() }),
   z.object({ action: z.literal("gucGrades"), courseId: gucCourse.optional() }),
   z.object({ action: z.literal("gucDeadlines") }),
   z.object({ action: z.literal("gucTerm") }),

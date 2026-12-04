@@ -1803,6 +1803,7 @@ void app.whenReady().then(async () => {
         if (request.action === "gucOverview") return { connected: false, syncing: false, counts: { courses: 0, unread: 0, materials: 0, deadlines: 0, grades: 0 } };
         if (request.action === "gucLinks" || request.action === "gucNewCourses" || request.action === "gucInbox") return [];
         if (request.action === "gucNow") return null;
+        if (request.action === "gucSourceExcerpts") return "";
         if (request.action === "gucForgetSubject") return null;
         throw Error("Connect GUC first.");
       }
@@ -1816,6 +1817,7 @@ void app.whenReady().then(async () => {
       if (request.action === "gucGradesSeen") return engine.markGradesSeen();
       if (request.action === "gucMaterials") return engine.materials(request.courseId);
       if (request.action === "gucSearch") return engine.search(request.query);
+      if (request.action === "gucSourceExcerpts") return (await engine.status()).connected ? engine.sourceExcerpts(request.answer, request.subjectId) : "";
       if (request.action === "gucGrades") return engine.grades(request.courseId);
       if (request.action === "gucDeadlines") return engine.deadlines();
       if (request.action === "gucTerm") return engine.term();

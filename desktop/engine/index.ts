@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { gucNow, type FileText, type GucNow } from "../../core/guc/ai-tools.ts";
+import { CMS_BUDGET, CMS_FILES, best, bestParts, clipText, score, termsOf } from "../../core/guc/source-check.ts";
 import { cairo, materialFile, type HubFile, type HubOverview } from "../../core/guc/hub.ts";
 import { urls } from "../../core/guc/parse.ts";
 import { AUTH_RETRY_MS, PASSWORD_RECHECK_MS, PASSWORD_SAID } from "../../core/guc/password.ts";
@@ -609,6 +610,45 @@ export class Engine {
   /** A CMS file's text for the AI (guc.read), whether or not it is saved: the saved copy, else the bytes fetched now
    *  into memory only (never written, never recorded as saved), extracted, then dropped. The text stays in a small
    *  LRU for TEXT_TTL_MS, so reading on costs no second download. */
+  /** CMS excerpts for a source check (core/guc/source-check.ts): the course of the chat's linked subject, else the one
+   *  course whose files and announcements match the answer best; its matching announcements and Coming up items; and the
+   *  best-matching pages of at most CMS_FILES of its files, saved copies first. Never more files than that, so one
+   *  check costs at most two downloads. "" when nothing on the CMS matches. */
+  async sourceExcerpts(answer: string, subjectId?: string): Promise<string> {
+    const t = termsOf(answer);
+    if (!t.words.length && !t.numbered.length) return "";
+    const courses = await this.db.query<{ course_key: string; code: string; name: string }>("select course_key, code, name from guc_courses where owner_id = $1 and active", [this.owner]);
+    const materials = await this.db.query<{ material_id: string; course_key: string; week: string; title: string; kind: string; url: string; stored: boolean }>(`select m.material_id, m.course_key, m.week, m.title, m.kind, m.url,
+        exists (select 1 from file_objects f where f.owner_id = m.owner_id and f.file_id = 'guc:' || m.material_id) as stored
+      from guc_materials m where m.owner_id = $1`, [this.owner]);
+    const notes = await this.db.query<{ course_key: string; week: string | null; body: string }>("select course_key, week, body from guc_announcements where owner_id = $1 order by first_seen desc limit 400", [this.owner]);
+    const linked = subjectId ? (await this.links()).find((l) => l.subjectId === subjectId)?.courseKey : undefined;
+    let courseKey = linked;
+    if (!courseKey) {
+      // No linked subject (the main thread, a project): the active course the answer matches most.
+      const pool = courses.map((c) => ({ c, s: score(c.code + " " + c.name, t) * 3 + materials.filter((m) => m.course_key === c.course_key).reduce((n, m) => n + score(m.title + " " + m.week, t), 0) + notes.filter((a) => a.course_key === c.course_key).reduce((n, a) => n + Math.min(score(a.body, t), 6), 0) }));
+      courseKey = pool.sort((a, b) => b.s - a.s).find((p) => p.s > 0)?.c.course_key;
+    }
+    if (!courseKey) return "";
+    const course = courses.find((c) => c.course_key === courseKey), code = course?.code || "CMS";
+    const out: string[] = [];
+    let left = CMS_BUDGET;
+    const add = (s: string) => { if (s && s.length <= left) { out.push(s); left -= s.length; } };
+    for (const a of best(notes.filter((n) => n.course_key === courseKey), (n) => n.body, t, 5, 2)) add(`[CMS announcement · ${code}${a.week ? " · " + a.week : ""}]\n${clipText(a.body, 900)}`);
+    const due = (await read.deadlines(this.db, this.owner, this.clock())).filter((d) => d.courseKey === courseKey);
+    const dueLines = best(due, (d) => [d.title, d.kind, d.covers, d.note, d.place].filter(Boolean).join(" "), t, 6).map((d) => `- ${d.title} · ${d.due}${d.place ? " · " + d.place : ""}${d.covers ? " · covers " + d.covers : ""}${d.note ? " · " + d.note : ""}`);
+    if (dueLines.length) add(`[CMS Coming up · ${code}]\n${dueLines.join("\n")}`);
+    // Files by title only; saved copies (no download) win ties.
+    const files = materials.filter((m) => m.course_key === courseKey).map((m) => ({ m, s: score(m.title + " " + m.week + " " + m.kind, t) + (m.stored ? 0.5 : 0) })).filter((r) => r.s >= 1.5).sort((a, b) => b.s - a.s).slice(0, CMS_FILES);
+    for (const { m } of files) {
+      const text = await Promise.race([this.fileText(m.material_id), new Promise<null>((r) => setTimeout(() => r(null), 25_000))]).catch(() => null);
+      if (!text) continue;
+      const body = bestParts(text.parts, t, Math.min(6_000, left - 200), text.unit);
+      if (body) add(`[CMS file · ${code} · ${text.name} · ${m.week}]\n${body}`);
+    }
+    return out.join("\n\n");
+  }
+
   async fileText(materialId: string): Promise<FileText & { stored: boolean; cached: boolean }> {
     const [m] = await this.db.query<{ title: string; url: string; stored: boolean }>("select title, url, exists (select 1 from file_objects f where f.owner_id = $1 and f.file_id = 'guc:' || $2 and f.location <> 'cms') as stored from guc_materials where owner_id = $1 and material_id = $2", [this.owner, materialId]);
     if (!m?.url) throw new GucError("unavailable", "no such file", "This file is no longer on the CMS.");
