@@ -1866,6 +1866,11 @@ void app.whenReady().then(async () => {
       if (request.action === "gucGrades") return engine.grades(request.courseId);
       if (request.action === "gucGradePlans") return engine.gradePlans(request.courseId);
       if (request.action === "gucClearWhatIfs") return engine.clearWhatIfs(request.courseId);
+      if (request.action === "gucPlannerRead") {
+        const spaces = ((await disk.readState(user.id).catch(() => null))?.spaces || []) as { id: string; name: string; kind?: string; description?: string; examDate?: string }[];
+        const out = await runGucTool({ engine, owner: user.id, subjects: spaces.filter((s) => s.kind === "subject"), remote: gucRemote(user.id) }, { action: "guc.planner", subject: request.subject });
+        return typeof out === "string" ? out : "";
+      }
       if (request.action === "gucDeadlines") return engine.deadlines();
       if (request.action === "gucTerm") return engine.term();
       if (request.action === "gucMail") return engine.mail();
@@ -2374,8 +2379,10 @@ void app.whenReady().then(async () => {
       const [state] = await Promise.all([stateSoon, request.chat ? settleCompaction(`${user.id}:${request.chat}`) : undefined]);
       // The main thread sends a window of its newest turns: its kept session is matched on the latest exchange (desktop/kept-history.ts).
       const mainThread = !!request.chat && (state?.chats || []).some((c: { id: string; kind?: string }) => c.id === request.chat && c.kind === "main");
-      const prints = historyPrints(spokenTurns(request.messages), mainThread);
-      const continuing = !!request.chat && !request.temporary && !request.plain && !request.side && chatSessions.peek(`${user.id}:${request.chat}`, {
+      // A side request in a chat of its own (the grade planner's box) keeps its session too, and slides like the main thread.
+      const ownSide = !!request.side && !!request.own && !!request.chat;
+      const prints = historyPrints(spokenTurns(request.messages), mainThread || ownSide);
+      const continuing = !!request.chat && !request.temporary && !request.plain && (!request.side || ownSide) && chatSessions.peek(`${user.id}:${request.chat}`, {
         provider: request.model?.startsWith(ANTIGRAVITY_PREFIX) ? "antigravity" : request.model?.startsWith(GROK_PREFIX) ? "grok" : request.model?.startsWith("claude:") ? "claude" : "codex",
         history: prints.history,
       }, request.model?.startsWith(ANTIGRAVITY_PREFIX) || request.model?.startsWith(GROK_PREFIX) ? END_AT_TOKENS : Infinity);
@@ -2972,7 +2979,7 @@ void app.whenReady().then(async () => {
       // A chat's answers go on one CLI session (desktop/chat-sessions.ts), whichever AI answers: the next message continues it
       // when the conversation is as the session left it. Its fingerprints leave out the files attached as source material.
       // A temporary chat's files are in a lane removed after each answer, so each of its messages starts a new session.
-      const keep: KeepChat | undefined = request.chat && !request.temporary && work && !request.plain && !request.side
+      const keep: KeepChat | undefined = request.chat && !request.temporary && work && !request.plain && (!request.side || ownSide)
         ? { key: `${user.id}:${request.chat}`, history: prints.history, after: prints.after, blocks, prints: [memorySent.name, ...memorySent.items, ...instructionsSent, ...[...attachedSources(messages), ...sources].map(sourcePrint)], continuation: (sent) => promptWith(blocks.filter((b) => !sent.has(blockPrint(b))), true, sent) }
         : undefined;
       // Every model runs at the level the person chose, or its default: document quality is guarded by makeOrReviseNow

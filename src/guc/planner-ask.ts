@@ -1,0 +1,51 @@
+// The Grade planner's box under a course (src/guc/GradePlanner.tsx Ask): what one turn with Clem about that course sends.
+// People text this box many times in a row, so each turn is built to be quick:
+// - the system note is the same bytes for every message about the course, so the prompt cache and the box's own kept CLI
+//   session (desktop/main.ts, `own`) hold it;
+// - the planner as it stands is read before the AI is asked (gucPlannerRead) and sent as source material, so a question
+//   about it ("what do I need in the final for an A?") is answered in one model step instead of read-then-answer;
+// - the person's words go in the history as they typed them, so the kept session is matched on the latest exchange.
+import { SOURCE_PREFIX } from "../../core/chat-context.ts";
+
+export type PlannerCourse = { courseKey: string; code: string; name: string };
+export type PlannerTurn = { role: "user" | "assistant"; content: string };
+
+/** The header of the pre-read the AI is told to answer from. */
+export const PLANNER_NOW = "Grade planner now";
+/** How long the box waits for the pre-read before asking without it (the AI then reads the planner itself). */
+export const PREREAD_MS = 1500;
+
+/** The box's instructions for one course: byte-stable whatever the plan holds, so caching and the kept session keep them. */
+export function plannerSystem(course: PlannerCourse) {
+  return `You are Clem. The person is typing in the small box under ${course.code} ${course.name} on the GUC hub's Grade planner, so everything they say is about this course (subject "${course.code}") unless they name another. `
+    + `Each message comes with the planner as it stands, read just now ("${PLANNER_NOW}" in the source material): answer questions from it directly, never read it again for a question. `
+    + `Use {"kinetra":{"action":"guc.planner","subject":"${course.code}",…}} only to change something or to compare scenarios with "suppose" (its result has the new numbers), or to read it when "${PLANNER_NOW}" is missing. `
+    + `If it has no grade plan yet, set it up (from what they say, or its outline via guc.grading) with "set". `
+    + `"I think I got / I'll probably get 7/10 on Quiz 3" is a guess ("item" + "score" + "outOf"), "what if I get 10/10 in Quiz 3?" is a what-if ("item" + "whatIf" percent, saved so the planner shows it); only the portal makes a mark real. `
+    + `Then answer in one to three short plain sentences with the numbers from the planner or the tool's result (the highest possible and what the rest needs). No headings, lists or Markdown.`;
+}
+
+/** What the person typed, as it goes in the request and in the box's history. */
+export const plannerAsk = (course: PlannerCourse, text: string) => `About ${course.code} (grade planner): ${text}`;
+
+/** The whole request: instructions, the recent exchanges, the planner read just now (when it came in time), the question. */
+export function plannerMessages(course: PlannerCourse, text: string, history: PlannerTurn[], snapshot?: string) {
+  return [
+    { role: "system", content: plannerSystem(course) },
+    ...history,
+    ...(snapshot?.trim() ? [{ role: "user", content: `${SOURCE_PREFIX}\n[${PLANNER_NOW}: ${course.code}, read with guc.planner just before this message]\n${snapshot.trim()}` }] : []),
+    { role: "user", content: plannerAsk(course, text) },
+  ];
+}
+
+/** The reply as the box shows it: no code blocks (tool requests), trimmed, short. While streaming, `work` (where the notes
+ *  before a tool end and the answer begins) leaves those notes out. */
+export function plannerReply(text: string, work?: number) {
+  return (work !== undefined ? text.slice(work) : text).replace(/```[\s\S]*?(```|$)/g, "").trim().slice(0, 900);
+}
+
+/** `p`'s value, or undefined after `ms` (or when it fails): a slow pre-read never holds the question up. */
+export function soon<T>(p: Promise<T>, ms = PREREAD_MS): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p.catch(() => undefined), new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), ms); })]).finally(() => clearTimeout(timer));
+}

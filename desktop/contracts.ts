@@ -67,6 +67,9 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("gucGradePlans"), courseId: gucCourse.optional() }),
   /** The planner's reset button: clears the course's what-ifs, keeps the person's guesses. */
   z.object({ action: z.literal("gucClearWhatIfs"), courseId: gucCourse }),
+  /** The planner box's pre-read: what guc.planner would tell the AI about one course, read before the AI is asked so its
+   *  answer needs no read round-trip (src/App.tsx askPlanner). */
+  z.object({ action: z.literal("gucPlannerRead"), subject: z.string().trim().min(1).max(80) }),
   /** GUC moved to a new term: last term's standing in memory is folded into a few lasting lines (desktop/main.ts checkSemester). */
   z.object({ action: z.literal("memorySemester") }),
   z.object({ action: z.literal("gucDeadlines") }),
@@ -249,6 +252,9 @@ export const requestSchema = z.discriminatedUnion("action", [
     /** A request Clem makes beside the chat (a plan, a review, a source check, a study set, a plan step): it neither goes
      *  on nor replaces the chat's kept CLI session (desktop/chat-sessions.ts). */
     side: z.boolean().optional(),
+    /** A side request in a chat of its own (the grade planner's box, chat "planner-…"): it keeps that chat's CLI session,
+     *  matched on the latest exchange like the main thread, so a burst of messages doesn't start a cold session each time. */
+    own: z.boolean().optional(),
     /** How long the window spent preparing this message (its files, Drive, captions) before sending it, for the timing log. */
     queuedMs: z.number().int().min(0).max(3_600_000).optional(),
     /** The conversation: crops the model cuts are kept with it (desktop/pdf-assets.ts). */
