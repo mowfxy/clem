@@ -4,7 +4,7 @@
 // any side; and Clem never posts the same message by itself twice in a day.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { alreadyDone, onceEach, requestKey, sameText } from "../core/main-thread/once.ts";
+import { alreadyDone, isReadRequest, onceEach, requestKey, sameText } from "../core/main-thread/once.ts";
 import { ownTurn, telegramTurn, THREAD_FAILED } from "../desktop/telegram-thread.ts";
 import { Engine } from "../desktop/engine/index.ts";
 import { host as fakeHost } from "./guc-fake.ts";
@@ -167,4 +167,26 @@ test("engine: the same reminder, watch or routine asked again is the one already
     assert.equal(o2.id, o1.id, "the same one-time routine");
     assert.equal((await o.routines()).filter((r) => !r.stopped).length, 2);
   } finally { await e.close(); }
+});
+
+test("onceEach: guc.planner that saves (a what-if, a missed quiz, a setup) is a change, so the planner is read fresh after it", async () => {
+  let whatIf: number | null = null, runs = 0;
+  const run = onceEach(async (t: Record<string, any>) => {
+    runs++;
+    if (t.item) whatIf = t.whatIf ?? null;
+    return `Quiz 3 ${whatIf === null ? "open" : `what-if ${whatIf}%`}`;
+  });
+  assert.equal(await run({ action: "guc.planner", subject: "MATH 301" }), "Quiz 3 open");
+  assert.equal(await run({ action: "guc.planner", subject: "MATH 301", item: "Quiz 3", whatIf: 100 }), "Quiz 3 what-if 100%");
+  assert.equal(await run({ action: "guc.planner", subject: "MATH 301" }), "Quiz 3 what-if 100%", "the read after a save is not the stale one");
+  await run({ action: "guc.planner", subject: "MATH 301", item: "Quiz 3", whatIf: null });
+  assert.equal(await run({ action: "guc.planner", subject: "MATH 301", item: "Quiz 3", whatIf: 100 }), "Quiz 3 what-if 100%", "set, cleared, set again: the third really runs");
+  assert.equal(whatIf, 100);
+  const before = runs;
+  await run({ action: "guc.planner", subject: "MATH 301", suppose: { "Final exam": 90 } });
+  await run({ action: "guc.planner", subject: "MATH 301", suppose: { "Final exam": 90 } });
+  assert.equal(runs, before + 1, "a suppose only reads: asked twice, worked out once");
+  assert.ok(isReadRequest({ action: "guc.planner", subject: "x" }));
+  assert.ok(!isReadRequest({ action: "guc.planner", subject: "x", clearWhatIfs: true }));
+  assert.ok(!isReadRequest({ action: "guc.planner", subject: "x", set: { parts: [] } }));
 });

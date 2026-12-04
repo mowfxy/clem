@@ -100,7 +100,10 @@ export const clemSkills: ClemSkill[] = [
   {
     // core/guc/ai-tools.ts (GUC_GUIDE, the guc.* actions); desktop/engine/ai-tools.ts runs them; desktop/main.ts tools.
     id: "guc", name: "GUC", description: "The person's GUC schedule, deadlines, announcements, CMS files and grades, read live.",
-    when: /\b(guc|cms|schedule|timetable|class(?:es)?|lectures?|tutorials?|labs?|slides?|sheets?|materials?|announcements?|news|deadlines?|due|assignments?|quiz(?:zes)?|midterms?|finals?|exams?|grades?|grading|marks?|scores?|coursework|achievable|standing|gpa|transcript|course|week \d+|today|tomorrow|study|revise|revision|presentations?|projects?|coming up|wrong|incorrect|mistaken?|remove|delete|re-?sync(?:ed)?|synced|undo|bring (?:it )?back|old (?:e-?)?mail)\b/i,
+    // Also how students ask where they stand ("can I still pass Math?", "what if I get 10/10", "how many absences"),
+    // rooms and seats, the portal's mail, and any course code ("MATH 301"): without this playbook the AI doesn't know
+    // guc.planner, guc.attendance or guc.mail exist and answers from memory.
+    when: /\b(guc|cms|schedule|timetable|class(?:es)?|lectures?|tutorials?|labs?|slides?|sheets?|materials?|announcements?|news|deadlines?|due|assignments?|quiz(?:zes)?|midterms?|finals?|exams?|grades?|grading|marks?|scores?|coursework|achievable|standing|gpa|transcript|courses?|week \d+|today|tomorrow|study|revise|revision|presentations?|projects?|coming up|wrong|incorrect|mistaken?|remove|delete|re-?sync(?:ed)?|synced|undo|bring (?:it )?back|(?:e-?)?mails?|inbox|planner|what if|pass(?:ing)?|fail(?:ing)?|percent(?:age)?|attendance|absen(?:ces?|t)|warnings?|rooms?|seats?|halls?|semester|term|professors?|doctors?|instructors?|how am i doing|[a-z]{2,5} ?\d{3})\b/i,
     steps: GUC_GUIDE.split("\n").map((l) => l.replace(/^- /, "")),
   },
   {

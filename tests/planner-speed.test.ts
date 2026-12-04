@@ -78,3 +78,10 @@ test("a planner back to an earlier state is sent again on the kept session (A, B
 test("a message that tells and asks changes the planner first and answers from that result", () => {
   assert.match(plannerSystem(course), /both tells you something .* and asks, change it with guc\.planner first and answer from that result/);
 });
+
+test("the box's note carries every guc.planner shape it needs (no guc.help step) and never invents a next quiz", () => {
+  const s = plannerSystem(course);
+  for (const shape of ['"set":{"parts":[', '"best":2', '"status":"missed"', '"whatIf"', '"clearWhatIfs":true', '"suppose":{']) assert.ok(s.includes(shape), shape);
+  assert.match(s, /when none is open .* say so plainly .* instead of inventing one/);
+  assert.match(s, /never work out an average, a best-of or a total yourself/);
+});

@@ -97,7 +97,10 @@ export class SshLink implements VpsLink {
     return new Promise((resolve, reject) => {
       // The channel itself may never open on a dying connection.
       const opening = setTimeout(() => reject(Error("The server stopped answering while starting a command.")), STEP_MS);
-      this.client.exec(cmd, (err, stream) => {
+      opening.unref?.();
+      // A connection that died since the check above throws ("Not connected") instead of calling back.
+      const started = (run: () => void) => { try { run(); } catch (e) { clearTimeout(opening); this.gone = true; reject(Error(plain(e))); } };
+      started(() => this.client.exec(cmd, (err, stream) => {
         clearTimeout(opening);
         if (err) return reject(Error(plain(err)));
         let out = "", errs = "", truncated = false;
@@ -107,7 +110,7 @@ export class SshLink implements VpsLink {
         stream.stderr.on("data", (b: Buffer) => { errs = add(errs, b); });
         stream.on("close", (code: number | null) => { clearTimeout(timer); resolve({ code: code ?? -1, stdout: out.slice(0, cap), stderr: errs.slice(0, cap), truncated }); });
         if (o.stdin !== undefined) stream.end(o.stdin); else stream.end();
-      });
+      }));
     });
   }
   interactive(cmd: string, o: { pty?: boolean } = {}): Promise<LiveCommand> {
