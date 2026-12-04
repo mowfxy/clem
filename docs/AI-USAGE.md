@@ -11,6 +11,7 @@ Decided 2026-12-04 (ai-usage work): Clem's AI use must never explode, whatever l
 | Organizer sweeps | `desktop/engine/organizer.ts` → `host.complete` (`ORGANIZER_GUIDE`) | `sweep` |
 | GUC deadline reader | `desktop/engine/guc-sync.ts` → `host.complete` | `reader` |
 | Routines | `ROUTINE_SYSTEM` → `host.complete` | `job` |
+| Deadline reminders' wording | `REMINDER_SYSTEM` → `host.complete` | `reader` (anything not a sweep or routine) |
 | Side jobs (memory notes, topic tidying, file names, term rollover) | `quickAsk` (Haiku / the lightest model) | `side` |
 | Condensing a long chat | `desktop/chat-condense.ts` via `quickAsk` | `condense` |
 | Main-thread folding | `src/main-thread/useFolding.ts` → chat request `fold-…` | `condense` |
