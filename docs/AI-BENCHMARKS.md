@@ -1,3 +1,20 @@
+# AI accuracy pass (branch claude/ai-accuracy-b0bfda, 2026-12-05)
+
+Offline bench on the same copied data (`docs/ai-bench/ai-accuracy.json`, 2 runs) vs `review-trial.json`: every
+reliability and accuracy row is the same (0 duplicate actions, 0 failed turns, facts in the prompt 1, stale 0; scripted
+cases 1/1/1/1 and the burst 10 of 10). Tokens a Telegram turn 1,616 → 1,649: 9 of the 33 are this branch (each grade-plan
+part's average now goes with guc.planner's result, so the AI quotes it instead of averaging a best-of itself; measured by
+rerunning with only that change taken out: 1,640); the other 24 came with main after review-trial. Timings moved within
+noise on a busy machine. Fixed here (tests in grade-plan, main-thread-once, guc-ai-tools, planner-speed):
+- A planner save in a turn (a what-if, a missed quiz, a setup) counted as a read: a later read in the same turn got the
+  numbers from before the save, and a what-if set, cleared and set again was skipped as already done.
+- The app's main thread got the GUC playbook only for some words: "can I still pass Math?", "how many absences",
+  "my exam room and seat", "MATH 301 standing" and mail questions reached the AI without guc.planner/attendance/mail.
+- A guess written "quiz #2" (or in a named part) failed with "has no full marks yet" though the item exists.
+- With no plan, guc.planner told the AI to ask how the course is graded, against the guide (set it up from the outline).
+- The planner box: the set/suppose shapes are in its note (no guc.help step), "the next quiz" when none is open is said
+  plainly, and the planner's own averages and needs are quoted, never recomputed.
+
 # AI benchmarks: main vs the four AI branches (2026-12-04)
 
 Baseline: `main` at **f452b1a**. Branches as measured: mt-reliability **26bc734** (#174), mt-memory **ab59d60** (#175),

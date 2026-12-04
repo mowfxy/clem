@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildPlan, changeItem, computePlan, letterOf, readMark, sameAssessment, type GradePlan } from "../core/guc/grade-plan.ts";
+import { buildPlan, changeItem, computePlan, letterOf, planText, readMark, sameAssessment, type GradePlan } from "../core/guc/grade-plan.ts";
 import { Engine } from "../desktop/engine/index.ts";
 import { runGucTool } from "../desktop/engine/ai-tools.ts";
 import { fakeGuc, host, noWait, site } from "./guc-fake.ts";
@@ -198,5 +198,54 @@ test("guc.planner: set up from words, mark a quiz missed, what-if without saving
     await engine.editGradeItem("1201:64", "quizzes", "quiz-3", { whatIf: 0.7 });
     assert.equal(await engine.putGradePlans(raw.map((p) => ({ ...p, updatedAt: "2020-01-01T00:00:00Z" }))), 0);
     assert.equal((await engine.gradePlans("1201:64"))[0].plan!.parts[0].items[2].whatIf, 0.7);
+  } finally { await engine.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+// The planner as the person saw it (MATH 301, 2026-12-05): best 2 of 3 quizzes with one missed, best 4 of 6 assignments
+// with five full marks, the midterm posted, the final open. What the AI reads must carry the planner's own numbers, so
+// it never averages a best-of part itself.
+test("MATH 301 as shown: the AI's text has each part's best-of average, the ceiling, the floor and every need", () => {
+  const C = { courseKey: "1301:12", code: "MATH 301", name: "Mathematics III" };
+  const p = buildPlan({ parts: [
+    { name: "Quizzes", weight: 10, best: 2, items: [{ name: "Quiz 1" }, { name: "Quiz 2" }, { name: "Quiz 3", status: "missed" }] },
+    { name: "Assignments", weight: 10, best: 4, count: 6 },
+    { name: "Midterm", weight: 35 }, { name: "Final exam", weight: 45 }] }, C, null, "clem", "2026-12-01T00:00:00Z");
+  const el = (name: string, grade: string) => ({ name, elements: [{ name, grade, professor: "" }] });
+  const work = { id: "w", course: "MATH 301", code: "MATH 301", entries: [el("Quiz 1", "9 / 10"), el("Quiz 2", "11 / 15"), ...[1, 2, 3, 4, 5].map((n) => el(`Assignment ${n}`, "2 / 2"))] };
+  const r = computePlan(p, { work, midterm: { id: "m", course: "MATH 301", code: "MATH 301", grade: "51.4/100" } });
+  assert.equal(Math.round(r.max * 10) / 10, 81.2);
+  assert.equal(Math.round(r.secured * 10) / 10, 36.2);
+  assert.deepEqual(r.ignored.map((i) => i.item), ["Assignment 6"]);
+  assert.deepEqual(r.open.map((i) => i.item), ["Final exam"]);
+  const need = Object.fromEntries(r.needs.map((n) => [n.letter, n.need]));
+  assert.equal(need.B, 0.93);
+  assert.equal(need["B+"], "out of reach");
+  assert.equal(need["D+"], 0.419);
+  const text = planText(p, r, "#/app/guc/planner/1301%3A12");
+  assert.match(text, /Quizzes 10% \(best 2 of 3\), 81\.7% so far \(best 2 of what is marked\) = 8\.2 of its 10 points, final: Quiz 1 9\/10 \(portal\); Quiz 2 11\/15 \(portal\); Quiz 3 missed/);
+  assert.match(text, /Assignments 10% \(best 4 of 6\), 100% so far \(best 4 of what is marked\) = 10 of its 10 points, final:/);
+  assert.match(text, /Midterm 35%, 51\.4% so far = 18 of its 35 points, final: Midterm 51\.4\/100 \(portal\)/);
+  assert.match(text, /Highest possible: 81\.2 \(B\)\. Secured: 36\.2/);
+  assert.match(text, /B \(78\+\): needs 93% on Final exam/);
+  assert.match(text, /Can't count whatever they get .*Assignment 6/);
+  assert.doesNotMatch(text, /Final exam [^\n]*so far/, "an open part has no average");
+});
+
+test("guc.planner: a guess finds its item however it is spelled (\"quiz #2\"), in the part named; no plan means set it up, not ask", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "clem-plan-")), owner = "owner-plan-2";
+  const guc = fakeGuc(site());
+  const engine = await Engine.open(owner, host({ files: join(dir, "Files"), temp: join(dir, "temp"), reader: true }), { http: guc.http, sleep: noWait, memory: true, jobs: false });
+  try {
+    await engine.connect("student.name", "secret");
+    await engine.link("subj-emb", "1201:64");
+    await (engine as any).light;
+    const run = (r: Record<string, unknown>) => runGucTool({ engine, owner, subjects: [{ id: "subj-emb", name: "Embedded" }], now: Date.parse("2026-11-08T08:00:00Z") }, r);
+    const none = await run({ action: "guc.planner", subject: "CSEN 701" }) as string;
+    assert.match(none, /Set it up yourself without asking/);
+    assert.doesNotMatch(none, /Ask how it's graded/);
+    await run({ action: "guc.planner", subject: "CSEN 701", set: { parts: [{ name: "Quizzes", weight: 20, items: [{ name: "Quiz 1", outOf: 10 }, { name: "Quiz 2", outOf: 10 }] }, { name: "Final exam", weight: 80 }] } });
+    const guess = await run({ action: "guc.planner", subject: "CSEN 701", part: "quizzes", item: "quiz #2", score: 7 });
+    assert.equal(typeof guess, "string", JSON.stringify(guess));
+    assert.match(guess as string, /Quiz 2 guess 7\/10 \(their estimate, not posted\)/);
   } finally { await engine.close(); await rm(dir, { recursive: true, force: true }); }
 });

@@ -222,7 +222,11 @@ export function needText(n: Need, open: PlanResult["open"]) {
 /** The plan as the AI reads it (guc.planner). */
 export function planText(plan: GradePlan, r: PlanResult, link: string) {
   const item = (i: Filled) => `${i.name}${i.state === "graded" ? ` ${pct(i.score!)}/${i.outOf ?? 100} (portal)` : i.state === "pending" ? (i.score !== undefined ? ` guess ${pct(i.score)}/${i.outOf ?? 100} (their estimate, not posted)` : i.counts === false ? " open, can't count (best-of already full)" : " open") : " " + i.state}${i.whatIf !== undefined ? ` · what-if ${pct(i.whatIf * 100)}%` : ""}`;
-  const lines = r.parts.map((p) => `- ${p.name} ${pct(p.weight)}%${p.best ? ` (best ${p.best} of ${p.items.length})` : ""}: ${p.items.map(item).join("; ")}`);
+  // Each part's average so far (its best N of what is marked) and the points of the total it has earned: the AI quotes
+  // these, never its own average ("best 2 of 3" with 9/10, 11/15 and a missed quiz is 81.7%, not 56.7%).
+  const scale = r.weightSum > 0 ? 100 / r.weightSum : 1;
+  const sofar = (p: (typeof r.parts)[number]) => p.sofar === null ? "" : `, ${pct(p.sofar * 100)}% so far${p.best ? ` (best ${Math.min(p.best, p.items.filter((i) => i.state === "graded" || i.state === "missed").length)} of what is marked)` : ""}${p.items.some((i) => i.state === "pending" && i.counts !== false) ? "" : ` = ${pct(p.sofar * p.weight * scale)} of its ${pct(p.weight * scale)} points, final`}`;
+  const lines = r.parts.map((p) => `- ${p.name} ${pct(p.weight)}%${p.best ? ` (best ${p.best} of ${p.items.length})` : ""}${sofar(p)}: ${p.items.map(item).join("; ")}`);
   const reach = r.needs.filter((n) => n.need !== "out of reach").slice(0, 6).map((n) => `${n.letter} (${n.min}+): ${needText(n, r.open)}`);
   return [
     `${plan.code} ${plan.name} — grade plan ${link}${plan.note ? ` · said: "${plan.note}"` : ""}`,

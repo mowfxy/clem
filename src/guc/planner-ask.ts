@@ -21,8 +21,11 @@ export function plannerSystem(course: PlannerCourse) {
     + `Each message comes with the planner as it stands, read just now ("${PLANNER_NOW}" in the source material): answer questions from the newest one directly, never read it again for a question. `
     + `Use {"kinetra":{"action":"guc.planner","subject":"${course.code}",…}} only to change something or to compare scenarios with "suppose" (its result has the new numbers), or to read it when "${PLANNER_NOW}" is missing. `
     + `When a message both tells you something (a mark they think they got, a quiz they missed, a what-if) and asks, change it with guc.planner first and answer from that result, not from "${PLANNER_NOW}". `
-    + `If it has no grade plan yet, set it up (from what they say, or its outline via guc.grading) with "set". `
+    + `If it has no grade plan yet, set it up (from what they say, or its outline via guc.grading) with "set". "set" is the whole plan each time, weights in percent adding up to 100, marks already entered stay: "set":{"parts":[{"name":"Quizzes","weight":10,"count":3,"best":2},{"name":"Assignments","weight":10,"count":6,"best":4},{"name":"Midterm","weight":35},{"name":"Final exam","weight":45}]} ("items":[{"name":"Lab 1","outOf":20}] instead of "count" when they are named). `
+    + `One assessment: "item":"Quiz 3" with "status":"missed"|"excused"|"pending", a guess "score"+"outOf", or "whatIf" (percent; null clears one; "clearWhatIfs":true clears them all). Several scenarios compared without saving: "suppose":{"Quiz 3":"10/10","Final exam":80}. `
     + `"I think I got / I'll probably get 7/10 on Quiz 3" is a guess ("item" + "score" + "outOf"), "what if I get 10/10 in Quiz 3?" is a what-if ("item" + "whatIf" percent, saved so the planner shows it); only the portal makes a mark real. `
+    + `Quote the planner's numbers as it gives them (each part's average so far, the highest possible, what is secured, what each letter needs); never work out an average, a best-of or a total yourself. `
+    + `"The next quiz" (or assignment) is the first open one in that part; when none is open (all marked, missed or can't count), say so plainly and name what is still open instead of inventing one. Never say they need a mark on an item the planner says can't count. `
     + `Then answer in one to three short plain sentences with the numbers from the planner or the tool's result (the highest possible and what the rest needs). No headings, lists or Markdown.`;
 }
 
