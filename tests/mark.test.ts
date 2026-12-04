@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { MARK_BODY, MARK_LEAF, MARK_PATH, markOutline, tumbleKeyframes } from "../core/mark.ts";
+import { MARK_BODY, MARK_LEAF, MARK_PATH, markOutline } from "../core/mark.ts";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -18,9 +18,8 @@ test("the old C and hopping cursors are gone", () => {
   }
 });
 
-test("the tumble is the same in the app and in core/mark.ts", () => {
-  assert.ok(read("src/revamp.css").includes(tumbleKeyframes()));
-  assert.ok(read("public/boot.js").includes(tumbleKeyframes("clem-boot-tumble")));
+test("the old tumbling shape is gone", () => {
+  for (const file of ["public/boot.js", "src/revamp.css", "src/Icons.tsx"]) assert.ok(!read(file).includes("tumble"), `${file} still tumbles`);
 });
 
 test("the mark's outlines sample into closed loops inside the 100-unit box", () => {

@@ -1,4 +1,5 @@
 import { MARK_PATH } from '../core/mark';
+import { WobbleMark } from './WobbleMark';
 import gucMark from './assets/guc-mark.png';
 // Icons: one even line on a 32-unit grid, rounded ends, and at most one soft grey fill per icon.
 // A drawing is a list of strokes; a stroke starting with "F " is also filled. Hover motion in CSS
@@ -130,9 +131,11 @@ server:['F '+box(6,5,20,9),'F '+box(6,18,20,9),'M10.5 9.5h.01','M10.5 22.5h.01',
 export function strokes(list:string[]){return list.map((d,i)=>{const filled=d.startsWith('F ');return <path key={i} pathLength={1} d={filled?d.slice(2):d} className={`stroke stroke-${i}`} {...(filled?{fill:'currentColor',fillOpacity:.3}:{})}/>;});}
 export function Icon({name,size=22,className}:{name:string;size?:number;className?:string}){if(name==='guc')return <img className={`brand-logo brand-guc icon-guc${className?' '+className:''}`} src={gucMark} width={size} height={size} alt="" aria-hidden="true" draggable={false}/>;return <svg className={`drawn-icon ink-icon icon-${name}${className?' '+className:''}`} width={size} height={size} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{strokes(drawings[name]||drawings.files)}</svg>;}
 /** Clem's mark (geometry in core/mark.ts), drawn in the text colour: white on dark themes, black on light. It never moves;
- *  while thinking it gives way to one soft shape tumbling, the identity's thinking animation. */
-export function Logo({size=34,thinking=false}:{size?:number;thinking?:boolean}){
- if(thinking)return <span className="clem-mark clem-tumble" style={{width:size,height:size}} role="img" aria-label="Clem is thinking"><i/></span>;
+ *  while thinking it gives way to the wobbly thinking line (core/wobble.ts). `opening` is for while the app opens or
+ *  waits on a sign-in, not on the AI: a hand-drawn refresh arrow in the same pen. */
+export function Logo({size=34,thinking=false,opening=false}:{size?:number;thinking?:boolean;opening?:boolean}){
+ if(opening)return <WobbleMark size={size} kind="loading" label="Loading"/>;
+ if(thinking)return <WobbleMark size={size} label="Clem is thinking"/>;
  return <svg width={size} height={size} viewBox="0 0 100 100" className="clem-mark" aria-hidden="true"><path d={MARK_PATH} fill="currentColor" fillRule="evenodd"/></svg>;
 }
 export function GoogleLogo(){return <svg width="21" height="21" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M44 24.5c0-1.5-.1-3-.4-4.5H24v8.5h11.2c-.5 2.7-2 5-4.2 6.5v5.4h6.8C41.8 36.7 44 31.1 44 24.5Z"/><path fill="#34A853" d="M24 45c5.6 0 10.3-1.8 13.8-5.1L31 34.5c-1.9 1.3-4.3 2-7 2-5.4 0-10-3.6-11.6-8.5h-7v5.6A21 21 0 0 0 24 45Z"/><path fill="#FBBC05" d="M12.4 28a12.7 12.7 0 0 1 0-8v-5.6h-7a21 21 0 0 0 0 19.2Z"/><path fill="#EA4335" d="M24 11.5c3 0 5.6 1 7.7 3l5.8-5.8A20 20 0 0 0 24 3 21 21 0 0 0 5.4 14.4l7 5.6C14 15.1 18.6 11.5 24 11.5Z"/></svg>}

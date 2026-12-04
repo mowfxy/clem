@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { THINKING_LOOP, loadingArrow, penWidth, thinkingLine } from "../core/wobble.ts";
+
+const points = (d: string) => d.split(/[ML]/).filter(Boolean).map((p) => p.split(",").map(Number));
+
+test("the thinking line stays one open line inside its box at every drawing", () => {
+  for (let cel = 0; cel < THINKING_LOOP * 12; cel++) {
+    const d = thinkingLine(cel / 12);
+    assert.equal(d.match(/M/g)?.length, 1, "one stroke");
+    for (const [x, y] of points(d)) assert.ok(x > -8 && x < 108 && y > -8 && y < 108, `in the box at ${cel / 12}s`);
+  }
+});
+
+test("the thinking line loops without a jump", () => {
+  const a = points(thinkingLine(0)), b = points(thinkingLine(THINKING_LOOP));
+  a.forEach(([x, y], i) => assert.ok(Math.hypot(x - b[i][0], y - b[i][1]) < .2));
+});
+
+test("the opening arrow is an arc and its head", () => {
+  for (let cel = 0; cel < 24; cel++) assert.equal(loadingArrow(cel / 12).match(/M/g)?.length, 2);
+});
+
+test("the pen is about two pixels wide at chat size", () => {
+  assert.ok(Math.abs(penWidth(26) / 100 * 26 - 2.2) < .1);
+});
+
+test("the opening screen in public/boot.js draws the same arrow", () => {
+  const boot = readFileSync(new URL("../public/boot.js", import.meta.url), "utf8");
+  const source = boot.slice(boot.indexOf("// arrow:start"), boot.indexOf("// arrow:end"));
+  const arrow = new Function(source + "\nreturn arrow;")() as (seconds: number) => string;
+  for (let cel = 0; cel < 36; cel++) assert.equal(arrow(cel / 12), loadingArrow(cel / 12), `at ${cel / 12}s`);
+});
