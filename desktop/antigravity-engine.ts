@@ -30,7 +30,7 @@ export function googleSignInUrl(text: string) {
  * error: an exhausted plan ("Usage Limit Reached"), a model error ("Agent execution error: …") and a connection it could
  * not get back ("Agent connection was lost …").
  */
-export function replyProblem(text: string): {kind: 'limit' | 'error' | 'transient' | 'signed-out'; message: string; resetsAt?: number} | null {
+export function replyProblem(text: string): {kind: 'limit' | 'error' | 'transient' | 'signed-out'; message: string; resetsAt?: number; note?: string} | null {
   const t = text.trim();
   if (/^Usage Limit Reached\b/.test(t)) {
     const delay = t.match(/(?:in|after)\s+((?:\d+\s+(?:day|hour|minute|second)s?(?:,?\s*(?:and\s+)?)?)+)/i)?.[1];
@@ -38,16 +38,21 @@ export function replyProblem(text: string): {kind: 'limit' | 'error' | 'transien
     for (const [, n, unit] of (delay || '').matchAll(/(\d+)\s+(day|hour|minute|second)/gi)) seconds += Number(n) * ({day: 86400, hour: 3600, minute: 60, second: 1} as Record<string, number>)[unit.toLowerCase()];
     return {kind: 'limit', message: 'Your Google AI plan has no Gemini usage left right now. Try again later or pick another model.', ...(seconds ? {resetsAt: Date.now() + seconds * 1000} : {})};
   }
-  if (/^Agent connection was lost\b/.test(t)) return {kind: 'transient', message: 'Gemini lost its connection to Google. Check your internet connection, then send your message again.'};
+  if (/^Agent connection was lost\b/.test(t)) return {kind: 'transient', message: 'Gemini lost its connection to Google. Check your internet connection, then send your message again.', note: 'Gemini lost its connection to Google; trying again…'};
   if (/^Agent execution error:/.test(t)) {
     if (/RESOURCE_EXHAUSTED|QUOTA|rate limit|\b429\b/i.test(t)) return {kind: 'limit', message: 'Your Google AI plan has no Gemini usage left right now. Try again later or pick another model.'};
     if (/UNAUTHENTICATED|\b401\b|invalid_grant|sign in|logged out/i.test(t)) return {kind: 'signed-out', message: 'Sign in to Gemini again in Settings → Models.'};
-    if (/UNAVAILABLE|\b50[234]\b|overloaded|DEADLINE_EXCEEDED|timed? ?out|connection/i.test(t)) return {kind: 'transient', message: 'Gemini is busy right now. Try again in a moment.'};
+    if (/UNAVAILABLE|\b50[234]\b|overloaded|DEADLINE_EXCEEDED|timed? ?out|connection/i.test(t)) return {kind: 'transient', message: 'Gemini is busy right now. Try again in a moment.', note: 'Gemini is busy; trying again in a moment…'};
     if (/SUBSCRIPTION_REQUIRED|not eligible|ineligible/i.test(t)) return {kind: 'error', message: 'Google says this account has no Gemini plan. Check your Google AI plan, or pick another model.'};
     // Anything else (an internal error, a malformed tool call) is usually Google's for a moment: tried again, with its reason.
-    return {kind: 'transient', message: couldNot(t.replace(/^Agent execution error:\s*/, ''))};
+    const reason = t.replace(/^Agent execution error:\s*/, '');
+    return {kind: 'transient', message: couldNot(reason), note: `Gemini hit an error (${shortReason(reason)}); trying again…`};
   }
   return null;
+}
+/** An error's first line, short enough for the status line under an answer. */
+export function shortReason(detail: string) {
+  return detail.split(/\r?\n/).map((l) => l.trim()).find(Boolean)?.replace(/\s+/g, ' ').slice(0, 80).replace(/[.\s]+$/, '') || 'no reason given';
 }
 /** The failure with the agent's own reason (its first line, short), so a person can tell what went wrong. */
 export function couldNot(detail = '') {

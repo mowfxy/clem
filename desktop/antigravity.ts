@@ -6,7 +6,7 @@ import {extname, join, relative, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {AcpClosed, AcpConnection, AcpError} from './acp.ts';
 import {endTreeNow} from './agent-sweep.ts';
-import {ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, replyProblem, couldNot, lasting, type AntigravityEngine} from './antigravity-engine.ts';
+import {ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, replyProblem, couldNot, lasting, shortReason, type AntigravityEngine} from './antigravity-engine.ts';
 export {parseAntigravityLevels, parseAntigravityModels} from './antigravity-engine.ts';
 import {inlinePictures, keepingAlive, kinetraMcp, NATIVE_NOTE, SERVER_NAME, type NativeEndpoint} from './kinetra-mcp.ts';
 import {SessionLost, Transient, UsageLimit} from './kinetra-turn.ts';
@@ -138,6 +138,8 @@ const PROCESS_IDLE = 55 * 60_000;
 const PROCESS_SESSIONS = 40;
 
 class SignedOut extends Error {}
+/** What the person sees while a step is tried again after the agent's process ended. */
+const STOPPED_NOTE = 'Gemini stopped; starting it again…';
 const URL_MARKER = ANTIGRAVITY_URL_MARKER, URL_PRINTED = ANTIGRAVITY_URL_PRINTED;
 export {googleSignInUrl, replyProblem};
 const signedOut = /authentication required|not authenticated|logged out|sign in again|unauthenticated|invalid_grant|onboarding failed/i;
@@ -182,7 +184,13 @@ type Held = {cwd: string; folder: boolean; endpoint?: NativeEndpoint; route?: {i
 type Live = {acp: AcpConnection; child: ChildProcessWithoutNullStreams; tier?: string; version?: string;
   sessions: Map<string, Held>; opened: number; idle?: ReturnType<typeof setTimeout>;
   /** Set when Clem ends the agent itself (idle, quitting, a failed start); otherwise it stopped on its own. */
-  killed?: boolean};
+  killed?: boolean;
+  /** The promise `ready()` hands out for it, so a stuck agent can be replaced (retire). */
+  opening?: Promise<Live>;
+  /** The end of what the agent wrote on stderr: logged when it fails a prompt with its own "Internal error". */
+  tail?: string;
+  /** Replaced after failing with its own "Internal error" (retire): it ends as soon as no answer uses it. */
+  retired?: boolean};
 /** What a session is opened with: its folder, Clem's rules for it, whether it may write there, and whether Kinetra is a tool. */
 export type AntigravitySpec = {cwd: string; system?: string; folder: boolean; native: boolean};
 const specKey = (spec: AntigravitySpec) => JSON.stringify([spec.cwd, spec.system || '', spec.folder, spec.native]);
@@ -275,6 +283,7 @@ export class AntigravityProvider {
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (part: string) => {
       pending = (pending + part).slice(-40000);
+      live.tail = ((live.tail || '') + part).slice(-2000);
       const lines = pending.split('\n');
       pending = lines.pop() || '';
       for (const raw of lines) {
@@ -325,16 +334,35 @@ export class AntigravityProvider {
     if (!this.live) {
       const opening = this.open();
       this.live = opening;
-      opening.then((live) => { live.child.on('close', () => { if (this.live === opening) this.live = null; }); this.rest(live); }, () => { if (this.live === opening) this.live = null; });
+      opening.then((live) => { live.opening = opening; live.child.on('close', () => { if (this.live === opening) this.live = null; }); this.rest(live); }, () => { if (this.live === opening) this.live = null; });
     }
     return this.live;
   }
   /** An idle agent is closed after a while (and sooner once it holds many sessions). */
   private rest(live: Live) {
     clearTimeout(live.idle);
+    if (live.retired) {
+      if (live.killed) return;
+      if (!this.active.size) { this.kill(live); return; }
+      live.idle = setTimeout(() => this.rest(live), 5_000);
+      live.idle.unref?.();
+      return;
+    }
     if (this.active.size) return;
     live.idle = setTimeout(() => { if (!this.active.size) this.kill(live); }, live.opened >= PROCESS_SESSIONS ? 5_000 : PROCESS_IDLE);
     live.idle.unref?.();
+  }
+  /**
+   * An agent that failed a prompt with its own "Internal error" before writing anything is replaced: the next try starts a
+   * fresh one. A long-running agent was seen failing every chat this way (0.3.69, 15 tries in a row) while a fresh one
+   * answered the same requests. It ends once no answer uses it.
+   */
+  private retire(live: Live) {
+    if (this.live && this.live === live.opening) this.live = null;
+    if (this.spare?.live === live) this.spare = null;
+    if (this.probe?.live === live) this.probe = null;
+    live.retired = true;
+    this.rest(live);
   }
   /** Ends the agent with everything it started (its harness and helpers), which a plain kill would leave running. */
   private kill(live: Live) {
@@ -598,7 +626,7 @@ export class AntigravityProvider {
     let rejectIdle: (error: Error) => void = () => {};
     const idle = new Promise<never>((_, reject) => { rejectIdle = reject; });
     idle.catch(() => {});
-    const touch = () => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; if (agentSession) live.acp.notify('session/cancel', {sessionId: agentSession}); rejectIdle(wrote ? Error('Gemini took too long to respond.') : new Transient('Gemini took too long to respond.')); }, ANTIGRAVITY_IDLE_LIMIT); };
+    const touch = () => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; if (agentSession) live.acp.notify('session/cancel', {sessionId: agentSession}); rejectIdle(wrote ? Error('Gemini took too long to respond.') : new Transient('Gemini took too long to respond.', 'Gemini took too long to respond; trying again…')); }, ANTIGRAVITY_IDLE_LIMIT); };
     const read = (_: string, update: any) => {
       switch (update?.sessionUpdate) {
         case 'agent_message_chunk': {
@@ -647,7 +675,7 @@ export class AntigravityProvider {
         const there = live.sessions.get(agentSession);
         if (!there || there.ended || (native && !there.endpoint) || there.cwd !== cwd) {
           try { await this.openSession(live, spec, agentSession); }
-          catch (error) { if (error instanceof AcpClosed) throw new Transient('Gemini stopped.'); throw new SessionLost('Gemini no longer has this session.'); }
+          catch (error) { if (error instanceof AcpClosed) throw new Transient('Gemini stopped.', STOPPED_NOTE); throw new SessionLost('Gemini no longer has this session.'); }
         }
       } else {
         // A new chat message takes the session opened ahead for it, and the next one is opened meanwhile.
@@ -655,7 +683,7 @@ export class AntigravityProvider {
         emit({id, type: 'stage', stage: 'spare', spare: !!agentSession});
         if (!agentSession) {
           try { agentSession = await this.openSession(live, spec); }
-          catch (error) { if (error instanceof AcpClosed) throw new Transient('Gemini stopped.'); throw error; }
+          catch (error) { if (error instanceof AcpClosed) throw new Transient('Gemini stopped.', STOPPED_NOTE); throw error; }
         }
         if (session) this.agentIds.set(session.id, agentSession); else this.dropped.add(agentSession);
       }
@@ -672,7 +700,7 @@ export class AntigravityProvider {
         }
         if (native && workspace) this.lastChoice = {model: slug, effort};
       } catch (error) {
-        if (error instanceof AcpClosed) throw new Transient('Gemini stopped.');
+        if (error instanceof AcpClosed) throw new Transient('Gemini stopped.', STOPPED_NOTE);
         throw Error('This Gemini model is not available on your plan. Pick another one.');
       }
       const blocks: any[] = [{type: 'text', text: prompt}];
@@ -714,13 +742,18 @@ export class AntigravityProvider {
       try { result = await Promise.race([live.acp.request('session/prompt', {sessionId: agentSession, prompt: blocks}), idle]); }
       catch (error) {
         if (timedOut) throw error;
-        if (error instanceof AcpClosed) throw new Transient('Gemini stopped.');
+        if (error instanceof AcpClosed) throw new Transient('Gemini stopped.', STOPPED_NOTE);
         if (error instanceof AcpError && (error.code === -32000 || signedOut.test(error.message))) { this.statusCache = null; throw Error('Sign in to Gemini again in Settings → Models.'); }
         if (error instanceof AcpError && session?.resume && /session not found/i.test(error.message)) throw new SessionLost('Gemini no longer has this session.');
-        const message = friendly((error as Error).message || '');
-        console.warn('[antigravity] prompt failed:', (error as Error).message);
+        const raw = (error as Error).message || '';
+        const message = friendly(raw);
+        // The agent's own failure (JSON-RPC "Internal error"): a long-running agent can fail every prompt this way while a
+        // fresh one answers, so the next try starts a fresh agent; what it wrote last goes in the log, to see why.
+        const internal = error instanceof AcpError && (error.code === -32603 || /^internal error$/i.test(raw.trim()));
+        console.warn('[antigravity] prompt failed:', raw, internal && live.tail ? '\n[antigravity] agent output before it: ' + live.tail.trim().slice(-1500) : '');
+        if (internal && !wrote) { this.retire(live); throw new Transient(message, `Gemini hit an error (${shortReason(raw)}); restarting it and trying again…`); }
         // Nothing shown yet: the step is tried again (main.ts steady) instead of ending the answer.
-        throw !wrote && !lasting(message) ? new Transient(message) : Error(message);
+        throw !wrote && !lasting(message) ? new Transient(message, `Gemini hit an error (${shortReason(raw)}); trying again…`) : Error(message);
       }
       if (result?.stopReason === 'cancelled') throw Error('Request cancelled');
       // A turn that ended on its tools without a word for the person (the model saw its work as done) is asked once for
@@ -729,7 +762,7 @@ export class AntigravityProvider {
         touch();
         fresh = true;
         try { result = await Promise.race([live.acp.request('session/prompt', {sessionId: agentSession, prompt: [{type: 'text', text: 'Now write your reply to the person: what you did and what you found, as your answer.'}]}), idle]); }
-        catch (error) { if (timedOut) throw error; if (error instanceof AcpClosed) throw new Transient('Gemini stopped.'); throw Error(friendly((error as Error).message || '')); }
+        catch (error) { if (timedOut) throw error; if (error instanceof AcpClosed) throw new Transient('Gemini stopped.', STOPPED_NOTE); throw Error(friendly((error as Error).message || '')); }
         if (result?.stopReason === 'cancelled') throw Error('Request cancelled');
       }
       if (counter.calls) emit({id, type: 'toolsteps', steps: counter.steps, calls: counter.calls});
@@ -737,12 +770,12 @@ export class AntigravityProvider {
       const problem = replyProblem(reply);
       if (problem) console.warn('[antigravity] turn ended with:', reply.slice(0, 300));
       if (problem?.kind === 'limit') throw new UsageLimit(problem.message, problem.resetsAt);
-      if (problem?.kind === 'transient') throw new Transient(problem.message);
+      if (problem?.kind === 'transient') throw new Transient(problem.message, problem.note);
       if (problem?.kind === 'signed-out') { this.statusCache = null; throw Error(problem.message); }
       if (problem) throw Error(problem.message);
       if (result?.stopReason === 'refusal') throw Error('Gemini declined this request.');
       this.refills = 0;
-      if (!reply.trim()) throw counter.calls ? Error(couldNot('it ended without a reply')) : new Transient(couldNot('it ended without a reply'));
+      if (!reply.trim()) throw counter.calls ? Error(couldNot('it ended without a reply')) : new Transient(couldNot('it ended without a reply'), 'Gemini ended without a reply; trying again…');
       this.usageStale = true;
       emit({id, type: 'delta', text: reply}); emit({id, type: 'done'});
     } finally {

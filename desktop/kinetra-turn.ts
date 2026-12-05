@@ -15,8 +15,12 @@ export class UsageLimit extends Error {
   constructor(message: string, resetsAt?: number) { super(message); this.resetsAt = resetsAt; }
 }
 /** Thrown by a provider whose service failed for a moment (overloaded, a server error, the connection dropped) before
- *  the step produced anything: the same step can simply be run again after a short wait. */
-export class Transient extends Error {}
+ *  the step produced anything: the same step can simply be run again after a short wait.
+ *  `note`: what the person sees while it is tried again, when "busy" would not be true (an error, a stop, a slow reply). */
+export class Transient extends Error {
+  note?: string;
+  constructor(message: string, note?: string) { super(message); this.note = note; }
+}
 /** A CLI that does not know a flag it was given (a build without sessions): the provider then stops sending session flags. */
 export const unsupportedFlag = /unknown (?:option|argument|flag)|unexpected (?:argument|option)|unrecognized (?:option|argument)|no such option|invalid option/i;
 /** LaTeX commands whose first letter is also a JSON escape: "\frac" parses as a form feed and "rac", "\theta" as a tab and "heta". */
