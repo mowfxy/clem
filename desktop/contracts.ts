@@ -67,6 +67,11 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("gucGradePlans"), courseId: gucCourse.optional() }),
   /** The planner's reset button: clears the course's what-ifs, keeps the person's guesses. */
   z.object({ action: z.literal("gucClearWhatIfs"), courseId: gucCourse }),
+  /** The planner box's take-backs: a turn's note undone (items as they were), or one part's what-ifs cleared. */
+  z.object({ action: z.literal("gucEditGradeItems"), courseId: gucCourse, edits: z.array(z.object({
+    part: z.string().regex(/^[\w-]{1,40}$/), item: z.string().regex(/^[\w-]{1,40}$/),
+    change: z.object({ score: z.number().min(0).max(1000).nullable().optional(), outOf: z.number().positive().max(1000).nullable().optional(), status: z.enum(["graded", "pending", "missed", "excused"]).nullable().optional(), whatIf: z.number().min(0).max(1).nullable().optional() }).strict(),
+  })).min(1).max(100) }),
   /** The planner box's pre-read: what guc.planner would tell the AI about one course, read before the AI is asked so its
    *  answer needs no read round-trip (src/App.tsx askPlanner). */
   z.object({ action: z.literal("gucPlannerRead"), subject: z.string().trim().min(1).max(80) }),

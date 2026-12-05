@@ -1901,6 +1901,7 @@ void app.whenReady().then(async () => {
       if (request.action === "gucGrades") return engine.grades(request.courseId);
       if (request.action === "gucGradePlans") return engine.gradePlans(request.courseId);
       if (request.action === "gucClearWhatIfs") return engine.clearWhatIfs(request.courseId);
+      if (request.action === "gucEditGradeItems") { let v; for (const e of request.edits) v = await engine.editGradeItem(request.courseId, e.part, e.item, e.change); return v; }
       if (request.action === "gucPlannerRead") {
         // The planner box's pre-read, once per message: a burst of messages reads the workspace's subjects once.
         const was = plannerSubjects.get(user.id);
