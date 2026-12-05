@@ -30,7 +30,8 @@ async function prompt(id, {sessionId, prompt: blocks}) {
     return send({id, result: {stopReason: 'end_turn'}});
   }
   s.prompts.push({text, blocks, model: s.model, level: s.level, system: s.system, tools: s.tools});
-  if (broken) { stderr.write('harness: lost its language server\n'); return send({id, error: {code: -32603, message: 'Internal error'}}); }
+  // What it wrote on stderr reaches Clem first, as the real agent's does long before it answers.
+  if (broken) return void stderr.write('harness: lost its language server\n', () => setTimeout(() => send({id, error: {code: -32603, message: 'Internal error'}}), 100));
   if (mode === 'limit') { say(sessionId, 'Usage Limit Reached\n\nYou have reached your current quota for this period. Your quota resets in 2 hours.'); return send({id, result: {stopReason: 'end_turn'}}); }
   update(sessionId, {sessionUpdate: 'agent_thought_chunk', content: {type: 'text', text: 'hmm'}});
   if (mode === 'tools' || mode === 'permission') {
