@@ -345,11 +345,11 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 .gp-title b{font-size:11.5px;font-weight:600;letter-spacing:.02em;color:var(--muted)}
 .gp-title span{font-size:14px;font-weight:600;color:var(--ink);line-height:1.3}
 .gp-title small{font-size:12px;color:var(--muted)}
-.gp-headline{flex:none;display:grid;grid-template-columns:auto auto;align-items:baseline;column-gap:8px;row-gap:1px;text-align:right}
+.gp-headline{flex:none;display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:8px;row-gap:1px;text-align:right}
 .gp-headline>small{grid-column:1/-1;font-size:11px;color:var(--muted);letter-spacing:.02em}
-.gp-headline strong{font-size:22px;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums;letter-spacing:-.015em;color:var(--ink)}
-.gp-headline .gp-letter{justify-self:start}
-.gp-headline .gp-secured{grid-column:1/-1;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.gp-headline strong{font-size:22px;font-weight:650;line-height:1.1;letter-spacing:-.015em;color:var(--ink);justify-self:end}
+.gp-headline .gp-letter{justify-self:end}
+.gp-headline .gp-secured{grid-column:1/-1;font-size:11.5px;color:var(--muted)}
 .gp-letter{display:inline-grid;place-items:center;min-width:28px;height:20px;padding:0 6px;border-radius:6px;font-size:11.5px;font-weight:650;background:color-mix(in srgb,var(--sky) 20%,transparent);color:var(--ink)}
 .gp-letter.l-C,.gp-letter.l-D{background:color-mix(in srgb,var(--ember) 16%,transparent)}
 .gp-letter.l-F{background:color-mix(in srgb,var(--ember) 30%,transparent)}
@@ -372,7 +372,7 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 .gp-group-head{display:flex;align-items:baseline;gap:8px;padding:6px 8px 2px;font-size:12.5px;color:var(--ink)}
 .gp-group-head b{font-weight:600}
 .gp-group-head small{color:var(--muted);font-size:11.5px}
-.gp-group-head em{margin-left:auto;font-style:normal;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.gp-group-head em{margin-left:auto;font-style:normal;font-size:11.5px;color:var(--muted)}
 .gp-row{display:flex;align-items:center;gap:8px;min-height:30px;padding:0 8px;font-size:12.5px;color:var(--ink)}
 .gp-row.is-sub{padding-left:18px}
 .gp-row>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -391,7 +391,7 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 .gp-needs ol{margin:0;padding:0;list-style:none}
 .gp-needs li{display:grid;grid-template-columns:34px 1fr auto;align-items:center;gap:8px;min-height:28px;padding:0 8px;border-radius:8px;font-size:12.5px;color:var(--ink)}
 .gp-needs li small{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
-.gp-needs li span{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.gp-needs li span{text-align:right;font-weight:600}
 .gp-needs li.is-top{background:color-mix(in srgb,var(--sky) 14%,transparent)}
 .gp-needs li.is-secured span{color:var(--muted);font-weight:500}
 .gp-needs .gp-letter{justify-self:start}

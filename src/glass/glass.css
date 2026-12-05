@@ -24,6 +24,11 @@ html:root[data-theme=light] .sidebar{background:transparent}
   html:root body .desktop-titlebar:has(+ .desktop-content .sidebar){left:var(--side)}
 }
 html[data-sidebar=closed] body .sidebar{transform:translateX(calc(-100% - 12px))}
+/* Sidebar put away: the page takes the whole window (and centres in it); the title sits just past the sidebar button. */
+@media(min-width:761px){
+  html:root[data-sidebar=closed]{--side:0px}
+  html:root[data-sidebar=closed] body .desktop-content .workspace-top{left:44px}
+}
 /* The top bar has no surface of its own. Text scrolling up into it goes soft under a veil that fades out with no edge,
    so nothing reads as a strip or a seam; on the home screen there is only the horizon. */
 html:root body .workspace-top{background:transparent!important;border:0;box-shadow:none}
