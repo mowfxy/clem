@@ -7,8 +7,14 @@ const isSource = (m: ContextMessage) => m.role === "user" && m.content.startsWit
 /** Keeps the start and end of a long text, where requests and conclusions usually are. */
 function clip(text: string, limit: number) {
   if (text.length <= limit) return text;
-  const head = Math.ceil(limit * 0.7), tail = limit - head;
-  return text.slice(0, head).trimEnd() + " […] " + text.slice(text.length - tail).trimStart();
+  const head = whole(text, Math.ceil(limit * 0.7)), tail = whole(text, text.length - (limit - Math.ceil(limit * 0.7)));
+  return text.slice(0, head).trimEnd() + " […] " + text.slice(tail).trimStart();
+}
+
+/** A cut at `at` moved off the middle of an emoji (a surrogate pair), whose half would make a whole request fail. */
+export function whole(text: string, at: number) {
+  const code = text.charCodeAt(at);
+  return at > 0 && at < text.length && code >= 0xdc00 && code <= 0xdfff ? at - 1 : at;
 }
 
 /**

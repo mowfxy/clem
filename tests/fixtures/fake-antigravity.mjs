@@ -29,6 +29,8 @@ async function prompt(id, {sessionId, prompt: blocks}) {
     say(sessionId, `### Session Usage\n- **Session total:** 1,500 tokens (prompt: 1,200, completion: 200, thinking: 100, cached: 800)\n\n### Quota Limits\n- **Gemini Models**\n  - **5-hour Limit:** 80% remaining (resets Oct 02, 2026, 10:00 UTC)\n  - **Weekly Limit:** 91% remaining (resets Oct 05, 2026)\n- **Claude and GPT models**\n  - **Weekly Limit:** 100% remaining\n`);
     return send({id, result: {stopReason: 'end_turn'}});
   }
+  // Like the real agent: half of a character anywhere in the request fails it, since it cannot be encoded.
+  if (!text.isWellFormed() || !(s.system || '').isWellFormed()) return send({id, error: {code: -32603, message: 'Internal error'}});
   s.prompts.push({text, blocks, model: s.model, level: s.level, system: s.system, tools: s.tools});
   // What it wrote on stderr reaches Clem first, as the real agent's does long before it answers.
   if (broken) return void stderr.write('harness: lost its language server\n', () => setTimeout(() => send({id, error: {code: -32603, message: 'Internal error'}}), 100));

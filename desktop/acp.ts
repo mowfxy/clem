@@ -1,4 +1,5 @@
 import type {ChildProcessWithoutNullStreams} from 'node:child_process';
+import {wellFormed} from './well-formed.ts';
 
 // The Agent Client Protocol (agentclientprotocol.com) over a child's stdin and stdout: newline-delimited JSON-RPC 2.0.
 // Clem is the client. It sends requests (initialize, session/new, session/prompt…) and answers the agent's own requests
@@ -56,7 +57,7 @@ export class AcpConnection {
     try{this.write({id,result:(await this.onRequest(method,params))??{}});}
     catch(error){const e=error as {code?:number;message?:string};this.write({id,error:{code:typeof e?.code==='number'?e.code:-32603,message:String(e?.message||'Failed')}});}
   }
-  private write(message:object){if(!this.closed)this.child.stdin.write(JSON.stringify({jsonrpc:'2.0',...message})+'\n');}
+  private write(message:object){if(!this.closed)this.child.stdin.write(JSON.stringify({jsonrpc:'2.0',...message},wellFormed)+'\n');}
   /** One request. `timeout` (ms) fails it when the agent has not answered by then; none waits for as long as it takes. */
   request<T=any>(method:string,params:unknown,timeout?:number):Promise<T>{
     if(this.closed)return Promise.reject(new AcpClosed('The agent is not running.'));

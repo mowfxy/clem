@@ -1,4 +1,5 @@
 import type { Message } from '../types.ts';
+import { whole } from '../chat-context.ts';
 
 /**
  * The main thread's context, assembled per turn within a fixed budget (docs/MAIN-THREAD.md). Never the whole thread.
@@ -88,7 +89,7 @@ export type ContextInput = {
 };
 export type BuiltContext = { messages: { role: 'system' | 'user' | 'assistant'; content: string }[]; used: number; turns: number; digests: number; recall: number; coveredUntil: number };
 
-const clip = (text: string, max: number) => (text.length <= max ? text : text.slice(0, Math.max(0, max - 1)) + '…');
+const clip = (text: string, max: number) => (text.length <= max ? text : text.slice(0, whole(text, Math.max(0, max - 1))) + '…');
 /** Caps on each layer, as shares of the budget, so a long memory or summary cannot crowd out the conversation. */
 const SHARE = { profile: 0.12, now: 0.08, instructions: 0.15, summary: 0.15, recall: 0.1 };
 
