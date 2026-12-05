@@ -124,8 +124,8 @@ function Thinking(){return <span className="pj-thinking"><Logo thinking size={20
 
 function MessageMeta({m,memory,label}:{m:RoomMessage;memory?:boolean;label?:ReactNode}){
   const used=m.recalled?.length||0;
-  if(!label&&!(memory&&(used||m.remembered)))return null;
-  return <div className="pj-meta">{label}{memory&&used>0&&<span title="Lines from the project memory file this reply was given">Read {used} {used===1?'memory':'memories'}</span>}{memory&&!!m.remembered&&<span className="pj-meta-saved"><Icon name="check" size={12}/>Saved {m.remembered} to memory</span>}</div>;
+  if(!label&&!(memory&&used))return null;
+  return <div className="pj-meta">{label}{memory&&used>0&&<span title="Lines from the project memory file this reply was given">Read {used} {used===1?'memory':'memories'}</span>}</div>;
 }
 
 /** The files sent with a message, as they looked in the box; pressing one opens it while the project still has it. */

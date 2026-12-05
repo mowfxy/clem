@@ -187,6 +187,16 @@ export const UNMATCHED_SPACE_NOTES = 3;
 /** Who the person is (year, major, university, job, language) goes whole with every request, as before. */
 const IDENTITY = /^(?:background|studies|work|language)\b/i;
 /**
+ * What Clem learns about the student inside one subject, under these fixed topics so each course's picture stays in one
+ * place (subjectLearning): what they get wrong, what they handle, how they learn it best, what they are studying now and
+ * the course's exams. In that subject's chats they go whole with every request, like the person's identity: a tutor
+ * needs them on every turn, and the message rarely names them ("can you quiz me?").
+ */
+export const SUBJECT_TOPICS = ["Weak spots", "Strong spots", "How to explain", "Studying", "Exams"] as const;
+const LEARNER = /^(?:weak spots|strong spots|how to explain|studying|exams)\b/i;
+export const isLearnerTopic = (key: string) => isTopicKey(key) && LEARNER.test(topicName(key));
+const isSubject = (scope?: string) => !!scope && scope.startsWith("subject:");
+/**
  * Memory for one request. Preferences and profile facts always apply (they describe the person, not the
  * topic) and so do this space's own facts, but each kind has its own share of the budget so one kind never
  * crowds out the others; records that match the request rank first and are limited only by the budget.
@@ -235,6 +245,8 @@ export function retrieveMemory(
       // Where the person stands this term (a quiz they'll miss, a mark they got) goes with every request: a grade
       // worked out without it is wrong, and the question rarely names it ("what do I need in the final?").
       const term = m.scope === PROFILE_SCOPE && isSemesterKey(m.key);
+      // This subject's picture of the student (SUBJECT_TOPICS) shapes every answer in it.
+      const learner = isSubject(scope) && m.scope === scope && isLearnerTopic(m.key);
       const scores = noteWords.map(scoreOf), named = scoreOf(nameWords);
       // A note sharing only a common word with the best one ("midterm" when "DSA midterm" was asked) stays out.
       const best = Math.max(0, ...scores);
@@ -242,12 +254,12 @@ export function retrieveMemory(
       const overlap = Math.max(0, ...scores) + named + 0.25 * Math.max(0, matching.length - 1);
       // What goes: every note of a topic that must always go (this term, how to answer), that the message names, or when
       // there is no message to match; otherwise the notes that match; a topic that matches nothing sends its newest few.
-      const whole = !isTopicKey(m.key) || term || group === "preference" || (group === "profile" && IDENTITY.test(topicName(m.key))) || !wanted.length || named > 0 || (close > 0.3 && !matching.length);
+      const whole = !isTopicKey(m.key) || term || learner || group === "preference" || (group === "profile" && IDENTITY.test(topicName(m.key))) || !wanted.length || named > 0 || (close > 0.3 && !matching.length);
       const chosen = whole ? notes : matching.length ? matching : notes.slice(-(group === "profile" ? UNMATCHED_PROFILE_NOTES : UNMATCHED_SPACE_NOTES));
       const memory = chosen.length === notes.length ? m : { ...m, text: joinNotes(chosen) };
       const score =
-        (term ? 10 : 0) + (group === "preference" ? 3 : group === "profile" ? 1 : 0) + overlap * 1.5 + (m.confirmed ? 0.5 : 0) + Math.max(0, 0.5 - ageDays / 120) + close * 3;
-      return { memory, score, group, matched: term || overlap > 0 || close > 0.3 };
+        (term ? 10 : 0) + (learner ? 4 : 0) + (group === "preference" ? 3 : group === "profile" ? 1 : 0) + overlap * 1.5 + (m.confirmed ? 0.5 : 0) + Math.max(0, 0.5 - ageDays / 120) + close * 3;
+      return { memory, score, group, matched: term || learner || overlap > 0 || close > 0.3 };
     })
     .sort((a, b) => b.score - a.score || b.memory.updatedAt.localeCompare(a.memory.updatedAt));
   // Records that do not match the request may use at most this share of the budget per kind.
@@ -325,6 +337,8 @@ function whereLabel(memoryScope: string, scope?: string) {
   if (!scope || memoryScope === scope) return "This " + noun;
   return "Shared by the user from another " + noun;
 }
+/** The heading of a subject's picture of the student (SUBJECT_TOPICS), with how a tutor uses it. */
+export const TUTOR_HEADING = "What Clem has learned about the student in this subject (tutor from it without announcing it: when a weak spot comes up, slow down on it and check it with one short question; keep strong spots brief; explain the way noted; point at the next exam or quiz and what it covers when it helps)";
 /**
  * Compact lines for the model, one per topic, under a heading for where they apply: preferences first, since how the
  * user wants answers matters on every turn. A record that is not a topic yet is its words alone.
@@ -338,7 +352,10 @@ export function memoryLines(records: Omit<Memory, "embedding">[], scope?: string
   };
   const line = (m: Omit<Memory, "embedding">) => `- ${isTopicKey(m.key) ? topicName(m.key) + ": " : ""}${said(m)}`;
   const prefs = records.filter(isPreference), places = new Map<string, string[]>();
-  for (const m of records) if (!isPreference(m)) { const where = whereLabel(m.scope, scope); places.set(where, [...(places.get(where) || []), line(m)]); }
+  for (const m of records) if (!isPreference(m)) {
+    const where = isSubject(m.scope) && (!scope || m.scope === scope) && isLearnerTopic(m.key) ? TUTOR_HEADING : whereLabel(m.scope, scope);
+    places.set(where, [...(places.get(where) || []), line(m)]);
+  }
   return [
     prefs.length ? "How the user wants answers (follow these every time unless they ask otherwise now):\n" + prefs.map(line).join("\n") : "",
     ...[...places].map(([where, lines]) => `${where}:\n${lines.join("\n")}`),
@@ -464,10 +481,37 @@ export const extractionInstructions = `You keep a private memory about the user,
 Topics, not time: file each thing under what it is about, never under when it was said. When a known topic fits, use its exact name, even though the detail came from another chat. Open a new topic only when none fits.
 Notes are labels, not sentences: a fragment of at most 10 words, such as "2nd-year physics", "DSA midterm Oct 22", "no bullet points". When a fact has a value that can change (a date, a mark, a target, a group), write it as "what: value" ("DSA midterm: Oct 22", "CSEN 701 quiz 2: got 8/10") so a later value replaces it. Never write "The user", never a full sentence, one fact per note. Skip what a known note already says. When the new fact corrects a known note, copy that note's words into "replaces". A message that corrects or updates something you know ("actually it's on the 25th", "the midterm was moved") is always worth a note, with "replaces".
 Return ONLY JSON: {"memories":[{"topic":"name of 1 to 4 words","note":"the fragment","replaces":"known note it corrects (optional)","kind":"fact"|"preference","about":"user"|"space","until":"YYYY-MM-DD (optional)","kept":true (optional)}]}. Set "kept":true only when the user stated it as something to keep: they asked to remember, save or note it, or gave a standing instruction for all future answers ("from now on…", "always…", "never…"); leave it out for what you only noticed in passing. "about":"space" only for facts tied to the current project or subject. For time-bound facts (an exam, a thesis defence, a trip) set "until" to the day after it ends; leave it out for lasting facts. Return {"memories":[]} when there is nothing durable. At most 5 items.`;
+/**
+ * Inside a subject Clem also keeps what a good tutor would remember about the student in that course, learned from the
+ * exchange itself (their attempt, their confusion, Clem correcting their work), not only from what they say about
+ * themselves. Added to the extraction prompt for a subject's chats (desktop/main.ts learnFromTurn).
+ */
+export const subjectLearning = `This is a study chat inside one subject (a course the user takes). Besides the above, keep what a good tutor would remember about this student IN THIS COURSE. Here you may learn from the whole exchange: the user's message and Clem's latest answer (given below), for example Clem marking their attempt wrong. Use exactly these topics, all "about":"space":
+- "Weak spots" (fact): a concept or skill they got wrong, said they don't get, or keep coming back to, and a mistake they repeat, named precisely in a few words ("chain rule: forgets inner derivative", "KVL: sign convention mixed up", "recursion base case"). Only when the exchange shows it (a wrong attempt, their confusion, the same question again), never because they simply asked for an explanation once.
+- "Strong spots" (fact): a concept they clearly handle (solved it right unaided, said it's easy, asked to skip it). When a known weak spot is now handled, write it here and copy the weak note's words into "replaces".
+- "How to explain" (preference): how they learn best in this course ("worked example first", "intuition before formulas", "Arabic for hard parts"), from what they asked for or what clearly worked.
+- "Studying" (fact): the material they are working through now ("Lecture 5 slides", "Sheet 3", "past papers ch 4"), with "until" about three weeks ahead.
+- "Exams" (fact): this course's coming exams and quizzes with their date and what they cover ("Midterm: Nov 30, ch 1-4"), with "until" the exam day.
+Other narrow topics (one chapter or concept) still hold other facts about the course. Never note marks or grades here: the portal has them (a mark the user tells you still goes under "This semester"). Skip what a known note already says, and return {"memories":[]} when the exchange shows nothing new about them as a learner.`;
+/** Words that show how a student is doing in a subject: confusion, an attempt to check, ease, how to explain, what they study. */
+export function studySignal(text: string) {
+  return /\b(?:(?:don'?t|do not|didn'?t|did not|still don'?t|can'?t|cannot|never) (?:get|understand|follow|see (?:why|how)|remember|solve)|confus\w*|lost|stuck|makes? no sense|hard|difficult|struggl\w*|tricky|again|mistakes?|wrong|my (?:answer|solution|attempt|working|work|result)|is (?:this|that|it|mine) (?:right|correct)|did i (?:get|do)|check (?:my|this)|got it|makes sense|easy|already know|i know (?:this|that|it)|skip|simpler|example|step[- ]by[- ]step|intuition|analogy|lecture|chapter|ch\.? ?\d+|week \d+|sheet|slides?|past papers?|revis\w*|quiz|midterm|final|exam)\b/i.test(text)
+    || /(?:مش فاهم|مش فاهمة|مفهمتش|صعب|غلط|سهل|امتحان|كويز|محاضرة)/u.test(text);
+}
+/** In a subject the pass also runs every few messages, so the picture keeps up as a chat goes on. */
+export const SUBJECT_EVERY = 4;
+/**
+ * Whether a message in this scope is worth the memory side call. Outside a subject: mayConcernUser. Inside one, also a
+ * sign of how they are doing (studySignal), and every SUBJECT_EVERY-th message of a chat (`turn`, counted from 1).
+ */
+export function worthLearning(text: string, scope: string, turn = 0) {
+  if (mayConcernUser(text)) return true;
+  return isSubject(scope) && (studySignal(text) || (turn > 0 && turn % SUBJECT_EVERY === 0));
+}
 /** How finely a place divides memory: broad about the person, narrow in a subject, one area of work in a project. */
 const BROAD = `"about":"user" topics are broad, a handful for a whole person: Background, Studies, Work, Goals, Exams, Language, Answer style.`;
 export function topicGuide(scope: string) {
-  if (scope.startsWith("subject:")) return `This chat is inside one of the user's subjects (a course or topic they study): facts about this course (its exam, teacher, syllabus, the parts they find hard) are "space". ${BROAD} "about":"space" topics are narrow: one chapter, concept or skill of the course ("Entropy", "Ch 3 integrals", "Exam format"), never the course as a whole.`;
+  if (scope.startsWith("subject:")) return `This chat is inside one of the user's subjects (a course or topic they study): facts about this course (its exam, teacher, syllabus, the parts they find hard) are "space". ${BROAD} "about":"space" topics are narrow: one chapter, concept or skill of the course ("Entropy", "Ch 3 integrals", "Exam format"), never the course as a whole, except the student's own picture in this course, which always uses the fixed topics ${SUBJECT_TOPICS.map((t) => `"${t}"`).join(", ")}.`;
   if (scope.startsWith("project:")) return `This chat is inside one of the user's projects: facts about this project (its goal, deadline, audience, tools, decisions made) are "space". ${BROAD} "about":"space" topics are one area of the project's work ("Launch date", "Audience", "Pricing", "Tooling"): narrower than the project, wider than a single detail.`;
   return `This chat is a standalone chat outside any subject or project: use "space" only for facts about this chat's own task. ${BROAD}`;
 }

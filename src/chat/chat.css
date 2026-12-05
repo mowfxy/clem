@@ -256,11 +256,6 @@ html[data-quiet=true] .visual-drafting,html[data-quiet=true] .drafting-dot,html[
 /* Stripes go on the whole workspace: the chat view itself stops short of the window bottom, which cut the pattern off. */
 .workspace:has(.chat-view.temporary){background-image:repeating-linear-gradient(135deg,transparent 0 14px,#ffffff04 14px 15px);background-attachment:fixed}
 .chat-view.temporary .composer{border-style:dashed;border-color:#5a5a5a}
-/* What the AI saved because it was asked to remember something (src/chat/KinetraFigure.tsx MemoryNote). */
-.memory-note{display:flex;align-items:flex-start;gap:9px;margin:14px 0 4px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;font:400 13px/1.45 var(--sans);color:var(--c-soft)}
-.memory-note>svg{flex:none;margin-top:2px;color:var(--c-muted)}
-.memory-note>span{display:grid;gap:2px}
-.memory-note strong{font-weight:600;color:var(--c-muted);font-size:13px;letter-spacing:.02em}
 /* A Kinetra figure while the worker draws it: the paper is already there, so the answer does not jump. */
 .kinetra-figure .kinetra-pending{min-height:220px;color:#8a877e;font:400 13px/1 var(--sans)}
 /* A Kinetra figure sits on one sheet of paper, sized like a textbook figure rather than filling the column. */

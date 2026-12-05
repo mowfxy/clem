@@ -12,6 +12,8 @@ import type { HubCourse } from "../../core/guc/hub";
 import { matchCourse } from "../../core/guc/match";
 import { describeSaveRules } from "../../core/guc/rules";
 import { describeChecks } from "../../core/guc/schedule-rules";
+import { standingNote } from "../../core/guc/subject-standing";
+import type { HubDeadline } from "../../core/guc/hub";
 import { ALL_SUBJECTS, type InboxItem, type NewCourse, type SubjectView } from "../../core/guc/settings";
 import type { ClemCard } from "../../core/guc/cards";
 import { NOT_UNDERSTOOD, interpretPrompt, readAiReply, readReply, setupMessage, startSetup, stepOfCard, toPost, answer as answerStep, updatePatch, updateSummary, type Reply, type SetupStep } from "../../core/guc/setup-flow";
@@ -222,6 +224,34 @@ Never ask the user what to save, when to check or where files go: Clem already h
 Fields: "saveText": the user's own words about what to save (Clem reads them, e.g. "only PDFs from week 3"); "checkText": their own words about when to check (e.g. "every 2 hours on weekdays 8am-10pm"; GUC weekdays are Sat-Thu); "save": {"slides"|"assignments"|"sheets"|"videos"|"links"|"other": true|false}; "check": {"mode":"after_lectures"|"custom"|"off","times":[{"day":0-6 (0 is Sunday),"time":"HH:MM"}]}; "drive": {"enabled": true|false}; "unlink": true; "checkNow": true; "everywhere": true when they mean all their courses, not just this one (only what to save and the Drive copy). Never write it unless the user asked for that change.`;
   }
 
+  /**
+   * Where the student stands in a linked subject's course right now (core/guc/subject-standing.ts): its coming exams and
+   * deadlines and its grade plan, read from Clem's copy of GUC for that subject's chats. Kept a minute per subject, and a
+   * read that is slow or fails sends nothing rather than holding the message.
+   */
+  const standings = new Map<string, { at: number; note: Promise<string> }>();
+  async function standing(spaceId: string | null, wait = 2500) {
+    const space = spaceId && deps.spaces().find((s) => s.id === spaceId && s.kind === "subject");
+    if (!space) return "";
+    const was = standings.get(space.id);
+    let note = was && Date.now() - was.at < 60_000 ? was.note : undefined;
+    if (!note) {
+      note = (async () => {
+        const v = await subjectView(space.id);
+        if (!v.course) return "";
+        const code = v.course.code;
+        const [deadlines, planner] = await Promise.all([
+          gucAsk<HubDeadline[]>({ action: "gucDeadlines" }).catch(() => [] as HubDeadline[]),
+          gucAsk<string>({ action: "gucPlannerRead", subject: code }).catch(() => ""),
+        ]);
+        return standingNote({ code, deadlines: Array.isArray(deadlines) ? deadlines : [], planner: typeof planner === "string" ? planner : "" });
+      })().catch(() => "");
+      standings.set(space.id, { at: Date.now(), note });
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([note, new Promise<string>((done) => { timer = setTimeout(() => done(""), wait); })]).finally(() => clearTimeout(timer));
+  }
+
   /** Courses of a new term that no subject has: a subject that is clearly one of them is linked, quietly. Nothing is
    *  posted and nothing is offered; the rest wait in the hub's CMS tab, or for the person to ask. */
   let posting = false;
@@ -278,7 +308,7 @@ Fields: "saveText": the user's own words about what to save (Clem reads them, e.
     return space.id;
   }
 
-  return { begin, resume, answer, reply, applyUpdates, note, linkNewCourses, applyInbox, createFromCourse };
+  return { begin, resume, answer, reply, applyUpdates, note, standing, linkNewCourses, applyInbox, createFromCourse };
 }
 export type Setup = ReturnType<typeof createSetup>;
 

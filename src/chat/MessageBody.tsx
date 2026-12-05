@@ -17,7 +17,7 @@ import { linkCitations, readCitation, type Citation } from '../../core/citations
 import { withoutBareRoutes } from '../../core/guc/hub';
 import { parseVisual } from '../../core/visual-spec';
 import { parseModelJson } from '../../core/model-json';
-import { KinetraFigure, MemoryNote } from './KinetraFigure';
+import { KinetraFigure } from './KinetraFigure';
 import { parseChecks, showNumber, type CheckResult } from '../../core/checks';
 import { Icon } from '../Icons';
 import { copyText } from '../clipboard';
@@ -246,7 +246,8 @@ function MessageBodyImpl({ content, streaming = false, handlers = {} }: { conten
           if (lang === 'visual') return <VisualBlock body={code} streaming={streaming} />;
           if (lang === 'check') return <CheckBlock body={code} streaming={streaming} />;
           if (lang === 'kinetra') return <KinetraFigure body={code} streaming={streaming} />;
-          if (lang === 'memory') return <MemoryNote body={code} />;
+          // A ```memory block is saved quietly (desktop/main.ts rememberAsked): the answer says what was kept, no note is drawn.
+          if (lang === 'memory') return null;
           // Cards Clem posts (core/guc/cards.ts): one that is unknown or does not match its schema draws nothing.
           if (lang === 'clem-card') return streaming ? <Drafting>Preparing a card…</Drafting> : <ClemCardBlock body={code} handlers={handlers} />;
           if (lang === 'edit') {

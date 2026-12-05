@@ -64,7 +64,8 @@ try {
 
   check(await page.locator(".kinetra-figure").count() === 3, "both circuit figures and the composed figure drawn inline");
   check(await page.locator(".kinetra-figure", { hasText: "Technical figure" }).count() === 1, "the composed figure is labelled a technical figure");
-  check(await page.locator(".memory-note", { hasText: "Thévenin resistance" }).isVisible(), "memory block shows as a note");
+  // Memory saves quietly: the block draws nothing in the answer (the answer itself says what was kept).
+  check(await page.locator(".memory-note").count() === 0 && await page.locator("pre", { hasText: "Thévenin resistance" }).count() === 0, "memory block is saved quietly, with no note");
   // Then a PDF made in the same chat.
   await page.getByLabel("Your message").fill("Make a worksheet PDF on this");
   await page.getByLabel("Your message").press("Enter");
