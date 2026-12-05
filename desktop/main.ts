@@ -646,11 +646,13 @@ void app.whenReady().then(async () => {
         for (let attempt = 0; ; attempt++) {
           try { return await once(); } catch (error) {
             if (!(error instanceof Transient) || cancelled() || attempt >= 3) throw error;
-            emit({ id, type: "status", text: `${name} is busy; trying again in a moment…` });
+            // What actually went wrong, when the provider said ("busy" only when it was).
+            emit({ id, type: "status", text: error.note || `${name} is busy; trying again in a moment…` });
             await new Promise((done) => setTimeout(done, [5_000, 15_000, 40_000][attempt]));
             if (cancelled()) throw error;
-            // A first step's session may already be recorded under its id: the retry starts a new one.
-            if (!followUp) session.id = randomUUID();
+            // A first step's session may already be recorded under its id: the retry starts a new one, and the failed
+            // one is ended, or every retry would leave a session (and Gemini's helper process for it) behind.
+            if (!followUp) { const failed = session.id; session.id = randomUUID(); void session.provider.endSession(failed).catch(() => {}); }
           }
         }
       };

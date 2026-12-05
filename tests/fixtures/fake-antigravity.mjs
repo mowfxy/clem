@@ -1,11 +1,15 @@
 // Stands in for Google's Antigravity agent (antigravity-acp) in tests, matching its wire format: ACP over stdin and
 // stdout, its sign-in link printed to stderr, the model and thinking-level session settings, failed turns reported as
 // message text, and the /usage report its server writes itself.
-// FAKE_AGY = ok (default) | signed-out | limit | native | tools | permission
+// FAKE_AGY = ok (default) | signed-out | limit | native | tools | permission | internal
+// internal: the first agent started for this home fails every prompt with JSON-RPC "Internal error"; later ones answer.
 import {stdin, stdout, stderr, env, exit} from 'node:process';
+import {existsSync, writeFileSync} from 'node:fs';
 const mode = env.FAKE_AGY || 'ok';
 for (const key of ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS']) if (env[key]) { stderr.write(`Clem must not pass ${key}\n`); exit(9); }
 if (!env.GEMINI_HOME || !env.ANTIGRAVITY_HARNESS_PATH) { stderr.write('GEMINI_HOME and ANTIGRAVITY_HARNESS_PATH are needed\n'); exit(9); }
+const broken = mode === 'internal' && !existsSync(env.GEMINI_HOME + '/.fake-broken');
+if (broken) writeFileSync(env.GEMINI_HOME + '/.fake-broken', '1');
 const send = (m) => stdout.write(JSON.stringify({jsonrpc: '2.0', ...m}) + '\n');
 const update = (sessionId, u) => send({method: 'session/update', params: {sessionId, update: u}});
 const say = (sessionId, text) => update(sessionId, {sessionUpdate: 'agent_message_chunk', content: {type: 'text', text}});
@@ -26,6 +30,7 @@ async function prompt(id, {sessionId, prompt: blocks}) {
     return send({id, result: {stopReason: 'end_turn'}});
   }
   s.prompts.push({text, blocks, model: s.model, level: s.level, system: s.system, tools: s.tools});
+  if (broken) { stderr.write('harness: lost its language server\n'); return send({id, error: {code: -32603, message: 'Internal error'}}); }
   if (mode === 'limit') { say(sessionId, 'Usage Limit Reached\n\nYou have reached your current quota for this period. Your quota resets in 2 hours.'); return send({id, result: {stopReason: 'end_turn'}}); }
   update(sessionId, {sessionUpdate: 'agent_thought_chunk', content: {type: 'text', text: 'hmm'}});
   if (mode === 'tools' || mode === 'permission') {

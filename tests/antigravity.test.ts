@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {isAbsolute, join} from 'node:path';
 import {AntigravityProvider, antigravityModels, antigravityUsage, antigravityVideoPath, antigravityVideoProblem, antigravityWatches, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, parseUsageReport, replyProblem, ANTIGRAVITY_TOOLS, ANTIGRAVITY_FOLDER_TOOLS, ANTIGRAVITY_VIDEO_BYTES, ANTIGRAVITY_VIDEO_SECONDS} from '../desktop/antigravity.ts';
 import {AntigravityEngine, antigravityRelease} from '../desktop/antigravity-engine.ts';
-import {UsageLimit} from '../desktop/kinetra-turn.ts';
+import {Transient, UsageLimit} from '../desktop/kinetra-turn.ts';
 
 const fixture = join(import.meta.dirname, 'fixtures', 'fake-antigravity.mjs');
 // Runs the fake agent (tests/fixtures/fake-antigravity.mjs) through node instead of Google's agy_acp_server.exe.
@@ -148,6 +148,32 @@ test('an exhausted plan is a usage limit, so Clem can move to another account', 
   try {
     await assert.rejects(answer(p, 'Hi'), (error: unknown) => error instanceof UsageLimit && !!(error as UsageLimit).resetsAt);
   } finally { p.stop(); }
+});
+
+test('an agent failing with its own "Internal error" is replaced: the person sees the reason, and the retry runs on a fresh agent', async () => {
+  const p = new FakeAgent('internal');
+  const warned: string[] = [];
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => { warned.push(args.join(' ')); };
+  try {
+    const stuck = await (p as any).ready();
+    await assert.rejects(answer(p, 'Hi', undefined, {session: {id: '22222222-2222-4222-8222-222222222222', resume: false}}), (error: unknown) =>
+      error instanceof Transient && /Internal error/.test(error.message) && error.note === 'Gemini hit an error (Internal error); restarting it and trying again…');
+    // What the agent wrote just before failing is in the log, to see why next time.
+    assert.ok(warned.some((line) => /prompt failed: Internal error/.test(line) && /lost its language server/.test(line)));
+    // The next try (main.ts steady) starts a fresh agent, which answers.
+    const events = await answer(p, 'Hi', undefined, {session: {id: '33333333-3333-4333-8333-333333333333', resume: false}});
+    assert.equal(events.filter((e) => e.type === 'delta').map((e) => e.text).join(''), 'Hello from gemini-3.1-pro.');
+    assert.notEqual(await (p as any).ready(), stuck);
+    // The stuck agent (and the helpers it started) is ended once no answer uses it.
+    assert.equal(stuck.killed, true);
+  } finally { console.warn = warn; p.stop(); }
+});
+
+test('every retried Gemini failure says what happened, not just "busy"', () => {
+  assert.equal(replyProblem('Agent execution error: UNAVAILABLE: model overloaded')?.note, 'Gemini is busy; trying again in a moment…');
+  assert.equal(replyProblem('Agent connection was lost. Retrying did not help.')?.note, 'Gemini lost its connection to Google; trying again…');
+  assert.equal(replyProblem('Agent execution error: malformed function call\nat step 3')?.note, 'Gemini hit an error (malformed function call); trying again…');
 });
 
 test('a kept session goes on in the same agent session, and its tokens come from the agent’s /usage', async () => {
