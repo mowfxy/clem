@@ -1,6 +1,7 @@
-// Checks the memory notice and chat deletion against the real App with a scripted desktop bridge:
-// a "memory" event after an answer shows a notice whose Delete button removes exactly those records,
-// and deleting a chat asks the desktop to forget what was only learned from it.
+// Checks memory's quiet saving and chat deletion against the real App with a scripted desktop bridge:
+// a "memory" event after an answer shows no notice at all (Clem never pops up about what it remembered),
+// memory that is off or not syncing is still said, and deleting a chat asks the desktop to forget what was
+// only learned from it.
 import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
 import { openFixture } from "./local-power-fixture.mjs";
@@ -34,20 +35,18 @@ try {
       { id: ids[1], text: "Exams: midterm 20 October", confirmed: false, notes: ["midterm 20 October"] },
     ] });
   }, ids);
-  const notice = page.locator(".notice-card", { hasText: "Clem noted this" });
-  await notice.waitFor({ timeout: 5000 });
-  check(await notice.getByText("Studies: second-year biology").isVisible(), "notice shows what was noted");
-  await page.waitForTimeout(1800);
-  await page.screenshot({ path: `${out}/notice.png` });
-  await notice.getByRole("button", { name: /Delete/ }).click();
-  await page.waitForFunction(() => window.requests.some((r) => r.action === "memoryForgetNotes"));
-  const forget = await page.evaluate(() => window.requests.find((r) => r.action === "memoryForgetNotes"));
-  check(JSON.stringify(forget.items.map((i) => i.id)) === JSON.stringify(ids) && forget.items[0].notes[0] === "second-year biology", "Delete takes only the notes just added");
-
-  // A kept memory ("remember that…") says so.
+  // A kept memory ("remember that…") is quiet too.
   await page.evaluate(() => { for (const fn of window.__chatListeners) fn({ id: "run-2", type: "memory", text: "", memories: [{ id: "33333333-3333-4333-8333-333333333333", text: "Answer style: SI units", confirmed: true, notes: ["SI units"] }] }); });
-  await page.locator(".notice-card", { hasText: "Clem will remember this" }).waitFor({ timeout: 5000 });
-  check(true, "kept memory notice");
+  await page.waitForTimeout(1800);
+  await page.screenshot({ path: `${out}/quiet.png` });
+  const shown = await page.locator(".notice-card, [role=status], [role=alert]").filter({ hasText: /noted this|remember this|second-year biology|SI units/ }).count();
+  check(shown === 0, "nothing pops up about what Clem remembered");
+  check(!(await page.evaluate(() => window.requests.some((r) => r.action === "memoryForgetNotes"))), "and nothing is forgotten by itself");
+
+  // Memory that is off is still said: what the person asked to keep wasn't kept.
+  await page.evaluate(() => { for (const fn of window.__chatListeners) fn({ id: "run-3", type: "memory", off: true, text: "SI units", memories: [] }); });
+  await page.locator(".notice-card", { hasText: "Memory is off" }).waitFor({ timeout: 5000 });
+  check(true, "memory off notice");
 
   // A sync that keeps failing is said once, with a way to Memory.
   await page.evaluate(() => { for (const fn of window.__chatListeners) fn({ id: "memory-sync", type: "memorySync", error: "Saved locally. No answer." }); });

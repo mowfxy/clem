@@ -1591,6 +1591,8 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       // What the request reads from the engine and Drive needs nothing from the files: it starts now, beside them, instead
       // of after them (each was awaited in turn: GUC's Now card alone could hold a main-thread message for over a second).
       const gucNoteSoon = desktop && activeSpace?.kind === "subject" ? gucSetup.note(activeSpace.id).catch(() => "") : Promise.resolve("");
+      // Where the student stands in the subject's course now (coming exams, the grade plan): the tutor aims from it.
+      const gucStandingSoon = desktop && gucConnected && activeSpace?.kind === "subject" && !isVisual ? gucSetup.standing(activeSpace.id).catch(() => "") : Promise.resolve("");
       const gucNowSoon = desktop && gucConnected && chat.kind === "main" && !isVisual ? gucNowQuick() : Promise.resolve(null);
       const listingSoon = new Map(desktop && cowork && !chatting && activeSpace?.drive ? [activeSpace.drive, ...(activeSpace.drives || [])].slice(0, 6).map((d) => [d.folderId, driveFolder(d.folderId).then((list) => { listedFolders.add(d.folderId); return list; })] as const) : []);
       // A listing that fails is handled where it is awaited; one never awaited (a study request returns early) is not an error.
@@ -1776,7 +1778,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       const plansHere = !isVisual && (next.messages.some((m) => m.role === "assistant" && m.content.includes("```plan")) || (!!activeSpace && (stateRef.current.plans || []).some((p) => p.spaceId === activeSpace.id)));
       const planNote = !isVisual && (plansHere || planIntent.test(expandCommand(prompt))) ? planContext(stateRef.current.spaces, stateRef.current.plans || [], activeSpace?.id ?? null) : "";
       // A GUC-linked subject: its settings, and how the AI changes them when asked (applied by gucSetup.applyUpdates).
-      const gucNote = await gucNoteSoon;
+      const gucNote = await gucNoteSoon, gucStanding = await gucStandingSoon;
       // The same text on every message first, then what this message chose: a kept CLI session gets again only the part that changed.
       const systems: { role: string; content: string }[] = (isVisual ? [{ role: "system", content: `You are Clem. ${visualOnlyInstructions}` }] : [
             {
@@ -1802,6 +1804,7 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
                 // The other threads of this subject or project, which the AI can post into (SPACE_POST_GUIDE).
                 ((list) => list ? SPACE_POST_GUIDE + "\n" + list : "")(desktop && chat.kind !== "main" && chat.spaceId && !chat.setup && !chat.temporary ? threadsOf(chat.spaceId, chat.id) : ""),
                 titleInstruction(chat.titled ? chat.title : null, activeSpace && activeSpace.mark?.for !== activeSpace.name ? { kind: activeSpace.kind, name: activeSpace.name, description: activeSpace.description, keys: markKeys } : undefined, chat.messages.some((m) => m.chapter) ? chaptersOf(chat).map((c) => c.title).slice(-12) : [], !!chat.renamed),
+                gucStanding,
                 standing ? `Where the learner stands in this subject, from their own flashcards and quizzes (pitch explanations to it and suggest what to review when it helps; do not recite it): ${standing}` : "",
                 struggling.length ? `In this subject the learner keeps missing these questions in review; connect to them when relevant: ${struggling.map((q) => "“" + q + "”").join("; ")}` : "",
               ].filter(Boolean).join("\n\n"),
@@ -2717,15 +2720,13 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   const signals=useWorkspaceSignals(!!desktop&&ready&&!!session.user,
     announcement=>notify({kind:announcement.tone==='warning'?'warning':announcement.tone==='success'?'success':'announcement',title:announcement.title,detail:announcement.body,sticky:true,action:announcement.link?{label:'Learn more',run:()=>window.open(announcement.link!,'_blank','noopener')}:undefined}),
     reply=>notify({kind:'support',title:'Clem support replied',detail:reply.subject,sticky:true,action:{label:'Read reply',run:()=>openSettings('Help & support')}}));
-  // What Clem noted about the person after an answer, said once, with a way to take it back.
+  // Memory saves quietly: what Clem noted after an answer shows no notice (the Memory tab and Settings → Memory hold it).
+  // Only a save that could not happen (memory off) or a sync that keeps failing is said.
   useEffect(()=>{
     if(!desktop)return;
     return desktop.onChat(event=>{
       if(event.type==='memory'&&(event as {off?:boolean}).off){notify({kind:'warning',title:'Memory is off',detail:'This wasn’t saved.',action:{label:'Open memory',run:()=>openSettings('Memory')}});return;}
       if(event.type==='memorySync'){notify({kind:'warning',title:'Memory isn’t syncing',detail:'It’s saved on this PC. Your other devices won’t see the changes yet.',action:{label:'Open memory',run:()=>openSettings('Memory')}});return;}
-      if(event.type!=='memory'||!event.memories?.length)return;
-      const kept=event.memories.every(m=>m.confirmed),items=event.memories.flatMap(m=>m.notes?[{id:m.id,notes:m.notes}]:[]);
-      notify({kind:'info',icon:'note',title:kept?'Clem will remember this':'Clem noted this',detail:event.memories[0].text+(event.memories.length>1?` (+${event.memories.length-1} more)`:''),action:{label:'Delete',run:()=>{void desktop!.invoke({action:'memoryForgetNotes',items}).then(()=>setToast('Deleted.'),e=>setToast(cleanError(e)));}}});
     });
   },[]);
   /** Names a chat, project or subject scope in the person's own words. */
