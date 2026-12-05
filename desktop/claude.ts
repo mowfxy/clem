@@ -3,6 +3,7 @@ import {mkdir,readdir,readFile,rm,writeFile} from 'node:fs/promises';
 import {delimiter,join} from 'node:path';
 import {existsSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
+import {wellFormed} from './well-formed.ts';
 import {installedPath,signInWindow} from './cli-install.ts';
 import {SessionLost,UsageLimit,Transient,unsupportedFlag,MAX_CALLS} from './kinetra-turn.ts';
 import {kinetraMcp,claudeMcpConfig,keepingAlive,NATIVE_NOTE,CLAUDE_TOOL,TOOL_TIMEOUT_SECONDS,TOOL_OUTPUT_TOKENS,type NativeCall} from './kinetra-mcp.ts';
@@ -611,7 +612,7 @@ export class ClaudeProvider {
         };
         // A Claude Code that exits without reading the message (a flag it refuses) fails the pending write: its exit says why, above.
         child.stdin.removeAllListeners('error');child.stdin.on('error',()=>{});
-        const message=(JSON.stringify({type:'user',message:{role:'user',content:[...pdfs.map(pdf=>({type:'document',source:{type:'base64',media_type:'application/pdf',data:pdf.data},title:pdf.name})),{type:'text',text:prompt},...images.map(image=>({type:'image',source:{type:'base64',media_type:image.mime,data:image.data}}))]}})+'\n');
+        const message=(JSON.stringify({type:'user',message:{role:'user',content:[...pdfs.map(pdf=>({type:'document',source:{type:'base64',media_type:'application/pdf',data:pdf.data},title:pdf.name})),{type:'text',text:prompt},...images.map(image=>({type:'image',source:{type:'base64',media_type:image.mime,data:image.data}}))]}},wellFormed)+'\n');
         if(open)child.stdin.write(message);else child.stdin.end(message);
       });
       kept=!!open;

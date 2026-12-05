@@ -7,6 +7,7 @@ import {isAbsolute, join} from 'node:path';
 import {AntigravityProvider, antigravityModels, antigravityUsage, antigravityVideoPath, antigravityVideoProblem, antigravityWatches, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, parseUsageReport, replyProblem, ANTIGRAVITY_TOOLS, ANTIGRAVITY_FOLDER_TOOLS, ANTIGRAVITY_VIDEO_BYTES, ANTIGRAVITY_VIDEO_SECONDS} from '../desktop/antigravity.ts';
 import {AntigravityEngine, antigravityRelease} from '../desktop/antigravity-engine.ts';
 import {Transient, UsageLimit} from '../desktop/kinetra-turn.ts';
+import {wellFormed} from '../desktop/well-formed.ts';
 
 const fixture = join(import.meta.dirname, 'fixtures', 'fake-antigravity.mjs');
 // Runs the fake agent (tests/fixtures/fake-antigravity.mjs) through node instead of Google's agy_acp_server.exe.
@@ -102,6 +103,19 @@ test('not installed: the status says so', async () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-'));
   const p = new AntigravityProvider(root, new AntigravityEngine(root, join(root, 'missing.exe')));
   assert.deepEqual(await p.status(true), {installed: false, connected: false, models: []});
+});
+
+test('half of an emoji (text cut mid-character) never reaches the agent, which fails a request carrying one', async () => {
+  const p = new FakeAgent('ok');
+  try {
+    const events = await answer(p, 'Notes cut here \ud83d', 'antigravity:gemini-3.1-pro', {options: {system: 'CLEM RULES \ude00 end'}});
+    assert.equal(events.filter((e) => e.type === 'delta').map((e) => e.text).join(''), 'Hello from gemini-3.1-pro.');
+    const [sent] = await p.prompts();
+    assert.match(sent.text, /Notes cut here �/);
+    assert.match(sent.system, /^CLEM RULES � end/);
+    // Whole emoji pass untouched.
+    assert.equal(wellFormed('', 'ok 😀'), 'ok 😀');
+  } finally { p.stop(); }
 });
 
 test('an answer streams, picks the model and thinking level, and carries Clem’s rules and tool list', async () => {

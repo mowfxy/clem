@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import { wellFormed } from "./well-formed.ts";
 
 export const WORN_BYTES = 64_000_000;
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void };
@@ -41,7 +42,7 @@ export class AppServer {
   }
   private write(message: unknown) {
     if (this.dead) return;
-    this.child.stdin.write(JSON.stringify(message) + "\n");
+    this.child.stdin.write(JSON.stringify(message, wellFormed) + "\n");
   }
   /** `timeoutMs`: the request is given up after that long (the connection stays open for everything else). */
   request<T = any>(method: string, params: unknown, timeoutMs?: number): Promise<T> {
