@@ -36,12 +36,15 @@ const read = {
   gucDeadlines: () => engine.deadlines(), gucTerm: () => engine.term(), gucMail: () => engine.mail(), gucFile: async (r) => { const { path, ...f } = await engine.file(r.materialId); return f; },
   gucStatus: () => engine.status(), gucGradePlans: (r) => engine.gradePlans(r.courseId), gucEditGradeItem: (r) => engine.editGradeItem(r.courseId, r.part, r.item, r.change), gucSaveGradePlan: (r) => engine.saveGradePlan(r.courseId, r.plan ?? null), gucSync: () => engine.status(),
   gucClearWhatIfs: (r) => engine.clearWhatIfs(r.courseId),
+  gucEditGradeItems: async (r) => { let v; for (const e of r.edits) v = await engine.editGradeItem(r.courseId, e.part, e.item, e.change); return v; },
   // The planner box's pre-read, as desktop/main.ts answers it: what guc.planner tells the AI.
   gucPlannerRead: async (r) => { const out = await runGucTool({ engine, owner: OWNER, subjects: state.spaces.filter((x) => x.kind === "subject") }, { action: "guc.planner", subject: r.subject }); return typeof out === "string" ? out : ""; },
   // A message that tells and asks ("I got 7/10 on assignment 2, what do I need?"): the "AI" records the guess through
   // guc.planner first and answers from that tool result, as the box's note says.
   aiGuess: async () => { await engine.editGradeItem("1201:64", "", "Assignment 2", { score: 7, outOf: 10 }, "clem"); return read.gucPlannerRead({ subject: "CSEN 701" }); },
   aiWhatIf: () => engine.editGradeItem("1201:64", "", "Final exam", { whatIf: 0.9 }, "clem"),
+  // "What if I get full marks in everything left?": what-ifs in two parts at once, so the box shows a note for each.
+  aiFull: async () => { for (const i of ["Quiz 3", "Assignment 1", "Assignment 2"]) await engine.editGradeItem("1201:64", "", i, { whatIf: 1 }, "clem"); },
   gucSubject: (r) => engine.subject(r.subjectId), gucLinks: () => engine.links(), gucNewCourses: () => engine.newCourses(),
 };
 const server = await createServer({ server: { host: "127.0.0.1", port: 5234, strictPort: true }, logLevel: "error" });
@@ -85,6 +88,13 @@ try {
             window.chats = [...(window.chats || []), { ...r, sentAt: performance.now() }];
             // A model that writes its first words after FIRST_MS and finishes MODEL_MS later, so streaming shows.
             const asked = r.messages.at(-1)?.content || "";
+            if (/full marks in everything/i.test(asked)) {
+              setTimeout(async () => {
+                await window.__guc(JSON.stringify({ action: "aiFull" }));
+                for (const fn of chat) { fn({ id: r.id, type: "delta", text: "With full marks on Quiz 3 and both assignments, the highest you can reach is 96.4 (A+). You would need 80% on the final for an A." }); fn({ id: r.id, type: "done" }); }
+              }, 100);
+              return {};
+            }
             if (/I got 7\/10 on assignment 2/i.test(asked)) {
               setTimeout(async () => {
                 const after = JSON.parse(await window.__guc(JSON.stringify({ action: "aiGuess" })));
@@ -161,8 +171,12 @@ try {
       const needs = await page.locator(".gp-needs-head").first().innerText();
       check(!/Quiz 3|Midterm/.test(needs), `${theme}: needs are solved without the ifs: ${needs}`);
       await page.locator(".gp-course").first().screenshot({ path: join(out, `planner-course-${theme}.png`) });
-      // Reset: the what-if goes, the guess stays.
+      // Reset: no hover description; it opens the what-ifs by part, and "Clear all" clears them: the what-if goes, the guess stays.
+      check(await page.locator(".gp-reset").first().getAttribute("title") === null, `${theme}: the reset button has no hover description`);
       await page.locator(".gp-reset").first().click();
+      await page.locator(".gp-whatifs:popover-open").waitFor({ timeout: 3000 });
+      check(/Quizzes\s*Quiz 3 if 100%/.test(await page.locator(".gp-whatifs:popover-open").innerText()), `${theme}: the pop-up lists the what-if by part: ${(await page.locator(".gp-whatifs:popover-open").innerText()).replace(/\s+/g, " ")}`);
+      await page.locator(".gp-whatifs:popover-open .gp-whatifs-all").click();
       await page.waitForFunction(() => !document.querySelector(".gp-row.is-whatif"), null, { timeout: 5000 });
       check(await page.locator(".gp-row.is-guess").count() === 1, `${theme}: reset keeps the guess`);
       check(await page.locator(".gp-reset").count() === 0, `${theme}: no reset button when there is nothing to reset`);
@@ -170,8 +184,10 @@ try {
       const course = page.locator(".gp-course").first();
       await course.locator(".gp-ask input").fill("what if I get 90% in the final?");
       await course.locator(".gp-ask-send").click();
-      await course.locator(".gp-reply:not(.working)").waitFor({ timeout: 8000 });
-      check(/90% on the final/.test(await course.locator(".gp-reply").innerText()), `${theme}: Clem's answer shows under the course`);
+      await course.locator(".gp-note").waitFor({ timeout: 8000 });
+      await course.locator(".gp-ask:not(.busy)").waitFor({ timeout: 8000 });
+      const note = (await course.locator(".gp-notes").innerText()).replace(/\s+/g, " ");
+      check(/^Final exam if 90%$/.test(note) && await course.locator(".gp-reply").count() === 0, `${theme}: a turn that changed the plan shows the change, not the answer: ${note}`);
       await page.waitForFunction(() => document.querySelectorAll(".gp-row.is-whatif").length === 1, null, { timeout: 5000 }).catch(() => {});
       check(/if 90/.test(await course.locator(".gp-row.is-whatif").innerText().catch(() => "")), `${theme}: the new what-if is on the planner`);
       const sent = await page.evaluate(() => window.chats?.at(-1));
@@ -181,6 +197,34 @@ try {
       const pre = sent?.messages?.find((m) => m.role === "user" && m.content.includes("Grade planner now"));
       check(!!pre && /Final exam/.test(pre.content) && pre.content.startsWith("Source material"), `${theme}: the planner is sent with the question, so no read round-trip`);
       await course.screenshot({ path: join(out, `planner-asked-${theme}.png`) });
+      // One turn across parts: one note per part, each × takes only its part back.
+      await course.locator(".gp-ask input").fill("what if I get full marks in everything left?");
+      await course.locator(".gp-ask-send").click();
+      await course.locator(".gp-ask:not(.busy)").waitFor({ timeout: 8000 });
+      await page.waitForFunction(() => document.querySelectorAll(".gp-course .gp-note").length === 2, null, { timeout: 5000 }).catch(() => {});
+      const notes = await course.locator(".gp-notes .gp-note").allInnerTexts();
+      check(notes.length === 2 && /^Quizzes\s+Quiz 3 if 100%$/.test(notes[0]) && /^Assignments\s+Assignment 1\b[\s\S]*Assignment 2\b[\s\S]*if /.test(notes[1]), `${theme}: one note per part, items sharing a mark: ${notes.map((x) => x.replace(/\s+/g, " ")).join(" | ")}`);
+      check(!/need|A\+|96/.test(notes.join(" ")), `${theme}: the notes don't repeat the grades`);
+      await page.waitForFunction(() => document.querySelectorAll(".gp-row.is-whatif").length === 4, null, { timeout: 5000 }).catch(() => {});
+      await course.screenshot({ path: join(out, `planner-notes-${theme}.png`) });
+      await course.locator(".gp-note", { hasText: "Quizzes" }).locator("button").click();
+      await page.waitForFunction(() => document.querySelectorAll(".gp-row.is-whatif").length === 3, null, { timeout: 5000 }).catch(() => {});
+      check(await page.locator(".gp-row.is-whatif").count() === 3 && !/if/.test(await course.locator(".gp-row", { hasText: "Quiz 3" }).innerText()), `${theme}: × on Quizzes takes back Quiz 3 only`);
+      check((await course.locator(".gp-notes .gp-note").allInnerTexts()).length === 1, `${theme}: and its note goes, the other stays`);
+      // The reset's pop-up: what-ifs by part; × on a row clears that part, and its note under the box goes with it.
+      await course.locator(".gp-reset").click();
+      const pop = page.locator(".gp-whatifs:popover-open");
+      await pop.waitFor({ timeout: 3000 });
+      const rows = await pop.locator(".gp-note").allInnerTexts();
+      check(rows.length === 2 && /^Assignments/.test(rows[0]) && /^Final exam/.test(rows[1]), `${theme}: pop-up rows: ${rows.map((x) => x.replace(/\s+/g, " ")).join(" | ")}`);
+      const box = await pop.boundingBox(), vp = page.viewportSize();
+      check(!!box && box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width && box.y + box.height <= vp.height, `${theme}: the pop-up sits inside the window`);
+      await page.screenshot({ path: join(out, `planner-whatifs-${theme}.png`) });
+      await pop.locator(".gp-note", { hasText: "Assignments" }).locator("button").click();
+      await page.waitForFunction(() => document.querySelectorAll(".gp-row.is-whatif").length === 1, null, { timeout: 5000 }).catch(() => {});
+      check(await page.locator(".gp-row.is-whatif").count() === 1 && await pop.locator(".gp-note").count() === 1, `${theme}: × in the pop-up clears that part's what-ifs only`);
+      check(await course.locator(".gp-notes").count() === 0, `${theme}: the note for those what-ifs is gone too`);
+      await page.keyboard.press("Escape");
       if (theme === "dark") {
         // Latency guard: a burst of 10 messages, as a grade-planner user texts. Each must reach the AI within the pre-read
         // cap plus a little window work, show its first words while Clem still writes (streamed), and keep the system
@@ -219,8 +263,8 @@ try {
         await course.locator(".gp-ask:not(.busy)").waitFor({ timeout: 8000 });
         const mixed = await page.evaluate(() => window.chats.at(-1));
         const preRead = mixed.messages.find((m) => m.role === "user" && m.content.includes("Grade planner now"))?.content || "";
-        const answer = await course.locator(".gp-reply").innerText();
-        check(!/Assignment 2 guess/.test(preRead) && /Assignment 2 guess 7\/10/.test(answer), `tell-and-ask: the answer comes from guc.planner's result after the write (${answer.slice(0, 80)})`);
+        const answer = (await course.locator(".gp-notes").innerText()).replace(/\s+/g, " ");
+        check(!/Assignment 2 guess/.test(preRead) && /Assignments Assignment 2 if 7 \/ 10/.test(answer), `tell-and-ask: the guess shows as its own note (${answer.slice(0, 80)})`);
         await page.waitForFunction((n) => document.querySelectorAll(".gp-row.is-guess").length > n, guesses, { timeout: 5000 }).catch(() => {});
         check(await page.locator(".gp-row.is-guess").count() === guesses + 1, "tell-and-ask: the planner shows the new guess");
         await engine.editGradeItem("1201:64", "", "Assignment 2", { score: null }, "clem");

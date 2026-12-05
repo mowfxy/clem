@@ -420,4 +420,24 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 .gp-reply.error{color:var(--ember)}
 .gp-reply button{flex:none;padding:3px;border-radius:6px;color:var(--muted)}
 .gp-reply button:hover{color:var(--ink)}
+/* A turn's changes, one note per part, each with its own × (takes them back); the same rows in the reset's pop-up. */
+.gp-notes{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
+.gp-note{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:7px 6px 7px 12px;border-radius:10px;background:color-mix(in srgb,var(--ink) 3.5%,transparent);font-size:12.5px;line-height:1.45;color:var(--ink)}
+.gp-note-text{flex:1;min-width:0;display:flex;flex-wrap:wrap;column-gap:10px;row-gap:2px}
+.gp-note-text>b{flex:none;font-weight:600}
+.gp-note-text>span{min-width:0;display:flex;flex-wrap:wrap;column-gap:10px;row-gap:2px;color:color-mix(in srgb,var(--ink) 80%,transparent)}
+.gp-note-text em{font-style:italic;font-variant-numeric:tabular-nums;color:var(--sky)}
+.gp-note>button{flex:none;display:grid;place-items:center;width:20px;height:20px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted)}
+.gp-note>button:hover:not(:disabled){color:var(--ink);background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.gp-whatifs{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 16px));padding:6px;border:0;border-radius:12px;background:var(--menu-bg);color:var(--menu-ink);-webkit-backdrop-filter:var(--float-filter,blur(24px));backdrop-filter:var(--float-filter,blur(24px));box-shadow:var(--glass-rim,0 0 0 1px var(--menu-line)),var(--glass-drop,0 12px 36px #0006)}
+.gp-whatifs:popover-open{display:flex;flex-direction:column;gap:4px}
+.gp-whatifs:not([data-placed]){visibility:hidden}
+.gp-whatifs-head{margin:2px 6px 2px;font-size:11.5px;font-weight:500;color:var(--menu-hint)}
+.gp-whatifs ul{display:flex;flex-direction:column;gap:3px;margin:0;padding:0;list-style:none;max-height:min(300px,60vh);overflow:auto}
+.gp-whatifs .gp-note{background:color-mix(in srgb,var(--menu-ink) 5%,transparent);color:var(--menu-ink)}
+.gp-whatifs .gp-note-text>span{color:color-mix(in srgb,var(--menu-ink) 80%,transparent)}
+.gp-whatifs .gp-note>button{color:var(--menu-hint)}
+.gp-whatifs .gp-note>button:hover:not(:disabled){color:var(--menu-ink);background:var(--menu-hover)}
+.gp-whatifs-all{display:flex;align-items:center;justify-content:flex-start;height:30px;margin-top:2px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--menu-ink);font-size:12.5px;font-weight:500;text-align:left}
+.gp-whatifs-all:hover:not(:disabled){background:var(--menu-hover)}
 @media (prefers-reduced-motion:reduce){.gp-spin{animation-duration:2.4s}}
