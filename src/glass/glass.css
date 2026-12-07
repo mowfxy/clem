@@ -244,6 +244,12 @@ html:root[data-theme=light] .message.user .message-text{background:#ffffffa6;box
 /* ---------- What floats ---------- */
 html:root :is(.popover,.chapters-list,.cf-card,.review-menu,.slash-menu,.sp-menu-list,.gd-switch-list,.fp-menu,.unified-picker-panel,.visual-menu,.ag-tip,.history-filter-menu,.toast,dialog:not(.st-dialog,.settings-dialog,.app-modal,.fp-dialog)),
 html:root[data-theme=light] :is(.popover,.toast,dialog:not(.st-dialog,.settings-dialog,.app-modal,.fp-dialog)){border:0;background:var(--float-tint);-webkit-backdrop-filter:var(--float-filter);backdrop-filter:var(--float-filter);box-shadow:var(--glass-rim),var(--glass-drop)}
+/* The Reply chip over a selected answer: the same glass as the pop-ups, so it reads over the text under it (the glass pass
+   had turned its old grey into a 4% wash with nothing behind it). Small text in a 30px pill, like the other small chips. */
+html:root body .reply-pick,html:root[data-theme=light] body .reply-pick{height:30px;padding:0 12px 0 10px;gap:6px;border:0;border-radius:99px;color:var(--ink);font:500 12.5px/1 var(--sans);
+  background:var(--glass-sheen),var(--float-tint);-webkit-backdrop-filter:var(--float-filter);backdrop-filter:var(--float-filter);box-shadow:var(--glass-rim),var(--glass-drop)}
+html:root body .reply-pick:hover{background:linear-gradient(#ffffff14,#ffffff14),var(--glass-sheen),var(--float-tint)}
+html:root[data-theme=light] body .reply-pick:hover{background:linear-gradient(#ffffff99,#ffffff99),var(--float-tint)}
 /* The model picker is a large floating sheet: the same flat edge as the pop-ups, no brighter top/left. */
 html:root .unified-picker-panel{box-shadow:var(--sheet-edge),var(--glass-drop)}
 

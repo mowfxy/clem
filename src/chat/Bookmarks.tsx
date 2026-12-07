@@ -33,6 +33,18 @@ export function Bookmarks({ messages, reveal, onRemove }: { messages: Message[];
   const root = useRef<HTMLElement>(null);
   const closing = useRef<number | undefined>(undefined);
   const key = marks.map((m) => m.id).join(" ");
+  // A bookmark taken off waits here a few seconds, its row offering Undo, before it is really removed: the ✕ sits at
+  // the end of a row people click to jump, so one stray click must not cost a bookmark.
+  const [leaving, setLeaving] = useState<Record<string, number>>({});
+  const leavingRef = useRef(leaving);
+  leavingRef.current = leaving;
+  const removeRef = useRef(onRemove);
+  removeRef.current = onRemove;
+  const settle = (id: string) => { setLeaving(({ [id]: _, ...rest }) => rest); removeRef.current(id); };
+  const takeOff = (id: string) => { clearTimeout(leavingRef.current[id]); setLeaving((l) => ({ ...l, [id]: window.setTimeout(() => settle(id), 5000) })); };
+  const undo = (id: string) => { clearTimeout(leavingRef.current[id]); setLeaving(({ [id]: _, ...rest }) => rest); };
+  // Leaving the chat finishes what was taken off.
+  useEffect(() => () => { for (const [id, timer] of Object.entries(leavingRef.current)) { clearTimeout(timer); removeRef.current(id); } }, []);
 
   useEffect(() => {
     if (!marks.length) return;
@@ -82,13 +94,18 @@ export function Bookmarks({ messages, reveal, onRemove }: { messages: Message[];
         </button>
         {open && (
           <ol className="chapters-list">
-            {marks.map((m, i) => (
+            {marks.map((m, i) => m.id in leaving ? (
+              <li key={m.id} className="bookmarks-gone">
+                <span className="chapters-name" role="status">Bookmark removed</span>
+                <button type="button" className="bookmarks-undo" onClick={() => undo(m.id)}>Undo</button>
+              </li>
+            ) : (
               <li key={m.id}>
                 <button type="button" className={i === current ? "on" : ""} aria-current={i === current ? "true" : undefined} onClick={() => go(m)}>
                   <span className="chapters-dash" aria-hidden="true" />
                   <span className="chapters-name">{bookmarkName(m)}</span>
                 </button>
-                <button type="button" className="bookmarks-remove" aria-label={`Remove bookmark: ${bookmarkName(m)}`} onClick={() => onRemove(m.id)}><Icon name="close" size={12} /></button>
+                <button type="button" className="bookmarks-remove" aria-label={`Remove bookmark: ${bookmarkName(m)}`} title="Remove bookmark" onClick={() => takeOff(m.id)}><Icon name="close" size={10} /></button>
               </li>
             ))}
           </ol>

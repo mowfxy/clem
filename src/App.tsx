@@ -20,6 +20,7 @@ import {studyStanding} from '../core/study-standing';
 import {MemoryConversation} from "./MemoryConversation";
 import {LocalAutomations,nextAutomation,firstAutomationRun} from "./LocalAutomations";
 import {SettingsPopup} from "./SettingsPopup";
+import {answerOf,answerRange,quoteText,selectionEnd} from "./chat/selection-quote";
 import {SettingsCard,SettingRow,Switch,Keys} from "./settings/SettingsParts";
 import {SettingsWindow} from "./settings/SettingsWindow";
 import {ProfileSettings} from "./settings/ProfileSettings";
@@ -483,16 +484,31 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // Text selected in an answer, offered as a quote for the next message.
   const [replyPick, setReplyPick] = useState<{ text: string; x: number; y: number; messageId?: string } | null>(null);
   useEffect(() => {
+    // Read once the drag is over (mouse up, or a key that changes the selection), never while it is under way: the chip
+    // appearing mid-drag would sit under the pointer. The quote is read from the page (src/chat/selection-quote.ts),
+    // not Selection.toString(), which tripled every formula and lost the line breaks.
+    let dragging = false;
     const pick = () => setTimeout(() => {
-      const sel = window.getSelection(), text = sel?.toString().trim() || "";
-      const node = sel?.anchorNode instanceof Element ? sel.anchorNode : sel?.anchorNode?.parentElement;
-      if (!text || !sel?.rangeCount || !node?.closest(".message.assistant .message-text")) { setReplyPick(null); return; }
-      const box = sel.getRangeAt(0).getBoundingClientRect();
-      setReplyPick({ text: text.slice(0, 1500), messageId: node.closest("[data-message-id]")?.getAttribute("data-message-id") || undefined, x: Math.min(innerWidth - 90, Math.max(8, box.left + box.width / 2 - 40)), y: Math.max(8, box.top - 44) });
+      if (dragging) return;
+      const sel = window.getSelection();
+      const range = sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+      const answer = range ? answerOf(range) : null;
+      if (!sel || !range || !answer) { setReplyPick(null); return; }
+      const kept = answerRange(range, answer);
+      const text = quoteText(kept);
+      if (!text) { setReplyPick(null); return; }
+      // Beside where the drag ended, off the text the pointer is on: below the last line, or above the first when the
+      // drag went upward; kept clear of the title bar and the window's edges.
+      const { box, backward } = selectionEnd(sel, kept);
+      const top = Math.max(document.querySelector(".workspace-top")?.getBoundingClientRect().bottom ?? 0, 0) + 6;
+      const y = backward ? box.top - 40 : box.bottom + 8;
+      setReplyPick({ text: text.slice(0, 8000), messageId: answer.closest("[data-message-id]")?.getAttribute("data-message-id") || undefined, x: Math.min(innerWidth - 96, Math.max(8, (backward ? box.left : box.right) - 40)), y: Math.min(innerHeight - 48, Math.max(top, y)) });
     }, 0);
+    const down = (e: MouseEvent) => { if (e.button === 0 && !(e.target as Element | null)?.closest?.(".reply-pick")) { dragging = true; setReplyPick(null); } };
+    const up = () => { dragging = false; pick(); };
     const hide = () => setReplyPick(null);
-    document.addEventListener("mouseup", pick); document.addEventListener("keyup", pick); window.addEventListener("scroll", hide, true);
-    return () => { document.removeEventListener("mouseup", pick); document.removeEventListener("keyup", pick); window.removeEventListener("scroll", hide, true); };
+    document.addEventListener("mousedown", down, true); document.addEventListener("mouseup", up); document.addEventListener("keyup", pick); window.addEventListener("scroll", hide, true);
+    return () => { document.removeEventListener("mousedown", down, true); document.removeEventListener("mouseup", up); document.removeEventListener("keyup", pick); window.removeEventListener("scroll", hide, true); };
   }, []);
   const panelRef = useRef<FilePanelHandle>(null);
   /** The file open beside the chat now, for clem.editOpen (a tool call comes while the answer streams). */

@@ -22,11 +22,17 @@ html[data-quiet=true] .chapters-list{animation:none}
 .chapters.bookmarks{left:auto;right:22px}
 .bookmarks .chapters-rail{align-items:flex-end}
 .bookmarks .chapters-list{left:auto;right:0}
-.bookmarks .chapters-list li{display:flex;align-items:center;gap:2px}
+.bookmarks .chapters-list li{display:flex;align-items:center;gap:8px}
 .bookmarks .chapters-list li>button:first-child{flex:1;min-width:0}
-.bookmarks .chapters-list .bookmarks-remove{flex:none;width:28px;height:28px;padding:0;justify-content:center;color:#8a8984;opacity:0;transition:opacity .15s}
-.bookmarks .chapters-list li:hover .bookmarks-remove,.bookmarks .bookmarks-remove:focus-visible{opacity:1}
-.bookmarks .chapters-list .bookmarks-remove:hover{color:#f0efeb}
+/* The ✕ is small, set a gap apart from the row, and cannot be pressed until its own row is hovered (or it has keyboard
+   focus); taking a bookmark off then leaves an Undo in its row for a few seconds (src/chat/Bookmarks.tsx). */
+.bookmarks .chapters-list .bookmarks-remove{flex:none;width:20px;height:20px;margin-right:4px;padding:0;border-radius:6px;justify-content:center;color:#8a8984;opacity:0;pointer-events:none;transition:opacity .15s}
+.bookmarks .chapters-list li:hover .bookmarks-remove,.bookmarks .bookmarks-remove:focus-visible{opacity:1;pointer-events:auto}
+.bookmarks .chapters-list .bookmarks-remove:hover{color:#f0efeb;background:#ffffff14}
+.bookmarks .chapters-list .bookmarks-gone{padding:4px 4px 4px 12px;min-height:40px;color:#9a9993;font:14px/1.35 var(--sans)}
+.bookmarks .chapters-list .bookmarks-gone .chapters-name{flex:1}
+.bookmarks .chapters-list .bookmarks-undo{flex:none;width:auto;height:28px;padding:0 11px;border-radius:8px;background:#ffffff14;color:#f0efeb;font:500 12.5px/1 var(--sans)}
+.bookmarks .chapters-list .bookmarks-undo:hover{background:#ffffff24}
 @media (max-width:900px){.chapters.bookmarks{left:auto;right:8px}}
 /* A message reached from a quote or a bookmark glows for a moment; a quote's own words are marked inside it. */
 .message.message-flash{animation:message-flash 2.4s cubic-bezier(.2,.8,.2,1)}
