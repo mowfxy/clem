@@ -9,11 +9,15 @@ export function CreateSpaceForm({kind,preset,onCreate,onCancel}:{kind:'project'|
   const picker=useRef<HTMLInputElement>(null);
   const add=(list:FileList|null)=>{if(list?.length)setFiles(f=>[...f,...Array.from(list).filter(n=>!f.some(o=>o.name===n.name&&o.size===n.size))]);};
   const drop=(e:DragEvent)=>{e.preventDefault();setOver(false);add(e.dataTransfer.files);};
+  const [nameError,setNameError]=useState('');
   const project=kind==='project';
-  return <form className="space-create" onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);const name=String(data.get('name')).trim();if(name)onCreate(name,String(data.get('description')||'').trim(),files);}}>
+  return <form className="space-create" noValidate onSubmit={e=>{e.preventDefault();const form=e.currentTarget,data=new FormData(form);const name=String(data.get('name')).trim();
+    if(!name){setNameError(`Give your ${kind} a name.`);(form.elements.namedItem('name') as HTMLInputElement|null)?.focus();return;}
+    onCreate(name,String(data.get('description')||'').trim(),files);}}>
     <label className="space-create-field">
       <span>Name</span>
-      <input name="name" required maxLength={100} autoFocus defaultValue={preset?.name||''} placeholder={project?'A book, a business, a big idea…':'Physics, philosophy, organic chemistry…'}/>
+      <input name="name" required maxLength={100} autoFocus defaultValue={preset?.name||''} aria-invalid={nameError?true:undefined} aria-describedby="space-create-name-error" onInput={()=>nameError&&setNameError('')} placeholder={project?'A book, a business, a big idea…':'Physics, philosophy, organic chemistry…'}/>
+      <small id="space-create-name-error" className="space-create-error" role="alert">{nameError}</small>
     </label>
     <label className="space-create-field">
       <span>{project?'What do you want to work on?':'What are you learning, and why?'} <small>(optional)</small></span>

@@ -34,6 +34,7 @@
 .au-card .login-terms a{color:#a3a3a0;text-decoration:underline;text-underline-offset:3px}
 .au-status{margin:16px 0 0;font-size:13px;color:#cfcec7;padding:10px 12px;border-radius:10px;background:#1b1b19;border:1px solid #2e2e2b}
 .au-error{margin:16px 0 0!important;color:#eda699!important;font-size:13px}
+.au-resend-error{margin:10px 0 0!important}
 .au-home{position:absolute;top:22px;left:24px;display:flex;align-items:center;gap:8px;font:400 20px var(--serif);color:#f0efeb;text-decoration:none;opacity:.85}
 .au-home:hover{opacity:1;color:#fff}
 .au-inbox{display:grid;gap:10px}
