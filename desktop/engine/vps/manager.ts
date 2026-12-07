@@ -16,6 +16,7 @@ import { antigravitySignIn, claudeSignIn, cliSignedIn, codexSignIn, installCli, 
 import { StorageRouter, type LocalBlobs } from "./router.ts";
 import { VpsStore, vpsRoot } from "./store.ts";
 import { WorkerClient } from "./rpc.ts";
+import { exportState, mergeState, type OrganizerState } from "../organizer-sync.ts";
 import { VpsTools } from "./tools.ts";
 import { DiskLimit, sshDisk } from "./limit.ts";
 
@@ -56,6 +57,8 @@ export type ManagerDeps = {
 };
 /** Reconnecting after a failure waits one beat, then two, four, eight, at most ten minutes (any action tries at once). */
 export const RETRY_MAX_MS = 10 * 60_000;
+/** How often the organizer's state is exchanged with the worker while connected (and at once after reconnecting). */
+export const ORG_SYNC_MS = 5 * 60_000;
 /** How long a just-updated or restarted worker gets to start before not answering counts (a beat and a half). */
 export const SETTLE_MS = 90_000;
 /** Beats in a row the worker didn't answer while SSH did, before Clem starts it again (at most once in 10 minutes). */
@@ -420,6 +423,14 @@ export class VpsManager {
     const r = await c.call<{ notices?: { key: string; title: string; body: string; open?: object }[] }>("worker.presence", [p]).catch(() => null);
     for (const n of r?.notices || []) this.d.notify?.(n);
   }
+  /** When the organizer's state was last exchanged with the worker (0: on the next beat, e.g. after reconnecting). */
+  private orgSyncedAt = 0;
+  async syncOrganizer(c: WorkerClient, engine: { db: import("../db.ts").Db; owner: string }) {
+    const theirs = await c.call<OrganizerState>("worker.orgState");
+    const mine = await exportState(engine.db, engine.owner);
+    await c.call("worker.orgMerge", [mine]);
+    await mergeState(engine.db, engine.owner, theirs);
+  }
   private beating?: Promise<void>; private lastBeat = 0; private awakeSince = 0; private failures = 0; private retryAt = 0; private workerDown = 0; private revivedAt = 0;
   /** One beat: step the lease on the worker; this engine runs jobs only when the lease says so, or when the worker
    *  has been unreachable for longer than STALE_MS. Pulls the worker's notices; Telegram stays here without its model.
@@ -470,9 +481,12 @@ export class VpsManager {
       if (Date.now() - this.pushedAt > 10 * 60_000) void this.pushWorkspace(true);
       desktopRuns = run;
       await this.sendPresence();
+      // The organizer's own state (reminders, what was sent and said) both ways, so whichever side runs Clem next rings
+      // the same reminders and never says again what the other said (desktop/engine/organizer-sync.ts).
+      if (now - this.orgSyncedAt > ORG_SYNC_MS) await this.syncOrganizer(c, engine).then(() => { this.orgSyncedAt = now; }, (e) => this.log("[vps] organizer state: " + (e as Error).message));
       for (const n of await c.notices().catch(() => [])) this.d.notify?.(n);
     } catch (e) {
-      this.client = undefined; this.tunnel?.close(); this.tunnel = undefined;
+      this.client = undefined; this.tunnel?.close(); this.tunnel = undefined; this.orgSyncedAt = 0;
       this.workerError = this.settling() ? undefined : (e as Error).message;
       if (now >= this.retryAt && !this.settling()) { this.failures++; this.retryAt = now + Math.min(RETRY_MAX_MS, BEAT_MS * 2 ** (this.failures - 1)) - 1000; }
       // Just woke and still can't reach it: decide on the next beat, not on a connection the sleep broke.

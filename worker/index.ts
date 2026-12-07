@@ -24,6 +24,7 @@ import { DiskLimit, LimitedStore, Waiting, localDisk } from "../desktop/engine/v
 import type { DiskSize } from "../core/vps/limit.ts";
 import { callPath, serveWorker } from "../desktop/engine/vps/rpc.ts";
 import { FileSecrets } from "../desktop/engine/vps/secrets.ts";
+import { exportState, mergeState, type OrganizerState } from "../desktop/engine/organizer-sync.ts";
 import { serveHooks } from "../desktop/engine/hooks.ts";
 import { MAIN_MEMORY, WORKER_PROTOCOL } from "../core/vps/types.ts";
 import { StudyReminders } from "../desktop/study-reminders.ts";
@@ -207,6 +208,9 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
         if (path === "organizer.inbox" && await ws!.ready()) return { posts: [], apply: [], revert: [] };
         // The desktop says where the person is (core/presence.ts), every few seconds while Clem is open; the toasts this
         // worker meant for the desktop go back with the answer, so they show within seconds, not at the next heartbeat.
+        // The organizer's own state, exchanged with the PC whenever it is connected (desktop/engine/organizer-sync.ts).
+        if (path === "worker.orgState") return exportState(engine!.db, config.owner);
+        if (path === "worker.orgMerge") { const n = await mergeState(engine!.db, config.owner, args[0] as OrganizerState); if (n && engine!.isRunner) void engine!.organizer.ring().catch(() => {}); return { changed: n }; }
         if (path === "worker.presence") { engine!.organizer.present((args[0] || {}) as { main?: unknown }); return { notices: notices.splice(0) }; }
         // What the worker left off the VPS at its limit (the PC fetches CMS files among them by itself).
         if (path === "worker.waiting") return { items: (await waiting.items()).filter((i) => !i.item.startsWith("pc:")), cms: (await waiting.items()).filter((i) => i.item.startsWith("cms:") || i.item.startsWith("pc:")) };

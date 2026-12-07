@@ -236,3 +236,30 @@ test("AI tools: telegram.pair answers with the pair card; telegram.sendFile need
 test("settings: older saves with a channel list per kind of news still load", () => {
   assert.equal("events" in readPro({ events: { grade: { channels: ["app", "push", "telegram"] } } }), false);
 });
+
+test("delivery: on the main thread only in the app; tray or another view → Telegram + toast; no desktop → Telegram only", async () => {
+  const clock = { t: cairoAt("2026-11-15", "13:00") };
+  const { tg, h, engine, pairNow } = await setup({ clock });
+  try {
+    const o = engine.organizer, main = { chat: "main", message: "m1" };
+    await pairNow();
+    const told = () => sent(tg).filter((t) => /Quiz/.test(t)).length;
+    // Looking at the main thread in the focused window: shown there only, and counted as told.
+    o.present({ main: true });
+    assert.equal(await o.push("r1", "Clem", "Quiz 1 tomorrow", main, undefined, { channels: ["push", "telegram"] }), "seen");
+    assert.equal(told(), 0); assert.equal(h.notices.length, 0);
+    o.present({ main: false });
+    assert.equal(await o.push("r1", "Clem", "Quiz 1 tomorrow", main, undefined, { channels: ["push", "telegram"] }), "sent-before", "seen is not sent later");
+    // In the tray, minimized or on another view: Telegram and a toast.
+    assert.equal(await o.push("r2", "Clem", "Quiz 2 tomorrow", main, undefined, { channels: ["push", "telegram"] }), "sent");
+    assert.equal(told(), 1); assert.deepEqual(h.notices, ["Quiz 2 tomorrow"]);
+    // No report for a while (Clem closed, the VPS runs): Telegram only.
+    clock.t += 5 * 60_000;
+    assert.equal(await o.push("r3", "Clem", "Quiz 3 tomorrow", main, undefined, { channels: ["push", "telegram"] }), "sent");
+    assert.equal(told(), 2); assert.equal(h.notices.length, 1);
+    // Not a main-thread message (no chat to open): every channel asked, whatever the window.
+    o.present({ main: true });
+    assert.equal(await o.push("r4", "Clem", "Quiz 4 tomorrow", { route: "#/app" }, undefined, { channels: ["telegram"] }), "sent");
+    assert.equal(told(), 3);
+  } finally { await engine.close(); }
+});
