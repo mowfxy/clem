@@ -15,8 +15,9 @@ export type Backend = { db: Db; exec(sql: string): Promise<void>; pglite?: PGlit
 
 const run = (q: PGlite | Transaction) => async <T>(sql: string, params: unknown[] = []) => (await q.query<T>(sql, params)).rows;
 
-/** PGlite's WebAssembly stopped (a Postgres PANIC, out of memory): that instance can't run anything again. */
-export const isAbort = (e: unknown) => e instanceof WebAssembly.RuntimeError || /Aborted\(/.test(String((e as Error)?.message ?? e));
+/** PGlite's WebAssembly stopped (a Postgres PANIC, out of memory): that instance can't run anything again. Emscripten
+ *  says "Aborted(...)" alone or after "RuntimeError: ", depending on what wrapped it. */
+export const isAbort = (e: unknown) => e instanceof WebAssembly.RuntimeError || /\bAborted\(/.test(String((e as Error)?.message ?? e));
 
 /** Opens (or creates) the database in `dir`; no dir is in memory, for tests. `load`: a snapshot (snapshotPglite) to
  *  start an empty `dir` from. */

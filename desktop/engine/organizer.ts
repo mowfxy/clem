@@ -50,6 +50,19 @@ const ASKED: Outward[] = [...OUTWARD];
 /** The Telegram relay as the organizer sees it (desktop/engine/telegram.ts). */
 export type TelegramChannel = { available: boolean; paired(): Promise<boolean>; status(): Promise<{ configured: boolean }>; deliver(n: { title: string; body: string; cards?: string; open?: Open }): Promise<void> };
 const RECENT_UNDO_MS = 7 * 864e5;
+/** A reminder left 'ringing' this long (Clem stopped mid-ring) is taken over by the next runner. */
+const RING_LEASE_MS = 10 * 60_000;
+/** A study session's reminder no AI could say is let go once it is this late. */
+const RING_GIVE_UP_MS = 12 * 3600_000;
+/** A repeating reminder's next time after `now`: the same Cairo wall-clock time one day (or week) on, so it stays at
+ *  09:00 across a daylight-saving change instead of moving an hour. */
+export function nextRing(at: number, repeat: "daily" | "weekly", now: number) {
+  const c = cairo(at), step = repeat === "daily" ? 1 : 7, within = at % 60_000;
+  // Long overdue (Clem was off for weeks): start near now rather than one step at a time.
+  let k = Math.max(1, Math.floor((now - at) / (step * 864e5))), next = cairoAt(addDays(c.ymd, step * k), c.time) + within;
+  while (next <= now) next = cairoAt(addDays(c.ymd, step * ++k), c.time) + within;
+  return next;
+}
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 export class Organizer {
@@ -349,11 +362,17 @@ export class Organizer {
     const now = this.clock();
     if (ch === "telegram" && !(await this.telegram?.paired().catch(() => false))) return "off";
     if ((await this.db.query("select 1 from notifications_sent where owner_id = $1 and event_key = $2 and channel = $3", [this.owner, key, ch])).length) return "sent-before";
-    const later = (at: number) => this.db.query("insert into notify_queue (owner_id, event_key, channel, payload, due_at) values ($1, $2, $3, $4, $5) on conflict do nothing", [this.owner, key, ch, { title, body, open, ...(cards ? { cards } : {}) }, new Date(at)]);
+    // Held (again): a row already queued moves to its new time, so a failed retry from flush is not dropped.
+    const later = (at: number) => this.db.query("insert into notify_queue (owner_id, event_key, channel, payload, due_at) values ($1, $2, $3, $4, $5) on conflict (owner_id, event_key, channel) do update set due_at = excluded.due_at, payload = excluded.payload", [this.owner, key, ch, { title, body, open, ...(cards ? { cards } : {}) }, new Date(at)]);
     if (inQuiet(s, now) && !loud) { await later(quietEnd(s, now)); return "deferred"; }
     const fresh = await this.db.query("insert into notifications_sent (owner_id, event_key, channel) values ($1, $2, $3) on conflict do nothing returning 1", [this.owner, key, ch]);
     if (!fresh.length) return "sent-before";
-    if (ch === "push") { this.host.notify({ key, title: title.slice(0, 120), body: body.slice(0, 240), open }); return "sent"; }
+    if (ch === "push") {
+      // Not shown: not marked sent, so a held one stays queued and the next flush tries it again.
+      try { this.host.notify({ key, title: title.slice(0, 120), body: body.slice(0, 240), open }); }
+      catch (e) { await this.db.query("delete from notifications_sent where owner_id = $1 and event_key = $2 and channel = 'push'", [this.owner, key]); throw e; }
+      return "sent";
+    }
     try { await this.telegram!.deliver({ title, body, cards, open }); return "sent"; }
     catch (e) {
       this.host.log("warn", "[organizer] telegram: " + (e as Error).message);
@@ -427,13 +446,22 @@ export class Organizer {
     await this.push(due.key, said.title, said.body, { route: "#" + PASSWORD_ROUTE }, s, { channels: passwordChannels(s), cards: card });
     return due.kind;
   }
-  /** Sends what quiet hours held back, once each. */
+  /** Sends what quiet hours held back, once each. A row leaves the queue only once its push went (or was sent before,
+   *  or its channel is off): one that failed waits for its next time, and one a crash or restart interrupted is still
+   *  there for the next flush. */
   async flush() {
     const s = await this.settings();
     if (inQuiet(s, this.clock())) return 0;
-    const rows = await this.db.query<{ event_key: string; channel: Outward; payload: { title: string; body: string; open: Open; cards?: string } }>("delete from notify_queue where owner_id = $1 and due_at <= $2 returning event_key, channel, payload", [this.owner, new Date(this.clock())]);
+    const rows = await this.db.query<{ event_key: string; channel: Outward; payload: { title: string; body: string; open: Open; cards?: string }; due_at: Date }>("select event_key, channel, payload, due_at from notify_queue where owner_id = $1 and due_at <= $2 order by due_at", [this.owner, new Date(this.clock())]);
     let sent = 0;
-    for (const r of rows) if ((await this.push(r.event_key, r.payload.title, r.payload.body, r.payload.open, s, { channels: [r.channel], cards: r.payload.cards })) === "sent") sent++;
+    for (const r of rows) {
+      let got: string;
+      try { got = await this.push(r.event_key, r.payload.title, r.payload.body, r.payload.open, s, { channels: [r.channel], cards: r.payload.cards }); }
+      catch (e) { this.host.log("warn", "[organizer] held push: " + (e as Error).message); continue; }
+      if (got === "sent") sent++;
+      // Deferred again: pushOn moved its due_at on, so this row (the same due_at) is no longer the one to drop.
+      if (got !== "deferred") await this.db.query("delete from notify_queue where owner_id = $1 and event_key = $2 and channel = $3 and due_at = $4", [this.owner, r.event_key, r.channel, r.due_at]);
+    }
     return sent;
   }
 
@@ -542,39 +570,66 @@ export class Organizer {
     return { ok: rows.length > 0 };
   }
   /** Rings every reminder whose time has come: "Reminder: …" in the main thread and, once per time, a notification. A
-   *  repeating one moves on to its next time; the rest are done. One rung hours late (Clem was off) is posted, not pushed. */
+   *  repeating one moves on to its next time; the rest are done. One rung hours late (Clem was off) is posted, not pushed.
+   *  A reminder moves on only once it was said: one that failed (no AI for a study session, an error) stays due and is
+   *  rung again. */
   async ring() {
     const now = this.clock();
     const due = await this.db.query<{ id: string; text: string; at: Date; space_id: string | null; repeat: "daily" | "weekly" | null; source: string }>(
       "select id, text, at, space_id, repeat, source from organizer_reminders where owner_id = $1 and not cancelled and fired_at is null and at <= $2 order by at limit 20", [this.owner, new Date(now)]);
     if (!due.length) return 0;
     const s = await this.settings(), snap = await this.workspace();
+    let rung = 0;
     for (const r of due) {
       const at = ms(r.at), key = `reminder:${r.id}:${new Date(at).toISOString()}`;
       // Claimed before the AI speaks: the reminder job and the ten-minute tick both ring, and while the AI wrote the
       // first one (seconds) the other picked up the same row and said it again. Whoever claims it says it; the other
-      // only moves it on.
-      const mine = await this.record(key, "reminder", { type: "note", kind: "info", text: ("Reminded you: " + r.text).slice(0, 300) }, "Reminded you: " + r.text, "said");
-      if (mine) {
-        // The AI says it (their own words are the fact). Only when no AI answers is a reminder they set said as they wrote
-        // it, so something they asked for never stays silent.
-        const late = now - at > 30 * 60_000;
-        const spoken = await this.voice(key, `A reminder ${r.source === "person" ? "the person set" : "Clem set for a study session"} is due now (${cairo(at).ymd} ${cairo(at).time} Cairo${late ? ", rung late because Clem was off" : ""}): "${r.text}". Remind them in your own words, in one message, with anything from their day that makes it useful. Say it even if it seems small: they asked for it.\n${draftsLine([reminderText(r.text)])}`, s, { loud: r.source === "person" && !late });
-        if (spoken === null && r.source === "person") {
-          const text = reminderText(r.text);
-          const postId = await this.post(text, key);
-          if (postId) await this.push(key, "Clem", text, { chat: snap.mainId || "main", message: postId }, s, { channels: ASKED, loud: true });
-        }
+      // leaves it to them. The claim reads 'ringing' until the reminder was said, then 'said'.
+      const claim = await this.claimRing(key, r.text);
+      if (claim === "busy") continue;
+      if (claim === "mine") {
+        let said: boolean;
+        try { said = await this.sayReminder(r, at, key, s, snap.mainId || "main"); }
+        catch (e) { this.host.log("warn", "[organizer] reminder: " + (e as Error).message); said = false; }
+        // A study session's reminder no AI could say for half a day is let go, as it was before: it has passed.
+        const stale = !said && r.source !== "person" && now - at > RING_GIVE_UP_MS;
+        if (!said && !stale) { await this.db.query("delete from organizer_actions where owner_id = $1 and key = $2 and status = 'ringing'", [this.owner, key]); continue; }
+        await this.db.query("update organizer_actions set status = $3, updated_at = $4 where owner_id = $1 and key = $2 and status = 'ringing'", [this.owner, key, said ? "said" : "skipped", new Date(this.clock())]);
       }
+      rung++;
       if (r.repeat) {
-        const step = (r.repeat === "daily" ? 1 : 7) * 864e5;
-        let next = at + step;
-        while (next <= now) next += step;
-        await this.db.query("update organizer_reminders set at = $3 where owner_id = $1 and id = $2", [this.owner, r.id, new Date(next)]);
+        const next = nextRing(at, r.repeat, now);
+        await this.db.query("update organizer_reminders set at = $3 where owner_id = $1 and id = $2 and at = $4", [this.owner, r.id, new Date(next), r.at]);
         await this.jobs?.send("organizer.remind", {}, { startAfter: Math.max(1, Math.ceil((next - now) / 1000)) }).catch(() => null);
       } else await this.db.query("update organizer_reminders set fired_at = now() where owner_id = $1 and id = $2", [this.owner, r.id]);
     }
-    return due.length;
+    return rung;
+  }
+  /** "mine": this runner rings it (a new claim, or one left 'ringing' by a crash, taken over); "done": said before,
+   *  only to be moved on; "busy": another runner is saying it now. */
+  private async claimRing(key: string, text: string): Promise<"mine" | "done" | "busy"> {
+    const now = new Date(this.clock()), line = "Reminded you: " + text;
+    const fresh = await this.db.query("insert into organizer_actions (owner_id, key, sweep, action, text, status, created_at, updated_at) values ($1, $2, 'reminder', $3, $4, 'ringing', $5, $5) on conflict do nothing returning 1",
+      [this.owner, key.slice(0, 300), { type: "note", kind: "info", text: line.slice(0, 300) }, line.slice(0, 300), now]);
+    if (fresh.length) return "mine";
+    const taken = await this.db.query("update organizer_actions set updated_at = $3 where owner_id = $1 and key = $2 and status = 'ringing' and updated_at < $4 returning 1", [this.owner, key.slice(0, 300), now, new Date(this.clock() - RING_LEASE_MS)]);
+    if (taken.length) return "mine";
+    const [row] = await this.db.query<{ status: string }>("select status from organizer_actions where owner_id = $1 and key = $2", [this.owner, key.slice(0, 300)]);
+    return row?.status === "ringing" ? "busy" : "done";
+  }
+  /** Says one reminder: the AI in its own words (their own words are the fact); only when no AI answers is a reminder
+   *  they set said as they wrote it, so something they asked for never stays silent. True once it was said. */
+  private async sayReminder(r: { text: string; source: string }, at: number, key: string, s: ProSettings, main: string) {
+    // Said by the AI before a crash or restart cut this ring short: not said twice.
+    if ((await this.db.query("select 1 from organizer_actions where owner_id = $1 and key = $2", [this.owner, `said:${key}`])).length) return true;
+    const late = this.clock() - at > 30 * 60_000;
+    const spoken = await this.voice(key, `A reminder ${r.source === "person" ? "the person set" : "Clem set for a study session"} is due now (${cairo(at).ymd} ${cairo(at).time} Cairo${late ? ", rung late because Clem was off" : ""}): "${r.text}". Remind them in your own words, in one message, with anything from their day that makes it useful. Say it even if it seems small: they asked for it.\n${draftsLine([reminderText(r.text)])}`, s, { loud: r.source === "person" && !late });
+    if (spoken !== null) return true;
+    if (r.source !== "person") return false;
+    const text = reminderText(r.text);
+    const postId = await this.post(text, key);
+    if (postId) await this.push(key, "Clem", text, { chat: main, message: postId }, s, { channels: ASKED, loud: true });
+    return true;
   }
   /** Study sessions for a subject or project before `until`: only where the person's preferences allow and nothing else
    *  is (classes, timed plan items), added to its plan (with Undo). `minutes`: the length the person asked for (50 when
