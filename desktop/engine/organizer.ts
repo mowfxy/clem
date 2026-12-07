@@ -25,6 +25,7 @@ import { parseModelJson } from "../../core/model-json.ts";
 import { live, parseWatch, type Watch } from "../../core/proactivity/watches.ts";
 import { cronTooOften, describeTrigger, matchChange, pageText, readRoutineReply, ROUTINE_SYSTEM, routineInput, routineLive, type Routine, type RoutineChange, type RoutineInput, type Trigger } from "../../core/proactivity/routines.ts";
 import { requestKey, sameText } from "../../core/main-thread/once.ts";
+import { reach, reaches, type Presence } from "../../core/presence.ts";
 import type { Db } from "./db.ts";
 import type { EngineHost } from "./host.ts";
 import type { Jobs } from "./jobs.ts";
@@ -70,6 +71,12 @@ export class Organizer {
   private jobs?: Jobs;
   /** Telegram, when the host can reach the account service (set by the engine). */
   telegram?: TelegramChannel;
+  /** Where the person is (core/presence.ts), as the desktop last said: decides whether a main-thread message also goes
+   *  to Telegram and a toast. Set by the desktop's main process, or by the desktop through the worker's RPC (the worker
+   *  starts it as "closed"). Never set (tests, older hosts): every channel asked for, as before. */
+  where?: Presence;
+  /** The desktop says where the person is now (stamped with this engine's clock, so the two machines' clocks don't matter). */
+  present(p: { main?: unknown }) { this.where = { main: p?.main === true, at: this.clock() }; }
   /** The engine's corrections of what Clem synced (desktop/engine/corrections.ts), so "undo that" reaches them too. */
   corrections?: { recent(since: number): Promise<{ id: string; label: string; at: number }[]>; undo(id: string): Promise<unknown> };
   private timer?: ReturnType<typeof setTimeout>;
@@ -355,11 +362,19 @@ export class Organizer {
     s ||= await this.settings();
     const got: string[] = [];
     for (const ch of o.channels || ["push"]) got.push(await this.pushOn(ch, key, title, body, open, s, o.cards, o.loud));
-    return got.includes("sent") ? "sent" : got.includes("deferred") ? "deferred" : got.includes("sent-before") ? "sent-before" : "off";
+    return got.includes("sent") ? "sent" : got.includes("deferred") ? "deferred" : got.includes("sent-before") ? "sent-before" : got.includes("seen") ? "seen" : "off";
   }
   /** `loud`: a reminder the person set for that time rings through quiet hours. */
   private async pushOn(ch: Outward, key: string, title: string, body: string, open: Open, s: ProSettings, cards?: string, loud?: boolean) {
     const now = this.clock();
+    // A main-thread message (one that opens a chat): only in the app while the person is reading the main thread; with
+    // Clem open elsewhere, Telegram and a toast; with no desktop open, Telegram only (core/presence.ts). Seen in the app
+    // counts as told, so it isn't sent later either.
+    if (open.chat && this.where) {
+      const r = reach(this.where, now);
+      if (r === "app") { await this.db.query("insert into notifications_sent (owner_id, event_key, channel) values ($1, $2, $3) on conflict do nothing", [this.owner, key, ch]); return "seen"; }
+      if (!reaches(r, ch)) return "off";
+    }
     if (ch === "telegram" && !(await this.telegram?.paired().catch(() => false))) return "off";
     if ((await this.db.query("select 1 from notifications_sent where owner_id = $1 and event_key = $2 and channel = $3", [this.owner, key, ch])).length) return "sent-before";
     // Held (again): a row already queued moves to its new time, so a failed retry from flush is not dropped.

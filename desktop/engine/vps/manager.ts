@@ -405,6 +405,21 @@ export class VpsManager {
     if (!this.workerRunner || this.now() - this.lastWorker > STALE_MS) return undefined;
     return this.worker().catch(() => undefined);
   }
+  /** Where the person is (core/presence.ts), as main last said: sent to the worker when it changes and every
+   *  PRESENCE_EVERY_MS (`again`), so the worker's organizer knows whether to say things in the app only, or on Telegram
+   *  with a toast. The answer carries the worker's toasts for this PC, shown at once. Never opens a connection itself. */
+  private presenceNow?: { main: boolean };
+  presence(p: { main: boolean }, again = false) {
+    const changed = this.presenceNow?.main !== p.main;
+    this.presenceNow = { main: p.main === true };
+    if (changed || again) void this.sendPresence();
+  }
+  private async sendPresence() {
+    const c = this.client, p = this.presenceNow;
+    if (!c || !p) return;
+    const r = await c.call<{ notices?: { key: string; title: string; body: string; open?: object }[] }>("worker.presence", [p]).catch(() => null);
+    for (const n of r?.notices || []) this.d.notify?.(n);
+  }
   private beating?: Promise<void>; private lastBeat = 0; private awakeSince = 0; private failures = 0; private retryAt = 0; private workerDown = 0; private revivedAt = 0;
   /** One beat: step the lease on the worker; this engine runs jobs only when the lease says so, or when the worker
    *  has been unreachable for longer than STALE_MS. Pulls the worker's notices; Telegram stays here without its model.
@@ -454,6 +469,7 @@ export class VpsManager {
       // Reached again after a while (the laptop woke): the worker gets this PC's workspace first.
       if (Date.now() - this.pushedAt > 10 * 60_000) void this.pushWorkspace(true);
       desktopRuns = run;
+      await this.sendPresence();
       for (const n of await c.notices().catch(() => [])) this.d.notify?.(n);
     } catch (e) {
       this.client = undefined; this.tunnel?.close(); this.tunnel = undefined;

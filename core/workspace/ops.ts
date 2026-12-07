@@ -5,7 +5,8 @@
 //
 // Conflicts, per item: the newer write wins (an item's own time — a plan's or chat's `updated`, a file's `updated` or
 // `created`, a study set's last attempt — against the operation's `at`). Chat messages are merged by id and never
-// dropped: a message for a chat the other side deleted brings the chat back with it. Deletions are operations too
+// dropped: a message for a chat the other side deleted brings the chat back with it; a new one goes where its time puts
+// it, and a message Clem said by itself on both sides (the same briefing, the same words) is kept once. Deletions are operations too
 // (tombstones with a time), applied only when nothing changed the item after them.
 
 export type WsKind = "space" | "file" | "plan" | "studySet" | "automation";
@@ -37,6 +38,21 @@ export function itemTime(kind: WsKind | "chat", item: Any): number {
   return n(item.updated);
 }
 const chatFields = (c: Any) => { const { messages: _m, ...rest } = c; return rest; };
+/** Words compared loosely (core/main-thread/once.ts sameText, kept here so this file stays dependency-free). */
+const loose = (t: unknown) => String(t ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+/** A message new to a chat goes where its time puts it: what one side said while the other was apart (Telegram on the
+ *  VPS while the laptop was off, the app while the VPS was unreachable) lands among the rest in the order it was said,
+ *  not after everything. Messages without a time, and ties, keep the order they arrived in. */
+function placeMessage(msgs: Any[], m: Any): Any[] {
+  const at = Number(m.at);
+  if (!Number.isFinite(at) || !msgs.length || !(Number(msgs[msgs.length - 1].at) > at)) return [...msgs, m];
+  let i = msgs.length;
+  while (i > 0 && Number(msgs[i - 1].at) > at) i--;
+  return [...msgs.slice(0, i), m, ...msgs.slice(i)];
+}
+/** The same thing Clem said by itself twice: one briefing (`own`) told on both sides while they were apart (the
+ *  lease moved mid-way). The copy arriving second, under another id, is left out, so the thread never shows it twice. */
+const toldTwice = (msgs: Any[], m: Any) => typeof m.own === "string" && m.own && m.role === "assistant" && msgs.some((x) => x.id !== m.id && x.own === m.own && loose(x.content) === loose(m.content));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Applies operations in order. Operations a side already has change nothing, so pulling the same ones twice is safe. */
@@ -69,7 +85,8 @@ export function applyOps<S extends Any>(state: S, ops: WsOp[]): S {
     const m = op.message;
     if (i < 0) { s.chats = [{ ...chatFields(op.chat), messages: [m], updated: Math.max(Number(op.chat.updated) || 0, op.at) }, ...chats]; continue; }
     const c = chats[i], msgs: Any[] = c.messages || [], at = msgs.findIndex((x) => x.id === m.id);
-    const next = at < 0 ? [...msgs, m] : msgs.map((x, j) => (j === at && ((x.at || 0) <= (m.at || op.at)) ? m : x));
+    if (at < 0 && toldTwice(msgs, m)) continue;
+    const next = at < 0 ? placeMessage(msgs, m) : msgs.map((x, j) => (j === at && ((x.at || 0) <= (m.at || op.at)) ? m : x));
     s.chats = chats.map((x, j) => (j === i ? { ...x, messages: next, updated: Math.max(Number(x.updated) || 0, op.at) } : x));
   }
   return s as S;

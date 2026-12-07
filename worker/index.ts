@@ -104,6 +104,9 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
   };
   const backend = o.backend || (env.DATABASE_URL ? await openPostgres(env.DATABASE_URL) : (await openPgliteRepairing(join(data, "db"), (m) => console.warn(m))).backend);
   engine = await Engine.open(config.owner, host, { backend, jobs: false, store: disk });
+  // No desktop has said where the person is yet: Clem is closed there, so what Clem says goes to Telegram only
+  // (core/presence.ts); the desktop says otherwise within seconds of opening (worker.presence).
+  engine.organizer.where = { main: false, at: 0 };
   ws = new WorkerWorkspace({ db: engine.db, owner: config.owner, clock: o.clock, log: (m) => log("warn", m) });
   const waiting = disk.waiting = new Waiting(engine.db, config.owner);
   // On the server itself; a change to it is asked in words, once (core/vps/ask.ts), and runs when the person says yes.
@@ -202,6 +205,9 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
       // gets them as workspace changes, never twice.
       call: async (path, args) => {
         if (path === "organizer.inbox" && await ws!.ready()) return { posts: [], apply: [], revert: [] };
+        // The desktop says where the person is (core/presence.ts), every few seconds while Clem is open; the toasts this
+        // worker meant for the desktop go back with the answer, so they show within seconds, not at the next heartbeat.
+        if (path === "worker.presence") { engine!.organizer.present((args[0] || {}) as { main?: unknown }); return { notices: notices.splice(0) }; }
         // What the worker left off the VPS at its limit (the PC fetches CMS files among them by itself).
         if (path === "worker.waiting") return { items: (await waiting.items()).filter((i) => !i.item.startsWith("pc:")), cms: (await waiting.items()).filter((i) => i.item.startsWith("cms:") || i.item.startsWith("pc:")) };
         // The person said in words, with the PC off, to keep (or stop keeping) copies of files on the VPS: the PC applies it.

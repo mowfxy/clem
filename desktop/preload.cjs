@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld(
     invoke: (request) => ipcRenderer.invoke("clem:request", request),
     startDrag: (path) => ipcRenderer.send("clem:drag", String(path)),
     setWindowTone: (tone) => ipcRenderer.send("clem:tone", String(tone)),
+    setPresence: (view) => ipcRenderer.send("clem:presence", { view: view === "main" ? "main" : "other" }),
     background: (next) => ipcRenderer.invoke("clem:background", next && { keepRunning: next.keepRunning, startWithWindows: next.startWithWindows }),
     onChat: (listener) => {
       const handler = (_event, payload) => listener(payload);
