@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
-  backupDue, backupName, countWorkspace, expired, extractBackup, folderBackups, insideFolder, isBackupName, isEmptyWorkspace,
-  previewBackup, swapInto, workspaceEntries, writeBackup, BACKUP_EXTENSION, type BackupKind, type BackupSchedule, type BackupSummary,
+  backupDue, backupName, countWorkspace, expired, extractBackup, folderBackups, insideFolder, isBackupName, isEmptyWorkspace, listFiles,
+  previewBackup, swapInto, workspaceFileIds, workspaceEntries, writeBackup, BACKUP_EXTENSION, type BackupKind, type BackupSchedule, type BackupSummary,
 } from "./backup.ts";
 
 /** Where backups go: a folder on this PC (OneDrive and Dropbox folders included), or "Clem backups" in Google Drive. */
@@ -26,24 +26,32 @@ export type DriveBackups = {
   downloadFile(id: string, path: string): Promise<void>;
   trash(id: string): Promise<unknown>;
 };
-/** Document edits and workflow checkpoints, which the window keeps in IndexedDB. */
-export type EditStore = { read(owner: string): Promise<[string, unknown][]>; write(owner: string, entries: [string, unknown][]): Promise<void> };
+/** Document edits and workflow checkpoints, which the window keeps in IndexedDB. `files` are the ids of the account's
+ *  files: only their document edits are read or replaced, so other accounts on the same PC keep theirs. */
+export type EditStore = { read(owner: string, files: string[]): Promise<[string, unknown][]>; write(owner: string, entries: [string, unknown][], files: string[]): Promise<void> };
 type Vault = { read<T>(key: string, fallback: T): Promise<T>; write(key: string, value: unknown): Promise<void> };
 
 /**
  * Document edits and workflow checkpoints live in the window's IndexedDB (idb-keyval's "keyval-store"); these scripts
  * read and restore them there (run with executeJavaScript). `owner` is checked by its pattern before it goes in the
- * script, and restored entries go in as JSON, which is data in JavaScript and never code.
+ * script, and file ids and restored entries go in as JSON, which is data in JavaScript and never code.
+ *
+ * Document edits are kept as "clem-document-<file id>" for every account that uses this Windows profile, so they
+ * belong to an account by its files: only the edits of files in that account's workspace are backed up, and a restore
+ * replaces only those (and the restored workspace's), never another account's. Workflow checkpoints carry the account
+ * in their key. Edits saved before this were stored the same way, so nothing has to be moved.
  */
-function inStore(owner: string, body: string) {
+function inStore(owner: string, files: string[], body: string) {
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(owner)) throw Error("Invalid account");
+  const ids = files.filter((id) => typeof id === "string" && id.length > 0 && id.length <= 200);
   return `(async()=>{const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});const open=indexedDB.open("keyval-store");open.onupgradeneeded=()=>open.result.createObjectStore("keyval");const db=await req(open);`
-    + `try{const kept=k=>typeof k==="string"&&(k.startsWith("clem-document-")||k.startsWith(${JSON.stringify(`clem-workflow:${owner}:`)}));${body}}finally{db.close();}})()`;
+    + `try{const files=new Set(${JSON.stringify(ids)});const kept=k=>typeof k==="string"&&((k.startsWith("clem-document-")&&files.has(k.slice(14)))||k.startsWith(${JSON.stringify(`clem-workflow:${owner}:`)}));${body}}finally{db.close();}})()`;
 }
-/** Resolves to the kept entries, as JSON. */
-export const readEditsScript = (owner: string) => inStore(owner, `const store=db.transaction("keyval","readonly").objectStore("keyval");const [keys,values]=await Promise.all([req(store.getAllKeys()),req(store.getAll())]);return JSON.stringify(keys.map((k,i)=>[k,values[i]]).filter(([k])=>kept(k)));`);
-/** Replaces the kept entries (and drops this account's cached source text, which belonged to the old files). */
-export const writeEditsScript = (owner: string, entries: [string, unknown][]) => inStore(owner, `const tx=db.transaction("keyval","readwrite"),store=tx.objectStore("keyval");const done=new Promise((ok,no)=>{tx.oncomplete=ok;tx.onerror=()=>no(tx.error);});`
+/** Resolves to the account's kept entries, as JSON. */
+export const readEditsScript = (owner: string, files: string[]) => inStore(owner, files, `const store=db.transaction("keyval","readonly").objectStore("keyval");const [keys,values]=await Promise.all([req(store.getAllKeys()),req(store.getAll())]);return JSON.stringify(keys.map((k,i)=>[k,values[i]]).filter(([k])=>kept(k)));`);
+/** Replaces the account's kept entries (and drops its cached source text, which belonged to the old files), in one
+ *  transaction: if any of it fails, none of it is applied. */
+export const writeEditsScript = (owner: string, entries: [string, unknown][], files: string[]) => inStore(owner, files, `const tx=db.transaction("keyval","readwrite"),store=tx.objectStore("keyval");const done=new Promise((ok,no)=>{tx.oncomplete=ok;tx.onerror=()=>no(tx.error);tx.onabort=()=>no(tx.error||Error("aborted"));});`
   + `for(const k of await req(store.getAllKeys()))if(kept(k)||(typeof k==="string"&&k.startsWith(${JSON.stringify(`clem-source:${owner}:`)})))store.delete(k);for(const [k,v] of ${JSON.stringify(entries)})if(kept(k))store.put(v,k);await done;`);
 
 const defaults: BackupSettings = { schedule: "off", keep: 7 };
@@ -117,9 +125,10 @@ export class BackupService {
   /** Writes a backup of the person's whole workspace to `folder`. */
   private async write(owner: string, folder: string, kind: BackupKind, passphrase: string) {
     const account = this.account(owner);
-    const workspace = JSON.parse(await readFile(join(account, "workspace.json"), "utf8").catch(() => "null"));
-    if (!workspace) throw Error("There's nothing to back up yet.");
-    const edits = await this.edits.read(owner);
+    const { workspace } = await this.workspace(owner);
+    // A copy made before a restore keeps whatever is there, even a workspace that can't be read.
+    if (!workspace && kind !== "before-restore") throw Error("There's nothing to back up yet.");
+    const edits = await this.edits.read(owner, workspaceFileIds(workspace));
     const entries = await workspaceEntries(account, { owner, entries: edits });
     await mkdir(folder, { recursive: true });
     const at = Date.now();
@@ -212,23 +221,39 @@ export class BackupService {
   async preview(owner: string, item: { source: "folder"; path: string } | { source: "drive"; id: string }, passphrase?: string) {
     const path = await this.local(owner, item);
     const { summary } = await previewBackup(path, passphrase || (await this.passphrase(owner)));
-    return { summary, current: await this.current(owner) };
+    const { fileIds: _, ...current } = await this.current(owner);
+    return { summary, current };
   }
+  /** The account's workspace.json: null when there is none, undefined (and not readable) when it doesn't parse. */
+  private async workspace(owner: string): Promise<{ workspace: unknown; readable: boolean }> {
+    let raw: string;
+    try { raw = await readFile(join(this.account(owner), "workspace.json"), "utf8"); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return { workspace: null, readable: true }; return { workspace: undefined, readable: false }; }
+    try { return { workspace: JSON.parse(raw), readable: true }; } catch { return { workspace: undefined, readable: false }; }
+  }
+  /** What is in the workspace now. It is only called empty when Clem is sure: nothing in any saved list, and no files
+   *  of its own in the account folder. Anything unreadable counts as something, so it is asked about and copied first. */
   private async current(owner: string) {
-    const workspace = JSON.parse(await readFile(join(this.account(owner), "workspace.json"), "utf8").catch(() => "null"));
-    return { ...countWorkspace(workspace), empty: isEmptyWorkspace(workspace) };
+    const { workspace, readable } = await this.workspace(owner);
+    const files = workspace === null ? await listFiles(this.account(owner), "").catch(() => []) : [];
+    const empty = readable && isEmptyWorkspace(workspace) && !files.length;
+    return { ...countWorkspace(workspace), empty, ...(readable ? {} : { unreadable: true }), fileIds: workspaceFileIds(workspace) };
   }
 
   /**
    * Restores a backup in place of the workspace. A workspace with anything in it is only replaced once the person has
-   * confirmed (`confirmed`), and after a copy of it was saved to Documents\Clem\Backups. The window reloads afterwards.
+   * confirmed (`confirmed`), and after a copy of it was saved to Documents\Clem\Backups. `expected` is when the
+   * backup the person previewed was made: a different backup is refused. The files and the document edits are
+   * restored together: the old workspace stays aside until both are in, and is put back if either fails, so a restore
+   * that didn't finish never looks like one that did and can simply be tried again. The window reloads afterwards.
    */
-  restore(owner: string, item: { source: "folder"; path: string } | { source: "drive"; id: string }, passphrase: string | undefined, confirmed: boolean) {
+  restore(owner: string, item: { source: "folder"; path: string } | { source: "drive"; id: string }, passphrase: string | undefined, confirmed: boolean, expected?: number) {
     return this.once(owner, async () => {
       const saved = await this.passphrase(owner), key = passphrase || saved;
       const path = await this.local(owner, item);
       const { summary } = await previewBackup(path, key);
-      const current = await this.current(owner);
+      if (expected !== undefined && summary.createdAt !== expected) throw Error("That isn't the backup you looked at. Open it again before restoring.");
+      const { fileIds: oldIds, ...current } = await this.current(owner);
       if (!current.empty && !confirmed) return { confirm: true as const, summary, current };
       const accounts = join(this.root, "Accounts");
       await mkdir(accounts, { recursive: true });
@@ -238,15 +263,40 @@ export class BackupService {
         await extractBackup(path, key, staging);
         let edits: [string, unknown][] = [], from = owner;
         try { const raw = JSON.parse(await readFile(join(staging, "indexeddb.json"), "utf8")); if (Array.isArray(raw?.entries)) edits = raw.entries; if (typeof raw?.owner === "string") from = raw.owner; } catch { /* a backup without edits */ }
+        const restoredIds = workspaceFileIds(JSON.parse(await readFile(join(staging, "account", "workspace.json"), "utf8").catch(() => "null")));
+        const files = [...new Set([...oldIds, ...restoredIds])];
+        const backupIds = new Set(restoredIds);
+        // Only the restored workspace's own edits go in: an older backup may hold other accounts' document edits too.
+        // Workflow checkpoints are kept per account: a backup from another account's workspace is restored as this one's.
+        const restoredEdits = edits.filter((e): e is [string, unknown] => Array.isArray(e) && typeof e[0] === "string").flatMap(([k, v]): [string, unknown][] => {
+          if (k.startsWith("clem-document-")) return backupIds.has(k.slice(14)) ? [[k, v]] : [];
+          if (k.startsWith(`clem-workflow:${from}:`)) return [[`clem-workflow:${owner}:` + k.slice(`clem-workflow:${from}:`.length), v]];
+          return [];
+        });
+        // The edits here now, to put back if the restore can't finish. If the window can't be reached, nothing is changed.
+        let before: [string, unknown][];
+        try { before = await this.edits.read(owner, files); }
+        catch (error) { throw Error(`Nothing was restored: Clem couldn't read your document edits (${(error as Error).message}). Keep Clem's window open and try again.`); }
         // What is here now is kept before anything is replaced.
         let safety: string | undefined;
         if (!current.empty) safety = (await this.write(owner, this.safety, "before-restore", saved || key)).path;
         for (const b of expired((await folderBackups(this.safety)), 3)) if (b.path !== safety) await unlink(b.path).catch(() => {});
         this.restoring = true;
-        await swapInto(this.account(owner), staging);
+        const swap = await swapInto(this.account(owner), staging);
         swapped = true;
-        // Workflow checkpoints are kept per account: a backup from another account's workspace is restored as this one's.
-        await this.edits.write(owner, edits.filter(([k]) => typeof k === "string").map(([k, v]) => [k.startsWith(`clem-workflow:${from}:`) ? `clem-workflow:${owner}:` + k.slice(`clem-workflow:${from}:`.length) : k, v])).catch((error) => console.warn("[backup] document edits not restored:", (error as Error).message));
+        try { await this.edits.write(owner, restoredEdits, files); }
+        catch (error) {
+          const why = (error as Error).message || "unknown error";
+          let back = true;
+          try { await swap.undo(); } catch { back = false; }
+          // The edits are written in one transaction, so a failed write normally left them as they were; this makes sure.
+          if (back) await this.edits.write(owner, before, files).catch(() => {});
+          swapped = false;
+          if (back) throw Error(`The restore didn't finish: your document edits couldn't be restored (${why}). Your workspace was put back as it was. Try again.`);
+          throw Error(`The restore didn't finish: your document edits couldn't be restored (${why}), and Clem couldn't put the old workspace back.`
+            + (swap.aside ? ` It is in ${swap.aside}.` : "") + (safety ? ` A copy of it was saved first: ${safety}. Restore that copy to get it back.` : ""));
+        }
+        await swap.finish();
         if (!saved) await this.vault.write(passKey(owner), key);
         if (!(await this.settings(owner)).destination && item.source === "folder" && dirname(item.path).toLowerCase() !== this.safety.toLowerCase())
           await this.save(owner, { destination: { kind: "folder", path: dirname(item.path) } });

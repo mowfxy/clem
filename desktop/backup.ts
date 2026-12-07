@@ -275,7 +275,7 @@ export async function listFiles(folder: string, prefix: string): Promise<BackupE
   return out;
 }
 
-type Workspace = { chats?: unknown[]; spaces?: { kind?: string; folders?: unknown[] }[]; files?: unknown[]; studySets?: { kind?: string; items?: unknown[]; cards?: ({ reps?: number } | null)[] }[]; automations?: unknown[] };
+type Workspace = { chats?: unknown[]; spaces?: { kind?: string; folders?: unknown[] }[]; files?: unknown[]; skills?: unknown[]; visuals?: unknown[]; studySets?: { kind?: string; items?: unknown[]; cards?: ({ reps?: number } | null)[] }[]; automations?: unknown[] };
 /** The counts shown for a workspace (workspace.json). */
 export function countWorkspace(value: unknown) {
   const w = (value && typeof value === "object" ? value : {}) as Workspace;
@@ -290,11 +290,31 @@ export function countWorkspace(value: unknown) {
     studySets: sets.length,
     cards: sets.filter((s) => s?.kind === "flashcards").reduce((n, s) => n + list(s.items).length, 0),
     reviewed: sets.reduce((n, s) => n + list(s?.cards).filter((c) => c && (c.reps || 0) > 0).length, 0),
+    skills: list(w.skills).length,
+    visuals: list(w.visuals).length,
     automations: list(w.automations).length,
   };
 }
-/** Whether a workspace has anything in it worth keeping. */
-export const isEmptyWorkspace = (value: unknown) => { const c = countWorkspace(value); return !c.chats && !c.subjects && !c.projects && !c.files && !c.studySets && !c.automations; };
+/**
+ * Whether a workspace has nothing in it worth keeping. Every saved list counts (skills, visuals, plans and any list a
+ * newer Clem adds, not only the ones shown), and so do the memory and a picture. Anything that isn't a plain workspace
+ * object, such as a file that didn't parse, is not called empty: when unsure, a copy is made.
+ */
+export function isEmptyWorkspace(value: unknown) {
+  if (value === null || value === undefined) return true;
+  if (typeof value !== "object" || Array.isArray(value)) return false;
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (Array.isArray(item)) { if (item.length) return false; continue; }
+    if ((key === "memory" || key === "avatar") && typeof item === "string" && item.trim()) return false;
+    if (key === "usageArchive" && item && typeof item === "object" && Object.keys(item).length) return false;
+  }
+  return true;
+}
+/** The ids of a workspace's files, whose document edits belong to it. */
+export function workspaceFileIds(value: unknown) {
+  const files = value && typeof value === "object" ? (value as Workspace).files : undefined;
+  return (Array.isArray(files) ? files : []).map((f) => (f && typeof f === "object" ? (f as { id?: unknown }).id : undefined)).filter((id): id is string => typeof id === "string" && !!id);
+}
 
 /** The account folder in Documents\Clem and the document edits, as backup entries. */
 export async function workspaceEntries(accountFolder: string, edits: Record<string, unknown>) {
@@ -306,7 +326,8 @@ export async function workspaceEntries(accountFolder: string, edits: Record<stri
 
 /**
  * Puts a workspace opened from a backup (`staging/account`) in place of `accountFolder`. The folder being replaced is
- * moved aside first and moved back if anything fails, then removed (a copy of it was backed up before this).
+ * moved aside first and moved back if anything fails. It stays aside until the caller says the whole restore worked
+ * (`finish`, which removes it) or didn't (`undo`, which puts it back), so nothing is lost while the rest is restored.
  */
 export async function swapInto(accountFolder: string, staging: string) {
   const restored = join(staging, "account");
@@ -317,8 +338,15 @@ export async function swapInto(accountFolder: string, staging: string) {
   try { await rename(accountFolder, aside); moved = true; } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw Error("Clem couldn't move the current workspace aside. Close any app using files in Documents\\Clem and try again."); }
   try { await rename(restored, accountFolder); }
   catch (error) { if (moved) await rename(aside, accountFolder).catch(() => {}); throw error; }
-  if (moved) await rm(aside, { recursive: true, force: true }).catch(() => {});
-  await rm(staging, { recursive: true, force: true }).catch(() => {});
+  return {
+    aside: moved ? aside : undefined,
+    finish: async () => { if (moved) await rm(aside, { recursive: true, force: true }).catch(() => {}); },
+    /** Puts the replaced workspace back; the restored one goes back under `staging`, where it is cleaned up. */
+    undo: async () => {
+      await rename(accountFolder, restored);
+      if (moved) await rename(aside, accountFolder);
+    },
+  };
 }
 
 /** A backup's file name: when it was made, in local time ("Clem backup 2026-10-23 0930.clembackup"). */

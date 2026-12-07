@@ -214,7 +214,7 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("backupNow") }),
   z.object({ action: z.literal("backupList"), from: z.enum(["destination", "file", "drive"]).optional() }),
   z.object({ action: z.literal("backupPreview"), item: backupItem, passphrase: z.string().max(200).optional() }),
-  z.object({ action: z.literal("backupRestore"), item: backupItem, passphrase: z.string().max(200).optional(), confirmed: z.boolean() }),
+  z.object({ action: z.literal("backupRestore"), item: backupItem, passphrase: z.string().max(200).optional(), confirmed: z.boolean(), expected: z.number().optional() }),
   z.object({ action: z.literal("shareSave"), name: z.string().min(1).max(160), data: z.instanceof(Uint8Array).refine((d) => d.length <= 105_000_000, "Share files are limited to 100 MB.") }),
   z.object({ action: z.literal("shareReveal"), path: z.string().min(3).max(600) }),
   z.object({ action: z.literal("foldersAll") }),
