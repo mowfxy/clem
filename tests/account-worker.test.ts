@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { createHmac } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 // @ts-expect-error plain JavaScript worker module
-import { verifiedUser, emailProofAccepted } from "../cloudflare/account-worker.js";
+import { verifiedUser, emailProofAccepted, emailProofNeeded } from "../cloudflare/account-worker.js";
 // @ts-expect-error plain JavaScript worker module
 import { handleAdmin } from "../cloudflare/admin.js";
 
@@ -52,21 +52,43 @@ test("a confirmed sign-in is reused briefly instead of asking Supabase on every 
   }
 });
 
-test("email two-step proof: off by default, and when on only the server's signed proof is accepted", async () => {
+test("email two-step proof: required by default for enrolled people on sensitive routes, only the server's signed proof", async () => {
   const DB = { prepare: () => ({ bind: () => ({ first: async () => ({ email_mfa: 1 }) }) }) };
   const user = { id: "u1" }, auth = token({ session_id: "sess-1" }), now = Date.now();
   const expires = String(Math.floor(now / 1000) + 600);
   // The proof server/file-security.ts makes after a confirmed code.
   const proof = createHmac("sha256", "gate-secret").update(["u1", "sess-1", "session", expires].join("|")).digest("hex");
-  const request = (value?: string) => new Request("https://accounts.test/sync/notes", { headers: value ? { "X-Clem-Email-Proof": value } : {} });
-  assert.equal(await emailProofAccepted(request(), { DB }, user, auth, now), true);
-  const env = { DB, REQUIRE_EMAIL_PROOF: "true", FILE_GATE_SECRET: "gate-secret" };
+  const request = (value?: string, path = "/sync/notes", method = "GET") => new Request("https://accounts.test" + path, { method, headers: value ? { "X-Clem-Email-Proof": value } : {} });
+  const env = { DB, FILE_GATE_SECRET: "gate-secret" };
+  // No switch is needed: an enrolled person without a proof is refused synced data and linked accounts.
   assert.equal(await emailProofAccepted(request(), env, user, auth, now), false);
+  assert.equal(await emailProofAccepted(request(undefined, "/providers"), env, user, auth, now), false);
+  assert.equal(await emailProofAccepted(request(undefined, "/providers/put", "POST"), env, user, auth, now), false);
+  assert.equal(await emailProofAccepted(request(undefined, "/telegram/pair", "POST"), env, user, auth, now), false);
+  assert.equal(await emailProofAccepted(request(undefined, "/profile", "POST"), env, user, auth, now), false);
+  // The old opt-in flag no longer turns it off.
+  assert.equal(await emailProofAccepted(request(), { ...env, REQUIRE_EMAIL_PROOF: "false" }, user, auth, now), false);
+  // Without the secret nothing sensitive opens (fail closed).
+  assert.equal(await emailProofAccepted(request(expires + "." + proof), { DB }, user, auth, now), false);
+  // What explains a lockout or asks for help stays open.
+  for (const [path, method] of [["/entitlement", "GET"], ["/announcements", "GET"], ["/support/cases", "GET"], ["/support/cases", "POST"], ["/profile", "GET"]])
+    assert.equal(await emailProofAccepted(request(undefined, path, method), env, user, auth, now), true, path);
+  assert.equal(emailProofNeeded("/sync/skills", "POST"), true);
+  assert.equal(emailProofNeeded("/admin/people", "GET"), true);
+  // Staff with the portal's required authenticator passed are not asked again; without it they are.
+  assert.equal(emailProofNeeded("/admin/people", "GET", { ADMIN_REQUIRE_MFA: "true" }, token({ aal: "aal2" })), false);
+  assert.equal(emailProofNeeded("/admin/people", "GET", { ADMIN_REQUIRE_MFA: "true" }, token({ aal: "aal1" })), true);
+  assert.equal(emailProofNeeded("/admin/people", "GET", {}, token({ aal: "aal2" })), true);
+  assert.equal(emailProofNeeded("/sync/notes", "GET", { ADMIN_REQUIRE_MFA: "true" }, token({ aal: "aal2" })), true);
   assert.equal(await emailProofAccepted(request(expires + "." + proof), env, user, auth, now), true);
   assert.equal(await emailProofAccepted(request(expires + "." + proof), env, user, token({ session_id: "other" }), now), false);
   assert.equal(await emailProofAccepted(request(expires + "." + proof), env, { id: "u2" }, auth, now), false);
   assert.equal(await emailProofAccepted(request(expires + "." + proof), env, user, auth, (Number(expires) + 1) * 1000), false);
   assert.equal(await emailProofAccepted(request(expires + "." + "0".repeat(64)), env, user, auth, now), false);
+  // A proof claiming to last longer than the 12-hour check it stands for is refused.
+  const far = String(Math.floor(now / 1000) + 86_400);
+  const farProof = createHmac("sha256", "gate-secret").update(["u1", "sess-1", "session", far].join("|")).digest("hex");
+  assert.equal(await emailProofAccepted(request(far + "." + farProof), env, user, auth, now), false);
   const off = { prepare: () => ({ bind: () => ({ first: async () => null }) }) };
   assert.equal(await emailProofAccepted(request(), { ...env, DB: off }, user, auth, now), true);
 });

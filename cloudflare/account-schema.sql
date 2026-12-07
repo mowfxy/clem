@@ -14,3 +14,6 @@ CREATE TABLE IF NOT EXISTS desktop_checkouts (
 );
 CREATE INDEX IF NOT EXISTS desktop_checkouts_owner ON desktop_checkouts(user_id,expires_at);
 CREATE TABLE IF NOT EXISTS desktop_rate_limits (key TEXT PRIMARY KEY,count INTEGER NOT NULL,expires INTEGER NOT NULL);
+-- Email two-step setting, read by the account worker (emailProofAccepted). Created by schema.sql in the shared
+-- clem-workspaces database (with its clem_users reference); repeated here so the account schema stands on its own.
+CREATE TABLE IF NOT EXISTS clem_security(owner_id TEXT PRIMARY KEY,email_mfa INTEGER NOT NULL DEFAULT 0);

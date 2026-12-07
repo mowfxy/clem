@@ -27,12 +27,16 @@ import {
   signState,
   readState,
   cookies,
+  cookieSecure,
+  accessPasswordSource,
 } from "./auth.ts";
 import { encrypt, decrypt } from "./vault.ts";
 import { runRetention } from "./retention.ts";
 import { uploadUrl, downloadUrl, objectSize, removeObject } from "./storage.ts";
 const app = express();
 app.disable("x-powered-by");
+// A local-only cookie exception set where it must not be stops the server at start, not on the first sign-in.
+cookieSecure();
 // Routes are matched exactly as written, so "/api/Workspace" cannot slip past the path checks below.
 app.enable("case sensitive routing");
 // On Vercel the client address arrives in X-Forwarded-For from Vercel's own proxy; locally nothing is trusted.
@@ -141,7 +145,7 @@ app.get("/api/auth/session", async (req, res) =>
   res.json({ user: await identity(req), ...capabilities() }),
 );
 app.get('/api/supabase/config',(_req,res)=>res.json(supabaseConfig()||{}));
-app.post('/api/supabase/session',async(req,res)=>{if(!(await rate('supabase:'+String(req.ip),30))){res.status(429).json({error:'Try again in a minute.'});return;}const {token}=z.object({token:z.string().min(20).max(3500)}).parse(req.body);const user=await supabaseIdentity(token);if(!user){res.status(401).json({error:'Invalid or expired sign-in.'});return;}if(databaseReady())await ensureUser(user.id,user.name);res.clearCookie('clem_session',{path:'/'});res.cookie('clem_supabase',token,{httpOnly:true,secure:!!process.env.VERCEL,sameSite:'lax',maxAge:3600000,path:'/'});if(!await emailAllowed({...req,headers:{...req.headers,cookie:'clem_supabase='+token+'; clem_email_verified='+ (cookies(req).clem_email_verified||'')}} as express.Request,user.id)){res.status(403).json({error:'Email verification required.',code:'EMAIL_MFA'});return;}res.json({user});});
+app.post('/api/supabase/session',async(req,res)=>{if(!(await rate('supabase:'+String(req.ip),30))){res.status(429).json({error:'Try again in a minute.'});return;}const {token}=z.object({token:z.string().min(20).max(3500)}).parse(req.body);const user=await supabaseIdentity(token);if(!user){res.status(401).json({error:'Invalid or expired sign-in.'});return;}if(databaseReady())await ensureUser(user.id,user.name);res.clearCookie('clem_session',{path:'/'});res.cookie('clem_supabase',token,{httpOnly:true,secure:cookieSecure(),sameSite:'lax',maxAge:3600000,path:'/'});if(!await emailAllowed({...req,headers:{...req.headers,cookie:'clem_supabase='+token+'; clem_email_verified='+ (cookies(req).clem_email_verified||'')}} as express.Request,user.id)){res.status(403).json({error:'Email verification required.',code:'EMAIL_MFA'});return;}res.json({user});});
 const authInput = z.object({
   email: z.email().max(200).optional(),
   password: z.string().min(8).max(128),
@@ -180,7 +184,7 @@ app.post("/api/auth/:action", async (req, res) => {
     }
     const user = { id: "owner", name: "Thinker" };
     if (databaseReady()) await ensureUser(user.id, user.name);
-    await setSession(res, user);
+    await setSession(res, user, accessPasswordSource());
     res.json({ user });
     return;
   }
@@ -199,7 +203,7 @@ app.post("/api/auth/:action", async (req, res) => {
       return;
     }
     const user = { id, email, name: body.name };
-    await setSession(res, user);
+    await setSession(res, user, hash);
     res.json({ user });
     return;
   }
@@ -215,7 +219,7 @@ app.post("/api/auth/:action", async (req, res) => {
       return;
     }
     const user = { id: rows[0].id, email, name: rows[0].display_name };
-    await setSession(res, user);
+    await setSession(res, user, rows[0].password_hash);
     res.json({ user });
     return;
   }
@@ -241,6 +245,9 @@ app.post("/api/account/password", async (req, res) => {
   }
   const hash = await hashPassword(b.password);
   await db()`UPDATE clem_users SET password_hash=${hash} WHERE id=${u.id}`;
+  // Every session names the password it was issued under (auth.ts passwordStamp), so the change has just ended all of
+  // them, here and on any other device. This browser gets a fresh one.
+  await setSession(res, { id: u.id, name: u.name, email: u.email }, hash);
   res.json({ ok: true });
 });
 app.get("/api/models", async (req, res) => {
@@ -525,7 +532,7 @@ app.get("/api/drive/connect", async (req, res) => {
   const state = await signState({ sub: u.id, nonce, desktop: req.query.desktop === "1", pick, ...(request ? { request } : {}) });
   res.cookie("clem_oauth", nonce, {
     httpOnly: true,
-    secure: !!process.env.VERCEL,
+    secure: cookieSecure(),
     sameSite: "lax",
     maxAge: 600000,
     path: "/",

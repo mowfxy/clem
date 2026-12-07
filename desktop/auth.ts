@@ -5,7 +5,8 @@ export class DesktopAuth {
   client: SupabaseClient | null = null;
   private vault: Vault;
   private config: { url: string; key: string; service: string };
-  constructor(vault: Vault, config: { url: string; key: string; service: string }) { this.vault = vault; this.config = config; }
+  private siteUrl: string;
+  constructor(vault: Vault, config: { url: string; key: string; service: string }, siteUrl = "https://clem.m4labs.xyz") { this.vault = vault; this.config = config; this.siteUrl = siteUrl; }
   async initialize() {
     if (!this.config.url || !this.config.key) return;
     const storage = {
@@ -55,9 +56,46 @@ export class DesktopAuth {
       return user.factors?.some((f) => f.status === "verified") && aal !== "aal2" ? null : user;
     } catch { return null; }
   }
+  /** Proof that this sign-in session passed the emailed code (two-step by email), for the account service
+   *  (cloudflare/account-worker.js emailProofAccepted). It names the session it was made for and lasts 12 hours. */
+  private static PROOF = "email-proof";
+  private static sessionOf(token: string) {
+    try { const id = JSON.parse(Buffer.from(token.split(".")[1] || "", "base64url").toString()).session_id; return typeof id === "string" ? id : ""; } catch { return ""; }
+  }
+  /** Kept only for the session it belongs to: a malformed or foreign proof is ignored. */
+  async keepEmailProof(accessToken: string, proof: string | null | undefined) {
+    const session = DesktopAuth.sessionOf(accessToken);
+    if (!proof || !session || !/^\d{1,12}\.[a-f0-9]{64}$/.test(proof)) return;
+    await this.vault.write(DesktopAuth.PROOF, { session, proof });
+  }
+  private async emailProof(accessToken: string) {
+    const saved = await this.vault.read<{ session: string; proof: string } | null>(DesktopAuth.PROOF, null).catch(() => null);
+    if (!saved || saved.session !== DesktopAuth.sessionOf(accessToken)) return null;
+    return Number(saved.proof.split(".")[0]) * 1000 > Date.now() ? saved.proof : null;
+  }
+  /** The website's email-code routes (server/security.ts), with this app's own session. */
+  private async site(path: string, body: unknown) {
+    if (!(await this.user())) throw Error("Sign in again to continue.");
+    const { data } = await this.client!.auth.getSession();
+    if (!data.session) throw Error("Sign in again to continue.");
+    const r = await fetch(this.siteUrl + "/api/security/email" + path, { method: "POST", redirect: "error", signal: AbortSignal.timeout(20000),
+      headers: { Authorization: "Bearer " + data.session.access_token, Origin: this.siteUrl, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const result = (await r.json().catch(() => ({}))) as { error?: string; proof?: string };
+    if (!r.ok) throw Error(result.error || "Clem could not reach your account. Try again.");
+    return { token: data.session.access_token, result };
+  }
+  /** Emails a code for this sign-in (at most one a minute). */
+  async sendEmailCode() { await this.site("/send", {}); }
+  /** Confirms the emailed code for this sign-in and keeps the proof it earns. */
+  async confirmEmailCode(code: string) {
+    const { token, result } = await this.site("/verify", { code });
+    await this.keepEmailProof(token, result.proof);
+    if (!(await this.emailProof(token))) throw Error("Clem could not confirm the code. Request a new one and try again.");
+  }
   /** Signing out always ends the session on this PC, even when the server could not be told (offline). */
   async forget() {
     this.verified = null; this.known = null;
+    await this.vault.write(DesktopAuth.PROOF, null).catch(() => {});
     const key = (this.client?.auth as unknown as { storageKey?: string })?.storageKey;
     if (key) await this.vault.write("auth-" + Buffer.from(key).toString("hex"), null).catch(() => {});
   }
@@ -116,9 +154,10 @@ export class DesktopAuth {
     if (!(await this.user())) throw Error("Sign in again to continue.");
     const { data } = await this.client!.auth.getSession();
     if (!data.session) throw Error("Clem could not reach the account service. Check your connection and try again.");
+    const proof = await this.emailProof(data.session.access_token);
     return fetch(this.config.service + path, {
       method: init.method || "GET",
-      headers: { Authorization: "Bearer " + data.session!.access_token, ...init.headers },
+      headers: { Authorization: "Bearer " + data.session!.access_token, ...(proof ? { "X-Clem-Email-Proof": proof } : {}), ...init.headers },
       body: init.body,
       signal: signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout),
     });

@@ -1,7 +1,8 @@
 import {emailAllowed} from './security.ts';
 import type { Request, Response } from 'express';
 import { SignJWT, jwtVerify } from 'jose';
-import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import { db, databaseReady } from './db.ts';
 import { promisify } from 'node:util';
 const scrypt=promisify(scryptCallback);
 export type Identity={id:string;name:string;email?:string;created?:string};
@@ -9,8 +10,17 @@ function key(){const secret=process.env.SESSION_SECRET;if(!secret||secret.length
 export async function hashPassword(password:string){const salt=randomBytes(16).toString('hex');const hash=await scrypt(password,salt,64) as Buffer;return `${salt}:${hash.toString('hex')}`;}
 export async function checkPassword(password:string,stored:string){const [salt,hex]=stored.split(':');if(!salt||!hex)return false;const hash=await scrypt(password,salt,64) as Buffer;const expected=Buffer.from(hex,'hex');return expected.length===hash.length&&timingSafeEqual(hash,expected);}
 export function cookies(req:Request){return Object.fromEntries((req.headers.cookie||'').split(';').map(s=>s.trim().split(/=(.*)/s).slice(0,2)).filter(x=>x.length===2));}
-export async function identity(req:Request,skipEmail=false):Promise<Identity|null>{const supabaseToken=cookies(req).clem_supabase;if(supabaseToken){const user=await supabaseIdentity(supabaseToken);if(user&&(skipEmail||await emailAllowed(req,user.id)))return user;return null;}if(supabaseConfig())return null;const token=cookies(req).clem_session;if(!token)return null;try{const {payload}=await jwtVerify(token,key(),{issuer:'clem',audience:'clem-workspace',algorithms:['HS256']});if(!payload.sub||typeof payload.name!=='string')return null;return {id:payload.sub,name:payload.name,email:typeof payload.email==='string'?payload.email:undefined};}catch{return null;}}
-export async function setSession(res:Response,user:Identity){const jwt=await new SignJWT({name:user.name,email:user.email}).setProtectedHeader({alg:'HS256'}).setSubject(user.id).setIssuer('clem').setAudience('clem-workspace').setIssuedAt().setExpirationTime('7d').sign(key());res.cookie('clem_session',jwt,{httpOnly:true,secure:!!process.env.VERCEL,sameSite:'lax',maxAge:7*86400_000,path:'/'});}
+export async function identity(req:Request,skipEmail=false):Promise<Identity|null>{const supabaseToken=cookies(req).clem_supabase;if(supabaseToken){const user=await supabaseIdentity(supabaseToken);if(user&&(skipEmail||await emailAllowed(req,user.id)))return user;return null;}if(supabaseConfig())return null;const token=cookies(req).clem_session;if(!token)return null;try{const {payload}=await jwtVerify(token,key(),{issuer:'clem',audience:'clem-workspace',algorithms:['HS256']});if(!payload.sub||typeof payload.name!=='string')return null;if(!await passwordCurrent(payload.sub,payload.pwd))return null;return {id:payload.sub,name:payload.name,email:typeof payload.email==='string'?payload.email:undefined};}catch{return null;}}
+/** Session cookies are Secure everywhere. The one exception is plain-HTTP local development on a host the browser does not
+ *  already treat as secure, and only when asked for by name: CLEM_INSECURE_DEV_COOKIES=true, never on Vercel or in production. */
+export function cookieSecure(env:NodeJS.ProcessEnv=process.env){if(env.CLEM_INSECURE_DEV_COOKIES!=='true')return true;if(env.VERCEL||env.NODE_ENV==='production')throw Error('CLEM_INSECURE_DEV_COOKIES is for local development only. Remove it from this environment.');return false;}
+/** A legacy (non-Supabase) session names the password it was issued under, so changing the password ends every session
+ *  issued before the change. The stamp is a keyed hash of the stored hash: it reveals nothing about the password. */
+export function passwordStamp(passwordHash:string){return createHash('sha256').update('clem-session:'+passwordHash+':'+process.env.SESSION_SECRET).digest('base64url').slice(0,22);}
+/** The private-workspace password (CLEM_ACCESS_PASSWORD) stands in for the stored hash of the single "owner" account. */
+export function accessPasswordSource(){const access=process.env.CLEM_ACCESS_PASSWORD;return access?'access:'+createHash('sha256').update(access).digest('hex'):'';}
+async function passwordCurrent(id:string,stamp:unknown){if(typeof stamp!=='string')return false;let stored='';if(id==='owner'&&process.env.CLEM_ACCESS_PASSWORD)stored=accessPasswordSource();else{if(!databaseReady())return false;const rows=await db()`SELECT password_hash,disabled FROM clem_users WHERE id=${id}`;if(!rows[0]?.password_hash||rows[0].disabled)return false;stored=rows[0].password_hash;}const expected=Buffer.from(passwordStamp(stored)),given=Buffer.from(stamp);return expected.length===given.length&&timingSafeEqual(expected,given);}
+export async function setSession(res:Response,user:Identity,passwordHash:string){const jwt=await new SignJWT({name:user.name,email:user.email,pwd:passwordStamp(passwordHash)}).setProtectedHeader({alg:'HS256'}).setSubject(user.id).setIssuer('clem').setAudience('clem-workspace').setIssuedAt().setExpirationTime('7d').sign(key());res.cookie('clem_session',jwt,{httpOnly:true,secure:cookieSecure(),sameSite:'lax',maxAge:7*86400_000,path:'/'});}
 export async function signState(data:Record<string,unknown>,expiration="10m"){return new SignJWT(data).setProtectedHeader({alg:'HS256'}).setIssuer('clem-oauth').setExpirationTime(expiration).sign(key());}
 export async function readState(token:string){return (await jwtVerify(token,key(),{issuer:'clem-oauth',algorithms:['HS256']})).payload;}
 

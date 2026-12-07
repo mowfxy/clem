@@ -688,7 +688,7 @@ export class Organizer {
       const made = await this.addRoutine(args as RoutineInput);
       if ("error" in made) return { error: made.error };
       const r = made.routine;
-      return { ok: true, ...("already" in made ? { already: "This routine already runs; nothing new was added." } : {}), id: r.id, title: r.title, runs: describeTrigger(r.trigger), does: [r.tell ? (r.think ? "Clem decides what to tell them" : "tells them") : "", r.post ? "posts to their webhook" : ""].filter(Boolean).join(" and "), ...(made.hook ? { webhook: made.hook, note: "Give them this URL: other apps POST JSON or text to it to run the routine. Keep the key private." } : {}) };
+      return { ok: true, ...("already" in made ? { already: "This routine already runs; nothing new was added." } : {}), id: r.id, title: r.title, runs: describeTrigger(r.trigger), does: [r.tell ? (r.think ? "Clem decides what to tell them" : "tells them") : "", r.post ? "posts to their webhook" : ""].filter(Boolean).join(" and "), ...(made.hook ? { webhook: made.hook, note: "Give them this URL. Other apps POST JSON or text to it with the routine's key in an X-Clem-Key header (never in the URL). The key is not in this chat: they copy it from Settings → Proactivity → Routines (Copy key), where New key replaces it." + (/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(made.hook) ? " This address works only on this computer; apps on the internet need the VPS with HTTPS." : "") } : {}) };
     }
     if (action === "clem.routines") {
       const list = (await this.routines()).filter((r) => !r.stopped);
@@ -742,9 +742,21 @@ export class Organizer {
   async routines() {
     const rows = await this.db.query<{ routine: Routine; runs: number; last_run: Date | null; last_result: string | null; stopped: boolean; secret: string | null }>(
       "select routine, runs, last_run, last_result, stopped, secret from organizer_routines where owner_id = $1 order by created_at desc limit 200", [this.owner]);
-    return rows.map((r) => ({ ...r.routine, runs: r.runs, lastRun: ms(r.last_run) || undefined, lastResult: r.last_result || undefined, stopped: r.stopped, live: routineLive(r.routine, r, this.clock()), ...(r.secret ? { hook: this.hookUrl(r.routine.id, r.secret) } : {}) }));
+    return rows.map((r) => ({ ...r.routine, runs: r.runs, lastRun: ms(r.last_run) || undefined, lastResult: r.last_result || undefined, stopped: r.stopped, live: routineLive(r.routine, r, this.clock()), ...this.hookOf(r.routine.id, r.secret) }));
   }
-  private hookUrl(id: string, secret: string) { return `${(this.host.hookBase?.() || "http://127.0.0.1:7718").replace(/\/+$/, "")}/hook/${id}?key=${secret}`; }
+  /** The webhook's address and, apart from it, its key (sent in an X-Clem-Key header). A key made before keys left the
+   *  URL may sit in other apps' settings and logs: it no longer works, and the routine asks for a new one (`rekey`). */
+  private hookOf(id: string, secret: string | null): HookInfo {
+    if (!secret) return {};
+    const hook = `${(this.host.hookBase?.() || "http://127.0.0.1:7718").replace(/\/+$/, "")}/hook/${id}`;
+    return currentHookKey(secret) ? { hook, hookKey: secret } : { hook, rekey: true };
+  }
+  /** A new key for a webhook routine; the old one stops working at once. */
+  async rotateRoutineKey(id: string) {
+    const secret = newHookKey();
+    await this.db.query("update organizer_routines set secret = $3 where owner_id = $1 and id = $2 and secret is not null and not stopped", [this.owner, id, secret]);
+    return this.routines();
+  }
   /** A routine from the AI's clem.routine: checked, saved, and its schedule set. */
   async addRoutine(input: RoutineInput) {
     const parsed = routineInput.safeParse(input);
@@ -756,15 +768,15 @@ export class Organizer {
     // The same routine asked again is the one already running, not a second that would say everything twice.
     const { id: _id, ...asked } = r;
     const twin = (await this.routines()).find((x) => !x.stopped && x.live && requestKey(routineOf(x)) === requestKey(asked));
-    if (twin) return { routine: { id: twin.id, ...routineOf(twin) } as Routine, already: true as const, ...(twin.hook ? { hook: twin.hook } : {}) };
+    if (twin) return { routine: { id: twin.id, ...routineOf(twin) } as Routine, already: true as const, ...(twin.hook ? { hook: twin.hook, ...(twin.hookKey ? { hookKey: twin.hookKey } : {}) } : {}) };
     // Telling them about GUC changes is what Clem does by itself, judged and in its own words: a routine would repeat it.
     if (r.trigger.type === "change" && !r.post) return { error: "Clem already reads every GUC change and tells the person what matters in its own words, so this routine would only repeat it. Don't make one: say you're on it, and use clem.watch for something specific they want to hear about." };
     const [{ n }] = await this.db.query<{ n: number }>("select count(*)::int as n from organizer_routines where owner_id = $1 and not stopped", [this.owner]);
     if (n >= 50) return { error: "There are already 50 routines running. Stop some first (clem.routines lists them)." };
-    const secret = r.trigger.type === "webhook" ? randomBytes(24).toString("base64url") : null;
+    const secret = r.trigger.type === "webhook" ? newHookKey() : null;
     await this.db.query("insert into organizer_routines (owner_id, id, routine, secret) values ($1, $2, $3, $4)", [this.owner, r.id, r, secret]);
     await this.armRoutine(r);
-    return { routine: r, ...(secret ? { hook: this.hookUrl(r.id, secret) } : {}) };
+    return { routine: r, ...this.hookOf(r.id, secret) };
   }
   async stopRoutine(id: string) {
     await this.db.query("update organizer_routines set stopped = true where owner_id = $1 and id = $2", [this.owner, id]);
@@ -809,7 +821,7 @@ export class Organizer {
   /** A call to a routine's webhook. The key must match; at most one run every 10 seconds. */
   async hook(id: string, key: string, payload: unknown) {
     const row = await this.routineRow(id);
-    if (!row?.secret || row.stopped || !safeEqual(row.secret, key || "")) return { status: 404 as const };
+    if (!row?.secret || row.stopped || !currentHookKey(row.secret) || !safeEqual(row.secret, key || "")) return { status: 404 as const };
     if (row.last_run && this.clock() - ms(row.last_run) < 10_000) return { status: 429 as const };
     void this.runRoutine(id, { kind: "webhook", payload }).catch((e) => this.host.log("warn", "[routine] hook: " + (e as Error).message));
     return { status: 202 as const };
@@ -924,6 +936,12 @@ function plainRoutine(r: Routine, event: { kind: string; [k: string]: unknown })
   if (event.kind === "webhook") return `${r.title}: ${said ? said.slice(0, 600) : "it was called."}`;
   return r.instructions || r.title;
 }
+/** A webhook routine's address and key (or, for a key made when keys were part of the address, that it needs a new one). */
+type HookInfo = { hook?: string; hookKey?: string; rekey?: true };
+/** Webhook keys made since keys left the URL carry this mark; older ones were shown inside the URL. */
+const HOOK_KEY_MARK = "whk_";
+const newHookKey = () => HOOK_KEY_MARK + randomBytes(24).toString("base64url");
+const currentHookKey = (secret: string) => secret.startsWith(HOOK_KEY_MARK);
 const safeEqual = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
 function groupBy<T>(xs: T[], key: (x: T) => string) { const out: Record<string, T[]> = {}; for (const x of xs) (out[key(x)] ||= []).push(x); return out; }
@@ -950,6 +968,6 @@ export const draftsLine = (drafts: string[]) => "Drafts (JSON, facts only): " + 
 
 /** A routine as the person asked for it: without its id and what running it recorded (runs, last result, its hook). */
 function routineOf(r: Record<string, unknown>) {
-  const { id: _id, runs: _r, lastRun: _l, lastResult: _lr, stopped: _s, live: _lv, hook: _h, ...rest } = r;
+  const { id: _id, runs: _r, lastRun: _l, lastResult: _lr, stopped: _s, live: _lv, hook: _h, hookKey: _k, rekey: _rk, ...rest } = r;
   return rest;
 }

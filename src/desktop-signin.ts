@@ -26,6 +26,17 @@ export function hasDesktopReturn() {
     return false;
   }
 }
+/** The proof that this sign-in passed the emailed code (null when two-step is off or the check could not be read), so
+ *  the desktop can open synced data and linked accounts without asking for a second code. */
+async function emailProof(): Promise<string | null> {
+  try {
+    const r = await fetch("/api/security/email/proof", { signal: AbortSignal.timeout(10000) });
+    const proof = r.ok ? (await r.json()).proof : null;
+    return typeof proof === "string" && /^\d{1,12}\.[a-f0-9]{64}$/.test(proof) ? proof : null;
+  } catch {
+    return null;
+  }
+}
 export function returnToDesktop(session: Session) {
   if (!hasDesktopReturn()) return false;
   const { callback } = JSON.parse(sessionStorage.getItem(key)!);
@@ -34,21 +45,24 @@ export function returnToDesktop(session: Session) {
   )
     return false;
   sessionStorage.removeItem(key);
-  const form = document.createElement("form");
-  form.method = "POST";
-  form.action = callback;
-  for (const [name, value] of Object.entries({
-    state: new URL(callback).pathname.split("/").at(-1)!,
-    access_token: session.access_token,
-    refresh_token: session.refresh_token,
-  })) {
-    const input = document.createElement("input");
-    input.type = "hidden";
-    input.name = name;
-    input.value = value;
-    form.append(input);
-  }
-  document.body.append(form);
-  form.submit();
+  void emailProof().then((proof) => {
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = callback;
+    for (const [name, value] of Object.entries({
+      state: new URL(callback).pathname.split("/").at(-1)!,
+      access_token: session.access_token,
+      refresh_token: session.refresh_token,
+      ...(proof ? { email_proof: proof } : {}),
+    })) {
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      form.append(input);
+    }
+    document.body.append(form);
+    form.submit();
+  });
   return true;
 }

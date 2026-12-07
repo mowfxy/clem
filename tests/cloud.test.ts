@@ -283,3 +283,88 @@ test('application errors keep their message; only database failures report an ou
   assert.equal((await fetch(`http://127.0.0.1:${p}/db`)).status,503);
  }finally{s.close();}
 });
+
+test('changing a legacy password ends every session issued before it; cookies are Secure',async()=>{
+ const signup=await request('auth/signup','POST',{name:'Pat',email:'pat@example.test',password:'Long-example-password3'});
+ assert.equal(signup.status,200);
+ const raw=signup.headers.get('set-cookie')!;
+ assert.match(raw,/;\s*Secure/i,'Secure even outside Vercel');assert.match(raw,/HttpOnly/i);
+ const first=raw.split(';')[0];
+ const second=(await request('auth/login','POST',{email:'pat@example.test',password:'Long-example-password3'})).headers.get('set-cookie')!.split(';')[0];
+ const who=async(cookie:string)=>(await (await request('auth/session','GET',undefined,cookie)).json()).user;
+ assert.equal((await who(first)).name,'Pat');assert.equal((await who(second)).name,'Pat');
+ const changed=await request('account/password','POST',{current:'Long-example-password3',password:'Long-example-password4'},first);
+ assert.equal(changed.status,200);
+ const fresh=changed.headers.get('set-cookie')!.split(';')[0];
+ assert.equal(await who(first),null,'the session that changed it was replaced');
+ assert.equal(await who(second),null,'other devices are signed out');
+ assert.equal((await who(fresh)).name,'Pat','this browser keeps going with a new session');
+ // A session signed before sessions named their password (no stamp) is not accepted either.
+ const {SignJWT}=await import('jose');
+ const [row]=(await pg.query<{id:string}>("SELECT id FROM clem_users WHERE email='pat@example.test'")).rows;
+ const old=await new SignJWT({name:'Pat',email:'pat@example.test'}).setProtectedHeader({alg:'HS256'}).setSubject(row.id).setIssuer('clem').setAudience('clem-workspace').setIssuedAt().setExpirationTime('7d').sign(new TextEncoder().encode(process.env.SESSION_SECRET));
+ assert.equal(await who('clem_session='+old),null);
+});
+
+test('the local-development cookie exception is explicit and refused in production',async()=>{
+ const {cookieSecure}=await import('../server/auth.ts');
+ assert.equal(cookieSecure({}),true);
+ assert.equal(cookieSecure({NODE_ENV:'development'}),true);
+ assert.equal(cookieSecure({CLEM_INSECURE_DEV_COOKIES:'true'}),false);
+ assert.throws(()=>cookieSecure({CLEM_INSECURE_DEV_COOKIES:'true',NODE_ENV:'production'}),/local development only/);
+ assert.throws(()=>cookieSecure({CLEM_INSECURE_DEV_COOKIES:'true',VERCEL:'1'}),/local development only/);
+});
+
+test('email two-step: the desktop earns a proof for its own session; turning it on or off keeps files protected and can be retried',async()=>{
+ const rawFetch=globalThis.fetch;
+ const names=['SUPABASE_URL','SUPABASE_PUBLISHABLE_KEY','FILE_GATE_SECRET'];const previous=Object.fromEntries(names.map(n=>[n,process.env[n]]));
+ Object.assign(process.env,{SUPABASE_URL:'https://sec-test.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test',FILE_GATE_SECRET:'gate-secret'});
+ await pg.exec('CREATE TABLE IF NOT EXISTS clem_security (owner_id text primary key,email_mfa boolean default false)');
+ await pg.exec('CREATE TABLE IF NOT EXISTS clem_email_challenges(owner_id text not null,session_id text not null,code_hash text not null,attempts integer not null default 0,sent_at timestamptz not null,expires_at timestamptz not null,primary key(owner_id,session_id))');
+ const uid='22222222-2222-4222-8222-222222222222',owner='supabase:'+uid,session='sess-desk';
+ await pg.query('INSERT INTO clem_users(id,display_name) VALUES($1,$2) ON CONFLICT DO NOTHING',[owner,'Sec test']);
+ const token='e30.'+Buffer.from(JSON.stringify({aal:'aal1',session_id:session})).toString('base64url')+'.test';
+ // Supabase's file gate: what it was told, and whether it is reachable.
+ let filesDown=false;const filesState:(boolean|null)[]=[];
+ globalThis.fetch=async(input:any,init:any)=>{
+  const url=String(input);
+  if(url==='https://sec-test.supabase.co/auth/v1/user')return Response.json({id:uid,email_confirmed_at:'2026-09-19',email:'sec@example.test'});
+  if(url==='https://sec-test.supabase.co/rest/v1/rpc/clem_confirm_email_access'){if(filesDown)return Response.json({message:'unavailable'},{status:503});filesState.push(JSON.parse(init.body).p_enabled);return new Response(null,{status:204});}
+  return rawFetch(input,init);
+ };
+ const {createHash,createHmac}=await import('node:crypto');
+ const challenge=async(code:string)=>{await pg.query('DELETE FROM clem_email_challenges WHERE owner_id=$1',[owner]);await pg.query("INSERT INTO clem_email_challenges VALUES($1,$2,$3,0,now(),now()+interval '10 minutes')",[owner,session,createHash('sha256').update(owner+':'+session+':'+code+':'+process.env.SESSION_SECRET).digest('hex')]);};
+ const call=(path:string,method:string,body?:unknown)=>rawFetch(`http://127.0.0.1:${port}/api/security/email${path}`,{method,headers:{Authorization:'Bearer '+token,Origin:'http://127.0.0.1:5173','Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+ const mfa=async()=>(await pg.query<{email_mfa:boolean}>('SELECT email_mfa FROM clem_security WHERE owner_id=$1',[owner])).rows[0]?.email_mfa;
+ try{
+  // Turning it on: Supabase (files) is written first, so a failure there leaves both off; the same code then finishes it.
+  await challenge('123456');filesDown=true;
+  const half=await call('','PUT',{enabled:true,code:'123456'});
+  assert.equal(half.status,503);assert.match((await half.json()).error,/same code again/);
+  assert.notEqual(await mfa(),true,'not marked on here while files were not told');
+  filesDown=false;
+  const on=await call('','PUT',{enabled:true,code:'123456'});
+  assert.equal(on.status,200);assert.equal(await mfa(),true);assert.deepEqual(filesState,[true]);
+  assert.equal(on.headers.get('set-cookie'),null,'the desktop gets a proof, not a cookie');
+  const {proof}=await on.json();
+  const [expires,mac]=proof.split('.');
+  assert.ok(Number(expires)*1000>Date.now()+11*3600_000&&Number(expires)*1000<=Date.now()+12*3600_000+5000);
+  assert.equal(mac,createHmac('sha256','gate-secret').update([uid,session,'session',expires].join('|')).digest('hex'),'the proof the account worker checks');
+  assert.equal((await call('','PUT',{enabled:false,code:'123456'})).status,400,'a code works once');
+  // Signing in again later: the desktop answers a new code for its session and gets a new proof.
+  await challenge('654321');
+  assert.equal((await call('/verify','POST',{code:'000000'})).status,400);
+  const verified=await call('/verify','POST',{code:'654321'});
+  assert.equal(verified.status,200);assert.match((await verified.json()).proof,/^\d+\.[a-f0-9]{64}$/);
+  assert.equal((await call('/proof','GET')).status,403,'a bearer token cannot ask for a proof without a code');
+  // Turning it off: this database first, so while Supabase is unreachable files stay behind the check.
+  await challenge('111111');filesDown=true;
+  assert.equal((await call('','PUT',{enabled:false,code:'111111'})).status,503);
+  assert.equal(await mfa(),false);assert.deepEqual(filesState,[true,null],'files still require the check');
+  filesDown=false;
+  assert.equal((await call('','PUT',{enabled:false,code:'111111'})).status,200);
+  assert.deepEqual(filesState,[true,null,false]);
+  // With two-step off there is nothing to hand the desktop.
+  assert.deepEqual(await (await rawFetch(`http://127.0.0.1:${port}/api/security/email/proof`,{headers:{Cookie:'clem_supabase='+token}})).json(),{proof:null});
+ }finally{globalThis.fetch=rawFetch;for(const name of names){if(previous[name]===undefined)delete process.env[name];else process.env[name]=previous[name];}}
+});
