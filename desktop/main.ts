@@ -381,7 +381,7 @@ void app.whenReady().then(async () => {
     if(!process.env.CLEM_CODEX_EXECUTABLE)void codexEngine.update(force);
     const failed=(error:unknown)=>console.warn('Engine update:',(error as Error)?.message||error);
     void daily(local,'claude',async()=>{await (await claudeFor(owner)).update();for(const provider of await claudes.all(owner))provider.forget();}).catch(failed);
-    void daily(local,'grok',async()=>{const grok=await grokFor(owner);if(!(await grok.status()).installed)return;await installCli('grok');for(const provider of await groks.all(owner))provider.forget();}).catch(failed);
+    void daily(local,'grok',async()=>{const grok=await grokFor(owner);if(!(await grok.status()).installed)return;await installCli('grok',{update:true});for(const provider of await groks.all(owner))provider.forget();}).catch(failed);
     void daily(local,'antigravity',async()=>{if(await antigravityEngine.update())for(const provider of await antigravities.all(owner))provider.forget();}).catch(failed);
   };
   // The first Grok account uses Grok's own home (~/.grok); each added one has its own GROK_HOME.
