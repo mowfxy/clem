@@ -63,10 +63,17 @@ try {
       globalThis.__openedUrl = url;
     };
   });
-  await page.getByRole("button", { name: "Sign in with browser" }).click();
-  await page.getByRole("button", { name: "Open browser again" }).waitFor();
-  const opened = await app.evaluate(() => globalThis.__openedUrl);
-  assert.ok(opened.startsWith("https://clem.m4labs.xyz/#/desktop-signin?callback="));
+  // CI builds without the sign-in settings (CLEM_ALLOW_NO_SIGNIN=1, scripts/build-desktop.mjs): the button is there but
+  // off, and the window says why. A release build must open the browser.
+  if (process.env.CLEM_ALLOW_NO_SIGNIN === "1") {
+    await page.getByText("Sign-in is unavailable in this build.").waitFor();
+    assert.ok(await page.getByRole("button", { name: "Sign in with browser" }).isDisabled());
+  } else {
+    await page.getByRole("button", { name: "Sign in with browser" }).click();
+    await page.getByRole("button", { name: "Open browser again" }).waitFor();
+    const opened = await app.evaluate(() => globalThis.__openedUrl);
+    assert.ok(opened.startsWith("https://clem.m4labs.xyz/#/desktop-signin?callback="));
+  }
   // Exercise the real Electron popup handler: links in answers open in the browser when they are https (any host, by
   // design), never plain http or https carrying a user name and password.
   for (const url of ["https://auth.openai.com/codex/device", "https://auth.openai.com.evil.example/codex/device", "http://auth.openai.com/codex/device", "https://user:pass@example.com/"]) {

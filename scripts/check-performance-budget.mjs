@@ -1,8 +1,55 @@
+// The JavaScript budget, read from Vite's build manifest (dist/.vite/manifest.json, `build.manifest` in vite.config.ts).
+//   node scripts/check-performance-budget.mjs          → fails when a budget is exceeded
+//   node scripts/check-performance-budget.mjs --json   → the same numbers as JSON, for comparing two builds
+// Initial: the entry and every chunk it imports statically, which the page loads (or modulepreloads) before it can show
+// anything. Lazy: chunks reached only through import(), loaded when a feature is opened; tracked on their own so a
+// heavy feature cannot slip into the first load unnoticed, and a single lazy chunk cannot grow without anyone seeing it.
 import fs from 'node:fs';
 import path from 'node:path';
 import {gzipSync} from 'node:zlib';
-const html=fs.readFileSync('dist/index.html','utf8');
-const entry=html.match(/src="([^"]+\.js)"/)[1];
-const bytes=gzipSync(fs.readFileSync(path.join('dist',entry))).length;
-if(bytes>145000)throw Error(`Initial JavaScript exceeds the 145 KB gzip budget: ${bytes} bytes`);
-console.log(`Initial JavaScript: ${bytes} bytes gzip (budget 145000).`);
+
+// Initial is what the first screen waits for. A lazy chunk is capped one by one (App.tsx, the workspace the desktop
+// window opens right after the entry, is the largest at about 610 KB in 0.3.71), and all JavaScript together is capped
+// so splitting a chunk cannot hide growth. Raise a number only in the change that needs it, and say why there.
+const BUDGET = {initial: 145_000, largestLazy: 650_000, total: 1_850_000};
+const manifestPath = path.join('dist', '.vite', 'manifest.json');
+if (!fs.existsSync(manifestPath)) throw Error(`No build manifest at ${manifestPath}. Run the build first (npm run build).`);
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+const gzip = (file) => gzipSync(fs.readFileSync(path.join('dist', file))).length;
+
+const entries = Object.entries(manifest).filter(([, chunk]) => chunk.isEntry && chunk.file.endsWith('.js'));
+if (!entries.length) throw Error('The build manifest has no JavaScript entry.');
+const names = Object.fromEntries(Object.entries(manifest).map(([key, chunk]) => [chunk.file, chunk.src || chunk.name || key]));
+const initial = new Set();
+const walk = (key) => {
+  const chunk = manifest[key];
+  if (!chunk || initial.has(chunk.file)) return;
+  initial.add(chunk.file);
+  for (const next of chunk.imports || []) walk(next);
+};
+for (const [key] of entries) walk(key);
+
+const lazy = new Set(Object.values(manifest).map((chunk) => chunk.file).filter((file) => file.endsWith('.js') && !initial.has(file)));
+const sized = (files) => [...files].map((file) => ({file, source: names[file], gzip: gzip(file)})).sort((a, b) => b.gzip - a.gzip);
+const initialChunks = sized(initial), lazyChunks = sized(lazy);
+const sum = (list) => list.reduce((n, c) => n + c.gzip, 0);
+const report = {
+  initial: {gzip: sum(initialChunks), budget: BUDGET.initial, chunks: initialChunks},
+  lazy: {gzip: sum(lazyChunks), largest: lazyChunks[0] || null, budgetLargest: BUDGET.largestLazy, count: lazyChunks.length, chunks: lazyChunks},
+  total: {gzip: sum(initialChunks) + sum(lazyChunks), budget: BUDGET.total},
+};
+
+if (process.argv.includes('--json')) console.log(JSON.stringify(report, null, 2));
+else {
+  const kb = (n) => `${(n / 1000).toFixed(1)} KB`;
+  console.log(`Initial JavaScript: ${kb(report.initial.gzip)} gzip in ${initialChunks.length} chunks (budget ${kb(BUDGET.initial)}).`);
+  for (const c of initialChunks) console.log(`  ${kb(c.gzip).padStart(9)}  ${c.file}  ${c.source}`);
+  console.log(`Lazy JavaScript: ${kb(report.lazy.gzip)} gzip in ${lazyChunks.length} chunks; largest ${report.lazy.largest ? `${kb(report.lazy.largest.gzip)} (${report.lazy.largest.source})` : 'none'} (budget ${kb(BUDGET.largestLazy)} each).`);
+  for (const c of lazyChunks.slice(0, 10)) console.log(`  ${kb(c.gzip).padStart(9)}  ${c.file}  ${c.source}`);
+  console.log(`All JavaScript: ${kb(report.total.gzip)} gzip (budget ${kb(BUDGET.total)}).`);
+}
+const failures = [];
+if (report.initial.gzip > BUDGET.initial) failures.push(`Initial JavaScript exceeds the ${BUDGET.initial} byte gzip budget: ${report.initial.gzip} bytes (${initialChunks.map((c) => c.file).join(', ')})`);
+for (const c of lazyChunks) if (c.gzip > BUDGET.largestLazy) failures.push(`Lazy chunk ${c.file} (${c.source}) exceeds the ${BUDGET.largestLazy} byte gzip budget: ${c.gzip} bytes`);
+if (report.total.gzip > BUDGET.total) failures.push(`All JavaScript together exceeds the ${BUDGET.total} byte gzip budget: ${report.total.gzip} bytes`);
+if (failures.length) { console.error(failures.join('\n')); process.exit(1); }

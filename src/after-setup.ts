@@ -1,8 +1,10 @@
 import type { Service } from "./desktop/ai-found";
 
-/** What the last setup step asked for once the workspace opens: the sample subject, the AI to use first, or Settings →
- *  Models for someone who connects later. Kept in this window's storage until the workspace has acted on it. */
-export type AfterSetup = { sample: boolean; ai?: Service; settings?: "Models" };
+/** What the last setup step asked for once the workspace opens: the sample subject and the AI to use first. Someone who
+ *  connects an AI later (`later`) lands on Home like anyone else; Clem asks for a model only when something needs one
+ *  (a message, a visual, a plan), never by opening Settings on its own. Kept in this window's storage until the
+ *  workspace has acted on it. */
+export type AfterSetup = { sample: boolean; ai?: Service; later?: true };
 const KEY = "clem-after-setup";
 export const afterSetup = {
   set(value: AfterSetup) { try { localStorage.setItem(KEY, JSON.stringify(value)); } catch { /* without storage the workspace just opens as usual */ } },

@@ -25,4 +25,6 @@ function pyodide(): Plugin {
   };
 }
 
-export default defineConfig({ base:'./', plugins: [react(), pyodide()], css: { postcss: { plugins: [lightTheme(), glassTheme()] } }, worker: { format: 'es' }, server: { proxy: { '/api': process.env.CLEM_API_ORIGIN || 'http://127.0.0.1:8787' } }, build: { rollupOptions: { output: { manualChunks: { three: ['three'] } } } } });
+// build.manifest: dist/.vite/manifest.json lists every chunk and what imports it, which the performance budget reads
+// (scripts/check-performance-budget.mjs). The desktop package leaves it out (scripts/build-desktop.mjs).
+export default defineConfig({ base:'./', plugins: [react(), pyodide()], css: { postcss: { plugins: [lightTheme(), glassTheme()] } }, worker: { format: 'es' }, server: { proxy: { '/api': process.env.CLEM_API_ORIGIN || 'http://127.0.0.1:8787' } }, build: { manifest: true, rollupOptions: { output: { manualChunks: { three: ['three'] } } } } });

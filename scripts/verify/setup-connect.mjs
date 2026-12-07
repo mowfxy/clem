@@ -65,7 +65,7 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
-  // Nothing on this PC: Google's Gemini comes first, and the step can be left for Settings → Models.
+  // Nothing on this PC: Google's Gemini comes first, and the step can be left for later (the workspace opens on Home).
   {
     const { page, errors } = await setupPage({ claudeInstalled: false, detect: { codex: { signedIn: false }, claude: { signedIn: false } } });
     assert.equal(await page.locator(".first-ai-row h3").first().textContent(), "Gemini");
@@ -74,7 +74,7 @@ try {
     await page.getByLabel(/Start with a sample subject/).uncheck();
     await page.getByRole("button", { name: "I’ll do this later" }).click();
     await page.waitForFunction(() => localStorage.getItem("clem-after-setup"));
-    assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem("clem-after-setup"))), { sample: false, settings: "Models" });
+    assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem("clem-after-setup"))), { sample: false, later: true });
     assert.deepEqual(errors, []);
     await page.close();
   }
@@ -109,5 +109,27 @@ try {
       assert.deepEqual(errors, []);
     } finally { await close(); }
   }
-  console.log("setup connect: detection order, one-click Connect, skip to Models, and the sample subject work");
+  // "I'll do this later" with the sample ticked: the sample is added, but the workspace stays on Home and no Settings opens.
+  {
+    const { page, errors, close } = await openFixture(browser, { port: 5196 });
+    try {
+      await page.evaluate(async () => {
+        localStorage.setItem("clem-after-setup", JSON.stringify({ sample: true, later: true }));
+        const { default: React } = await import("/node_modules/.vite/deps/react.js");
+        const { default: ReactDOM } = await import("/node_modules/.vite/deps/react-dom_client.js");
+        const { default: App } = await import("/src/App.tsx");
+        window.__root.unmount();
+        window.__root = ReactDOM.createRoot(document.getElementById("root"));
+        window.__root.render(React.createElement(App, {}));
+      });
+      await page.waitForFunction(async () => (await import("/src/store.ts")).loadState().then((s) => s.spaces.some((x) => x.sample)));
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator(".settings-dialog").count(), 0, "no Settings window after setup");
+      assert.equal(await page.locator(".sp-sample").count(), 0, "the sample is added, not opened");
+      assert.equal(await page.evaluate(() => localStorage.getItem("clem-after-setup")), null, "acted on once");
+      await page.screenshot({ path: "test-results/setup-connect-later.png" });
+      assert.deepEqual(errors, []);
+    } finally { await close(); }
+  }
+  console.log("setup connect: detection order, one-click Connect, skip to Home, and the sample subject work");
 } finally { await browser.close(); await server.close(); }
