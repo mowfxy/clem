@@ -10,7 +10,7 @@ import { urls } from "../../core/guc/parse.ts";
 import { AUTH_RETRY_MS, PASSWORD_RECHECK_MS, PASSWORD_SAID } from "../../core/guc/password.ts";
 import { active, cronLines } from "../../core/guc/schedule-rules.ts";
 import { ALL_SUBJECTS, type InboxItem, type SettingsPatch, type SubjectView } from "../../core/guc/settings.ts";
-import { saveFiles, saveOne, type SaveStats } from "./check.ts";
+import { noStats, saveFiles, saveOne, type SaveStats } from "./check.ts";
 import { readMessage, type MailMessage } from "./guc-mail.ts";
 import { mirror, type MirrorResult } from "./drive-mirror.ts";
 import { DeviceStore, type FileStore } from "./storage.ts";
@@ -35,7 +35,7 @@ import { TelegramRelay } from "./telegram.ts";
 import type { Backend } from "./db.ts";
 
 const SNAPSHOT_FIRST_MS = 3 * 60_000, SNAPSHOT_EVERY_MS = 6 * 3_600_000;
-const GUC_TABLES = ["guc_courses", "guc_schedule_slots", "guc_announcements", "guc_materials", "guc_grades", "guc_deadlines", "guc_snapshots", "guc_events", "subject_links", "guc_account", "guc_checks", "subject_drive", "guc_corrections"];
+const GUC_TABLES = ["guc_courses", "guc_schedule_slots", "guc_announcements", "guc_materials", "guc_grades", "guc_deadlines", "guc_snapshots", "guc_events", "subject_links", "guc_account", "guc_checks", "subject_drive", "guc_corrections", "guc_too_big"];
 /** The GUC pulse: every 2 minutes it reads only the parts whose pace has come round (guc-sync.ts PACE): mail and
  *  course pages every few minutes, grades every 15, heavy pages rarely. Runs where the engine runs (this PC or the VPS). */
 export const GUC_SYNC_CRON = "*/2 * * * *";
@@ -575,15 +575,18 @@ export class Engine {
     if (files || copy) this.settle(subjectId, files);
     return this.subject(subjectId);
   }
+  /** Waits for the taps to settle, then runs what every change in the burst asked for: a file check if any of them
+   *  wanted one (it copies to Drive too), else the Drive copy. Only the timer restarts; the work asked for adds up. */
   private settle(subjectId: string, files: boolean) {
     const was = this.settling.get(subjectId);
     if (was) clearTimeout(was.timer);
+    const want = { files: files || !!was?.files };
     const timer = setTimeout(() => {
       this.settling.delete(subjectId);
-      void (files ? this.check(subjectId, "rules") : this.copyToDrive(subjectId)).then(() => this.host.changed?.(), (e) => this.host.log("warn", "[guc] settings run failed: " + asGucError(e).kind));
+      void (want.files ? this.check(subjectId, "rules") : this.copyToDrive(subjectId)).then(() => this.host.changed?.(), (e) => this.host.log("warn", "[guc] settings run failed: " + asGucError(e).kind));
     }, SETTLE_MS);
     timer.unref?.();
-    this.settling.set(subjectId, { timer, files: files || !!was?.files });
+    this.settling.set(subjectId, { timer, ...want });
   }
   /** Reads the subject's course now ("Check now") and saves what its rules keep, then its fresh view. */
   async checkNow(subjectId: string, progress?: (p: GucProgress) => void) {
@@ -605,7 +608,7 @@ export class Engine {
     if (trigger === "schedule" && !active(v.settings.check, started)) return null;
     const credentials = await this.signIn();
     const client = new GucClient(credentials, this.http, this.sleep), out: { result?: SyncResult } = {};
-    let stats: SaveStats = { requests: 0, bytes: 0, saved: 0, skipped: 0, deduped: 0, ms: 0 }, drive: MirrorResult | undefined, error: string | undefined;
+    let stats = noStats(), drive: MirrorResult | undefined, error: string | undefined;
     try {
       if (trigger !== "rules") await this.syncCourse(v.course.key, progress, client, out);
       stats = await saveFiles({ db: this.db, owner: this.owner, subjectId, courseKey: v.course.key, rules: v.settings.save, client: () => client, store: this.store });
@@ -620,12 +623,13 @@ export class Engine {
     }
     finally {
       await this.db.query("insert into guc_checks (owner_id, subject_id, trigger, page_changed, requests, bytes, saved, skipped, deduped, uploaded, ms, error) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
-        [this.owner, subjectId, trigger, !!out.result?.changed, client.requests, stats.bytes, stats.saved, stats.skipped, stats.deduped, drive?.uploaded || 0, Date.now() - started, error ?? drive?.error ?? null]);
+        [this.owner, subjectId, trigger, !!out.result?.changed, client.requests, stats.bytes, stats.saved, stats.skipped, stats.deduped, drive?.uploaded || 0, Date.now() - started, error ?? drive?.error ?? (stats.failed ? "storage" : null)]);
       await this.db.query("delete from guc_checks where owner_id = $1 and subject_id = $2 and id not in (select id from guc_checks where owner_id = $1 and subject_id = $2 order by id desc limit 200)", [this.owner, subjectId]);
     }
     this.version++;
     if (stats.saved > 10) await this.db.query("analyze file_objects").catch(() => {});
     this.host.log("info", `[guc] check ${trigger}: ${client.requests} requests, ${stats.bytes} bytes, ${stats.saved} saved, ${stats.deduped} deduped, ${Date.now() - started} ms`);
+    if (stats.failed) this.host.log("warn", `[guc] check ${trigger}: ${stats.failed} file(s) downloaded but not stored: ${stats.storeError}`);
     if (stats.saved || out.result?.events) { this.host.changed?.(); void this.organizer.poke("check").catch(() => {}); }
     return { ...stats, requests: client.requests, ms: Date.now() - started, trigger, pageChanged: !!out.result?.changed, uploaded: drive?.uploaded || 0, drive };
   }
