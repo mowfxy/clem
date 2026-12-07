@@ -5,7 +5,8 @@
 //
 // Conflicts, per item: the newer write wins (an item's own time — a plan's or chat's `updated`, a file's `updated` or
 // `created`, a study set's last attempt — against the operation's `at`). Chat messages are merged by id and never
-// dropped: a message for a chat the other side deleted brings the chat back with it. Deletions are operations too
+// dropped: a message for a chat the other side deleted brings the chat back with it; a new one goes where its time puts
+// it, and a message Clem said by itself on both sides (the same briefing, the same words) is kept once. Deletions are operations too
 // (tombstones with a time), applied only when nothing changed the item after them.
 
 export type WsKind = "space" | "file" | "plan" | "studySet" | "automation";
@@ -16,7 +17,8 @@ export type WsOp = { at: number; by: "worker" | "desktop" } & (
   | { t: "chat"; chat: Record<string, any> }
   /** One message, added or replaced by id; `chat` carries the chat's fields so a missing chat is made with it. */
   | { t: "msg"; chat: Record<string, any>; message: Record<string, any> }
-  | { t: "memory"; value: string }
+  /** The person's memory note; `base` is what it was before this change (older operations have none). */
+  | { t: "memory"; value: string; base?: string }
 );
 /** Operations as the worker keeps them: numbered in order, under the id of its copy (a reinstalled worker starts a new one). */
 export type WsBatch = { id: string; ops: (WsOp & { seq: number })[]; last: number };
@@ -37,13 +39,52 @@ export function itemTime(kind: WsKind | "chat", item: Any): number {
   return n(item.updated);
 }
 const chatFields = (c: Any) => { const { messages: _m, ...rest } = c; return rest; };
+/** The memory note changed on both sides while they were apart: a three-way merge by line against what it was before
+ *  the other side's change (`base`). Lines the other side added are added (after the line they followed), lines it
+ *  removed are removed, and everything this side wrote stays; nobody's edit is lost to whichever arrived last. Without
+ *  a base (an older side) or when this side didn't change it, the other side's note is taken as before. Applying the
+ *  same change twice changes nothing. */
+export function mergeNote(mine: string, theirs: string, base?: string): string {
+  if (base === undefined || mine === base || mine === theirs) return theirs;
+  if (theirs === base) return mine;
+  const lines = (t: string) => t.split(/\r?\n/);
+  const b = lines(base), t = lines(theirs), out = lines(mine);
+  const key = (l: string) => l.trim();
+  const inBase = new Set(b.map(key)), inTheirs = new Set(t.map(key));
+  // Removed there (it was in the base and is gone): removed here too, blank lines aside.
+  const kept = out.filter((l) => !key(l) || inTheirs.has(key(l)) || !inBase.has(key(l)));
+  const have = new Set(kept.map(key));
+  // Added there: placed after the nearest line before it that this side has, else at the end.
+  for (const [i, l] of t.entries()) {
+    if (!key(l) || inBase.has(key(l)) || have.has(key(l))) continue;
+    let at = kept.length;
+    for (let j = i - 1; j >= 0; j--) { const k = kept.findIndex((x) => key(x) === key(t[j])); if (key(t[j]) && k >= 0) { at = k + 1; break; } }
+    kept.splice(at, 0, l); have.add(key(l));
+  }
+  return kept.join("\n");
+}
+/** Words compared loosely (core/main-thread/once.ts sameText, kept here so this file stays dependency-free). */
+const loose = (t: unknown) => String(t ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+/** A message new to a chat goes where its time puts it: what one side said while the other was apart (Telegram on the
+ *  VPS while the laptop was off, the app while the VPS was unreachable) lands among the rest in the order it was said,
+ *  not after everything. Messages without a time, and ties, keep the order they arrived in. */
+function placeMessage(msgs: Any[], m: Any): Any[] {
+  const at = Number(m.at);
+  if (!Number.isFinite(at) || !msgs.length || !(Number(msgs[msgs.length - 1].at) > at)) return [...msgs, m];
+  let i = msgs.length;
+  while (i > 0 && Number(msgs[i - 1].at) > at) i--;
+  return [...msgs.slice(0, i), m, ...msgs.slice(i)];
+}
+/** The same thing Clem said by itself twice: one briefing (`own`) told on both sides while they were apart (the
+ *  lease moved mid-way). The copy arriving second, under another id, is left out, so the thread never shows it twice. */
+const toldTwice = (msgs: Any[], m: Any) => typeof m.own === "string" && m.own && m.role === "assistant" && msgs.some((x) => x.id !== m.id && x.own === m.own && loose(x.content) === loose(m.content));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Applies operations in order. Operations a side already has change nothing, so pulling the same ones twice is safe. */
 export function applyOps<S extends Any>(state: S, ops: WsOp[]): S {
   const s: Any = { ...state };
   for (const op of ops) {
-    if (op.t === "memory") { s.memory = op.value; continue; }
+    if (op.t === "memory") { s.memory = mergeNote(String(s.memory ?? ""), op.value, op.base); continue; }
     if (op.t === "put" || (op.t === "del" && op.kind !== "chat")) {
       const kind = op.kind as WsKind, list: Any[] = Array.isArray(s[LISTS[kind]]) ? s[LISTS[kind]] : [];
       const id = op.t === "put" ? keyOf(kind, op.item) : op.id, i = list.findIndex((x) => keyOf(kind, x) === id);
@@ -69,7 +110,8 @@ export function applyOps<S extends Any>(state: S, ops: WsOp[]): S {
     const m = op.message;
     if (i < 0) { s.chats = [{ ...chatFields(op.chat), messages: [m], updated: Math.max(Number(op.chat.updated) || 0, op.at) }, ...chats]; continue; }
     const c = chats[i], msgs: Any[] = c.messages || [], at = msgs.findIndex((x) => x.id === m.id);
-    const next = at < 0 ? [...msgs, m] : msgs.map((x, j) => (j === at && ((x.at || 0) <= (m.at || op.at)) ? m : x));
+    if (at < 0 && toldTwice(msgs, m)) continue;
+    const next = at < 0 ? placeMessage(msgs, m) : msgs.map((x, j) => (j === at && ((x.at || 0) <= (m.at || op.at)) ? m : x));
     s.chats = chats.map((x, j) => (j === i ? { ...x, messages: next, updated: Math.max(Number(x.updated) || 0, op.at) } : x));
   }
   return s as S;
@@ -94,7 +136,7 @@ export function diffOps(before: Any, after: Any, at: number, by: WsOp["by"]): Ws
   }
   const kept = new Set(((after.chats || []) as Any[]).map((c) => c.id));
   for (const id of was.keys()) if (!kept.has(id)) ops.push({ at, by, t: "del", kind: "chat", id: String(id) });
-  if ((before.memory ?? "") !== (after.memory ?? "")) ops.push({ at, by, t: "memory", value: String(after.memory ?? "") });
+  if ((before.memory ?? "") !== (after.memory ?? "")) ops.push({ at, by, t: "memory", value: String(after.memory ?? ""), base: String(before.memory ?? "") });
   return ops;
 }
 

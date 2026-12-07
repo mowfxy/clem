@@ -138,6 +138,7 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("tgComplete"), system: z.string().max(400_000), user: z.string().max(3_000_000), model: z.string().max(200).optional(), reasoning: z.string().max(40).optional(), source: z.enum(["briefing"]).optional() }),
   z.object({ action: z.literal("tgTool"), tool: z.record(z.string(), z.unknown()) }),
   z.object({ action: z.literal("tgMemory"), text: z.string().max(8000) }),
+  z.object({ action: z.literal("awayReply"), chat: z.string().regex(/^[\w-]{1,100}$/), message: z.string().regex(/^[\w-]{1,100}$/), text: z.string().min(1).max(4000) }),
   z.object({ action: z.literal("tgAskPending") }),
   z.object({ action: z.literal("tgAskApprove"), at: z.number().int().min(0) }),
   z.object({ action: z.literal("tgAskDrop"), at: z.number().int().min(0) }),
@@ -409,6 +410,8 @@ export type DesktopBridge = {
   onCode?: (listener: (event: { id: string; type: "out" | "err" | "status" | "started" | "done"; text?: string; ok?: boolean }) => void) => () => void;
   /** Recolours the Windows caption buttons to sit in the page: normal, or dimmed behind a pop-up. */
   setWindowTone?: (tone: "normal" | "dim" | "light" | "light-dim") => void;
+  /** Which view is open (the main thread or anything else), for where Clem's own messages go (core/presence.ts). */
+  setPresence?: (view: "main" | "other") => void;
   /** Reads, or changes, whether closing keeps Clem running in the tray and whether it starts with Windows. */
   background?: (next?: { keepRunning?: boolean; startWithWindows?: boolean }) => Promise<{ keepRunning: boolean; startWithWindows: boolean }>;
   /** Reads Clem's update state, turns automatic updates on or off, or checks, downloads or installs (desktop/app-update.ts).

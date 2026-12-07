@@ -758,6 +758,10 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // Where the window is, for the morph between home and the main thread (read by handlers bound once per route).
   const placeRef = useRef<"home" | "main" | "other">("other");
   placeRef.current = route !== "/app" || temporaryNext ? "other" : isMain ? "main" : !activeChat && !spaceId ? "home" : "other";
+  // Main hears which view is open; with the window's focus it decides whether Clem's own messages show here only, or
+  // also go to Telegram with a toast (core/presence.ts).
+  const onMainView = placeRef.current === "main";
+  useEffect(() => { desktop?.setPresence?.(onMainView ? "main" : "other"); }, [onMainView]);
   const isTemporary = activeChat ? !!activeChat.temporary : temporaryNext;
   // Leaving a temporary chat deletes it without a word; nothing was ever written to disk.
   const lastChat = useRef<string | null>(null);
@@ -964,6 +968,22 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const conversationTarget=chatId||draftChatId.current;
   const running=conversationTarget in runs;
   const anyRunning=Object.keys(runs).length>0;
+  // An answer in the main thread that finishes while the person isn't looking at it (another view, another window, the
+  // tray) is told as Clem's own messages are: a toast that opens it and the same words on Telegram (desktop/main.ts
+  // awayReply decides with the window's focus). Telegram's own turns are answered there already; Clem's own posts go
+  // through the organizer.
+  const mainRunning=!!mainChat&&mainChat.id in runs;
+  const mainRunWas=useRef(false);
+  useEffect(()=>{
+    const was=mainRunWas.current;mainRunWas.current=mainRunning;
+    if(!was||mainRunning||!desktop)return;
+    const main=mainThreadOf(stateRef.current.chats);if(!main)return;
+    const at=main.messages.map((m)=>m.role).lastIndexOf('assistant'),last=main.messages[at];
+    const asked=main.messages.slice(0,at).reverse().find((m)=>m.role==='user');
+    const text=last?.content.replace(/```(?:clem-card|plan)[^\n]*\n[\s\S]*?```/g,'').trim();
+    if(!last||last.failed||last.own||asked?.via==='telegram'||!text)return;
+    void desktop.invoke({action:'awayReply',chat:main.id,message:last.id,text:text.slice(0,3500)}).catch(()=>{});
+  },[mainRunning]);
   // Clem's own updates (src/desktop/AppUpdate.tsx). Restarting saves the workspace first and waits for running answers.
   const appUpdate=useAppUpdate();
   const installUpdate=async()=>{

@@ -1,5 +1,6 @@
 import { submitSupport } from "./support";
 import { onceEach } from "../core/main-thread/once";
+import { onMainThread, PRESENCE_EVERY_MS } from "../core/presence";
 import { collectDiagnostics, noteEvent, startMainLog } from "./diagnostics";
 import {illustratedPdf} from "./illustrated-pdf";
 import { pageCount } from "./pdf-structure";
@@ -995,6 +996,31 @@ void app.whenReady().then(async () => {
     }).catch((error) => console.warn("[memory] could not save what was learned:", (error as Error).message));
   }
   /**
+   * What the person said on Telegram is learned from as what they type in the app is: the Telegram main thread (the
+   * window's, or the VPS worker's while this PC was off, pulled in with its operations) puts their message in the main
+   * thread marked `via: "telegram"`, and each one is passed to learnFromTurn once, when the workspace is saved here.
+   * The ids already passed are kept in the Vault; the first time, what is there already is only marked, not learned.
+   */
+  const telegramLearned = new Map<string, Promise<unknown>>();
+  function learnTelegram(owner: string, state: unknown) {
+    const main = (state as { chats?: { id: string; kind?: string; messages?: { id: string; role: string; content?: string; via?: string; at?: number }[] }[] } | null)?.chats?.find((c) => c.kind === "main");
+    if (!main?.messages?.some((m) => m.via === "telegram")) return;
+    const model = (state as { organizer?: { model?: string } }).organizer?.model;
+    const job = (telegramLearned.get(owner) || Promise.resolve()).then(async () => {
+      const key = "tg-learned-" + owner, done = await vault.read<string[] | null>(key, null);
+      const msgs = main.messages || [], theirs = msgs.filter((m) => m.role === "user" && m.via === "telegram" && typeof m.content === "string");
+      if (!done) { await vault.write(key, theirs.map((m) => m.id).slice(-300)); return; }
+      const seen = new Set(done), fresh = theirs.filter((m) => !seen.has(m.id));
+      if (!fresh.length) return;
+      await vault.write(key, [...done, ...fresh.map((m) => m.id)].slice(-300));
+      for (const m of fresh) {
+        const before = msgs.slice(0, msgs.indexOf(m)).reverse().find((x) => x.role === "assistant")?.content || "";
+        learnFromTurn(owner, PROFILE_SCOPE, "tg-" + m.id, "chat:" + main.id, m.content!, model, before);
+      }
+    }).catch((error) => console.warn("[memory] telegram:", (error as Error).message));
+    telegramLearned.set(owner, job);
+  }
+  /**
    * Memory as topics (desktop/memory.ts topicsFrom). The first time, the memory as it was goes to its own file before
    * anything is written, for 30 days. Any failure leaves the file as it was, and Clem keeps working from it: old records
    * are read like any others. A PC on an older Clem can send more old records at any time, so this runs before each sync.
@@ -1193,7 +1219,7 @@ void app.whenReady().then(async () => {
     if(url.pathname==='/api/local/state'||/^\/api\/local\/files\/[a-zA-Z0-9_-]{1,100}$/.test(url.pathname)){
       try{const user=await auth.user();if(!user)return Response.json({error:'Sign in first.'},{status:401});if(request.headers.get('X-Clem-Owner')!==user.id)return Response.json({error:'Account changed.'},{status:409});
       if(backups.restoring&&request.method!=='GET')return Response.json({error:'Restoring a backup. Clem reloads in a moment.'},{status:423});
-      if(url.pathname.endsWith('/state')){if(request.method==='GET')return Response.json(await disk.readState(user.id));if(request.method==='PUT'){const value=await request.json();await disk.writeState(user.id,value);vpsManagers.get(user.id)?.pushWorkspace(false,value).catch(()=>{});return Response.json({ok:true});}}
+      if(url.pathname.endsWith('/state')){if(request.method==='GET')return Response.json(await disk.readState(user.id));if(request.method==='PUT'){const value=await request.json();await disk.writeState(user.id,value);learnTelegram(user.id,value);vpsManagers.get(user.id)?.pushWorkspace(false,value).catch(()=>{});return Response.json({ok:true});}}
       else {const id=url.pathname.split('/').at(-1)!;if(request.method==='GET'){let file=await blobs.readFile(user.id,id).catch(()=>null);
         // A CMS file the VPS worker saved: its bytes through the worker's engine, kept here like any file.
         if(!file&&id.startsWith('guc_')&&vpsManagers.has(user.id)){const f=await(await engineFor(user.id)).file(id.slice(4)).catch(()=>null);if(f){file=await readDiskFile(f.path);await blobs.writeFile(user.id,id,new Uint8Array(file)).catch(()=>{});}}
@@ -1448,6 +1474,46 @@ void app.whenReady().then(async () => {
     return vpsSet.get(owner)!;
   };
   routerFor = async (owner) => (await vpsConfigured(owner) ? vpsFor(owner).router() : undefined);
+  // ---------- Where the person is (core/presence.ts) ----------
+  // The window says which view is open (`clem:presence`); main adds whether the window is focused and on screen, and
+  // passes the result to whichever engine runs Clem's jobs: this PC's organizer, and the VPS worker's through its RPC.
+  // Looking at the main thread: what Clem says by itself shows there only. Anywhere else (tray, minimized, another app,
+  // another view): Telegram and a toast. Repeated every PRESENCE_EVERY_MS, so a report that stops (Clem closed, the PC
+  // asleep) lapses on the worker, which then uses Telegram only.
+  let viewIsMain = false;
+  const presenceNow = () => ({ main: !window.isDestroyed() && onMainThread({ focused: window.isFocused(), visible: window.isVisible(), minimized: window.isMinimized(), view: viewIsMain ? "main" : "other" }) });
+  const tellPresence = async (again = false) => {
+    const owner = (await auth.user(false).catch(() => null))?.id;
+    if (!owner) return;
+    const p = presenceNow();
+    const local = engines.get(owner);
+    if (local) void local.then((e) => e.organizer.present(p)).catch(() => {});
+    vpsManagers.get(owner)?.presence(p, again);
+  };
+  for (const ev of ["focus", "blur", "show", "hide", "minimize", "restore"] as const) window.on(ev as "focus", () => void tellPresence());
+  setInterval(() => void tellPresence(true), PRESENCE_EVERY_MS).unref();
+  ipcMain.on("clem:presence", (event, p) => {
+    if (event.sender !== window.webContents) return;
+    viewIsMain = p?.view === "main";
+    void tellPresence();
+  });
+  /** An answer in the main thread finished while the person wasn't looking at it (the window asks, `awayReply`): a
+   *  toast that opens it, and the same words on Telegram, once per message. Only this PC sends it: the answer was
+   *  written here. Looking at the main thread now: nothing (they see it). */
+  const awayTold = new Set<string>();
+  const awayReply = async (owner: string, r: { chat?: unknown; message?: unknown; text?: unknown }) => {
+    const chat = String(r.chat || ""), message = String(r.message || ""), text = String(r.text || "").trim();
+    if (!/^[\w-]{1,100}$/.test(chat) || !/^[\w-]{1,100}$/.test(message) || !text) return { sent: false };
+    if (presenceNow().main || awayTold.has(message)) return { sent: false };
+    awayTold.add(message);
+    const engine = await rawEngineFor(owner);
+    const s = await engine.organizer.settings();
+    engine.organizer.present(presenceNow());
+    // As every message Clem says in the main thread: once per key and channel, Telegram only while paired. The person
+    // asked, so quiet hours don't hold it (loud).
+    const got = await engine.organizer.push("reply:" + message, "Clem", text, { chat, message }, s, { channels: ["push", "telegram"], loud: true });
+    return { sent: got === "sent" };
+  };
   /** CMS files brought from the VPS worker for viewing, per owner and file (see engineFor's `file`). */
   const remoteFiles = new Map<string, Promise<import("../core/guc/hub").HubFile & { path: string }>>();
   /** The engine the window's requests reach: the worker's (through the tunnel) while it runs Clem's jobs, else this
@@ -1876,6 +1942,7 @@ void app.whenReady().then(async () => {
       if (request.action === "tgComplete") return engineHost(user.id).complete!({ system: request.system, user: request.user, model: request.model, reasoning: request.reasoning, source: request.source === "briefing" ? "briefing" : "telegram" });
       if (request.action === "tgTool") return runThreadTool(await threadCtx(user.id, engine), request.tool);
       if (request.action === "tgMemory") return mainMemory(user.id, String(request.text || ""));
+      if (request.action === "awayReply") return awayReply(user.id, request);
       if (request.action === "tgAskPending" || request.action === "tgAskApprove" || request.action === "tgAskDrop") {
         const askKey = "tg-vps-ask-" + user.id;
         const asks = heldAsk({ get: () => vault.read<VpsAsk | undefined>(askKey, undefined), set: async (a) => { if (a) await vault.write(askKey, a); else await vault.remove(askKey); } },
