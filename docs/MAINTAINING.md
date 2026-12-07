@@ -10,6 +10,8 @@ Owner and release tasks: building the installer, deploying the website and accou
 
 **Updates:** installed copies of Clem update themselves from the newest release (`desktop/app-update.ts`; on or off in Settings → General → Updates). Every release must carry three files from `release/`: the EXE, `latest.yml` (version and SHA-512, which Clem checks before installing) and the `.exe.blockmap` (smaller downloads). The release must be marked Latest and not a pre-release, because Clem reads `releases/latest/download/latest.yml`. `npm run installer:release` refuses to update the website until `latest.yml` is live. `node scripts/verify/update-flow.mjs` runs a copy of the packaged build against a local feed: it checks that a mismatched download is refused and the real one is verified, and it stops before installing.
 
+**Release status:** in the same pull request that points the download at a new version, rewrite "Current release" at the top of [PRODUCTION-STATUS.md](PRODUCTION-STATUS.md): version, date, installer size and SHA-256 (from `public/desktop-release.json`), signing, what changed since the last status, and what was and wasn't checked. The previous status moves to the history below it only if it says something the new one doesn't.
+
 The website's download page reads `public/desktop-release.json`. Releases are published at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases).
 
 ## Website and account service

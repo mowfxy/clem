@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAIN_LOG, noteEvent, startMainLog } from "../../desktop/diagnostics.ts";
+import { flushMainLog, MAIN_LOG, noteEvent, startMainLog } from "../../desktop/diagnostics.ts";
 
 test("a closed console pipe never crashes Clem, and the warning still reaches its log", async () => {
   const dir = await mkdtemp(join(tmpdir(), "clem-log-"));
@@ -22,6 +22,7 @@ test("a closed console pipe never crashes Clem, and the warning still reaches it
     // The same failure raised later, as the stream's error event, is not an uncaught exception either.
     assert.ok(process.stderr.listenerCount("error") > 0 && process.stdout.listenerCount("error") > 0);
     assert.doesNotThrow(() => process.stderr.emit("error", Object.assign(Error("EPIPE"), { code: "EPIPE" })));
+    await flushMainLog();
     const log = await readFile(join(dir, MAIN_LOG), "utf8");
     assert.match(log, /update: checking/);
     assert.match(log, /an error/);

@@ -62,7 +62,8 @@ await cp("node_modules/katex/dist/fonts", "desktop-dist/katex/fonts", { recursiv
 await copyFile("desktop/preload.cjs", "desktop-dist/preload.cjs");
 await copyFile("desktop/capture-preload.cjs", "desktop-dist/capture-preload.cjs");
 await mkdir("desktop-package/desktop", { recursive: true });
-await cp("dist", "desktop-package/dist", { recursive: true });
+// The build manifest (dist/.vite) is only for the performance budget; the app never reads it.
+await cp("dist", "desktop-package/dist", { recursive: true, filter: (source) => !/[\\/]\.vite([\\/]|$)/.test(source) });
 await cp("desktop-dist", "desktop-package/desktop-dist", { recursive: true });
 await mkdir("desktop-package/licenses",{recursive:true});
 await copyFile("vendor/kinetra/LICENSE","desktop-package/licenses/kinetra.txt");

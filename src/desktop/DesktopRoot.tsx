@@ -354,7 +354,7 @@ function SetupContent() {
                   </button>
                 )}
                 {step === 3 && (
-                  <button disabled={busy} onClick={() => void run(() => move(4, async () => { afterSetup.set({ sample, settings: "Models" }); await save(4); }))}>
+                  <button disabled={busy} onClick={() => void run(() => move(4, async () => { afterSetup.set({ sample, later: true }); await save(4); }))}>
                     I’ll do this later
                   </button>
                 )}
