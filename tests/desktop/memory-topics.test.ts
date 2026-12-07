@@ -41,11 +41,11 @@ test("what is stored and sent is far shorter than the old sentences", () => {
   const state = learnMemories(base, [
     { key: "Answer style", text: "short answers; no bullet points", kind: "preference", about: "user" },
     { key: "Studies", text: "2nd-year physics", kind: "fact", about: "user" },
-    { key: "Entropy", text: "mixes up ΔS and ΔH", kind: "fact", about: "space" },
+    { key: "Entropy", text: "uses ΔS = q_rev/T notation", kind: "fact", about: "space" },
   ], chat("a"));
   state.records.forEach((m) => { m.scope = m.scope === "chat:a" ? "subject:phys" : m.scope; });
   const lines = memoryLines(retrieveMemory(state, "subject:phys", "anything", { now: Date.parse("2026-09-02") }), "subject:phys");
-  assert.equal(lines, "How the user wants answers (follow these every time unless they ask otherwise now):\n- Answer style: inferred: short answers; no bullet points\nAbout the user:\n- Studies: inferred: 2nd-year physics\nThis subject:\n- Entropy: inferred: mixes up ΔS and ΔH");
+  assert.equal(lines, "How the user wants answers (follow these every time unless they ask otherwise now):\n- Answer style: inferred: short answers; no bullet points\nAbout the user:\n- Studies: inferred: 2nd-year physics\nThis subject:\n- Entropy: inferred: uses ΔS = q_rev/T notation");
   assert.ok(!/learned from conversation|confirmed|2026-/.test(lines));
   assert.match(extractionInstructions, /Never write "The user"/);
   assert.ok(!/one sentence/.test(extractionInstructions));
@@ -166,7 +166,7 @@ test("a dated note stops applying on its own; the rest of the topic stays", () =
 
 test("editing, renaming, moving and sharing a topic", () => {
   const ctx = chat("a");
-  let state = learnMemories(base, [{ key: "Entropy", text: "mixes up ΔS", kind: "fact", about: "space" }], { ...ctx, scope: "subject:a" });
+  let state = learnMemories(base, [{ key: "Entropy", text: "mixes up ΔS", kind: "fact", about: "space" }], { ...ctx, scope: "subject:a", explicit: true });
   const id = state.records[0].id;
   state = updateMemory(state, id, { text: "mixes up ΔS; fine with ΔH", topic: "Entropy basics" }, "2026-09-02T00:00:00.000Z");
   assert.deepEqual(topics(state), [["Entropy basics", "mixes up ΔS; fine with ΔH"]]);
