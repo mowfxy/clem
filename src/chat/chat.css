@@ -34,6 +34,10 @@
 /* Selecting across a formula paints one even band over it, not a box per KaTeX piece at its own height
    (src/chat/math-selection.ts); the colour is the app's selection colour (src/premium.css). */
 .katex ::selection,.katex::selection{background:transparent}
+/* While a drag that began in one message's text is under way, nothing else in the chat can be selected, so the
+   highlight cannot leap into the next message (src/chat/math-selection.ts sets and clears data-selecting). */
+.messages[data-selecting],.messages[data-selecting] .message:not([data-selecting]){-webkit-user-select:none;user-select:none}
+.messages[data-selecting] .message[data-selecting] .message-text{-webkit-user-select:text;user-select:text}
 .katex[data-selected]{background:#6a9bcc4d}
 .katex-display>.katex>.katex-html{width:fit-content;margin-inline:auto}
 .katex-display>.katex[data-selected]{background:none}

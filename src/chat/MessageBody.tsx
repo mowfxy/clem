@@ -7,7 +7,7 @@ import { driveKind, type DriveRef } from '../../core/drive-search';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
+import rehypeKatex from './katex-source';
 import 'katex/dist/katex.min.css';
 import 'katex/contrib/mhchem';
 import 'katex/contrib/copy-tex';

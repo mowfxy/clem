@@ -1,7 +1,7 @@
 /* Every pop-up shares one soft, deep shadow from behind. Only the small menus open instantly; dialogs, toasts and windows keep their own entrances. */
 :root{--pop-shadow:0 16px 48px #000000b3,0 4px 14px #00000080;--pop-shadow-lg:0 28px 90px #000000c7,0 8px 24px #00000080}
 :is(.popover,.chat-options,.unified-picker-panel,.slash-menu,.review-menu,.fp-menu,.sp-menu-list){box-shadow:var(--pop-shadow)!important;animation:none!important;transition:none!important}
-:is(.toast,.adm-toast,.reply-pick,.fp-flash,.fp-working){box-shadow:var(--pop-shadow)!important}
+:is(.toast,.adm-toast,.fp-flash,.fp-working){box-shadow:var(--pop-shadow)!important}
 .adm-drawer{box-shadow:var(--pop-shadow-lg)!important}
 /* Small menus, one look everywhere (after Claude's): a quiet raised sheet sized to its words, compact 28px rows, soft hover, inset hairline
    separators, muted shortcut hints on the right, a soft red for destructive rows. */
