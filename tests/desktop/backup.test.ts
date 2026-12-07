@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { backupDue, expired, extractBackup, previewBackup, readHeader, safeEntryName } from "../../desktop/backup.ts";
-import { BackupService, type DriveBackups } from "../../desktop/backup-service.ts";
+import { backupDue, expired, extractBackup, isEmptyWorkspace, previewBackup, readHeader, safeEntryName } from "../../desktop/backup.ts";
+import { BackupService, readEditsScript, writeEditsScript, type DriveBackups, type EditStore } from "../../desktop/backup-service.ts";
 
 const OWNER = "owner-1";
 const workspace = {
@@ -18,7 +18,42 @@ const workspace = {
 };
 const edits: [string, unknown][] = [["clem-document-f2", { revision: 2, content: { text: "edited" } }], [`clem-workflow:${OWNER}:plan1`, { signature: "x", tasks: [], updatedAt: 1 }]];
 
-async function setup() {
+/**
+ * The window's IndexedDB ("keyval-store"), shared by every account on the PC, as far as the backup scripts use it: the
+ * real scripts run against it. A transaction's writes land together when it completes, or not at all when it fails.
+ */
+function fakeWindow(entries: Map<string, unknown>) {
+  const state = { entries, failWrite: false as false | string };
+  const request = <T,>(fn: () => T) => { const r: any = {}; queueMicrotask(() => { try { r.result = fn(); r.onsuccess?.(); } catch (e) { r.error = e; r.onerror?.(); } }); return r; };
+  const db = {
+    close() {},
+    transaction(_name: string, mode: string) {
+      const staged = new Map(state.entries), tx: any = {};
+      const store = {
+        getAllKeys: () => request(() => [...staged.keys()]),
+        getAll: () => request(() => [...staged.values()]),
+        delete: (k: string) => { if (mode !== "readwrite") throw Error("readonly"); staged.delete(k); },
+        put: (v: unknown, k: string) => { if (mode !== "readwrite") throw Error("readonly"); staged.set(k, structuredClone(v)); },
+      };
+      tx.objectStore = () => store;
+      setTimeout(() => {
+        if (mode === "readwrite" && state.failWrite) { tx.error = Error(state.failWrite); tx.onerror?.(); return; }
+        if (mode === "readwrite") { state.entries.clear(); for (const [k, v] of staged) state.entries.set(k, v); }
+        tx.oncomplete?.();
+      }, 1);
+      return tx;
+    },
+  };
+  const indexedDB = { open: () => request(() => db) };
+  const run = (script: string) => new Function("indexedDB", "return " + script)(indexedDB) as Promise<any>;
+  const store: EditStore = {
+    read: async (owner, files) => JSON.parse(await run(readEditsScript(owner, files))),
+    write: async (owner, list, files) => { await run(writeEditsScript(owner, list, files)); },
+  };
+  return { state, store };
+}
+
+async function setup(shared?: Map<string, unknown>) {
   const root = await mkdtemp(join(tmpdir(), "clem-backup-test-"));
   const account = join(root, "Accounts", OWNER);
   await mkdir(join(account, "Files"), { recursive: true });
@@ -29,7 +64,8 @@ async function setup() {
   for (let i = 0; i < big.length; i++) big[i] = (i * 7919) % 251;
   await writeFile(join(account, "Files", "f2.blob"), big);
   const store = new Map<string, unknown>();
-  const idb = { entries: new Map(edits) };
+  const window = fakeWindow(shared || new Map(edits));
+  const idb = window.state;
   let reloads = 0;
   const drive = new Map<string, { name: string; bytes: Buffer; trashed?: boolean }>();
   const fakeDrive: DriveBackups = {
@@ -43,7 +79,7 @@ async function setup() {
   const service = new BackupService({
     vault: { read: async (k, f) => (store.has(k) ? structuredClone(store.get(k)) : f) as any, write: async (k, v) => { store.set(k, structuredClone(v)); } },
     root, temp: join(root, "temp"), app: "0.0.0-test", drive: fakeDrive,
-    edits: { read: async () => [...idb.entries], write: async (_owner, entries) => { idb.entries = new Map(entries); } },
+    edits: window.store,
     reload: () => { reloads++; },
   });
   return { root, account, service, idb, drive, state: () => ({ held: service.restoring, reloads }), big };
@@ -176,4 +212,183 @@ test("a local folder keeps the newest backups; the schedule and entry names", as
   assert.deepEqual(expired([{ name: "Clem backup 2026-01-01 0000.clembackup", at: 1 }, { name: "Clem backup 2026-01-02 0000.clembackup", at: 2 }, { name: "Clem before restore 2026-01-01 0000.clembackup", at: 3 }], 1).map((x) => x.at), [1]);
   for (const bad of ["../x", "a/../b", "C:/x", "a\\b", "", "a//b", "con."]) assert.equal(safeEntryName(bad), false, bad);
   assert.equal(safeEntryName("account/Files/abc.blob"), true);
+});
+
+test("a restore uses the backup that was previewed, and nothing else", async () => {
+  const { root, account, service } = await setup();
+  try {
+    const target = join(root, "Backups");
+    await service.configure(OWNER, { destination: { kind: "folder", path: target }, passphrase: "correct horse battery" });
+    const made = await service.backupNow(OWNER);
+    await writeFile(join(account, "workspace.json"), JSON.stringify({ ...workspace, chats: [] }));
+    const item = { source: "folder" as const, path: made.path };
+    // The window previewed a different backup (made at another time) than the one now asked for.
+    await assert.rejects(service.restore(OWNER, item, undefined, true, made.summary.createdAt - 60_000), /isn't the backup you looked at/);
+    assert.equal(JSON.parse(await readFile(join(account, "workspace.json"), "utf8")).chats.length, 0, "nothing was replaced");
+    assert.equal(service.restoring, false);
+    const done = await service.restore(OWNER, item, undefined, true, made.summary.createdAt);
+    assert.equal("restored" in done && done.restored, true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a workspace with only skills, visuals, plans or memory is not empty: restoring over it asks and copies it first", async () => {
+  const blank = { name: "Thinker", memory: "", quiet: false, chats: [], spaces: [], files: [], skills: [], visuals: [], automations: [], studySets: [], plans: [] };
+  assert.equal(isEmptyWorkspace(null), true);
+  assert.equal(isEmptyWorkspace(blank), true);
+  assert.equal(isEmptyWorkspace({ ...blank, skills: [{ id: "s" }] }), false);
+  assert.equal(isEmptyWorkspace({ ...blank, visuals: [{ id: "v" }] }), false);
+  assert.equal(isEmptyWorkspace({ ...blank, plans: [{ id: "p" }] }), false);
+  assert.equal(isEmptyWorkspace({ ...blank, somethingNewer: [1] }), false, "a list a newer Clem adds counts too");
+  assert.equal(isEmptyWorkspace({ ...blank, memory: "Likes biology" }), false);
+  assert.equal(isEmptyWorkspace("not a workspace"), false, "when unsure, it is not called empty");
+
+  const { root, account, service } = await setup();
+  try {
+    await service.configure(OWNER, { destination: { kind: "folder", path: join(root, "Backups") }, passphrase: "correct horse battery" });
+    const made = await service.backupNow(OWNER);
+    const item = { source: "folder" as const, path: made.path };
+    const onlySkills = { ...blank, skills: [{ id: "sk1", name: "Cite sources" }], visuals: [{ id: "v1", title: "Cell" }] };
+    await writeFile(join(account, "workspace.json"), JSON.stringify(onlySkills));
+    const asked = await service.restore(OWNER, item, undefined, false);
+    assert.equal("confirm" in asked && asked.confirm, true, "skills and visuals are asked about");
+    assert.equal((asked as any).current.skills, 1);
+    const done = await service.restore(OWNER, item, undefined, true);
+    assert.ok("safety" in done && done.safety, "and copied before they are replaced");
+    service.reloaded();
+    const check = join(root, "check");
+    await extractBackup(done.safety!, "correct horse battery", check);
+    assert.deepEqual(JSON.parse(await readFile(join(check, "account", "workspace.json"), "utf8")).skills, onlySkills.skills);
+
+    // A workspace file that doesn't read: treated as something, asked about and copied as it is.
+    await writeFile(join(account, "workspace.json"), "{ half a fil");
+    const unsure = await service.preview(OWNER, item);
+    assert.equal(unsure.current.empty, false);
+    assert.equal((unsure.current as any).unreadable, true);
+    assert.equal("fileIds" in unsure.current, false);
+    assert.equal("confirm" in (await service.restore(OWNER, item, undefined, false)), true);
+    const again = await service.restore(OWNER, item, undefined, true);
+    service.reloaded();
+    const check2 = join(root, "check2");
+    await extractBackup((again as any).safety, "correct horse battery", check2);
+    assert.equal(await readFile(join(check2, "account", "workspace.json"), "utf8"), "{ half a fil");
+
+    // No workspace file, but files of its own in the folder: not empty either.
+    await rm(join(account, "workspace.json"));
+    assert.equal((await service.preview(OWNER, item)).current.empty, false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("two accounts on one PC: each backs up and restores only its own document edits", async () => {
+  const OTHER = "owner-2";
+  // One IndexedDB for the whole Windows profile, holding both accounts' edits; owner-2's workspace has file g1.
+  const shared = new Map<string, unknown>([
+    ...edits,
+    ["clem-document-g1", { revision: 4, content: { text: "owner-2's essay" } }],
+    [`clem-workflow:${OTHER}:plan9`, { signature: "y", tasks: [], updatedAt: 2 }],
+    [`clem-source:${OTHER}:g1`, { text: "cached" }],
+    ["clem-ocr:k:1", "page text"],
+  ]);
+  const { root, account, service } = await setup(shared);
+  try {
+    const otherAccount = join(root, "Accounts", OTHER);
+    await mkdir(otherAccount, { recursive: true });
+    await writeFile(join(otherAccount, "workspace.json"), JSON.stringify({ ...workspace, files: [{ id: "g1", name: "Essay.docx", size: 1, type: "x", created: 1 }] }));
+    await service.configure(OWNER, { destination: { kind: "folder", path: join(root, "Backups") }, passphrase: "correct horse battery" });
+    const made = await service.backupNow(OWNER);
+    assert.equal(made.summary.edits, 2, "owner-1's backup holds its own edit and checkpoint, not owner-2's");
+    const dir = join(root, "look");
+    await extractBackup(made.path, "correct horse battery", dir);
+    const held = JSON.parse(await readFile(join(dir, "indexeddb.json"), "utf8")).entries.map(([k]: [string]) => k).sort();
+    assert.deepEqual(held, ["clem-document-f2", `clem-workflow:${OWNER}:plan1`]);
+
+    // owner-1 edits a document, then restores: its edit goes back to the backup's, owner-2's are untouched.
+    shared.set("clem-document-f2", { revision: 9, content: { text: "newer" } });
+    shared.set("clem-document-f1", { revision: 1, content: { text: "f1 edit made after the backup" } });
+    await service.restore(OWNER, { source: "folder", path: made.path }, undefined, true);
+    service.reloaded();
+    assert.deepEqual(shared.get("clem-document-f2"), { revision: 2, content: { text: "edited" } });
+    assert.equal(shared.has("clem-document-f1"), false, "this account's edits not in the backup are cleared");
+    assert.deepEqual(shared.get("clem-document-g1"), { revision: 4, content: { text: "owner-2's essay" } });
+    assert.ok(shared.has(`clem-workflow:${OTHER}:plan9`));
+    assert.ok(shared.has(`clem-source:${OTHER}:g1`));
+    assert.ok(shared.has("clem-ocr:k:1"));
+
+    // A backup made before edits were kept per account held every account's documents. Restoring it as owner-1 puts
+    // back only the documents of the workspace it restores, and never owner-2's.
+    const vault = new Map<string, unknown>([["backup-pass-" + OWNER, "correct horse battery"]]);
+    const legacy = new BackupService({
+      vault: { read: async (k, f) => (vault.has(k) ? vault.get(k) : f) as any, write: async (k, v) => { vault.set(k, v); } },
+      root, temp: join(root, "temp2"), app: "0.3.70", drive: {} as DriveBackups,
+      edits: { read: async () => [...shared], write: async () => {} },
+      reload: () => {},
+    });
+    shared.set("clem-document-g1", { revision: 5, content: { text: "owner-2 at backup time" } });
+    await legacy.configure(OWNER, { destination: { kind: "folder", path: join(root, "Old") } });
+    const old = await legacy.backupNow(OWNER);
+    shared.set("clem-document-g1", { revision: 6, content: { text: "owner-2 now" } });
+    service.allowFolder(join(root, "Old"));
+    await service.restore(OWNER, { source: "folder", path: old.path }, undefined, true);
+    service.reloaded();
+    assert.deepEqual(shared.get("clem-document-g1"), { revision: 6, content: { text: "owner-2 now" } }, "owner-2's edit is not rolled back by owner-1's old backup");
+    assert.deepEqual(shared.get("clem-document-f2"), { revision: 2, content: { text: "edited" } });
+    assert.deepEqual(JSON.parse(await readFile(join(account, "workspace.json"), "utf8")), workspace);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a restore whose document edits fail is undone, says so, and can be tried again", async () => {
+  const { root, account, service, idb, state } = await setup();
+  try {
+    await service.configure(OWNER, { destination: { kind: "folder", path: join(root, "Backups") }, passphrase: "correct horse battery" });
+    const made = await service.backupNow(OWNER);
+    const changed = { ...workspace, chats: [...workspace.chats, { id: "c2", title: "Newer chat", spaceId: null, updated: 9, messages: [] }] };
+    await writeFile(join(account, "workspace.json"), JSON.stringify(changed));
+    idb.entries.set("clem-document-f2", { revision: 7, content: { text: "newer edit" } });
+    const before = new Map(idb.entries);
+    const item = { source: "folder" as const, path: made.path };
+
+    idb.failWrite = "QuotaExceededError";
+    await assert.rejects(service.restore(OWNER, item, undefined, true), /didn't finish.*QuotaExceededError.*put back as it was.*Try again/);
+    assert.deepEqual(JSON.parse(await readFile(join(account, "workspace.json"), "utf8")), changed, "the old workspace is back");
+    assert.deepEqual(idb.entries, before, "and so are its edits");
+    assert.equal(state().held, false, "saving is allowed again");
+    assert.equal(state().reloads, 0, "a failed restore doesn't reload as if it worked");
+    assert.deepEqual(await readdir(join(root, "Accounts")), [OWNER], "no staging or replaced folders are left behind");
+    assert.equal((await service.status(OWNER)).running, false);
+
+    idb.failWrite = false;
+    const done = await service.restore(OWNER, item, undefined, true);
+    assert.equal("restored" in done && done.restored, true);
+    assert.deepEqual(JSON.parse(await readFile(join(account, "workspace.json"), "utf8")), workspace);
+    assert.deepEqual(idb.entries.get("clem-document-f2"), { revision: 2, content: { text: "edited" } });
+    assert.equal(state().reloads, 1);
+    assert.deepEqual(await readdir(join(root, "Accounts")), [OWNER]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a restore that can't read the window's edits changes nothing", async () => {
+  const { root, account, service, idb } = await setup();
+  try {
+    await service.configure(OWNER, { destination: { kind: "folder", path: join(root, "Backups") }, passphrase: "correct horse battery" });
+    const made = await service.backupNow(OWNER);
+    await writeFile(join(account, "workspace.json"), JSON.stringify({ ...workspace, chats: [] }));
+    (service as any).edits = { read: async () => { throw Error("Open Clem and try again."); }, write: async () => { throw Error("unreachable"); } };
+    await assert.rejects(service.restore(OWNER, { source: "folder", path: made.path }, undefined, true), /Nothing was restored/);
+    assert.equal(JSON.parse(await readFile(join(account, "workspace.json"), "utf8")).chats.length, 0);
+    assert.equal(service.restoring, false);
+    assert.ok(idb.entries.size);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("status says a scheduled backup is running only while it runs", async () => {
+  const { root, service } = await setup();
+  try {
+    await service.configure(OWNER, { destination: { kind: "folder", path: join(root, "Backups") }, passphrase: "correct horse battery", schedule: "daily" });
+    const tick = service.tick(OWNER);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await service.status(OWNER)).running, true, "the settings page sees it start");
+    await tick;
+    const after = await service.status(OWNER);
+    assert.equal(after.running, false, "and sees it finish, so \"Backing up…\" ends");
+    assert.ok(after.last?.at);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

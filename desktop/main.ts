@@ -362,7 +362,7 @@ void app.whenReady().then(async () => {
   };
   const backups=new BackupService({
     vault, root:workspaceRoot, temp:join(app.getPath("temp"),"Clem","backups"), app:app.getVersion(), drive:driveLive,
-    edits:{read:async(owner)=>JSON.parse(await inWindow(readEditsScript(owner))),write:async(owner,entries)=>{await inWindow(writeEditsScript(owner,entries));}},
+    edits:{read:async(owner,files)=>JSON.parse(await inWindow(readEditsScript(owner,files))),write:async(owner,entries,files)=>{await inWindow(writeEditsScript(owner,entries,files));}},
     reload:()=>{if(!window.isDestroyed())window.webContents.reload();},
   });
   // Scheduled backups run from here, so they keep happening while Clem sits in the tray.
@@ -381,7 +381,7 @@ void app.whenReady().then(async () => {
     if(!process.env.CLEM_CODEX_EXECUTABLE)void codexEngine.update(force);
     const failed=(error:unknown)=>console.warn('Engine update:',(error as Error)?.message||error);
     void daily(local,'claude',async()=>{await (await claudeFor(owner)).update();for(const provider of await claudes.all(owner))provider.forget();}).catch(failed);
-    void daily(local,'grok',async()=>{const grok=await grokFor(owner);if(!(await grok.status()).installed)return;await installCli('grok');for(const provider of await groks.all(owner))provider.forget();}).catch(failed);
+    void daily(local,'grok',async()=>{const grok=await grokFor(owner);if(!(await grok.status()).installed)return;await installCli('grok',{update:true});for(const provider of await groks.all(owner))provider.forget();}).catch(failed);
     void daily(local,'antigravity',async()=>{if(await antigravityEngine.update())for(const provider of await antigravities.all(owner))provider.forget();}).catch(failed);
   };
   // The first Grok account uses Grok's own home (~/.grok); each added one has its own GROK_HOME.
@@ -2211,7 +2211,7 @@ void app.whenReady().then(async () => {
       return { items: await backups.list(user.id, request.from === "drive" ? { kind: "drive" } : undefined) };
     }
     if (request.action === "backupPreview") return backups.preview(user.id, request.item, request.passphrase);
-    if (request.action === "backupRestore") return backups.restore(user.id, request.item, request.passphrase, request.confirmed);
+    if (request.action === "backupRestore") return backups.restore(user.id, request.item, request.passphrase, request.confirmed, request.expected);
     if (request.action === "shareSave") {
       const folder = join(app.getPath("downloads"), "Clem");
       await mkdir(folder, { recursive: true });

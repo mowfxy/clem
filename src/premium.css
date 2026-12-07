@@ -192,6 +192,9 @@ body .app-modal .modal-actions button.primary:hover{background:#fff}
 .space-create-field{display:grid!important;gap:8px!important;margin:0!important}
 .space-create-field>span,.space-create-context-head>span{font:500 14.5px var(--sans);color:#efeee8}
 .space-create small{font-weight:400;color:#8d8c85;font-size:13.5px}
+.space-create .space-create-error{color:#eda699;font-size:13px}
+.space-create .space-create-error:empty{display:none}
+.space-create-field input[aria-invalid=true]{border-color:#b9776b}
 .app-modal .space-create textarea{min-height:92px;resize:vertical;line-height:1.5}
 .space-create-context{display:grid;gap:10px;margin-top:4px;padding:14px 16px 16px;border-radius:12px;border:1px solid #393936;background:#262624;transition:border-color .15s,background .15s}
 .space-create-context.over{border-color:#8a8a82;background:#2e2e2c}

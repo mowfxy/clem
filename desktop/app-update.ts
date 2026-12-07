@@ -1,7 +1,7 @@
 import { app } from "electron";
 import { autoUpdater, type NsisUpdater } from "electron-updater";
-import { verifySignature } from "electron-updater/out/windowsExecutableCodeSignatureVerifier";
 import { noteEvent } from "./diagnostics";
+import { authenticodeSigner, updateProblem } from "./update-signature.ts";
 import type { UpdateState } from "./contracts";
 
 export type UpdateRequest = { automatic?: boolean } | { op: "check" | "download" | "install" };
@@ -15,8 +15,9 @@ const CHECK_EVERY = 4 * 60 * 60_000, FIRST_CHECK = 45_000;
  * Clem updating itself from its GitHub releases. Safety:
  *  - only the pinned HTTPS feed above is ever read, and never an older version (no downgrades);
  *  - the installer must match the SHA-512 in latest.yml (electron-updater checks it before anything runs);
- *  - once Clem's builds are code-signed, an update must be signed by the same publisher; while the running build
- *    is itself an unsigned preview, the checksum from the release is what is trusted;
+ *  - every update must carry Clem's own Ed25519 signature over its version and SHA-512, checked against the keys
+ *    pinned in update-signature.ts; a missing or wrong signature, or a check that fails to run, stops the update.
+ *    Once Clem's builds are code-signed, an update must also be code-signed by the same publisher;
  *  - nothing installs while an answer, run or routine is working (`busy`), and the install keeps every chat and
  *    file: the installer leaves Documents\Clem alone on updates and afterUpdate (update-care.ts) backs up each
  *    workspace on the first launch of the new version.
@@ -38,6 +39,12 @@ export function appUpdates(options: {
   const set = (next: Partial<UpdateState>) => { state = { ...state, ...next }; options.send(state); };
   let ready = options.read().then((saved) => { state.automatic = saved.automatic !== false; }).catch(() => {});
 
+  // The hooks below use NsisUpdater members that its typings keep protected.
+  const updater = autoUpdater as unknown as {
+    updateInfoAndProvider?: { info?: { version?: string; clemSignature?: string } } | null;
+    verifySignature: (file: string) => Promise<string | null>;
+    verifyUpdateCodeSignature: NsisUpdater["verifyUpdateCodeSignature"];
+  };
   autoUpdater.logger = { info: () => {}, debug: () => {}, warn: (m: unknown) => noteEvent("update:", m), error: () => {} };
   autoUpdater.allowDowngrade = false;
   autoUpdater.autoDownload = false;
@@ -45,12 +52,19 @@ export function appUpdates(options: {
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.disableWebInstaller = true;
   autoUpdater.fullChangelog = false;
-  // Signed-to-signed once Clem is signed; checksum-only between unsigned previews (see above).
-  let runningSigned: Promise<boolean> | undefined;
-  if (supported) (autoUpdater as NsisUpdater).verifyUpdateCodeSignature = async (publishers: string[], file: string) => {
-    runningSigned ??= verifySignature(publishers, process.execPath, autoUpdater.logger as any).then((error) => error == null).catch(() => false);
-    return (await runningSigned) ? verifySignature(publishers, file, autoUpdater.logger as any) : null;
-  };
+  // Every update must carry Clem's own signature (update-signature.ts), and a code-signed Clem only takes installers
+  // code-signed by the same publisher. Anything else, including a check that cannot run, refuses the update.
+  if (supported) {
+    let runningSigner: Promise<string | null> | undefined;
+    const verify = async (file: string) => {
+      runningSigner ??= authenticodeSigner(process.execPath);
+      return updateProblem(file, updater.updateInfoAndProvider?.info, runningSigner).catch((error) => `The update could not be checked: ${String(error?.message || error)}`);
+    };
+    // NsisUpdater.verifySignature skips its check entirely when app-update.yml names no publisher, so the check
+    // replaces that method itself; verifyUpdateCodeSignature is set too in case a later electron-updater calls it directly.
+    updater.verifySignature = verify;
+    updater.verifyUpdateCodeSignature = (_publishers: string[], file: string) => verify(file);
+  }
 
   const ignore = new Set(["ERR_UPDATER_LATEST_VERSION_NOT_FOUND"]);
   const plain = (error: any) => {

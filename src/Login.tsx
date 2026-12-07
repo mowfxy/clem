@@ -24,7 +24,7 @@ export function AuthShell({scene,stepKey,children}:{scene:Scene;stepKey:string;c
  </section><a className="au-home" href="#/"><Logo size={18}/><span className="wordmark">clem</span></a></main>;
 }
 
-function Inbox({email,kind,onBack,onResend,busy,message}:{email:string;kind:'signup'|'reset';onBack:()=>void;onResend:()=>void;busy:boolean;message:string}){
+function Inbox({email,kind,onBack,onResend,busy,message,error}:{email:string;kind:'signup'|'reset';onBack:()=>void;onResend:()=>void;busy:boolean;message:string;error:string}){
  const ordered=[...inboxes].sort((a,b)=>Number(b[2].test(email))-Number(a[2].test(email))),[first,...rest]=ordered,known=first[2].test(email);
  return <AuthShell scene="envelope" stepKey="inbox">
   <h1>Check your inbox.</h1>
@@ -33,8 +33,9 @@ function Inbox({email,kind,onBack,onResend,busy,message}:{email:string;kind:'sig
    {known&&<a className="primary au-inbox-main" href={first[1]} target="_blank" rel="noopener">Open {first[0]}<Icon name="arrow" size={17}/></a>}
    <div className="au-inbox-grid">{(known?rest:ordered).map(([name,url])=><a key={name} href={url} target="_blank" rel="noopener">{name}</a>)}</div>
   </div>
-  <p className="au-fine">Not there? Check spam, or <button className="au-inline" disabled={busy} onClick={onResend}>{busy?'sending…':'send it again'}</button>.</p>
+  <p className="au-fine">Not there? Check spam, or <button className="au-inline" disabled={busy} onClick={onResend}>{busy?'sending…':error?'try again':'send it again'}</button>.</p>
   {message&&<p className="au-status" role="status">{message}</p>}
+  <p className="au-error au-resend-error" role="alert" hidden={!error}>{error&&<>Couldn’t send it again: {error}</>}</p>
   <button className="login-text" onClick={onBack}>Use a different email</button>
  </AuthShell>;
 }
@@ -47,7 +48,7 @@ export function Login(_props: {onClose?:()=>void} = {}){
  useEffect(()=>{if(location.hash.includes('/mfa'))void client?.auth.mfa.listFactors().then(r=>{if(r.data?.totp[0])setFactor(r.data.totp[0].id);});},[]);
  async function finish(){const {data,error}=await client!.auth.getSession();if(error)throw error;if(!data.session)throw Error('Check your email to confirm your account.');const factors=await client!.auth.mfa.listFactors();if(factors.error)throw factors.error;const level=await client!.auth.mfa.getAuthenticatorAssuranceLevel();if(factors.data.totp.length&&level.data?.currentLevel!=='aal2'){setFactor(factors.data.totp[0].id);return;}try{await bridgeSession(data.session.access_token);}catch(e){if(location.hash.includes('email-mfa')){setEmailMfa(true);return;}throw e;}if(!returnToDesktop(data.session)&&!returnToDrive())location.hash='/app';}
  async function run(fn:()=>Promise<void>){setBusy(true);setError('');setMessage('');try{if(!client)throw Error('Sign-in is temporarily unavailable. Please try again shortly.');await fn();}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
- if(sent)return <Inbox {...sent} busy={busy} message={message} onBack={()=>{setSent(null);setMessage('');}} onResend={()=>void run(async()=>{const r=sent.kind==='signup'?await client!.auth.resend({type:'signup',email:sent.email,options:{emailRedirectTo:location.origin+'/'}}):await client!.auth.resetPasswordForEmail(sent.email,{redirectTo:location.origin+'/?recovery=1'});if(r.error)throw r.error;setMessage('Sent. It can take a minute.');})}/>;
+ if(sent)return <Inbox {...sent} busy={busy} message={message} error={error} onBack={()=>{setSent(null);setMessage('');setError('');}} onResend={()=>void run(async()=>{const r=sent.kind==='signup'?await client!.auth.resend({type:'signup',email:sent.email,options:{emailRedirectTo:location.origin+'/'}}):await client!.auth.resetPasswordForEmail(sent.email,{redirectTo:location.origin+'/?recovery=1'});if(r.error)throw r.error;setMessage('Sent. It can take a minute.');})}/>;
  const verifying=!!(factor||emailMfa);
  const title=verifying?'Verify it’s you.':mode==='signup'?'Your space to think.':mode==='forgot'?'Reset your password.':mode==='reset'?'Choose a new password.':'Welcome back.';
  const scene:Scene=verifying?'keypad':mode==='signup'?'sprout':mode==='forgot'||mode==='reset'?'key':'kite';

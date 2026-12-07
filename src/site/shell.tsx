@@ -8,17 +8,31 @@ import './site.css';
 
 export type Release = { version: string; url: string; signed: boolean; sha256: string; size: number; released?: string };
 
-let releaseOnce: Promise<Release | null> | undefined;
-/** What /desktop-release.json says about the current Windows installer, fetched once per visit. */
-export function useRelease() {
-  const [release, setRelease] = useState<Release | null>(null);
+let releaseOnce: Promise<Release> | undefined;
+/** What /desktop-release.json says about the current Windows installer, fetched once per visit. A failed fetch is
+ *  forgotten, so trying again asks the server afresh. */
+function loadRelease() {
+  releaseOnce ??= fetch('/desktop-release.json', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : Promise.reject(Error(`HTTP ${r.status}`))))
+    .then((r: Release) => (r?.version && r.url ? r : Promise.reject(Error('No release listed'))))
+    .catch((e) => { releaseOnce = undefined; throw e; });
+  return releaseOnce;
+}
+
+/** The current release, whether fetching it failed, and a way to try again. */
+export function useReleaseStatus() {
+  const [state, setState] = useState<{ release: Release | null; failed: boolean }>({ release: null, failed: false }), [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    releaseOnce ??= fetch('/desktop-release.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    void releaseOnce.then((r) => { if (live) setRelease(r); });
+    setState((s) => (s.failed ? { release: null, failed: false } : s));
+    loadRelease().then((release) => { if (live) setState({ release, failed: false }); }, () => { if (live) setState({ release: null, failed: true }); });
     return () => { live = false; };
-  }, []);
-  return release;
+  }, [attempt]);
+  return { ...state, retry: () => setAttempt((n) => n + 1) };
+}
+
+export function useRelease() {
+  return useReleaseStatus().release;
 }
 
 export const megabytes = (bytes: number) => `${Math.round(bytes / 1e5) / 10} MB`;
@@ -65,10 +79,21 @@ export const Label = ({ children }: { children: ReactNode }) => <p className="cs
 const NAV: [string, string][] = [['#/features', 'Features'], ['#/releases', 'Releases'], ['#/about', 'About'], ['#/support', 'Support']];
 
 function Top({ route }: { route: string }) {
+  // On a phone the four links fold into one Menu button, so none of them (Support included) drops off the bar.
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [route]);
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); document.querySelector<HTMLElement>('.cs-menu')?.focus(); } };
+    const away = (e: PointerEvent) => { if (!(e.target as Element).closest?.('.cs-top')) setOpen(false); };
+    addEventListener('keydown', key); addEventListener('pointerdown', away);
+    return () => { removeEventListener('keydown', key); removeEventListener('pointerdown', away); };
+  }, [open]);
   return (
     <header className="cs-top">
       <a className="cs-brand" href="#/" aria-label="Clem, home"><Mark size={22} /><span className="cs-wordmark">clem</span></a>
-      <nav aria-label="Site">
+      <button type="button" className="cs-menu" aria-expanded={open} aria-controls="cs-site-nav" onClick={() => setOpen((o) => !o)}>Menu<Chev /></button>
+      <nav id="cs-site-nav" aria-label="Site" className={open ? 'is-open' : undefined} onClick={(e) => { if ((e.target as Element).closest('a')) setOpen(false); }}>
         {NAV.map(([href, label]) => <a key={href} href={href} className={'cs-nav' + (route.startsWith(href.slice(1)) ? ' is-here' : '')} aria-current={route.startsWith(href.slice(1)) ? 'page' : undefined}>{label}</a>)}
       </nav>
       <div className="cs-top-cta"><DownloadButton label="Download" small /></div>

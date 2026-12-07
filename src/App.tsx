@@ -2911,15 +2911,17 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       openSpace(added.spaceId);
     }catch(e){setToast(cleanError(e));}
   }
-  // Right after setup: the AI chosen there answers first, the sample subject is added (and opened), or Settings →
-  // Models opens for someone who connects later.
+  // Right after setup: the AI chosen there answers first and the sample subject is added (and opened). Someone who will
+  // connect later stays on Home, with the sample added there if they asked for it; Clem asks for a model only when a
+  // message, visual or plan needs one. (Before 0.3.72 this opened Settings → Models; an older `settings` value left
+  // behind by an update mid-setup is treated the same way.)
   useEffect(()=>{
     if(!ready||!desktop)return;
     const next=afterSetup.take();
     if(!next)return;
+    const later=!!next.later||'settings' in next;
     if(next.ai){firstAi.current=next.ai;void refreshModels();}
-    if(next.sample&&!stateRef.current.spaces.some(x=>x.sample))void addSample(!next.settings);
-    if(next.settings)openSettings(next.settings);
+    if(next.sample&&!stateRef.current.spaces.some(x=>x.sample))void addSample(!later);
   },[ready]);
   async function addSample(open:boolean){
     const owner=ownerRef.current,{space,files,studySet}=sampleSubject();

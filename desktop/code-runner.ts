@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { SANDBOX_SETUP_FAILED, lowIntegrityFolder, runEnv, sandboxLauncher } from "./code-sandbox.ts";
 
 /**
  * Runs a chat code block on this computer when the person presses Run (src/chat/code-run.ts sends it here): Java, C,
@@ -16,6 +17,10 @@ import { pathToFileURL } from "node:url";
  * are missing: an official portable build (Eclipse Temurin, Zig's C/C++ compiler, Go) is downloaded over HTTPS into
  * Clem's own folder, checked against its published SHA-256, and unpacked there; nothing is installed system-wide.
  * TypeScript and JavaScript run on the Node.js inside Clem itself.
+ *
+ * What the program can reach is limited (code-sandbox.ts): it gets none of Clem's environment variables or secrets,
+ * works in its own scratch folder with its own TEMP, and on Windows runs at low integrity in a job object, so it
+ * cannot change the person's files or Clem's data.
  */
 
 export type CodeEvent = { id: string; type: "out" | "err" | "status" | "started" | "done"; text?: string; ok?: boolean };
@@ -86,7 +91,10 @@ const portables: Record<"java" | "zig" | "go", Portable> = {
   },
 };
 
-type Plan = { file: string; /** What to show while compiling, when it is not just "Compiling…". */ note?: string; compile?: string[][]; run: string[]; env?: Record<string, string>; extra?: Record<string, string> };
+type Plan = { file: string; /** What to show while compiling, when it is not just "Compiling…". */ note?: string; compile?: string[][]; run: string[]; env?: Record<string, string>; extra?: Record<string, string>;
+  /** The run step needs to write outside its folder (dotnet run builds into the SDK's caches), so it is not started
+   *  at low integrity; it still gets the cleaned environment and its own folder. */
+  unsandboxed?: boolean };
 
 export class CodeRunner {
   private runs = new Map<string, { child?: ChildProcess; stopped: boolean }>();
@@ -122,9 +130,13 @@ export class CodeRunner {
       const plan = await this.plan(lang, code, (text) => emit("status", text));
       if (run.stopped) return;
       dir = await mkdtemp(join(tmpdir(), "clem-run-"));
+      // Labelled before anything is written, so every file the run makes inherits the label.
+      const low = !plan.unsandboxed && await lowIntegrityFolder(dir);
+      const temp = join(dir, ".tmp");
+      await mkdir(temp);
       await writeFile(join(dir, plan.file), code);
       for (const [name, text] of Object.entries(plan.extra || {})) await writeFile(join(dir, name), text);
-      const env = { ...process.env, ...plan.env };
+      const env = runEnv(process.env, plan.env, temp);
       for (const step of plan.compile || []) {
         emit("status", plan.note ?? "Compiling…");
         const result = await this.exec(run, step, dir, env, COMPILE_MS);
@@ -135,7 +147,10 @@ export class CodeRunner {
       }
       emit("status", "");
       emit("started");
-      const code2 = await this.live(id, run, plan.run, dir, env);
+      const launcher = low ? await sandboxLauncher(join(this.runtimes, "sandbox")) : undefined;
+      let code2 = await this.live(id, run, launcher ? [launcher, ...plan.run] : plan.run, dir, env);
+      // The launcher could not start the program on this computer (nothing ran): run it without the launcher.
+      if (launcher && code2 === SANDBOX_SETUP_FAILED && !run.stopped) code2 = await this.live(id, run, plan.run, dir, env);
       this.send({ id, type: "done", ok: !run.stopped && code2 === 0 });
     } catch (error) {
       if (!run.stopped) { emit("err", ((error as Error)?.message || String(error)) + "\n"); this.send({ id, type: "done", ok: false }); }
@@ -163,14 +178,16 @@ export class CodeRunner {
   private live(id: string, run: { child?: ChildProcess; stopped: boolean }, [command, ...args]: string[], cwd: string, env: NodeJS.ProcessEnv) {
     return new Promise<number>((resolve, reject) => {
       // A program built in the run's folder is started by its full path; spawn does not look in cwd for it.
-      const child = spawn(!isAbsolute(command) && existsSync(join(cwd, command)) ? join(cwd, command) : command, args, { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      const local = (name: string) => (!isAbsolute(name) && existsSync(join(cwd, name)) ? join(cwd, name) : name);
+      // Through the launcher, the program is its first argument and needs the same full path.
+      const child = spawn(local(command), /clem-sandbox-\w+\.exe$/i.test(command) && args.length ? [local(args[0]), ...args.slice(1)] : args, { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
       run.child = child;
       let total = 0;
       const stream = (type: "out" | "err") => { const decoder = new TextDecoder(); return (data: Buffer) => {
         total += data.length;
         if (total > OUTPUT_LIMIT) { if (!run.stopped) { run.stopped = true; this.send({ id, type: "err", text: "\nStopped: the program printed too much.\n" }); kill(child); } return; }
         const text = decoder.decode(data, { stream: true });
-        if (text) this.send({ id, type, text: type === "err" ? tidy(text, cwd) : text });
+        if (text && !(type === "err" && /^clem-sandbox: /.test(text))) this.send({ id, type, text: type === "err" ? tidy(text, cwd) : text });
       }; };
       child.stdout!.on("data", stream("out"));
       child.stderr!.on("data", stream("err"));
@@ -288,10 +305,10 @@ export class CodeRunner {
         const dotnet = which(["dotnet"], programFiles.map((p) => join(p, "dotnet")));
         if (!dotnet) throw missing(".NET 10 SDK (for C#)", "dotnet.microsoft.com");
         const env = { DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_NOLOGO: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" };
-        const sdks = await new Promise<string>((resolve) => { const child = spawn(dotnet, ["--list-sdks"], { windowsHide: true, env: { ...process.env, ...env } }); let out = ""; child.stdout.on("data", (d) => (out += d)); child.on("error", () => resolve("")); child.on("close", () => resolve(out)); });
+        const sdks = await new Promise<string>((resolve) => { const child = spawn(dotnet, ["--list-sdks"], { windowsHide: true, env: runEnv(process.env, env) }); let out = ""; child.stdout.on("data", (d) => (out += d)); child.on("error", () => resolve("")); child.on("close", () => resolve(out)); });
         if (!sdks.split("\n").some((line) => Number(line.split(".")[0]) >= 10)) throw missing(".NET 10 SDK (for C#)", "dotnet.microsoft.com");
         status("Building…");
-        return { file: "main.cs", env, run: [dotnet, "run", "main.cs"] };
+        return { file: "main.cs", env, run: [dotnet, "run", "main.cs"], unsandboxed: true };
       }
       default: {
         const scripts: Record<string, { names: string[]; file: string; args?: string[]; name: string; where: string; extra?: string[] }> = {
@@ -307,7 +324,8 @@ export class CodeRunner {
         if (!script) throw Error(`Clem can't run ${lang} code.`);
         const path = which(script.names, script.extra);
         if (!path) throw missing(script.name, script.where);
-        return { file: script.file, run: [path, ...(script.args || []), script.file] };
+        // Dart and Swift compile on the fly into caches in the person's profile, so they cannot run at low integrity.
+        return { file: script.file, run: [path, ...(script.args || []), script.file], unsandboxed: lang === "dart" || lang === "swift" };
       }
     }
   }

@@ -33,3 +33,37 @@ jobs:
       - run: npm run typecheck:server
       - run: npm run build:vercel
       - run: node scripts/check-performance-budget.mjs
+  # What people install: the Windows app packaged the way a release packages it (electron-builder --dir, so no
+  # installer and nothing signed or uploaded), then started from Clem.exe. The smoke test checks that the window opens
+  # on setup and that the bridge to the desktop app (window.clemDesktop, desktop/preload.cjs) answers, refuses what it
+  # should, and runs the packaged Kinetra worker. Linux tests cannot catch a missing file in the package or asar.
+  windows-package:
+    runs-on: windows-2025
+    # Packaging takes about 6 minutes on a hosted runner; a hung app or build fails here instead of holding the queue.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 25
+          cache: npm
+      - run: npm ci
+      # electron-builder copies the runtime from node_modules/electron/dist (electron-builder.cjs), which npm ci leaves
+      # out without install scripts; the same step test:desktop runs.
+      - run: node node_modules/electron/install.js
+      - run: npm run desktop:pack
+        env:
+          # No signing certificate on CI: never look for one in the runner's store.
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          # No .env.local on CI: the app is built without sign-in settings, and the smoke expects sign-in to be off.
+          CLEM_ALLOW_NO_SIGNIN: "1"
+      - run: npm run desktop:smoke
+        env:
+          CLEM_SMOKE_PACKAGED: "1"
+          CLEM_ALLOW_NO_SIGNIN: "1"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke
+          path: artifacts/desktop
+          if-no-files-found: ignore

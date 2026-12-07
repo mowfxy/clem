@@ -1,6 +1,30 @@
-# Production status — 20 September 2026
+# Production status
 
-## Implemented
+## Current release: Clem 0.3.71 for Windows
+
+Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
+
+| | |
+|---|---|
+| Version | **0.3.71**, released 5 December 2026 (commit `1e47d82`) |
+| Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
+| Installer | `Clem-Setup-0.3.71.exe`, 255.5 MB, SHA-256 `e8a658e295f38af7b563a7a87073e063cb01644735fe60677d4353fae67a0391` |
+| Signing | **Not signed.** Windows SmartScreen shows a publisher warning |
+| Updates | Installed copies update themselves from the release's `latest.yml` (version and SHA-512 checked before installing) |
+
+**Changes since 0.3.66:** Gemini no longer sends half of an emoji, which made every request fail with "Internal error" (0.3.71); Gemini says what went wrong instead of "busy" and replaces a stuck agent (0.3.70); Grade planner notes are one per part and each can be undone on its own (0.3.69); a closed sidebar gives the page the whole window (0.3.68); subject memory works as well as the main thread's (0.3.67).
+
+**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. From the release after 0.3.71, also the Windows app packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
+
+**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
+
+## History
+
+The notes below were written as each preview shipped and are kept as they were. They describe the app at the time and may no longer be true; check the code or the current release above before relying on them.
+
+### 20 September 2026
+
+#### Implemented
 
 - Electron Windows desktop with bundled React assets, sandboxed renderer, typed/validated IPC, native controls and folder dialog. The official Codex Windows CLI is bundled; no Vercel Sandbox or paid API fallback is used by desktop.
 - Supabase authentication in the main process with Windows-protected persistence, PKCE browser sign-in, authenticator challenges and account-security handlers.
@@ -11,7 +35,7 @@
 - Marketing source directs users to desktop download/setup, with $2/month pricing. Browser workspace route now shows the desktop/account page.
 - Existing Office paragraph/cell patch work preserved, with original-format export. PDF editing remains notes/annotation pages, not arbitrary element replacement.
 
-## Verified
+#### Verified
 
 - Final checks: 51 automated tests passed, frontend/server/desktop typechecks passed, and DOCX/PPTX/XLSX browser round-trip checks passed. Packaged desktop smoke passed again after dependency cleanup.
 - Marketing deployed to https://clem.m4labs.xyz. The application archive contains 52 entries and no production node_modules tree; bundled main-process dependencies keep the archive approximately 7.5 MB.
@@ -23,7 +47,7 @@
 - Initial JavaScript: approximately 71 KB gzip versus approximately 100 KB before migration; build evidence only, not field Core Web Vitals.
 - Google Drive client ID, client secret and APP_URL are configured in Vercel Production from the local environment. The secret remains server-side. Desktop Drive browser consent, authenticated listing, Office-format imports, refresh and disconnect are implemented. Real-account Google authorization/import still requires verification. SMTP delivery still requires live verification.
 
-## Not yet verified / unfinished
+#### Not yet verified / unfinished
 
 - Full real-account desktop sign-in, delivered reset email, Google callback allowlist, Google linking and subscription inference require live end-to-end verification. Authenticated account testing has not been simulated as success.
 - Lemon Squeezy real/test checkout, webhook delivery, customer portal/renewals and direct app return need configuration and verification. Owner asked to provide the key later.
@@ -35,7 +59,7 @@
 
 See [DESKTOP.md](DESKTOP.md) for setup, module responsibilities, provider sources and migration boundaries. Legacy web runtime remains for existing accounts and must be retired after account/data migration, not deleted prematurely.
 
-## Latest workflow, memory, documents and Drive changes
+#### Latest workflow, memory, documents and Drive changes
 
 - Browser handoff reproduced in Chromium with `Origin: null` on HTTPS-to-loopback form navigation. Opaque origins require the random callback nonce in the POST body; foreign/missing origins stay rejected. The unrelated DevTools probe returns 404. The web and desktop builds must both be updated.
 - Workflow checkpoints are awaited before starting dependent steps, isolated by account and plan, and invalidated when task definitions or supplied source context change. Resume is explicit; startup never spends provider tokens automatically. The checkpoint is stored in the existing local IndexedDB workspace, not the server.
@@ -45,7 +69,7 @@ See [DESKTOP.md](DESKTOP.md) for setup, module responsibilities, provider source
 - Drive retains the legacy account email-MFA policy: accounts with that additional browser-cookie challenge enabled are denied desktop Drive access until a scoped proof handoff is implemented. Supabase authenticator MFA is checked normally. This is an explicit remaining compatibility limitation, not an authentication bypass.
 - Automated verification covers mocked Google consent/token exchange, wrong state, invalid bearer, disconnect and exports, plus actual browser loopback navigation, local checkpoint persistence, atomic document saves and desktop revision IPC. Real account sign-in/Google consent/provider inference are not claimed as verified by these fixtures.
 
-## Local-first storage and idle motion update
+#### Local-first storage and idle motion update
 
 - Entire workspace cloud writes and file uploads removed from the desktop UI. Server legacy write endpoints are disabled by default. Existing cloud tables were not destructively removed; workspace/file/scope counts are all zero in the production D1 audit.
 - Cloudflare essentials sync deployed on the existing database, with strict allowlists, bounded data, account isolation, atomic revision checks and non-destructive conflict detection. Skills and memory sync; chats, file bodies, project/subject records, edits and workflow checkpoints remain local.
@@ -55,7 +79,7 @@ See [DESKTOP.md](DESKTOP.md) for setup, module responsibilities, provider source
 
 Final verification: 51 automated tests, frontend/server/desktop typechecks, packaged Electron smoke, browser handoff, setup idle/reduced motion, Office round trips, structured export/checkpoint/atomic-save fixtures, desktop revision IPC and local project-source integration passed. Initial site JavaScript remains 71,237 bytes gzip (145,000-byte budget). Production https://clem.m4labs.xyz is updated; unauthenticated Drive returns 401 and legacy workspace/file uploads return 410. Installer rebuilt at `release/Clem-Setup-0.2.0-preview.1.exe`.
 
-## September 24 preview 3: admin portal, support inbox and website
+### September 24 preview 3: admin portal, support inbox and website
 
 - **Admin portal (admin.m4labs.xyz):** overview metrics, people search with CSV export, person pages (plan, subscriptions, complimentary grants, suspension, staff notes, history), subscriptions, a two-pane support inbox with replies, internal notes, status/priority/assignee and saved replies, announcements, team roles and an append-only audit log. See [ADMIN.md](ADMIN.md). Covered by `tests/desktop/admin-worker.test.ts`. Not yet deployed: the schema, Worker and `admin.m4labs.xyz` domain need the owner's Cloudflare and Vercel credentials.
 - **Desktop:** suspended and offline states now have their own screens instead of falling back to the subscribe step; chat errors explain suspensions. Staff replies and announcements arrive as notices above the account button and in Settings → Help & support, where people can reply. Ctrl K command palette, Ctrl N and Ctrl , shortcuts. Entry motion across views, messages and dialogs respects reduced motion and the quieter-workspace setting.
@@ -63,7 +87,7 @@ Final verification: 51 automated tests, frontend/server/desktop typechecks, pack
 - **Website:** new landing page with an animated product depiction, feature showcase, pricing and FAQ; a download page with automatic start, install steps, SmartScreen guidance, checksum and troubleshooting; a pricing page with a comparison. Initial JavaScript remains about 72 KB gzip.
 - **Installer:** `npm run desktop:installer` now copies the finished EXE, SHA-256 and notes to `Installer/`. Packaging uses the installed Electron runtime (`node_modules/electron/dist`) because antivirus scanning blocked electron-builder's extraction rename on this machine. `Clem-Setup-0.2.0-preview.3.exe` passed the packaged smoke test; it is unsigned and not yet uploaded.
 
-## September 24 preview 5: visuals for anything, checked answers, spaced review
+### September 24 preview 5: visuals for anything, checked answers, spaced review
 
 - **Model-drawn visuals:** any connected model can answer with a `visual` block (plot, diagram or chart). Specs are schema-validated, every expression is compiled by a closed arithmetic parser (no `eval`, unknown names rejected) and drawn by the existing canvas/SVG pen with sliders, readouts, animation, step-through and PNG/SVG/PDF export. `/visual` uses a built-in model when one matches and asks the model otherwise. Drawn visuals join Visuals → Recent.
 - **Checked numbers:** `check` blocks are recomputed locally; differences open automatically with the recomputed value. Verified arithmetic only — formula choice is still the model's responsibility, and the UI says so.
@@ -77,7 +101,7 @@ Final verification: 51 automated tests, frontend/server/desktop typechecks, pack
 - **Verification:** 41 unit tests (8 new) and 56 desktop tests (3 new) pass; typechecks pass; `verify-standout.mjs` drives streamed visuals, checks, citations, file apply/undo, second opinion, source check, capture attachment and offline reading in a browser fixture; existing UI verifications pass. Live model output quality for visual/check blocks has not been measured across providers; malformed blocks fall back to a readable error.
 - **Not done:** code signing (requires purchasing a certificate), Claude image input, and PDF text-layer highlighting of the cited quote (citations open the page).
 
-## September 24 preview 6: free
+### September 24 preview 6: free
 
 - Clem is free. The account Worker grants access to every signed-in, non-suspended account (`reason: "free"`; owner and complimentary reasons remain for records) and checkout answers "already have access". Deployed.
 - Desktop setup is three steps (username, name, memory) with no plan step; accounts parked on the old plan step open straight into the workspace.

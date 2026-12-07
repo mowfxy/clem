@@ -18,7 +18,7 @@
     "desktop:dev": "npm run desktop:build && electron desktop-dist/main.cjs",
     "worker:build": "node scripts/build-worker.mjs",
     "desktop:pack": "npm run desktop:build && electron-builder --config electron-builder.cjs --win --dir",
-    "desktop:installer": "npm run desktop:build && electron-builder --config electron-builder.cjs --win && node scripts/publish-installer.mjs",
+    "desktop:installer": "npm run desktop:build && electron-builder --config electron-builder.cjs --win && node scripts/sign-update.mjs && node scripts/publish-installer.mjs",
     "ledger": "node --experimental-strip-types scripts/answer-ledger.mjs",
     "test:desktop": "node node_modules/electron/install.js && node scripts/build-kinetra.mjs && node --experimental-strip-types --test --test-timeout=300000 tests/desktop/*.test.ts",
     "desktop:smoke": "node scripts/smoke-desktop.mjs",
