@@ -16,19 +16,21 @@ const empty = (): MemoryState => ({ enabled: true, records: [] });
 const inSubject = (id: string, now = NOW) => ({ scope: "subject:" + id, sourceId: "chat:" + id + "-1", explicit: false as const, now });
 const topics = (s: MemoryState, scope: string) => Object.fromEntries(s.records.filter((m) => m.scope === scope && !m.supersededBy).map((m) => [topicName(m.key), notesOf(m.text)]));
 
+/** Learned in two sessions (two chats): what a weak or strong spot needs before Clem keeps it. */
+const twice = (s: MemoryState, items: Parameters<typeof learnMemories>[1], id: string, now = NOW) =>
+  learnMemories(learnMemories(s, items, inSubject(id, now)), items, { ...inSubject(id, now), sourceId: "chat:" + id + "-2" });
 /** A subject where the student has been studying for a while. */
 function studied() {
-  let s = learnMemories(empty(), [
+  let s = twice(empty(), [
     { key: "Weak spots", text: "chain rule: forgets inner derivative", kind: "fact", about: "space" },
     { key: "Weak spots", text: "integration by parts: LIATE order", kind: "fact", about: "space" },
     { key: "Strong spots", text: "limits", kind: "fact", about: "space" },
     { key: "How to explain", text: "worked example first", kind: "preference", about: "space" },
-    { key: "Studying", text: "Lecture 6 slides", kind: "fact", about: "space", until: "2026-12-10" },
     { key: "Exams", text: "Midterm: Nov 30, ch 1-4", kind: "fact", about: "space", until: "2026-11-30" },
     { key: "Taylor series", text: "radius of convergence covered in tutorial 7", kind: "fact", about: "space" },
-  ], inSubject("calc"));
+  ], "calc");
   // Another subject, and something about the person everywhere.
-  s = learnMemories(s, [{ key: "Weak spots", text: "pointer arithmetic", kind: "fact", about: "space" }], inSubject("csen"));
+  s = twice(s, [{ key: "Weak spots", text: "pointer arithmetic", kind: "fact", about: "space" }], "csen");
   s = learnMemories(s, [{ key: "Studies", text: "3rd-year engineering", kind: "fact", about: "user" }], inSubject("calc"));
   return s;
 }
@@ -47,10 +49,14 @@ test("what the subject learns goes under its fixed topics, in that subject only"
 
 test("a weak spot the student now handles moves to the strong spots", () => {
   let s = studied();
-  s = learnMemories(s, [{ key: "Strong spots", text: "chain rule", kind: "fact", about: "space", replaces: "chain rule: forgets inner derivative" }], inSubject("calc", "2026-11-25T10:00:00.000Z"));
-  const calc = topics(s, "subject:calc");
-  assert.deepEqual(calc["Weak spots"], ["integration by parts: LIATE order"]);
-  assert.deepEqual(calc["Strong spots"], ["limits", "chain rule"]);
+  const handled = [{ key: "Strong spots", text: "chain rule", kind: "fact" as const, about: "space" as const, replaces: "chain rule: forgets inner derivative" }];
+  s = learnMemories(s, handled, inSubject("calc", "2026-11-25T10:00:00.000Z"));
+  let calc = topics(s, "subject:calc");
+  assert.deepEqual(calc["Weak spots"], ["integration by parts: LIATE order"], "the weak spot goes at once");
+  assert.deepEqual(calc["Strong spots"], ["limits"], "one right answer is not yet a strength");
+  s = learnMemories(s, handled, { ...inSubject("calc", "2026-11-27T10:00:00.000Z"), sourceId: "chat:calc-9" });
+  calc = topics(s, "subject:calc");
+  assert.deepEqual(calc["Strong spots"], ["limits", "chain rule"], "seen in a second session, it is kept");
 });
 
 test("the subject's picture of the student goes whole with every message there, whatever is asked", () => {
@@ -58,9 +64,10 @@ test("the subject's picture of the student goes whole with every message there, 
   // Nothing in "quiz me" names a weak spot, an exam or the explaining style.
   const sent = retrieveMemory(s, "subject:calc", "can you quiz me?", { now: Date.parse(NOW) });
   const text = memoryLines(sent, "subject:calc");
-  for (const note of ["chain rule: forgets inner derivative", "integration by parts: LIATE order", "limits", "worked example first", "Lecture 6 slides", "Midterm: Nov 30, ch 1-4", "3rd-year engineering"])
+  for (const note of ["chain rule: forgets inner derivative", "integration by parts: LIATE order", "limits", "worked example first", "Midterm: Nov 30, ch 1-4", "3rd-year engineering"])
     assert.ok(text.includes(note), note);
-  assert.ok(text.includes(TUTOR_HEADING + ":\n- Weak spots:"), "under the tutoring heading");
+  const tutoring = text.indexOf(TUTOR_HEADING + ":\n");
+  assert.ok(tutoring >= 0 && text.indexOf("\n- Weak spots:", tutoring) > tutoring, "under the tutoring heading");
   assert.match(TUTOR_HEADING, /weak spot.*short question/);
   assert.match(TUTOR_HEADING, /strong spots brief/);
   assert.match(TUTOR_HEADING, /next exam/);
@@ -75,7 +82,7 @@ test("the subject's picture of the student goes whole with every message there, 
 });
 
 test("a big picture still fits the budget, newest notes first", () => {
-  const notes = Array.from({ length: 40 }, (_, i) => ({ key: "Weak spots", text: `concept ${i}: mixes up step ${i}`, kind: "fact" as const, about: "space" as const }));
+  const notes = Array.from({ length: 40 }, (_, i) => ({ key: "Weak spots", text: `concept ${i}: mixes up step ${i}`, kind: "fact" as const, about: "space" as const, kept: true }));
   const s = learnMemories(empty(), notes, inSubject("big"));
   const sent = retrieveMemory(s, "subject:big", "hello", { budget: 600, now: Date.parse(NOW) });
   const size = sent.reduce((n, m) => n + m.text.length, 0);
@@ -95,10 +102,12 @@ test("in a subject, how the student is doing is worth a memory pass; elsewhere i
 });
 
 test("the subject pass asks for the tutor's picture and reads the answer the model gives", () => {
-  assert.match(topicGuide("subject:calc"), /"Weak spots", "Strong spots", "How to explain", "Studying", "Exams"/);
+  assert.match(topicGuide("subject:calc"), /"Weak spots", "Strong spots", "How to explain", "Exams"/);
   for (const t of SUBJECT_TOPICS) assert.ok(subjectLearning.includes(`"${t}"`), t);
   assert.match(subjectLearning, /Never note marks or grades/);
-  assert.match(subjectLearning, /never because they simply asked for an explanation once/);
+  assert.match(subjectLearning, /never because they asked about it or asked for an explanation once/);
+  assert.match(subjectLearning, /Never note what they are working through now/);
+  assert.ok(!SUBJECT_TOPICS.includes("Studying" as never), "what they study now is not a topic");
   const got = parseExtraction(JSON.stringify({ memories: [
     { topic: "Weak spots", note: "KVL: sign convention mixed up", kind: "fact", about: "space" },
     { topic: "How to explain", note: "intuition before formulas", kind: "preference", about: "space" },

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { TOPIC_CHARS, cleanTopic, isLearned, isTopicKey, joinNotes, keptMark, liveNotes, markFor, notesMarks, notesOf, sameNote, sameSlot, sameTopic, sameWords, settle, topicKey, topicName, topicSlot } from "../core/memory-topics.ts";
+import { TOPIC_CHARS, cleanTopic, isLearned, isTopicKey, joinNotes, keptMark, liveNotes, markFor, noteUntil, notesMarks, notesOf, sameNote, sameSlot, sameTopic, sameWords, settle, topicKey, topicName, topicSlot } from "../core/memory-topics.ts";
 export type MemoryKind = "fact" | "preference" | "inference" | "temporary";
 export type Memory = {
   id: string;
@@ -22,7 +22,13 @@ export type Memory = {
  * `unsynced`: this file did not come from the last sync (it was missing, or new on this PC), so the sync baseline says
  * nothing about it: what is absent here was not deleted. A successful sync clears it.
  */
-export type MemoryState = { enabled: boolean; records: Memory[]; unsynced?: boolean };
+export type MemoryState = { enabled: boolean; records: Memory[]; unsynced?: boolean; pending?: PendingNote[] };
+/**
+ * A weakness or strength Clem noticed once and is waiting to see again (holdUntilSeenAgain). It is not memory: it is never
+ * sent to the AI, never synced, and goes after PENDING_DAYS, with its chat, or when memory is cleared or turned off.
+ * `seen` holds "<chat>|<day>" for each session that showed it.
+ */
+export type PendingNote = { scope: string; topic: string; note: string; seen: string[]; at: string };
 export function putMemory(
   state: MemoryState,
   input: Omit<Memory, "id" | "createdAt" | "updatedAt" | "supersededBy">,
@@ -138,10 +144,10 @@ function dropNotesFrom(state: MemoryState, source: string) {
   return forgetMemory({ ...state, records }, empty);
 }
 export function forgetSource(state: MemoryState, sourceId: string) {
-  return dropNotesFrom(forgetMemory(
+  return dropPending(dropNotesFrom(forgetMemory(
     state,
     state.records.filter((m) => !isTopicKey(m.key) && m.source.id === sourceId).map((m) => m.id),
-  ), sourceId);
+  ), sourceId), { source: sourceId });
 }
 /** Takes single notes out of a topic (the Delete on the note Clem shows after saving); the topic goes with its last one. */
 export function forgetNotes(state: MemoryState, id: string, notes: string[]) {
@@ -157,7 +163,7 @@ export function forgetNotes(state: MemoryState, id: string, notes: string[]) {
  */
 export function forgetChat(state: MemoryState, chatId: string) {
   const source = "chat:" + chatId;
-  return dropNotesFrom(forgetMemory(state, state.records.filter((m) => !m.confirmed && (m.scope === source || (!isTopicKey(m.key) && m.source.id === source))).map((m) => m.id)), source);
+  return dropPending(dropNotesFrom(forgetMemory(state, state.records.filter((m) => !m.confirmed && (m.scope === source || (!isTopicKey(m.key) && m.source.id === source))).map((m) => m.id)), source), { source });
 }
 /** Facts about the person themselves (name, role, level, preferences) apply in every chat and space. */
 export const PROFILE_SCOPE = "user:me";
@@ -181,6 +187,13 @@ function cosine(a: number[], b: number[]) {
     norm = Math.hypot(...a) * Math.hypot(...b);
   return norm ? dot / norm : 0;
 }
+/**
+ * Memory rides along with every request, so it stays small: what is retrieved for one request fits MEMORY_BUDGET
+ * characters of notes (about 500 tokens), and the block the model reads, headings included, never passes
+ * MEMORY_BLOCK_CHARS however much is stored.
+ */
+export const MEMORY_BUDGET = 2000;
+export const MEMORY_BLOCK_CHARS = 2600;
 /** A topic that shares no word with the message sends only its newest notes: enough to know the person, not the whole file. */
 export const UNMATCHED_PROFILE_NOTES = 5;
 export const UNMATCHED_SPACE_NOTES = 3;
@@ -188,12 +201,13 @@ export const UNMATCHED_SPACE_NOTES = 3;
 const IDENTITY = /^(?:background|studies|work|language)\b/i;
 /**
  * What Clem learns about the student inside one subject, under these fixed topics so each course's picture stays in one
- * place (subjectLearning): what they get wrong, what they handle, how they learn it best, what they are studying now and
- * the course's exams. In that subject's chats they go whole with every request, like the person's identity: a tutor
- * needs them on every turn, and the message rarely names them ("can you quiz me?").
+ * place (subjectLearning): what they keep getting wrong, what they handle, how they learn it best and the course's exams.
+ * What they are studying right now is not one of them: it changes every week and is obvious from the chat. In that
+ * subject's chats they go whole with every request, like the person's identity: a tutor needs them on every turn, and the
+ * message rarely names them ("can you quiz me?").
  */
-export const SUBJECT_TOPICS = ["Weak spots", "Strong spots", "How to explain", "Studying", "Exams"] as const;
-const LEARNER = /^(?:weak spots|strong spots|how to explain|studying|exams)\b/i;
+export const SUBJECT_TOPICS = ["Weak spots", "Strong spots", "How to explain", "Exams"] as const;
+const LEARNER = /^(?:weak spots|strong spots|how to explain|exams)\b/i;
 export const isLearnerTopic = (key: string) => isTopicKey(key) && LEARNER.test(topicName(key));
 const isSubject = (scope?: string) => !!scope && scope.startsWith("subject:");
 /**
@@ -208,7 +222,7 @@ export function retrieveMemory(
   scope: string,
   query: string,
   {
-    budget = 3600,
+    budget = MEMORY_BUDGET,
     now = Date.now(),
     embedding,
   }: { budget?: number; now?: number; embedding?: number[] } = {},
@@ -325,7 +339,7 @@ export function rolloverSemester(state: MemoryState, kept: string[], now = new D
 /** The person's own memory (their preferences, what Clem knows about them, this term) as the model reads it: what
  *  goes to the VPS worker's agent, so it answers from the same memory as this PC. */
 export function profileMemoryText(state: MemoryState, now = Date.now()) {
-  return memoryLines(retrieveMemory(state, PROFILE_SCOPE, "", { budget: 4000, now }), PROFILE_SCOPE);
+  return memoryLines(retrieveMemory(state, PROFILE_SCOPE, "", { now }), PROFILE_SCOPE);
 }
 /** How the person wants answers: a confirmed preference, or one learned from what they asked for or corrected. */
 export const isPreference = (m: Pick<Memory, "kind" | "key">) => m.kind === "preference" || m.key.startsWith("pref:");
@@ -338,12 +352,12 @@ function whereLabel(memoryScope: string, scope?: string) {
   return "Shared by the user from another " + noun;
 }
 /** The heading of a subject's picture of the student (SUBJECT_TOPICS), with how a tutor uses it. */
-export const TUTOR_HEADING = "What Clem has learned about the student in this subject (tutor from it without announcing it: when a weak spot comes up, slow down on it and check it with one short question; keep strong spots brief; explain the way noted; point at the next exam or quiz and what it covers when it helps)";
+export const TUTOR_HEADING = "The student in this subject (tutor from it quietly: on a weak spot, slow down and check with one short question; keep strong spots brief; explain the way noted; mention the next exam when it helps)";
 /**
  * Compact lines for the model, one per topic, under a heading for where they apply: preferences first, since how the
  * user wants answers matters on every turn. A record that is not a topic yet is its words alone.
  */
-export function memoryLines(records: Omit<Memory, "embedding">[], scope?: string) {
+export function memoryLines(records: Omit<Memory, "embedding">[], scope?: string, max = MEMORY_BLOCK_CHARS) {
   // Notes the person stated come first; what Clem only inferred is labelled so it never outweighs them.
   const said = (m: Omit<Memory, "embedding">) => {
     if (!isTopicKey(m.key)) return m.confirmed ? m.text.trim() : m.text.trim() + " (inferred)";
@@ -356,10 +370,22 @@ export function memoryLines(records: Omit<Memory, "embedding">[], scope?: string
     const where = isSubject(m.scope) && (!scope || m.scope === scope) && isLearnerTopic(m.key) ? TUTOR_HEADING : whereLabel(m.scope, scope);
     places.set(where, [...(places.get(where) || []), line(m)]);
   }
-  return [
-    prefs.length ? "How the user wants answers (follow these every time unless they ask otherwise now):\n" + prefs.map(line).join("\n") : "",
-    ...[...places].map(([where, lines]) => `${where}:\n${lines.join("\n")}`),
-  ].filter(Boolean).join("\n");
+  // Whatever was retrieved, the block never grows past `max`: whole lines are left out (records arrive best first, and
+  // preferences lead), never cut halfway.
+  const groups: [string, string[]][] = [...(prefs.length ? [["How the user wants answers (follow these every time unless they ask otherwise now)", prefs.map(line)] as [string, string[]]] : []), ...places];
+  const out: string[] = [];
+  let size = 0;
+  for (const [where, lines] of groups) {
+    const kept: string[] = [];
+    for (const l of lines) {
+      const add = l.length + 1 + (kept.length ? 0 : where.length + 2);
+      if (size + add > max) continue;
+      kept.push(l);
+      size += add;
+    }
+    if (kept.length) out.push(`${where}:\n${kept.join("\n")}`);
+  }
+  return out.join("\n");
 }
 /**
  * The same cues in the other languages people use Clem in (Arabic, French, Spanish, German). Arabic has no
@@ -478,6 +504,16 @@ export function standingInstruction(text: string) {
 export { looksSecret } from "../core/secrets.ts";
 import { looksSecret } from "../core/secrets.ts";
 export const extractionInstructions = `You keep a private memory about the user, organised by topic, so future answers fit them. From the user's latest message, take only lasting information about the USER: identity (name, role, field, level, school/company), lasting goals (a degree, a career aim), fixed dates of exams and similar milestones, the grade or GPA they are aiming for ("Target GPA: 3.3", "CSEN 701 target: A"), people in their studies or work named with their role ("Dr. Hana: CSEN 701 lecturer", "Omar: study partner"), decisions about their studies or work that stay in force ("dropping MATH 203", "thesis on graph neural networks"), and stable preferences about how they want answers (length, tone, language, format, units, level of detail, words or styles to avoid). A correction of the previous answer ("too long", "stop using bullet points", "answer in Arabic") is a preference when it reads as a standing wish rather than a one-off edit. The previous answer is given only so corrections make sense; never store anything the assistant said. Ignore the topic of the question itself and one-off requests. A request is not a preference: how they want THIS answer, plan, document or task built ("make the plan work backward from my deadlines", "one block per subject", "use worksheets 1–5") describes that one piece of work, so store nothing from it; only a wish stated for answers in general ("always…", "from now on…", "I prefer…" about how Clem answers) is a preference. Never store plans, schedules, study timetables, to-do lists, steps, outlines, drafts or what they intend to do when; from such a message keep at most the fixed facts underneath it (an exam and its date). A deadline for one piece of work (a lab report due tomorrow, an assignment, a project due on the 3rd) belongs to that task, not to memory. When unsure whether something will still matter in a month, leave it out. One exception, because a grade worked out without it is wrong: where the user stands in a course THIS TERM is always kept, even when said in passing or in the future tense: an assessment they missed, will miss, skipped or were excused from ("I'll miss quiz 2 in CSEN 701"), a mark they got that they tell you, a course they dropped, are retaking or are auditing, their tutorial or lab group, an agreed make-up or replacement. File it under the topic "This semester", "about":"user", as a fragment that names the course and the assessment ("CSEN 701 quiz 2: will miss", "MATH 203 midterm: got 18/25"); when it changes ("I did make quiz 2 after all"), copy the old note into "replaces". All this applies except when the user explicitly asks to remember, save or note something ("remember this", "save this to the project memory", "don't forget that…"): then store exactly what they asked to keep, even about the topic or the project, resolving "this" or "that" from the previous answer, as "space" when they name the project or subject memory or it is about the course or project rather than about them. Never store secrets, passwords, health, financial, or other sensitive details unless the user explicitly asked you to remember them. The message may be in any language: write "topic" and "note" in the language the user wrote in, except the topic "This semester", which is always written exactly so, in English.
+Memory goes with every future request, so each note costs the user on every one: keep it small and high-signal. Most messages hold nothing worth keeping, and {"memories":[]} is the usual answer.
+Worth keeping: stable preferences about answers (language, length, format, how they like things explained); corrections they gave; real goals, and their own deadlines or exam dates that Clem's synced course, schedule and portal data would not already have; patterns seen again and again across separate sessions.
+Never keep, with why:
+- "learning lecture 10", "studying chapter 3", "working on sheet 2": what they study now is obvious and changes every week.
+- "weak in parametrization" after one question about it, "interested in recursion", "good at limits" after one right answer: one question or one attempt is not evidence of a weakness, a strength or an interest.
+- their courses, timetable, grades, deadlines or exam dates that Clem already syncs from the university portal.
+- "asked about eigenvalues", "wants to understand entropy": that restates the chat.
+- obvious or passing things: "is a student" (everyone here is), "is tired today", "has a question".
+Good notes: "Answer style: short answers, no bullet points", "Language: Arabic for explanations", "Goals: fintech internship next summer", "Target GPA: 3.5".
+Before adding, read the known topics: when a known note already says it, even in other words, add nothing; when the new one sharpens or corrects it, write the better note and copy the old one into "replaces" instead of adding a second.
 Topics, not time: file each thing under what it is about, never under when it was said. When a known topic fits, use its exact name, even though the detail came from another chat. Open a new topic only when none fits.
 Notes are labels, not sentences: a fragment of at most 10 words, such as "2nd-year physics", "DSA midterm Oct 22", "no bullet points". When a fact has a value that can change (a date, a mark, a target, a group), write it as "what: value" ("DSA midterm: Oct 22", "CSEN 701 quiz 2: got 8/10") so a later value replaces it. Never write "The user", never a full sentence, one fact per note. Skip what a known note already says. When the new fact corrects a known note, copy that note's words into "replaces". A message that corrects or updates something you know ("actually it's on the 25th", "the midterm was moved") is always worth a note, with "replaces".
 Return ONLY JSON: {"memories":[{"topic":"name of 1 to 4 words","note":"the fragment","replaces":"known note it corrects (optional)","kind":"fact"|"preference","about":"user"|"space","until":"YYYY-MM-DD (optional)","kept":true (optional)}]}. Set "kept":true only when the user stated it as something to keep: they asked to remember, save or note it, or gave a standing instruction for all future answers ("from now on…", "always…", "never…"); leave it out for what you only noticed in passing. "about":"space" only for facts tied to the current project or subject. For time-bound facts (an exam, a thesis defence, a trip) set "until" to the day after it ends; leave it out for lasting facts. Return {"memories":[]} when there is nothing durable. At most 5 items.`;
@@ -486,13 +522,12 @@ Return ONLY JSON: {"memories":[{"topic":"name of 1 to 4 words","note":"the fragm
  * exchange itself (their attempt, their confusion, Clem correcting their work), not only from what they say about
  * themselves. Added to the extraction prompt for a subject's chats (desktop/main.ts learnFromTurn).
  */
-export const subjectLearning = `This is a study chat inside one subject (a course the user takes). Besides the above, keep what a good tutor would remember about this student IN THIS COURSE. Here you may learn from the whole exchange: the user's message and Clem's latest answer (given below), for example Clem marking their attempt wrong. Use exactly these topics, all "about":"space":
-- "Weak spots" (fact): a concept or skill they got wrong, said they don't get, or keep coming back to, and a mistake they repeat, named precisely in a few words ("chain rule: forgets inner derivative", "KVL: sign convention mixed up", "recursion base case"). Only when the exchange shows it (a wrong attempt, their confusion, the same question again), never because they simply asked for an explanation once.
-- "Strong spots" (fact): a concept they clearly handle (solved it right unaided, said it's easy, asked to skip it). When a known weak spot is now handled, write it here and copy the weak note's words into "replaces".
+export const subjectLearning = `This is a study chat inside one subject (a course the user takes). Besides the above, keep what a good tutor would still need weeks from now about this student IN THIS COURSE. Here you may learn from the whole exchange: the user's message and Clem's latest answer (given below), for example Clem marking their attempt wrong. Use exactly these topics, all "about":"space":
+- "Weak spots" (fact): a mistake or confusion that repeats, named precisely in a few words, concept first ("chain rule: forgets inner derivative", "KVL: sign convention mixed up"). Only when this exchange shows it going wrong (a wrong attempt Clem corrected, the same confusion again), never because they asked about it or asked for an explanation once: one question is not a weakness. Clem keeps a weak spot only once it shows up in two separate sessions, so name the concept the same way each time.
+- "Strong spots" (fact): a concept they clearly handle (solved it right unaided, said it's easy, asked to skip it), with the same rule: one right answer alone is not a strength. When a known weak spot is now handled, write it here and copy the weak note's words into "replaces".
 - "How to explain" (preference): how they learn best in this course ("worked example first", "intuition before formulas", "Arabic for hard parts"), from what they asked for or what clearly worked.
-- "Studying" (fact): the material they are working through now ("Lecture 5 slides", "Sheet 3", "past papers ch 4"), with "until" about three weeks ahead.
-- "Exams" (fact): this course's coming exams and quizzes with their date and what they cover ("Midterm: Nov 30, ch 1-4"), with "until" the exam day.
-Other narrow topics (one chapter or concept) still hold other facts about the course. Never note marks or grades here: the portal has them (a mark the user tells you still goes under "This semester"). Skip what a known note already says, and return {"memories":[]} when the exchange shows nothing new about them as a learner.`;
+- "Exams" (fact): an exam or quiz date the user tells you that the portal would not have, with what it covers ("Midterm: Nov 30, ch 1-4"), with "until" the exam day. Never copy dates from Clem's answer or the course data: Clem already has those.
+Never note what they are working through now (a lecture, chapter, sheet, slides or past paper): it changes every week and is obvious from the chat. Other narrow topics (one chapter or concept) still hold other lasting facts about the course. Never note marks or grades here: the portal has them (a mark the user tells you still goes under "This semester"). Skip what a known note already says, and return {"memories":[]} when the exchange shows nothing new and lasting about them as a learner, which is most of the time.`;
 /** Words that show how a student is doing in a subject: confusion, an attempt to check, ease, how to explain, what they study. */
 export function studySignal(text: string) {
   return /\b(?:(?:don'?t|do not|didn'?t|did not|still don'?t|can'?t|cannot|never) (?:get|understand|follow|see (?:why|how)|remember|solve)|confus\w*|lost|stuck|makes? no sense|hard|difficult|struggl\w*|tricky|again|mistakes?|wrong|my (?:answer|solution|attempt|working|work|result)|is (?:this|that|it|mine) (?:right|correct)|did i (?:get|do)|check (?:my|this)|got it|makes sense|easy|already know|i know (?:this|that|it)|skip|simpler|example|step[- ]by[- ]step|intuition|analogy|lecture|chapter|ch\.? ?\d+|week \d+|sheet|slides?|past papers?|revis\w*|quiz|midterm|final|exam)\b/i.test(text)
@@ -637,10 +672,12 @@ function addNotes(state: MemoryState, add: Adding) {
     const stale = notesOf(m.text).filter((n) => older.has(n) && !add.notes.some((fresh) => sameWords(fresh, n)) && add.notes.some((fresh) => sameSlot(n, fresh)));
     if (stale.length) state = forgetNotes(state, m.id, stale);
   }
-  if (!add.replaces) return state;
-  const old = add.replaces;
-  for (const m of liveTopics(state, add.scope)) {
-    const gone = notesOf(m.text).filter((n) => !add.notes.some((fresh) => sameWords(fresh, n)) && (sameNote(n, old) || n.toLowerCase().includes(old.toLowerCase())));
+  return add.replaces ? dropReplaced(state, add.scope, add.replaces, add.notes) : state;
+}
+/** Takes the note a correction replaces out of this scope, wherever it is (but never one of the new notes). */
+function dropReplaced(state: MemoryState, scope: string, old: string, fresh: string[] = []) {
+  for (const m of liveTopics(state, scope)) {
+    const gone = notesOf(m.text).filter((n) => !fresh.some((f) => sameWords(f, n)) && (sameNote(n, old) || n.toLowerCase().includes(old.toLowerCase())));
     if (gone.length) state = forgetNotes(state, m.id, gone);
   }
   return state;
@@ -658,6 +695,203 @@ function homeFor(state: MemoryState, scope: string, text: string, preference: bo
     if (near >= score) { best = m; score = near; }
   }
   return best ? topicName(best.key) : guess;
+}
+/**
+ * What is not worth sending with every request, when Clem only noticed it: what the person is working through right now
+ * ("learning lecture 10", "Studying: Sheet 3"), that they asked about something, or an "interest" read from one question.
+ * Facts (not answer preferences) also may not be one piece of work: a plan, a schedule, a to-do, or a one-off request
+ * ("wants a summary of lecture 3"), which older Clem versions saved.
+ */
+const TRANSIENT_TOPIC = /^(?:studying|currently\b|current (?:lecture|chapter|topic|material|work|focus|stud\w*)|now studying|in progress|(?:recent )?questions?(?: asked)?|asked about|recent (?:requests?|activity|topics?))\b/i;
+const WORK_TOPIC = /^(?:(?:study )?plans?|study schedule|schedule|timetable|to-?dos?|tasks?|next steps?|checklist|requests?)\b/i;
+const STUFF = String.raw`(?:lectures?|lec|chapters?|ch|weeks?|sheets?|slides?|sections?|units?|tutorials?|problems?|questions?|exercises?|homework|assignments?|lessons?|past papers?|notes)`;
+/** Hedges older notes started with: "seems interested in…", "is probably studying…". */
+const HEDGE = String.raw`(?:(?:seems|appears)(?: to be)? |(?:is |may be |might be )?(?:probably |likely |possibly )?)?`;
+const TRANSIENT_NOTES = [
+  new RegExp(String.raw`^${HEDGE}(?:is |was |been )?(?:currently |now |right now |still )?(?:learning|studying|reviewing|revising|going through|working (?:on|through)|reading|doing|covering|on|at|solving|practi[cs]ing)\b.{0,40}\b${STUFF}\b`, "iu"),
+  new RegExp(String.raw`^${STUFF}\.?\s*\d+[\w.-]*(?:\s+(?:slides|notes|of \S+))?$`, "iu"),
+  /^(?:asked|asks|asking|has (?:a )?questions?|wondered|wonders|wants to (?:know|understand|learn about))\b/iu,
+  new RegExp(String.raw`^${HEDGE}(?:(?:has an? |shows? )?interest(?:ed)? in|curious about)\b`, "iu"),
+  /\b(?:one|a single|this|that) question\b/iu,
+];
+const WORK_NOTES = [
+  /^(?:wants|needs|asked for|requested|would like|is looking for)\s+(?:a |an |the |some |help (?:with|on)\b|to (?:make|create|write|plan|summari[sz]e|review|revise|solve|finish|submit|prepare|do)\b)/iu,
+  /\b(?:study plan|revision plan|study schedule|timetable|to-?do list|checklist)\b/iu,
+  /^(?:plan|plans|todo|to-do|next steps?|tomorrow|tonight|this week(?:end)?)\s*:/iu,
+];
+export const transientNote = (topic: string, note: string, preference = false) =>
+  TRANSIENT_TOPIC.test(topic.trim()) || TRANSIENT_NOTES.some((p) => p.test(note.trim())) ||
+  (!preference && (WORK_TOPIC.test(topic.trim()) || WORK_NOTES.some((p) => p.test(note.trim()))));
+/** A note about how well the person handles something: a weak spot, a strong spot, a struggle, a strength. */
+const ABILITY_TOPIC = /^(?:weak|strong)(?:\s+(?:spots?|points?|areas?|topics?)|nesses|ness|s)?\b|^strengths?\b|^difficult|^struggl/i;
+const ABILITY = /\b(?:weak(?:ness(?:es)?)?\b|struggl\w*|difficult(?:y|ies)\b|trouble (?:with|on)|bad at|poor at|good at|strong (?:at|in)\b|strengths?\b|excels?\b|confus(?:ed|es|ion)\b|mix(?:es|ed)? up|forgets?\b|keeps? (?:getting|making|forgetting)|gets? (?:it )?wrong)/iu;
+export const abilityNote = (topic: string, note: string) => ABILITY_TOPIC.test(topic.trim()) || ABILITY.test(note);
+/** How long a weakness seen once waits for a second session, and how many wait at once. */
+export const PENDING_DAYS = 60;
+const PENDING_MAX = 60;
+/** Two sessions: another chat, or the same chat on another day. */
+const sessions = (seen: string[]) => new Set(seen).size;
+/** The concept a note is about: the words before its colon ("parametrization: sign error" → "parametrization"). */
+const conceptOf = (note: string) => (note.includes(":") ? note.slice(0, note.indexOf(":")) : note);
+const sameConcept = (a: string, b: string) => sameWords(conceptOf(a), conceptOf(b)) || !!relation(a, b);
+/**
+ * Holds a weakness or strength until another session shows the same concept. Returns `earlier`, the chat that showed it
+ * first, once it has been seen twice: then it becomes memory, learned from both.
+ */
+export function holdUntilSeenAgain(state: MemoryState, p: { scope: string; topic: string; note: string; source: string; now: string }) {
+  const at = Date.parse(p.now), mark = `${p.source}|${p.now.slice(0, 10)}`;
+  const list = (state.pending || []).filter((x) => at - Date.parse(x.at) < PENDING_DAYS * DAY);
+  const i = list.findIndex((x) => x.scope === p.scope && sameTopic(x.topic, p.topic) && sameConcept(x.note, p.note));
+  if (i < 0) return { state: { ...state, pending: [...list, { scope: p.scope, topic: p.topic, note: p.note, seen: [mark], at: p.now }].slice(-PENDING_MAX) } };
+  const held = list[i], seen = [...new Set([...held.seen, mark])];
+  if (sessions(seen) < 2) return { state: { ...state, pending: list.map((x, j) => (j === i ? { ...x, note: p.note, seen, at: p.now } : x)) } };
+  const earlier = held.seen.find((s) => s !== mark)!.split("|")[0];
+  return { state: { ...state, pending: list.filter((_, j) => j !== i) }, earlier };
+}
+/** Takes waiting weaknesses out: those of one scope, those one chat showed, or all of them. */
+export function dropPending(state: MemoryState, which: { scope?: string; source?: string } = {}) {
+  if (!state.pending?.length) return state;
+  const pending = state.pending.filter((x) => (which.scope !== undefined && x.scope !== which.scope) || (which.source !== undefined && !x.seen.some((s) => s.split("|")[0] === which.source)));
+  if (pending.length === state.pending.length) return state;
+  const { pending: _all, ...rest } = state;
+  return pending.length ? { ...rest, pending } : rest;
+}
+/** A note's words without the little words, with "replies"/"responses" read as "answers" and "brief"/"concise" as "short". */
+const SAME_AS: Record<string, string> = { replies: "answers", reply: "answer", responses: "answers", response: "answer", brief: "short", briefer: "short", concise: "short", shorter: "short" };
+/** Words that only say it is a wish: "prefers short answers" says what "short answers" does. */
+const WISH = new Set("prefer prefers preferred preference like likes want wants wanted please always user".split(" "));
+const noteTerms = (note: string) => new Set(terms(note.toLowerCase().replace(/[\p{L}]+/gu, (w) => (WISH.has(w) ? " " : SAME_AS[w] || w))));
+const NEGATION = /\b(?:no|not|never|don'?t|do not|avoid|without|stop|less|fewer)\b|لا/iu;
+/**
+ * How a new note stands to a known one: "same" when the known one already says it (the same words, or every meaningful
+ * word of the new one is in it), "wider" when the new one says all the known one does and more. Numbers and a "no"/"never"
+ * must agree: "DSA midterm Oct 22" is not "Oct 29", and "bullet points" is not "no bullet points".
+ */
+function relation(known: string, note: string): "same" | "wider" | undefined {
+  if (sameNote(known, note)) return "same";
+  const digits = (s: string) => (s.match(/\d+/g) || []).sort().join(" ");
+  if (digits(known) !== digits(note) || NEGATION.test(known) !== NEGATION.test(note)) return undefined;
+  const k = noteTerms(known), n = noteTerms(note);
+  const within = (a: Set<string>, b: Set<string>) => a.size >= 2 && [...a].every((t) => b.has(t));
+  if (within(n, k)) return "same";
+  if (within(k, n)) return "wider";
+  return undefined;
+}
+/** Notes in these two topics may be the same thing: a weak spot and a strong spot about one concept never are. */
+const mayTwin = (a: string, b: string) => sameTopic(a, b) || (!ABILITY_TOPIC.test(a.trim()) && !ABILITY_TOPIC.test(b.trim()));
+/** A known note in this scope that the new one repeats or widens, with the topic it is in. */
+function twinOf(state: MemoryState, scope: string, preference: boolean, note: string, topic: string) {
+  for (const m of liveTopics(state, scope)) {
+    if (isPreference(m) !== preference || !mayTwin(topicName(m.key), topic)) continue;
+    for (const known of notesOf(m.text)) {
+      // A new value for the same thing (a moved date) is not a twin: it replaces the old note (sameSlot).
+      if (sameSlot(known, note)) continue;
+      const how = relation(known, note);
+      if (how) return { topic: topicName(m.key), note: known, relation: how };
+    }
+  }
+  return undefined;
+}
+/**
+ * The most notes Clem keeps that it only learned (the person never kept them), about the person and in each space.
+ * Past it the biggest topic gives up its oldest learned note, again and again, so one topic that grew long (twenty
+ * background details) shrinks before a small specific one (three exam dates) loses anything. Kept notes and this term's
+ * standing are never counted or removed.
+ */
+export const LEARNED_NOTES = { profile: 40, space: 25 };
+export function capLearned(state: MemoryState, now = Date.now()): MemoryState {
+  for (const scope of new Set(state.records.map((m) => m.scope))) {
+    const cap = scope === PROFILE_SCOPE ? LEARNED_NOTES.profile : LEARNED_NOTES.space;
+    const topics = liveTopics(state, scope).filter((m) => !isSemesterKey(m.key)).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+    const learned = new Map(topics.map((m) => [m.id, liveNotes(m, now).filter((n) => isLearned(n, m.derivedFrom))]));
+    let over = [...learned.values()].reduce((n, l) => n + l.length, 0) - cap;
+    if (over <= 0) continue;
+    const gone = new Map<string, string[]>();
+    for (; over > 0; over--) {
+      // The topic holding the most learned notes; among equals, the one used longest ago (topics are in that order).
+      let id = "", most = 0;
+      for (const [at, notes] of learned) if (notes.length > most) { id = at; most = notes.length; }
+      gone.set(id, [...(gone.get(id) || []), learned.get(id)!.shift()!]);
+    }
+    for (const [id, notes] of gone) state = forgetNotes(state, id, notes);
+  }
+  return state;
+}
+/**
+ * Memory down to what is worth sending, for memory saved before these rules (and whatever a PC on an older Clem syncs).
+ * Only notes Clem learned on its own are touched, never one the person kept or typed:
+ * - what they were working through then and other passing notes (transientNote) go;
+ * - a weakness or strength seen in one chat only goes back to waiting for a second one (holdUntilSeenAgain), so it
+ *   returns as soon as another session shows it;
+ * - a note another note in the same scope already says goes;
+ * - past LEARNED_NOTES the least recently used learned notes go.
+ * It changes nothing (returns the same state) when there is nothing to do.
+ */
+export function cleanMemory(state: MemoryState, now = new Date().toISOString()): MemoryState {
+  const at = Date.parse(now);
+  let next = state;
+  // Weaknesses and strengths: ones already shown by two chats (or kept) stand; the rest are grouped by concept below.
+  type Ability = { id: string; scope: string; topic: string; note: string; chats: string[] };
+  const standing: Ability[] = [], single: Ability[] = [];
+  const gone = new Map<string, string[]>();
+  const drop = (id: string, n: string) => gone.set(id, [...(gone.get(id) || []), n]);
+  for (const m of state.records) {
+    if (!isTopicKey(m.key) || m.supersededBy || isSemesterKey(m.key)) continue;
+    const topic = topicName(m.key);
+    for (const n of notesOf(m.text)) {
+      const learned = isLearned(n, m.derivedFrom);
+      if (learned && transientNote(topic, n, isPreference(m))) { drop(m.id, n); continue; }
+      if (isPreference(m) || !abilityNote(topic, n)) continue;
+      const chats = [...new Set(notesMarks(n, m.derivedFrom).flatMap((x) => x.from || []))];
+      (!learned || chats.length >= 2 ? standing : single).push({ id: m.id, scope: m.scope, topic, note: n, chats });
+    }
+  }
+  // One concept noted in several chats, in other words each time ("parametrization", then "parametrization: forgets the
+  // radius"), is a pattern: its newest wording stays, learned from all of them. One already standing needs no twin. Only
+  // a concept seen in one chat goes back to waiting.
+  const extra = new Map<string, string[]>();
+  const handled = new Set<Ability>();
+  for (const a of single) {
+    if (handled.has(a)) continue;
+    const like = (b: { scope: string; topic: string; note: string }) => b.scope === a.scope && sameTopic(b.topic, a.topic) && sameConcept(b.note, a.note);
+    const group = single.filter((b) => !handled.has(b) && like(b));
+    group.forEach((b) => handled.add(b));
+    if (standing.some(like)) { group.forEach((b) => drop(b.id, b.note)); continue; }
+    const waiting = (next.pending || []).find(like);
+    const chats = [...new Set([...group.flatMap((b) => b.chats), ...(waiting?.seen || []).map((s) => s.split("|")[0])])];
+    const newest = group[group.length - 1];
+    if (chats.length >= 2) {
+      group.slice(0, -1).forEach((b) => drop(b.id, b.note));
+      extra.set(newest.id + "\u0000" + newest.note, chats.filter((c) => !newest.chats.includes(c)));
+      if (waiting) next = { ...next, pending: next.pending!.filter((x) => x !== waiting) };
+      continue;
+    }
+    group.forEach((b) => drop(b.id, b.note));
+    const seen = chats.map((c) => `${c}|${now.slice(0, 10)}`);
+    if (!waiting && seen.length) next = { ...next, pending: [...(next.pending || []), { scope: a.scope, topic: a.topic, note: newest.note, seen, at: now }].slice(-PENDING_MAX) };
+  }
+  for (const [key, chats] of extra) {
+    const [id, note] = key.split("\u0000");
+    const m = next.records.find((r) => r.id === id);
+    if (m && chats.length) next = { ...next, records: next.records.map((r) => (r.id === id ? settle(r, notesOf(r.text), [...r.derivedFrom, ...chats.flatMap((c) => markFor(note, noteUntil(note, r.derivedFrom), c) || [])]) : r)) };
+  }
+  for (const [id, notes] of gone) next = forgetNotes(next, id, notes);
+  // Twins: a learned note that another note of the same scope (kept ones first, then older ones) already says.
+  for (const scope of new Set(next.records.map((m) => m.scope))) {
+    const topics = liveTopics(next, scope).sort((a, b) => Number(b.confirmed) - Number(a.confirmed) || a.createdAt.localeCompare(b.createdAt));
+    const said: { note: string; preference: boolean; topic: string }[] = [];
+    for (const m of topics) {
+      const gone: string[] = [], topic = topicName(m.key);
+      for (const n of notesOf(m.text)) {
+        const twin = isLearned(n, m.derivedFrom) && said.some((s) => s.preference === isPreference(m) && mayTwin(s.topic, topic) && !sameSlot(s.note, n) && relation(s.note, n) === "same");
+        if (twin) gone.push(n);
+        else said.push({ note: n, preference: isPreference(m), topic });
+      }
+      if (gone.length) next = forgetNotes(next, m.id, gone);
+    }
+  }
+  next = capLearned(next, at);
+  return next.records.length === state.records.length && next.records.every((m, i) => m === state.records[i]) && next.pending === state.pending ? state : next;
 }
 /**
  * Stores what a conversation revealed. Learned items are unconfirmed ("inference") until the
@@ -680,11 +914,31 @@ export function learnMemories(state: MemoryState, items: Learned[], context: { s
     const until = item.until && Date.parse(item.until) > Date.parse(now) ? item.until : term ? new Date(Date.parse(now) + 150 * DAY).toISOString().slice(0, 10) : undefined;
     // The person's own words, or a block that named no topic, carry an old-style key rather than a name.
     const name = OLD_KEY.test(item.key) || !item.key.trim() ? homeFor(state, scope, item.text, preference) : cleanTopic(item.key);
-    state = addNotes(state, {
-      scope, name, preference, notes: notesOf(shorten(item.text)), kept: confirmed, ...(until ? { until } : {}), ...(item.replaces ? { replaces: item.replaces } : {}), now, before,
-      source: { id: context.sourceId, locator: confirmed ? "You asked Clem to remember this in a chat" : "Learned from your message in a chat", at: now },
-    });
+    const source = { id: context.sourceId, locator: confirmed ? "You asked Clem to remember this in a chat" : "Learned from your message in a chat", at: now };
+    const adding = { scope, preference, kept: confirmed, ...(until ? { until } : {}), now, before, source };
+    const fresh: string[] = [];
+    for (const raw of notesOf(shorten(item.text))) {
+      // What Clem only noticed (the person did not ask to keep it) must be worth sending with every request.
+      if (!confirmed && !term && transientNote(name, raw, preference)) continue;
+      // Said before in other words: the note already there is reinforced (or kept), not joined by a twin; a wider note
+      // takes the narrower one's place in its topic.
+      const twin = twinOf(state, scope, preference, raw, name);
+      if (twin?.relation === "same") { state = addNotes(state, { ...adding, name: twin.topic, notes: [twin.note] }); fresh.push(twin.note); continue; }
+      if (twin?.relation === "wider") { state = addNotes(state, { ...adding, name: twin.topic, notes: [raw], replaces: twin.note }); fresh.push(raw); continue; }
+      // A weakness or strength from one exchange is not evidence: it waits until a second session shows it too.
+      if (!confirmed && !term && !preference && abilityNote(name, raw)) {
+        const held = holdUntilSeenAgain(state, { scope, topic: name, note: raw, source: context.sourceId, now });
+        state = held.state;
+        if (!held.earlier) continue;
+        state = addNotes(state, { ...adding, name, notes: [raw], source: { ...source, id: held.earlier } });
+      }
+      state = addNotes(state, { ...adding, name, notes: [raw] });
+      fresh.push(raw);
+    }
+    // A correction takes out the note it replaces even when the new note waits for more evidence (a weak spot now handled).
+    if (item.replaces) state = dropReplaced(state, scope, item.replaces, fresh);
   }
+  state = capLearned(state, Date.parse(now));
   // Keep learned memory bounded: the oldest unconfirmed items go first.
   const learned = state.records.filter((m) => !m.confirmed).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
   if (learned.length > 200) {
@@ -943,6 +1197,14 @@ export function forgetWords(state: MemoryState, scope: string, asked: string[]) 
     }
     const gone = notesOf(m.text).filter((n) => asked.some((w) => matches(n, w)));
     if (gone.length) { next = forgetNotes(next, m.id, gone); removed.push(...gone); }
+  }
+  // A weakness Clem was still waiting to see again goes too, so it never comes back.
+  const waiting = (next.pending || []).filter((x) => (x.scope === PROFILE_SCOPE || x.scope === scope) && asked.some((w) => matches(x.note, w)));
+  if (waiting.length) {
+    const pending = next.pending!.filter((x) => !waiting.includes(x));
+    const { pending: _all, ...rest } = next;
+    next = pending.length ? { ...rest, pending } : rest;
+    removed.push(...waiting.map((x) => x.note));
   }
   return { state: next, removed };
 }

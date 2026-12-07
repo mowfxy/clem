@@ -140,6 +140,8 @@ import {
   tidyInput,
   topicGuide,
   topicsFrom,
+  cleanMemory,
+  dropPending,
   untidyScopes,
   retrieveMemory,
   memoryLines,
@@ -951,7 +953,7 @@ void app.whenReady().then(async () => {
     }).catch((error) => console.warn("[memory] could not forget what was asked:", (error as Error).message));
   }
   /** The copy of memory kept from before topics (moveToTopics) would still hold what the person deleted: it goes with any delete. */
-  const dropMemoryBackup = (owner: string) => vault.remove("memory-" + owner + "-before-topics").catch(() => {});
+  const dropMemoryBackup = (owner: string) => Promise.all(["-before-topics", "-before-cleanup"].map((end) => vault.remove("memory-" + owner + end).catch(() => {})));
   /**
    * After a reply, a short low-effort pass notes durable facts the person shared about themselves.
    * It runs when the message could be about them (worthLearning, a cost filter), never blocks the chat, and the AI alone
@@ -1026,14 +1028,23 @@ void app.whenReady().then(async () => {
    * are read like any others. A PC on an older Clem can send more old records at any time, so this runs before each sync.
    */
   async function moveToTopics(owner: string) {
-    const key = "memory-" + owner, before = key + "-before-topics";
+    const key = "memory-" + owner, before = key + "-before-topics", beforeCleanup = key + "-before-cleanup";
     await withMemory(owner, async () => {
       const state = await vault.read<MemoryState>(key, await noMemory(owner));
-      const next = topicsFrom(state);
-      const kept = await vault.read<{ at: string } | null>(before, null);
-      if (kept && Date.now() - Date.parse(kept.at) > 30 * 86_400_000) await vault.remove(before);
+      const moved = topicsFrom(state);
+      // Memory saved before the stricter rules (desktop/memory.ts cleanMemory): passing notes go, a weakness seen once
+      // waits to be seen again. Only notes Clem learned on its own are touched; the first time, the memory as it was is
+      // kept apart for 30 days (and goes with any delete), like the move into topics.
+      let next = moved;
+      try { next = cleanMemory(moved); } catch (error) { console.warn("[memory] not cleaned:", (error as Error).message); }
+      for (const [file, label] of [[before, "topics"], [beforeCleanup, "cleanup"]] as const) {
+        const kept = await vault.read<{ at: string } | null>(file, null);
+        if (kept && Date.now() - Date.parse(kept.at) > 30 * 86_400_000) await vault.remove(file);
+        const changed = label === "topics" ? moved !== state : next !== moved;
+        if (changed && !kept) await vault.write(file, { at: new Date().toISOString(), state: label === "topics" ? state : moved });
+      }
       if (next === state) return;
-      if (!kept) await vault.write(before, { at: new Date().toISOString(), state });
+      if (next !== moved) console.log(`[memory] cleaned: ${moved.records.reduce((n, m) => n + m.text.length, 0)} → ${next.records.reduce((n, m) => n + m.text.length, 0)} characters of notes`);
       await vault.write(key, next);
     }).catch((error) => console.warn("[memory] stays as it was, not moved into topics:", (error as Error).message));
   }
@@ -2168,8 +2179,9 @@ void app.whenReady().then(async () => {
     if (request.action === "memorySemester") return checkSemester(user.id);
     if (request.action === "memoryList") {
       const {state,syncError}=await syncedMemory();
+      const { pending: _waiting, ...shown } = state;
       return {
-        ...state,
+        ...shown,
         syncError,
         records: state.records.filter((m) => m.scope === request.scope || m.scope === PROFILE_SCOPE),
       };
@@ -2199,7 +2211,7 @@ void app.whenReady().then(async () => {
       return state;});return {ok:true};
     }
     if (request.action === "memoryClear") {
-      await changeMemory((state) => unshareScope(forgetMemory(state,state.records.filter(m=>m.scope===request.scope).map(m=>m.id)),request.scope), true);
+      await changeMemory((state) => dropPending(unshareScope(forgetMemory(state,state.records.filter(m=>m.scope===request.scope).map(m=>m.id)),request.scope), { scope: request.scope }), true);
       return {ok:true};
     }
     // The person's own change to one memory: its words, where it applies, or other spaces that use it too.
@@ -2208,7 +2220,8 @@ void app.whenReady().then(async () => {
       return { ok: true };
     }
     if (request.action === "memoryToggle") {
-      await changeMemory((state) => ({ ...state, enabled: request.enabled }));
+      // Turned off, nothing waits to be learned either.
+      await changeMemory((state) => ({ ...(request.enabled ? state : dropPending(state)), enabled: request.enabled }));
       return { ok: true };
     }
     if (request.action === "memoryForget") {
