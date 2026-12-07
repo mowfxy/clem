@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 import { SecuritySettings } from '../AccountSettings';
 import { getSupabase } from '../supabase';
-import { Btn, DownloadButton, Label, SitePage, Window, megabytes, usePageTitle, useRelease } from './shell';
+import { Btn, DownloadButton, Label, SitePage, Window, megabytes, usePageTitle, useReleaseStatus } from './shell';
 
 /** The download page, shown for every route the site does not otherwise name. #/download?start starts the installer at
  *  once; #/desktop-return welcomes someone back from the browser sign-in; #/app adds account security for a signed-in
  *  web visitor (the workspace itself is the desktop app). */
 export function Download({ account, returning }: { account: boolean; returning: boolean }) {
   usePageTitle('Download Clem for Windows', 'Download Clem for Windows 10 and 11: free, open source, and running on the AI plan you already have.');
-  const release = useRelease(), [signedIn, setSignedIn] = useState<boolean | null>(null), [started, setStarted] = useState(false);
-  const route = location.hash.slice(1);
+  const { release, failed, retry } = useReleaseStatus(), [signedIn, setSignedIn] = useState<boolean | null>(null), [started, setStarted] = useState(false);
+  const route = location.hash.slice(1), pending = failed ? '—' : '…';
   useEffect(() => {
     if (!release || started || !/[?&]start\b/.test(location.hash)) return;
     setStarted(true);
@@ -40,10 +40,14 @@ export function Download({ account, returning }: { account: boolean; returning: 
         {signedIn === null ? <p className="cs-small">Checking your sign-in…</p> : signedIn ? <div className="cs-account-panel"><SecuritySettings /></div> : <p className="cs-small"><a href="#/login">Sign in</a> to change your account’s security settings.</p>}
       </section>}
       <section className="cs-install">
+        {failed && <div className="cs-fetch-error" role="alert">
+          <p>We couldn’t load the details of the latest version. The download button above still works, and every installer is on <a href="https://github.com/mowfxy/clem-releases/releases">GitHub</a>.</p>
+          <button type="button" className="cs-btn is-small" onClick={retry}><span>Try again</span></button>
+        </div>}
         <dl className="cs-facts">
-          <div><dt>Version</dt><dd>{release ? `${release.version} preview` : '…'}</dd></div>
-          <div><dt>Released</dt><dd>{release?.released ? new Date(release.released + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '…'}</dd></div>
-          <div><dt>Size</dt><dd>{release ? megabytes(release.size) : '…'}</dd></div>
+          <div><dt>Version</dt><dd>{release ? `${release.version} preview` : pending}</dd></div>
+          <div><dt>Released</dt><dd>{release?.released ? new Date(release.released + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : pending}</dd></div>
+          <div><dt>Size</dt><dd>{release ? megabytes(release.size) : pending}</dd></div>
           <div><dt>Needs</dt><dd>Windows 10 or 11, 64-bit</dd></div>
         </dl>
         {release && <p className="cs-sum"><span>SHA-256</span><code>{release.sha256}</code></p>}

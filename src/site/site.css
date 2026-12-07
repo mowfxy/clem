@@ -70,6 +70,7 @@
 .cs-nav:hover{color:var(--ink)!important}
 .cs-nav.is-here{color:var(--ink)!important;background:var(--card);box-shadow:0 1px 3px #0000001a}
 .cs-top-cta{margin-left:auto}
+.cs-menu{display:none}
 
 /* ---------- Layout ---------- */
 .cs-hero,.cs-sec,.cs-page-head,.cs-prose-page,.cs-feature-body,.cs-more,.cs-points,.cs-next,.cs-install,.cs-account,.cs-older,.cs-ways,.cs-faq,.cs-final{width:100%;max-width:var(--wide);margin-left:auto;margin-right:auto;padding-left:var(--pad);padding-right:var(--pad)}
@@ -211,6 +212,9 @@
 .cs-account{padding-bottom:clamp(60px,7vw,90px);display:grid;gap:20px}
 .cs-account-panel{color:var(--ink);max-width:720px;padding:22px 24px;border-radius:var(--r);background:var(--card);box-shadow:var(--shadow);font:400 14px/1.5 var(--sans)}
 .cs-older{padding-top:clamp(40px,5vw,64px)}
+.cs-fetch-error{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px;padding:16px 20px;border-radius:16px;background:var(--sunk);box-shadow:inset 0 0 0 1px var(--line-hi)}
+.cs-fetch-error p{margin:0;max-width:60ch;font-size:15px;color:var(--ink)}
+.cs .cs-fetch-error a{color:var(--ink)!important;text-decoration:underline!important;text-underline-offset:4px}
 .cs-legal main{min-height:70vh}
 
 /* ---------- Release notes ---------- */
@@ -261,9 +265,13 @@
 @media (max-width:640px){
   .cs-top{gap:12px}
   .cs-top-cta{display:none}
-  .cs-top nav{margin-left:auto}
-  .cs-nav{padding:8px 8px;font-size:13px}
-  .cs-nav:last-child{display:none}
+  .cs-menu{display:inline-flex;align-items:center;gap:7px;margin-left:auto;height:36px;padding:0 13px 0 15px;border-radius:999px;background:var(--sunk);color:var(--ink);font:500 14px/1 var(--sans)}
+  .cs-menu .cs-chev{transform:rotate(90deg);transition:transform var(--quick)}
+  .cs-menu[aria-expanded=true] .cs-chev{transform:rotate(-90deg)}
+  .cs-top nav{display:none;position:absolute;top:calc(var(--bar) - 8px);right:var(--pad);min-width:180px;flex-direction:column;gap:2px;padding:6px;border-radius:16px;background:var(--card);box-shadow:var(--shadow)}
+  .cs-top nav.is-open{display:flex}
+  .cs-nav{padding:11px 14px;border-radius:10px;font-size:15px}
+  .cs-nav.is-here{background:var(--sunk);box-shadow:none}
   .cs-wordmark{font-size:24px}
   .cs-pane{margin:0 calc(-1 * var(--pad));border-radius:0;overflow-x:auto;scrollbar-width:none}
   .cs-pane::-webkit-scrollbar{display:none}

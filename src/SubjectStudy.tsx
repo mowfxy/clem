@@ -82,7 +82,10 @@ export function SubjectStudy({
   useEffect(() => {
     if (!card) return;
     const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest("input,textarea") || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      const target = e.target as HTMLElement;
+      if (target.closest("input,textarea,select,[contenteditable]") || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      // Enter and Space belong to whatever button or link has focus (Done, a grade), never to the card behind it.
+      if ((e.key === " " || e.key === "Enter") && target.closest("button,a[href],summary,[role=button]")) return;
       if (!revealed && (e.key === " " || e.key === "Enter")) { e.preventDefault(); setRevealed(true); }
       else if (revealed && ["1", "2", "3", "4"].includes(e.key)) grade(Number(e.key) as Grade);
     };
