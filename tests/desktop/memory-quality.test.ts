@@ -136,6 +136,24 @@ test("the cleanup on upgrade prunes junk and keeps what is useful", () => {
   assert.equal(cleanMemory(empty()).records.length, 0);
 });
 
+test("the cleanup reads one concept noted in several chats as a pattern, and clears older versions' plans and requests", () => {
+  const before: MemoryState = { enabled: true, records: [
+    // Saved by 0.3.67+ in two chats, in other words each time: a pattern, kept once with its newest wording.
+    legacy("subject:calc", "Weak spots", [{ note: "parametrization", from: ["chat:a"] }, { note: "parametrization: forgets the radius", from: ["chat:g"] }]),
+    // Shapes older versions saved: plans, one-off requests, hedged guesses.
+    legacy(PROFILE_SCOPE, "Plans", [{ note: "study plan: calc Mon-Wed, quiz Thu", from: ["chat:f"] }]),
+    legacy(PROFILE_SCOPE, "Studies", [{ note: "wants a study plan for this week", from: ["chat:f"] }, { note: "seems interested in graph theory", from: ["chat:k"] }, { note: "is probably studying chapter 5", from: ["chat:k"] }, { note: "2nd-year CS", from: ["chat:k"] }]),
+    // An answer preference that starts with "wants" is not a request: it stays.
+    legacy(PROFILE_SCOPE, "Answer style", [{ note: "wants a worked example first", from: ["chat:m"] }], day(1), true),
+  ] };
+  const after = cleanMemory(before, day(20));
+  assert.deepEqual(notes(after).sort(), ["Answer style: wants a worked example first", "Studies: 2nd-year CS", "Weak spots: parametrization: forgets the radius"]);
+  assert.equal(after.pending, undefined, "nothing left waiting: the pattern was already shown twice");
+  // Learned from both chats now, so a second run keeps it, and deleting one chat does not take it.
+  assert.equal(cleanMemory(after, day(21)), after);
+  assert.ok(notes(forgetChat(after, "a")).includes("Weak spots: parametrization: forgets the radius"));
+});
+
 test("what waits to be seen again goes with its chat, when forgotten, and when memory is cleared", () => {
   let s = learn(empty(), [space("Weak spots", "parametrization")], { scope: "subject:calc", chat: "a", day: 1 });
   s = learn(s, [space("Weak spots", "eigenvalues")], { scope: "subject:calc", chat: "b", day: 1 });

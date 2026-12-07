@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { TOPIC_CHARS, cleanTopic, isLearned, isTopicKey, joinNotes, keptMark, liveNotes, markFor, notesMarks, notesOf, sameNote, sameSlot, sameTopic, sameWords, settle, topicKey, topicName, topicSlot } from "../core/memory-topics.ts";
+import { TOPIC_CHARS, cleanTopic, isLearned, isTopicKey, joinNotes, keptMark, liveNotes, markFor, noteUntil, notesMarks, notesOf, sameNote, sameSlot, sameTopic, sameWords, settle, topicKey, topicName, topicSlot } from "../core/memory-topics.ts";
 export type MemoryKind = "fact" | "preference" | "inference" | "temporary";
 export type Memory = {
   id: string;
@@ -699,17 +699,29 @@ function homeFor(state: MemoryState, scope: string, text: string, preference: bo
 /**
  * What is not worth sending with every request, when Clem only noticed it: what the person is working through right now
  * ("learning lecture 10", "Studying: Sheet 3"), that they asked about something, or an "interest" read from one question.
+ * Facts (not answer preferences) also may not be one piece of work: a plan, a schedule, a to-do, or a one-off request
+ * ("wants a summary of lecture 3"), which older Clem versions saved.
  */
-const TRANSIENT_TOPIC = /^(?:studying|currently\b|current (?:lecture|chapter|topic|material|work|focus|stud\w*)|now studying|in progress|(?:recent )?questions?(?: asked)?|asked about)\b/i;
+const TRANSIENT_TOPIC = /^(?:studying|currently\b|current (?:lecture|chapter|topic|material|work|focus|stud\w*)|now studying|in progress|(?:recent )?questions?(?: asked)?|asked about|recent (?:requests?|activity|topics?))\b/i;
+const WORK_TOPIC = /^(?:(?:study )?plans?|study schedule|schedule|timetable|to-?dos?|tasks?|next steps?|checklist|requests?)\b/i;
 const STUFF = String.raw`(?:lectures?|lec|chapters?|ch|weeks?|sheets?|slides?|sections?|units?|tutorials?|problems?|questions?|exercises?|homework|assignments?|lessons?|past papers?|notes)`;
+/** Hedges older notes started with: "seems interested in…", "is probably studying…". */
+const HEDGE = String.raw`(?:(?:seems|appears)(?: to be)? |(?:is |may be |might be )?(?:probably |likely |possibly )?)?`;
 const TRANSIENT_NOTES = [
-  new RegExp(String.raw`^(?:is |was |been )?(?:currently |now |right now |still )?(?:learning|studying|reviewing|revising|going through|working (?:on|through)|reading|doing|covering|on|at|solving|practi[cs]ing)\b.{0,40}\b${STUFF}\b`, "iu"),
+  new RegExp(String.raw`^${HEDGE}(?:is |was |been )?(?:currently |now |right now |still )?(?:learning|studying|reviewing|revising|going through|working (?:on|through)|reading|doing|covering|on|at|solving|practi[cs]ing)\b.{0,40}\b${STUFF}\b`, "iu"),
   new RegExp(String.raw`^${STUFF}\.?\s*\d+[\w.-]*(?:\s+(?:slides|notes|of \S+))?$`, "iu"),
   /^(?:asked|asks|asking|has (?:a )?questions?|wondered|wonders|wants to (?:know|understand|learn about))\b/iu,
-  /^(?:(?:has an? |shows? )?interest(?:ed)? in|curious about)\b/iu,
+  new RegExp(String.raw`^${HEDGE}(?:(?:has an? |shows? )?interest(?:ed)? in|curious about)\b`, "iu"),
   /\b(?:one|a single|this|that) question\b/iu,
 ];
-export const transientNote = (topic: string, note: string) => TRANSIENT_TOPIC.test(topic.trim()) || TRANSIENT_NOTES.some((p) => p.test(note.trim()));
+const WORK_NOTES = [
+  /^(?:wants|needs|asked for|requested|would like|is looking for)\s+(?:a |an |the |some |help (?:with|on)\b|to (?:make|create|write|plan|summari[sz]e|review|revise|solve|finish|submit|prepare|do)\b)/iu,
+  /\b(?:study plan|revision plan|study schedule|timetable|to-?do list|checklist)\b/iu,
+  /^(?:plan|plans|todo|to-do|next steps?|tomorrow|tonight|this week(?:end)?)\s*:/iu,
+];
+export const transientNote = (topic: string, note: string, preference = false) =>
+  TRANSIENT_TOPIC.test(topic.trim()) || TRANSIENT_NOTES.some((p) => p.test(note.trim())) ||
+  (!preference && (WORK_TOPIC.test(topic.trim()) || WORK_NOTES.some((p) => p.test(note.trim()))));
 /** A note about how well the person handles something: a weak spot, a strong spot, a struggle, a strength. */
 const ABILITY_TOPIC = /^(?:weak|strong)(?:\s+(?:spots?|points?|areas?|topics?)|nesses|ness|s)?\b|^strengths?\b|^difficult|^struggl/i;
 const ABILITY = /\b(?:weak(?:ness(?:es)?)?\b|struggl\w*|difficult(?:y|ies)\b|trouble (?:with|on)|bad at|poor at|good at|strong (?:at|in)\b|strengths?\b|excels?\b|confus(?:ed|es|ion)\b|mix(?:es|ed)? up|forgets?\b|keeps? (?:getting|making|forgetting)|gets? (?:it )?wrong)/iu;
@@ -818,23 +830,52 @@ export function capLearned(state: MemoryState, now = Date.now()): MemoryState {
 export function cleanMemory(state: MemoryState, now = new Date().toISOString()): MemoryState {
   const at = Date.parse(now);
   let next = state;
+  // Weaknesses and strengths: ones already shown by two chats (or kept) stand; the rest are grouped by concept below.
+  type Ability = { id: string; scope: string; topic: string; note: string; chats: string[] };
+  const standing: Ability[] = [], single: Ability[] = [];
+  const gone = new Map<string, string[]>();
+  const drop = (id: string, n: string) => gone.set(id, [...(gone.get(id) || []), n]);
   for (const m of state.records) {
-    if (!isTopicKey(m.key) || m.supersededBy) continue;
-    const topic = topicName(m.key), notes = notesOf(m.text), gone: string[] = [];
-    for (const n of notes) {
-      if (!isLearned(n, m.derivedFrom)) continue;
-      if (isSemesterKey(m.key)) continue;
-      if (transientNote(topic, n)) { gone.push(n); continue; }
+    if (!isTopicKey(m.key) || m.supersededBy || isSemesterKey(m.key)) continue;
+    const topic = topicName(m.key);
+    for (const n of notesOf(m.text)) {
+      const learned = isLearned(n, m.derivedFrom);
+      if (learned && transientNote(topic, n, isPreference(m))) { drop(m.id, n); continue; }
       if (isPreference(m) || !abilityNote(topic, n)) continue;
       const chats = [...new Set(notesMarks(n, m.derivedFrom).flatMap((x) => x.from || []))];
-      if (chats.length >= 2) continue;
-      gone.push(n);
-      const seen = chats.map((c) => `${c}|${m.updatedAt.slice(0, 10)}`);
-      const known = (next.pending || []).some((x) => x.scope === m.scope && sameTopic(x.topic, topic) && sameConcept(x.note, n));
-      if (!known && seen.length) next = { ...next, pending: [...(next.pending || []), { scope: m.scope, topic, note: n, seen, at: now }].slice(-PENDING_MAX) };
+      (!learned || chats.length >= 2 ? standing : single).push({ id: m.id, scope: m.scope, topic, note: n, chats });
     }
-    if (gone.length) next = forgetNotes(next, m.id, gone);
   }
+  // One concept noted in several chats, in other words each time ("parametrization", then "parametrization: forgets the
+  // radius"), is a pattern: its newest wording stays, learned from all of them. One already standing needs no twin. Only
+  // a concept seen in one chat goes back to waiting.
+  const extra = new Map<string, string[]>();
+  const handled = new Set<Ability>();
+  for (const a of single) {
+    if (handled.has(a)) continue;
+    const like = (b: { scope: string; topic: string; note: string }) => b.scope === a.scope && sameTopic(b.topic, a.topic) && sameConcept(b.note, a.note);
+    const group = single.filter((b) => !handled.has(b) && like(b));
+    group.forEach((b) => handled.add(b));
+    if (standing.some(like)) { group.forEach((b) => drop(b.id, b.note)); continue; }
+    const waiting = (next.pending || []).find(like);
+    const chats = [...new Set([...group.flatMap((b) => b.chats), ...(waiting?.seen || []).map((s) => s.split("|")[0])])];
+    const newest = group[group.length - 1];
+    if (chats.length >= 2) {
+      group.slice(0, -1).forEach((b) => drop(b.id, b.note));
+      extra.set(newest.id + "\u0000" + newest.note, chats.filter((c) => !newest.chats.includes(c)));
+      if (waiting) next = { ...next, pending: next.pending!.filter((x) => x !== waiting) };
+      continue;
+    }
+    group.forEach((b) => drop(b.id, b.note));
+    const seen = chats.map((c) => `${c}|${now.slice(0, 10)}`);
+    if (!waiting && seen.length) next = { ...next, pending: [...(next.pending || []), { scope: a.scope, topic: a.topic, note: newest.note, seen, at: now }].slice(-PENDING_MAX) };
+  }
+  for (const [key, chats] of extra) {
+    const [id, note] = key.split("\u0000");
+    const m = next.records.find((r) => r.id === id);
+    if (m && chats.length) next = { ...next, records: next.records.map((r) => (r.id === id ? settle(r, notesOf(r.text), [...r.derivedFrom, ...chats.flatMap((c) => markFor(note, noteUntil(note, r.derivedFrom), c) || [])]) : r)) };
+  }
+  for (const [id, notes] of gone) next = forgetNotes(next, id, notes);
   // Twins: a learned note that another note of the same scope (kept ones first, then older ones) already says.
   for (const scope of new Set(next.records.map((m) => m.scope))) {
     const topics = liveTopics(next, scope).sort((a, b) => Number(b.confirmed) - Number(a.confirmed) || a.createdAt.localeCompare(b.createdAt));
@@ -878,7 +919,7 @@ export function learnMemories(state: MemoryState, items: Learned[], context: { s
     const fresh: string[] = [];
     for (const raw of notesOf(shorten(item.text))) {
       // What Clem only noticed (the person did not ask to keep it) must be worth sending with every request.
-      if (!confirmed && !term && transientNote(name, raw)) continue;
+      if (!confirmed && !term && transientNote(name, raw, preference)) continue;
       // Said before in other words: the note already there is reinforced (or kept), not joined by a twin; a wider note
       // takes the narrower one's place in its topic.
       const twin = twinOf(state, scope, preference, raw, name);
