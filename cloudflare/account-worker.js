@@ -59,18 +59,32 @@ export async function verifiedUser(env, authorization, at = Date.now()) {
 
 const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 /**
- * Email two-step for the account service. Off unless REQUIRE_EMAIL_PROOF="true": the desktop app cannot obtain a proof
- * yet, and turning this on before it can would lock those people out of sync, linked accounts and support.
- * The proof is the one server/file-security.ts already makes after an emailed code is confirmed:
+ * Email two-step for the account service, always on for people who turned it on. Their synced notes, skills and memory,
+ * linked AI accounts, Telegram and relay tokens and the staff portal need a proof that this sign-in session passed the
+ * emailed code. The desktop gets it with its session (the website's code check hands it over) or from its own code
+ * prompt (server/security.ts /api/security/email/verify with its bearer token) and sends it as
  * X-Clem-Email-Proof: "<expires>.<HMAC-SHA256(FILE_GATE_SECRET, userId|session_id|session|expires) hex>".
+ * What explains a lockout or asks for help stays open without it: the entitlement answer, announcements, support and
+ * reading the profile. Without FILE_GATE_SECRET nothing sensitive opens for those people (fail closed).
  */
+export function emailProofNeeded(path, method, env = {}, authorization = "") {
+  if (path === "/entitlement" || path === "/announcements" || path.startsWith("/support/") || (path === "/profile" && method === "GET")) return false;
+  // The staff portal signs in on its own (not through the website's code check) and already demands an authenticator
+  // (admin.js, ADMIN_REQUIRE_MFA): with that on and passed, it is the second factor.
+  if (path.startsWith("/admin/") && env.ADMIN_REQUIRE_MFA === "true" && tokenClaims(authorization || "").aal === "aal2") return false;
+  return true;
+}
 export async function emailProofAccepted(request, env, user, authorization, at = Date.now()) {
-  if (env.REQUIRE_EMAIL_PROOF !== "true") return true;
+  if (!emailProofNeeded(new URL(request.url).pathname, request.method, env, authorization)) return true;
+  return emailChecked(request, env, user, authorization, at);
+}
+/** Whether this request carries a valid proof, or needs none (two-step off), whatever the route. */
+export async function emailChecked(request, env, user, authorization, at = Date.now()) {
   const settings = await env.DB.prepare("SELECT email_mfa FROM clem_security WHERE owner_id=?").bind("supabase:" + user.id).first();
   if (!settings?.email_mfa) return true;
   const [expires, proof] = String(request.headers.get("X-Clem-Email-Proof") || "").split(".");
   const session = tokenClaims(authorization).session_id;
-  if (!env.FILE_GATE_SECRET || !session || !/^\d{1,12}$/.test(expires || "") || Number(expires) * 1000 <= at || !/^[a-f0-9]{64}$/.test(proof || "")) return false;
+  if (!env.FILE_GATE_SECRET || !session || !/^\d{1,12}$/.test(expires || "") || Number(expires) * 1000 <= at || Number(expires) * 1000 > at + 43_260_000 || !/^[a-f0-9]{64}$/.test(proof || "")) return false;
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.FILE_GATE_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const expected = hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode([user.id, session, "session", expires].join("|"))));
   let difference = 0;
@@ -192,7 +206,8 @@ async function route(request, env) {
         if (claims.sub !== user.id || claims.aal !== "aal2")
           return json({ error: "Authenticator verification required" }, 403);
       }
-      if (!(await emailProofAccepted(request, env, user, authorization)))
+      const emailOk = await emailChecked(request, env, user, authorization);
+      if (!emailOk && emailProofNeeded(path, request.method, env, authorization))
         return json({ error: "Confirm the code we emailed you before continuing.", code: "EMAIL_MFA" }, 403);
       // Recorded once and then only read: a write D1 refuses (its daily limit) must not stop the owner signing in.
       if (ownerEligible(user))
@@ -352,6 +367,9 @@ async function route(request, env) {
             message: suspended.reason,
             until: suspended.until,
           });
+        // Two-step by email is on and this sign-in has not passed it (or its 12 hours are up): the app asks for the
+        // emailed code before opening, as it does for an authenticator.
+        if (!emailOk) return json({ active: false, reason: "email_mfa" });
         return json({
           active,
           reason: grant ? "owner" : comp ? "complimentary" : paid ? "subscription" : "free",

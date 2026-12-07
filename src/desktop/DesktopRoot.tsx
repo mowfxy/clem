@@ -27,7 +27,9 @@ function SetupContent() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [browserPending, setBrowserPending] = useState(false),
-    [readOnly, setReadOnly] = useState(false);
+    [readOnly, setReadOnly] = useState(false),
+    [emailCode, setEmailCode] = useState(""),
+    [emailSent, setEmailSent] = useState(false);
   const [username, setUsername] = useState(""),
     [name, setName] = useState(""),
     [memory, setMemory] = useState(true),
@@ -172,7 +174,7 @@ function SetupContent() {
   // Every screen gets its own drawing, so the setup reads as a short walk rather than one form.
   const scene: Scene = !state?.user
     ? browserPending ? "plane" : "house"
-    : state.entitlement.reason === "suspended" ? "lock"
+    : state.entitlement.reason === "suspended" || state.entitlement.reason === "email_mfa" ? "lock"
     : state.entitlement.reason === "offline" && step >= 3 ? "unlink"
     : (["key", "wave", "jar", ai ? "link" : "plug"] as const)[Math.min(step, 3)];
   const initial = name.trim().charAt(0).toUpperCase();
@@ -180,7 +182,7 @@ function SetupContent() {
     <main className="desktop-setup" data-step={state?.user ? Math.min(step, 3) : "welcome"}>
       <HorizonField live />
       <div className="setup-layout">
-        {state?.user && state.entitlement.reason !== "suspended" && !(state.entitlement.reason === "offline" && step >= 3) && (
+        {state?.user && state.entitlement.reason !== "suspended" && state.entitlement.reason !== "email_mfa" && !(state.entitlement.reason === "offline" && step >= 3) && (
           <div className="setup-progress" role="progressbar" aria-label={`Step ${Math.min(step + 1, 4)} of 4`} aria-valuemin={1} aria-valuemax={4} aria-valuenow={Math.min(step + 1, 4)}>
             <span className="setup-progress-fill" style={{ "--progress": Math.min(step, 3) / 3 } as CSSProperties} />
             {[0, 1, 2, 3].map((index) => (
@@ -209,6 +211,27 @@ function SetupContent() {
                 <button disabled={busy} onClick={() => void run(refresh)}>Check again</button>
                 <button disabled={busy} onClick={() => void run(async () => { await desktop!.invoke({ action: "logout" }); await refresh(); })}>Sign out</button>
               </div>
+            </>
+          ) : state?.user && state.entitlement.reason === "email_mfa" ? (
+            <>
+              {/* Two-step by email: this sign-in has not passed the emailed code, or its 12 hours are up. */}
+              <div className="setup-welcome-heading"><Logo size={36}/><h1 ref={heading} tabIndex={-1}>Check your email.</h1></div>
+              <p>{emailSent ? `We sent a six-digit code to ${state.user.email}.` : `Your account asks for a code sent to ${state.user.email} before Clem opens your synced notes and linked accounts.`}</p>
+              <form onSubmit={(event) => { event.preventDefault(); void run(async () => { const next = await desktop!.invoke({ action: "emailCodeVerify", code: emailCode }) as DesktopStatus; setEmailCode(""); setEmailSent(false); setState(next); }); }}>
+                {emailSent && (
+                  <label className="setup-field">
+                    <span className="setup-field-label">Code</span>
+                    <span className="setup-input"><input autoFocus aria-label="Code" value={emailCode} onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" spellCheck={false} /></span>
+                  </label>
+                )}
+                <div className="setup-navigation">
+                  {emailSent
+                    ? <button className="primary" disabled={busy || emailCode.length !== 6}>{busy ? "Checking…" : "Continue"}</button>
+                    : <button type="button" className="primary" disabled={busy} onClick={() => void run(async () => { await desktop!.invoke({ action: "emailCodeSend" }); setEmailSent(true); })}>{busy ? "Sending…" : "Email me a code"}</button>}
+                  {emailSent && <button type="button" disabled={busy} onClick={() => void run(async () => { await desktop!.invoke({ action: "emailCodeSend" }); })}>Send another</button>}
+                  <button type="button" disabled={busy} onClick={() => void run(async () => { await desktop!.invoke({ action: "logout" }); setEmailSent(false); await refresh(); })}>Sign out</button>
+                </div>
+              </form>
             </>
           ) : state?.user && state.entitlement.reason === "offline" && state.setup.step >= 3 ? (
             <>

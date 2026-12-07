@@ -10,7 +10,7 @@ export type Organizer = { model?: string; reasoning?: string };
 type LogRow = { key: string; sweep: string; text: string; status: string; at: number; undo: boolean; type: string };
 type WatchRow = { id: string; text: string; live: boolean; fired: number; repeat?: boolean; until?: string };
 type MuteRow = { key: string; kind: string; subjectId?: string };
-type RoutineRow = { id: string; title: string; trigger: Trigger; post?: string; runs: number; lastRun?: number; lastResult?: string; live: boolean; stopped: boolean; hook?: string };
+type RoutineRow = { id: string; title: string; trigger: Trigger; post?: string; runs: number; lastRun?: number; lastResult?: string; live: boolean; stopped: boolean; hook?: string; hookKey?: string; rekey?: true };
 
 const time = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const STATUS: Record<string, string> = { applied: "Done", apply: "Doing it…", undone: "Undone", confirm: "Waiting for you", dismissed: "Skipped", failed: "Couldn’t do it", said: "Told you", held: "Kept for your next update" };
@@ -48,8 +48,10 @@ function Proactivity({ onUndo }: { onUndo?: (key: string) => Promise<unknown> })
     <CalendarSettings />
     <SettingsCard title="Routines" note={routines.length ? "They run on this PC, or on your VPS when it runs Clem’s jobs. Ask Clem in any chat to add or change one." : undefined}>
       {!routines.length ? <p>None yet. Ask Clem for anything it should do on its own, like “tell me the second a grade is posted” or “every Thursday night, look at next week”.</p>
-        : routines.map((r) => <SettingRow key={r.id} title={r.title} description={[describeTrigger(r.trigger), r.post ? "posts to " + new URL(r.post).host : "", r.runs ? `ran ${r.runs}×${r.lastRun ? " · last " + new Date(r.lastRun).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}` : "hasn’t run yet", !r.live ? "finished" : ""].filter(Boolean).join(" · ")}>
+        : routines.map((r) => <SettingRow key={r.id} title={r.title} description={[describeTrigger(r.trigger), r.rekey ? "needs a new key" : "", r.post ? "posts to " + new URL(r.post).host : "", r.runs ? `ran ${r.runs}×${r.lastRun ? " · last " + new Date(r.lastRun).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}` : "hasn’t run yet", !r.live ? "finished" : ""].filter(Boolean).join(" · ")}>
           {r.hook && <button type="button" className="secondary" onClick={() => void navigator.clipboard?.writeText(r.hook!)}>Copy URL</button>}
+          {r.hookKey && <button type="button" className="secondary" title="Other apps send it in an X-Clem-Key header" onClick={() => void navigator.clipboard?.writeText(r.hookKey!)}>Copy key</button>}
+          {r.hook && <button type="button" className="secondary" title={r.rekey ? "This routine’s old key was part of its link and no longer works" : "The current key stops working at once"} onClick={() => void desktop!.invoke({ action: "proRekeyRoutine", id: r.id } as never).then((v) => setRoutines(Array.isArray(v) ? (v as RoutineRow[]).filter((x) => !x.stopped) : []), () => {})}>{r.rekey ? "Make a key" : "New key"}</button>}
           <button type="button" className="secondary" onClick={() => void desktop!.invoke({ action: "proStopRoutine", id: r.id } as never).then((v) => setRoutines(Array.isArray(v) ? (v as RoutineRow[]).filter((x) => !x.stopped) : []), () => {})}>Stop</button>
         </SettingRow>)}
     </SettingsCard>

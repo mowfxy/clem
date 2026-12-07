@@ -1730,6 +1730,10 @@ void app.whenReady().then(async () => {
       if (result.error) throw Error("Invalid authenticator code.");
       return status();
     }
+    // Two-step by email (the account service answered "email_mfa"): the code is emailed and confirmed for this app's
+    // own sign-in, and the proof it earns opens synced data and linked accounts for 12 hours.
+    if (request.action === "emailCodeSend") { await auth.sendEmailCode(); return { ok: true }; }
+    if (request.action === "emailCodeVerify") { await auth.confirmEmailCode(request.code); return status(); }
     if (request.action === "browserLogin") {
       if (!auth.client) throw Error("Sign-in is unavailable.");
       loginAttempt?.stop();
@@ -1738,8 +1742,9 @@ void app.whenReady().then(async () => {
           const verified = await auth.client!.auth.getUser(tokens.access_token);
           if (verified.error || !verified.data.user?.email_confirmed_at)
             throw Error("Verify your email first.");
-          const result = await auth.client!.auth.setSession(tokens);
+          const result = await auth.client!.auth.setSession({ access_token: tokens.access_token, refresh_token: tokens.refresh_token });
           if (result.error) throw result.error;
+          await auth.keepEmailProof(tokens.access_token, tokens.email_proof);
           if (!(await auth.user()))
             throw Error("Finish verification in your browser.");
         },
@@ -1844,6 +1849,7 @@ void app.whenReady().then(async () => {
       if (request.action === "proWatches") return o.watches();
       if (request.action === "proStopWatch") return o.stopWatch(request.id);
       if (request.action === "proStopRoutine") return o.stopRoutine(String(request.id || ""));
+      if (request.action === "proRekeyRoutine") return o.rotateRoutineKey(String(request.id || ""));
       if (request.action === "proRoutines") return o.routines();
       if (request.action === "proReminders") return o.reminders();
       if (request.action === "proCancelReminder") return o.cancelReminder(request.id);

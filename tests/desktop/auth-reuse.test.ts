@@ -45,3 +45,38 @@ test("other requests still check a sign-in older than a minute before they run",
   await auth.user(true, true, 10 * 60_000);
   assert.equal(calls.getUser, 3);
 });
+
+test("the email-code proof is kept for its own sign-in session and sent to the account service until it runs out", async () => {
+  const store = new Map<string, unknown>();
+  const vault = { read: async (k: string, fallback: unknown) => (store.has(k) ? store.get(k) : fallback), write: async (k: string, v: unknown) => { store.set(k, v); } };
+  const jwt = (claims: object) => "h." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".s";
+  let token = jwt({ session_id: "sess-1" });
+  const auth = new DesktopAuth(vault as any, { url: "", key: "", service: "https://accounts.test" });
+  auth.client = { auth: {
+    getSession: async () => ({ data: { session: { access_token: token, user: { id: "u1" } } }, error: null }),
+    getUser: async () => ({ data: { user: { id: "u1" } }, error: null }),
+    mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: "aal1", nextLevel: "aal1" }, error: null }) },
+  } } as any;
+  const sent: (string | null)[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: { headers: Record<string, string> }) => { sent.push(init.headers["X-Clem-Email-Proof"] ?? null); return Response.json({}); }) as typeof fetch;
+  try {
+    const soon = Math.floor(Date.now() / 1000) + 3600, proof = soon + "." + "c".repeat(64);
+    await auth.keepEmailProof(token, "not a proof");
+    await auth.cloud("/sync/notes");
+    await auth.keepEmailProof(token, proof);
+    await auth.cloud("/sync/notes");
+    // Another sign-in (another session) does not carry this session's proof.
+    token = jwt({ session_id: "sess-2" });
+    await auth.cloud("/sync/notes");
+    // An expired proof is not sent.
+    token = jwt({ session_id: "sess-1" });
+    await auth.keepEmailProof(token, (Math.floor(Date.now() / 1000) - 5) + "." + "d".repeat(64));
+    await auth.cloud("/sync/notes");
+    assert.deepEqual(sent, [null, proof, null, null]);
+    // Signing out forgets it.
+    await auth.keepEmailProof(token, proof);
+    await auth.forget();
+    assert.equal(store.get("email-proof"), null);
+  } finally { globalThis.fetch = realFetch; }
+});

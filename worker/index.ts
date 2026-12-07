@@ -65,6 +65,11 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
 
   const notices: { key: string; title: string; body: string; open?: object }[] = [];
   const hookPort = Number(env.CLEM_HOOK_PORT || 7718);
+  // Routines' webhooks reach this server from the internet only through HTTPS: CLEM_HOOK_URL names the https:// address
+  // a TLS proxy (Caddy, nginx) serves and forwards to the hook port. Without one they answer on this machine only, so a
+  // key is never sent in the clear.
+  const hookUrl = env.CLEM_HOOK_URL && /^https:\/\/[^/\s]+/i.test(env.CLEM_HOOK_URL) ? env.CLEM_HOOK_URL : undefined;
+  if (env.CLEM_HOOK_URL && !hookUrl) log("warn", "[worker] CLEM_HOOK_URL must be an https:// address; routines' webhooks answer on this machine only");
   // At most 82% of this server's disk full because of Clem (core/vps/limit.ts), measured on the files folder.
   await mkdir(files, { recursive: true });
   const measureDisk = o.disk || localDisk(files);
@@ -100,7 +105,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     fileStore: () => disk,
     fileStores: () => ({ vps: disk }),
     vps: () => ({ files: true }),
-    hookBase: () => env.CLEM_HOOK_URL || `http://${config.publicHost || "YOUR-SERVER-ADDRESS"}:${hookPort}`,
+    hookBase: () => hookUrl || `http://127.0.0.1:${hookPort}`,
   };
   const backend = o.backend || (env.DATABASE_URL ? await openPostgres(env.DATABASE_URL) : (await openPgliteRepairing(join(data, "db"), (m) => console.warn(m))).backend);
   engine = await Engine.open(config.owner, host, { backend, jobs: false, store: disk });
@@ -255,8 +260,9 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     },
   });
   log("info", `[worker] listening on ${env.CLEM_BIND || "127.0.0.1"}:${env.CLEM_PORT || 7717}`);
-  // Routines' webhooks, reachable from outside (CLEM_HOOK_PORT=0 turns them off). Only the runner answers them.
-  const hooks = hookPort ? await serveHooks({ port: hookPort, host: env.CLEM_HOOK_BIND || "0.0.0.0", log: (m) => log("warn", m),
+  // Routines' webhooks (CLEM_HOOK_PORT=0 turns them off). Only the runner answers them. Open to other machines only
+  // with an HTTPS address in front, and then only calls that proxy marks as HTTPS.
+  const hooks = hookPort ? await serveHooks({ port: hookPort, host: env.CLEM_HOOK_BIND || (hookUrl ? "0.0.0.0" : "127.0.0.1"), requireHttps: true, log: (m) => log("warn", m),
     target: async () => (engine!.isRunner ? (id, key, payload) => engine!.organizer.hook(id, key, payload) : undefined) }).catch((e) => { log("warn", "[worker] webhooks off: " + (e as Error).message); return undefined; }) : undefined;
   const stop = async () => { await ssh?.close().catch(() => {}); clearInterval(timer); if (soonTimer) clearTimeout(soonTimer); server.close(); hooks?.close(); await agent?.idle(); await engine!.close(); };
   return { engine, host, server, stop, model, ws, agent, port: (server.address() as { port: number }).port, work, full, waiting, limit, state, studyReminders, notices };

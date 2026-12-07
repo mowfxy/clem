@@ -19,8 +19,9 @@ services:
       - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:${CLEM_PORT:-7717}:7717"
-      # Routines' incoming webhooks only (desktop/engine/hooks.ts): each needs its routine's secret key.
-      - "${CLEM_HOOK_PORT:-7718}:7718"
+      # Routines' incoming webhooks only (desktop/engine/hooks.ts): each needs its routine's secret key. Published on
+      # 127.0.0.1 too: the internet reaches it only through an HTTPS proxy on this host (CLEM_HOOK_URL=https://...).
+      - "127.0.0.1:${CLEM_HOOK_PORT:-7718}:7718"
     volumes:
       - ./state:/data
       - ../files:/files

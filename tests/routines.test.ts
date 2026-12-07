@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { Readable } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { cronTooOften, matchChange, readRoutineReply, triggerSchema } from "../core/proactivity/routines.ts";
 import { dueParts, PACE } from "../desktop/engine/guc-sync.ts";
@@ -84,24 +85,82 @@ test("a change routine fires right after the sync that found a grade, tells the 
   } finally { hook.close(); await e.close(); }
 });
 
-test("a webhook routine answers only its own key; without a model it says what came in", async () => {
+test("a webhook routine answers only its own key, sent outside the URL; without a model it says what came in", async () => {
   const { e, o } = await engine();
   try {
-    const made = await o.tool({ action: "clem.routine", title: "Gym booking", trigger: { type: "webhook" }, think: false }) as { webhook: string };
-    const url = new URL(made.webhook), id = url.pathname.split("/").pop()!, key = url.searchParams.get("key")!;
+    const made = await o.tool({ action: "clem.routine", title: "Gym booking", trigger: { type: "webhook" }, think: false }) as { webhook: string; key?: string; note: string };
+    const url = new URL(made.webhook), id = url.pathname.split("/").pop()!;
+    // The link carries no key, and the AI never sees it (it would stay in the chat): Settings copies it.
+    assert.equal(url.search, "");
+    assert.equal(made.key, undefined);
+    assert.doesNotMatch(JSON.stringify(made), /whk_/);
+    assert.match(made.note, /X-Clem-Key/);
+    const [listed] = await o.routines() as { hook?: string; hookKey?: string; rekey?: true }[];
+    assert.equal(listed.hook, made.webhook);
+    const key = listed.hookKey!;
+    assert.match(key, /^whk_[\w-]{32}$/);
     const server = await serveHooks({ port: 0, host: "127.0.0.1", target: async () => (i, k, p) => o.hook(i, k, p) });
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     try {
-      assert.equal((await fetch(`${base}/hook/${id}?key=wrong`, { method: "POST", body: "{}" })).status, 404);
+      assert.equal((await fetch(`${base}/hook/${id}`, { method: "POST", headers: { "x-clem-key": "wrong" }, body: "{}" })).status, 404);
+      // A key in the URL is refused even when it is right: URLs end up in logs.
+      const inUrl = await fetch(`${base}/hook/${id}?key=${key}`, { method: "POST", body: "{}" });
+      assert.equal(inUrl.status, 400);
+      assert.match((await inUrl.json()).error, /X-Clem-Key header/);
       assert.equal((await fetch(`${base}/hook/${id}`, { method: "POST", headers: { "x-clem-key": key, "content-type": "application/json" }, body: JSON.stringify({ slot: "Sat 18:00" }) })).status, 202);
       assert.equal((await fetch(`${base}/elsewhere`, { method: "POST" })).status, 404, "nothing else is served");
       for (let i = 0; i < 50 && !(await o.inbox()).posts.length; i++) await new Promise((r) => setTimeout(r, 20));
       assert.match((await o.inbox()).posts[0].content, /Gym booking[\s\S]*Sat 18:00/);
-      assert.equal((await fetch(`${base}/hook/${id}?key=${key}`, { method: "POST", body: "again" })).status, 429, "not twice within seconds");
+      assert.equal((await fetch(`${base}/hook/${id}`, { method: "POST", headers: { authorization: "Bearer " + key }, body: "again" })).status, 429, "not twice within seconds");
     } finally { server.close(); }
+    // A new key replaces the old one at once.
+    const [rotated] = await o.rotateRoutineKey(id) as { hookKey?: string }[];
+    assert.notEqual(rotated.hookKey, key);
+    assert.equal((await o.hook(id, key, {})).status, 404, "the old key stopped working");
     await o.stopRoutine(id);
-    assert.equal((await o.hook(id, key, {})).status, 404, "a stopped routine is gone");
+    assert.equal((await o.hook(id, rotated.hookKey!, {})).status, 404, "a stopped routine is gone");
   } finally { await e.close(); }
+});
+
+test("a key made when keys were part of the link no longer works, and the routine asks for a new one", async () => {
+  const { e, o } = await engine();
+  try {
+    const made = await o.tool({ action: "clem.routine", title: "Old hook", trigger: { type: "webhook" }, think: false }) as { webhook: string };
+    const id = new URL(made.webhook).pathname.split("/").pop()!;
+    const legacy = "a".repeat(32);
+    await e.db.query("update organizer_routines set secret = $2 where id = $1", [id, legacy]);
+    const [listed] = await o.routines() as { hookKey?: string; rekey?: true }[];
+    assert.equal(listed.hookKey, undefined, "an old key is never shown again");
+    assert.equal(listed.rekey, true);
+    assert.equal((await o.hook(id, legacy, {})).status, 404);
+    const [fresh] = await o.rotateRoutineKey(id) as { hookKey?: string; rekey?: true }[];
+    assert.equal(fresh.rekey, undefined);
+    assert.equal((await o.hook(id, fresh.hookKey!, { ok: 1 })).status, 202);
+  } finally { await e.close(); }
+});
+
+/** A call from another machine (203.0.113.9), handed to the hook server as Node would, with what a proxy may add. */
+function remoteStatus(server: import("node:http").Server, proto: string | undefined) {
+  return new Promise<number>((resolve) => {
+    const req = Object.assign(Readable.from([Buffer.from("{}")]), { url: "/hook/rtabcdef", method: "POST", socket: { remoteAddress: "203.0.113.9" }, headers: { "x-clem-key": "k", ...(proto ? { "x-forwarded-proto": proto } : {}) } });
+    let status = 0;
+    const res = { writeHead: (s: number) => { status = s; return res; }, end: () => resolve(status) };
+    server.emit("request", req, res);
+  });
+}
+test("webhooks from other machines need HTTPS (a TLS proxy's X-Forwarded-Proto) when the server requires it", async () => {
+  const calls: string[] = [];
+  const server = await serveHooks({ port: 0, host: "127.0.0.1", requireHttps: true, target: async () => async (id) => { calls.push(id); return { status: 202 }; } });
+  const port = (server.address() as AddressInfo).port;
+  try {
+    // This machine (where a proxy runs) is trusted as is.
+    assert.equal((await fetch(`http://127.0.0.1:${port}/hook/rtabcdef`, { method: "POST", headers: { "x-clem-key": "k" }, body: "{}" })).status, 202);
+    // Another address over plain HTTP is refused; marked HTTPS by the proxy, it is let through.
+    assert.equal(await remoteStatus(server, undefined), 403);
+    assert.equal(await remoteStatus(server, "http"), 403);
+    assert.equal(await remoteStatus(server, "https"), 202);
+    assert.deepEqual(calls, ["rtabcdef", "rtabcdef"]);
+  } finally { server.close(); }
 });
 
 test("a page routine sets a baseline first and runs when the page's words change", async () => {
