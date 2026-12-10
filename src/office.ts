@@ -1,4 +1,5 @@
 import {unzipSync,zipSync,strFromU8,strToU8} from 'fflate';
+import {spreadText} from '../core/run-text.ts';
 export type OfficePatch={part:string;index:number;text:string};
 export type OfficeBlock=OfficePatch & {label:string;editable:boolean};
 export const officePart=/^(word\/document|ppt\/slides\/slide\d+|xl\/worksheets\/sheet\d+)\.xml$/;
@@ -9,6 +10,12 @@ async function packageFiles(blob:Blob,all=false){
 }
 function xml(bytes:Uint8Array){const doc=new DOMParser().parseFromString(strFromU8(bytes),'application/xml');if(doc.querySelector('parsererror')||doc.doctype)throw Error('This Office document contains unsupported XML.');return doc;}
 const elements=(node:Element|Document,name:string)=>Array.from(node.getElementsByTagNameNS('*',name));
+const up=(node:Element,name:string,within?:Element)=>{for(let p=node.parentElement;p&&p!==within;p=p.parentElement)if(p.localName===name)return p;return null;};
+/** A paragraph's own text: not an equation's letters, nor a text box's paragraphs (they are listed by themselves). */
+const ownText=(p:Element)=>elements(p,'t').filter(t=>!/\/math$/.test(t.namespaceURI||'')&&up(t,'p')===p);
+/** Its equations, which only Word can edit: the paragraph shows them as text and is left alone. */
+const maths=(p:Element)=>elements(p,'oMath').some(m=>up(m,'p')===p);
+const readable=(p:Element)=>elements(p,'t').filter(t=>up(t,'p')===p).map(t=>t.textContent||'').join('');
 const value=(node:Element|Document,name:string)=>elements(node,name).map(n=>n.textContent||'').join('');
 /** `reading`: only to read the text (no edits), so a long deck or document is read whole instead of refused. */
 export async function readOffice(blob:Blob,reading=false):Promise<OfficeBlock[]>{
@@ -18,11 +25,13 @@ export async function readOffice(blob:Blob,reading=false):Promise<OfficeBlock[]>
  for(const part of Object.keys(files).filter(k=>officePart.test(k)).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))){
   const doc=xml(files[part]),sheet=part.startsWith('xl/');
   elements(doc,sheet?'c':'p').forEach((node,index)=>{
+   // The copy of a text box kept for old versions of Word says the same again.
+   if(!sheet&&up(node,'Fallback'))return;
    // A formula with no saved result (a workbook Clem made, which Excel calculates on open) shows the formula itself.
-   const raw=sheet?value(node,'v')||value(node,'t')||(elements(node,'f').length?'='+value(node,'f'):''):value(node,'t');
+   const raw=sheet?value(node,'v')||value(node,'t')||(elements(node,'f').length?'='+value(node,'f'):''):readable(node);
    const text=sheet&&node.getAttribute('t')==='s'?shared[Number(raw)]||'':raw;
    const section=part.startsWith('ppt/')?'Slide '+part.match(/slide(\d+)/)?.[1]:sheet?'Sheet '+part.match(/sheet(\d+)/)?.[1]:'Document';
-   blocks.push({part,index,text,label:section+(sheet?' · '+node.getAttribute('r'):' · Paragraph '+(index+1)),editable:sheet?elements(node,'f').length===0:elements(node,'t').length>0});
+   blocks.push({part,index,text,label:section+(sheet?' · '+node.getAttribute('r'):' · Paragraph '+(index+1)),editable:sheet?elements(node,'f').length===0:ownText(node).length>0&&!maths(node)});
   });
  }
  if(!reading&&(blocks.length>5000||blocks.reduce((n,b)=>n+b.text.length,0)>200000))throw Error('Choose a shorter document excerpt.');
@@ -59,8 +68,10 @@ export async function exportOffice(blob:Blob,patches:OfficePatch[]){
    if(numeric){node.setAttribute('t','n');const v=doc.createElementNS(node.namespaceURI,'v');v.textContent=patch.text;node.append(v);}
    else{node.setAttribute('t','inlineStr');const inline=doc.createElementNS(node.namespaceURI,'is'),t=doc.createElementNS(node.namespaceURI,'t');t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=patch.text;inline.append(t);node.append(inline);}
   }else{
-   const texts=elements(node,'t');if(!texts.length)throw Error('This empty paragraph cannot be edited yet.');
-   texts[0].textContent=patch.text;texts[0].setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');for(const rest of texts.slice(1))rest.textContent='';
+   const texts=ownText(node);if(!texts.length)throw Error('This empty paragraph cannot be edited yet.');
+   if(maths(node))throw Error('A paragraph with an equation is edited in Word, so its equation is kept.');
+   const parts=spreadText(texts.map(t=>t.textContent||''),patch.text);
+   texts.forEach((t,i)=>{if(t.textContent===parts[i])return;t.textContent=parts[i];if(!patch.part.startsWith('ppt/'))t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');});
   }
  }
  for(const [part,doc] of docs)files[part]=strToU8(new XMLSerializer().serializeToString(doc));

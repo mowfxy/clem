@@ -32,7 +32,7 @@ test("a course page as guc-cms-scrapper reads it: content blocks, kinds after th
 });
 
 test("CheckGrade: midterms, the course list, and coursework grouped under each assessment", () => {
-  const page = checkGrade({ mid701: "17/20" })({ method: "GET", url: portalUrls.grades });
+  const page = (checkGrade({ mid701: "17/20" }) as any)({ method: "GET", url: portalUrls.grades });
   assert.deepEqual(parseMidterms(page).map((m) => [m.code, m.grade]), [["CSEN 701", "17/20"], ["CSEN 702", "81.5"]]);
   const list = courseworkOptions(page)!;
   assert.match(list.field, /smCrsLst$/);
@@ -40,7 +40,7 @@ test("CheckGrade: midterms, the course list, and coursework grouped under each a
   const form = postbackForm(page, list.field, "17011");
   assert.equal(form.__VIEWSTATE, "FAKEVIEWSTATE", "the view state travels");
   assert.ok(Object.keys(form).some((k) => k.endsWith("Button1")), "every named input, as the page has it");
-  const after = checkGrade()({ method: "POST", url: portalUrls.grades, form });
+  const after = (checkGrade() as any)({ method: "POST", url: portalUrls.grades, form });
   const work = parseCoursework(after, list.options[0]);
   assert.equal(work.code, "CSEN 701");
   assert.deepEqual(work.entries.map((e) => [e.name, e.elements.map((x) => `${x.name}=${x.grade}`)]), [["Quiz 1", ["Quiz 1=8 / 10"]], ["Assignment 1", ["Part A=4 / 5", "Part B=5 / 5"]]]);

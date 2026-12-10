@@ -25,7 +25,8 @@ html body :is(.st,.file-panel.as-modal){border-radius:16px;box-shadow:var(--shee
 html body .file-panel.as-modal{border-color:var(--sheet-line)}
 html body dialog::backdrop{background:#000000a6!important;backdrop-filter:none!important}
 html body dialog.settings-dialog>header{background:linear-gradient(var(--sheet-bg) 80%,#23232200)}
-@keyframes sheet-in{from{opacity:0;transform:scale(.97)}}
+/* No opacity: fading a dialog makes the glass inside it snap in late. */
+@keyframes sheet-in{from{transform:scale(.97)}}
 @keyframes sheet-fade{from{opacity:0}}
 @media (prefers-reduced-motion:no-preference){
  html:not([data-quiet=true]) body dialog[open]:not(.st-dialog,.fp-dialog,.adm-modal),html:not([data-quiet=true]) body :is(.st,.file-panel.as-modal){animation:sheet-in .18s cubic-bezier(.2,.9,.3,1) backwards!important}

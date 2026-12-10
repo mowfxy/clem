@@ -15,7 +15,7 @@ test("a patch changes only the parts it names, merging a figure field by field",
   assert.deepEqual(out[1].figure, { module: "clem", fn: "circuit", args: [1], align: "wrap-right" });
   assert.equal(out[1].text, "b");
   // The stored source is not changed in place.
-  assert.equal(sections[1].figure.align, "center");
+  assert.equal(sections[1].figure!.align, "center");
 });
 
 test("a patch removes and inserts parts, counting from the parts as they were", () => {

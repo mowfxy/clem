@@ -59,6 +59,8 @@ export type ManagerDeps = {
 export const RETRY_MAX_MS = 10 * 60_000;
 /** How often the organizer's state is exchanged with the worker while connected (and at once after reconnecting). */
 export const ORG_SYNC_MS = 5 * 60_000;
+/** Beats in a row nothing else may read the Telegram inbox before this PC does, while the VPS is out of its reach. */
+const TELEGRAM_QUIET = 5;
 /** How long a just-updated or restarted worker gets to start before not answering counts (a beat and a half). */
 export const SETTLE_MS = 90_000;
 /** Beats in a row the worker didn't answer while SSH did, before Clem starts it again (at most once in 10 minutes). */
@@ -326,6 +328,8 @@ export class VpsManager {
     if (v.worker?.enabled) {
       const plans = await this.worker().then((c) => c.call<unknown[]>("rawGradePlans", [])).catch(() => []);
       if (Array.isArray(plans) && plans.length) await (await this.d.engine()).putGradePlans(plans as any).catch(() => {});
+      // So do the reminders, mutes, watches and routines set there, and what was already said.
+      await this.worker().then(async (c) => this.syncOrganizer(c, await this.d.engine())).catch((e) => this.log("[vps] organizer state: " + (e as Error).message));
     }
     if (v.worker?.kind) await stopWorker(await this.link(), this.owner, v.worker.kind).catch((e) => this.log("[vps] stop worker: " + (e as Error).message));
     await this.save({ worker: v.worker ? { ...v.worker, enabled: false } : undefined });
@@ -441,6 +445,9 @@ export class VpsManager {
     const engine = await this.d.engine(), now = this.now();
     const slept = this.lastBeat > 0 && now - this.lastBeat > 3 * BEAT_MS;
     this.lastBeat = now;
+    // The first beat after the app started is like waking: a connection that isn't up yet (login before Wi-Fi) is not a
+    // worker that has been away, so the jobs stay with it until it has been out of reach for STALE_MS from here.
+    this.awakeSince ||= now;
     // Time asleep doesn't count as the worker being out of reach: only time awake without reaching it does.
     if (slept) { this.log("[vps] back after a pause: reconnecting"); this.retryAt = 0; this.awakeSince = now; await this.drop(); }
     let desktopRuns: boolean;
@@ -480,6 +487,7 @@ export class VpsManager {
       // Reached again after a while (the laptop woke): the worker gets this PC's workspace first.
       if (Date.now() - this.pushedAt > 10 * 60_000) void this.pushWorkspace(true);
       desktopRuns = run;
+      this.telegramThere = false; this.quietThere = 0;
       await this.sendPresence();
       // The organizer's own state (reminders, what was sent and said) both ways, so whichever side runs Clem next rings
       // the same reminders and never says again what the other said (desktop/engine/organizer-sync.ts).
@@ -491,11 +499,25 @@ export class VpsManager {
       if (now >= this.retryAt && !this.settling()) { this.failures++; this.retryAt = now + Math.min(RETRY_MAX_MS, BEAT_MS * 2 ** (this.failures - 1)) - 1000; }
       // Just woke and still can't reach it: decide on the next beat, not on a connection the sleep broke.
       desktopRuns = slept ? engine.isRunner : desktopRunsOffline(Math.max(this.lastWorker, this.awakeSince), now);
-      if (desktopRuns) this.workerRunner = false;
+      if (desktopRuns) { this.workerRunner = false; await this.whoHasTelegram(engine); }
     }
+    engine.telegram.hold?.(desktopRuns && this.telegramThere);
     await engine.runner(desktopRuns);
-    if (!desktopRuns && this.workerModel === "none") engine.telegram.start();
+    // Known from the worker itself: one this PC hasn't reached yet may well have an AI and be answering.
+    if (!desktopRuns && this.lastWorker && this.workerModel === "none") engine.telegram.start();
     this.d.changed?.("worker");
+  }
+  /** The VPS out of this PC's reach may still be running Clem (a network that blocks SSH): Clem's server sees an engine
+   *  reading the Telegram inbox while this PC isn't. Then this PC runs the jobs, as before, and Telegram stays with the
+   *  VPS, so nothing is answered or sent there twice. Once nothing has read the inbox for TELEGRAM_QUIET beats (a long
+   *  answer pauses the reading), this PC takes Telegram too. */
+  private telegramThere = false; private quietThere = 0;
+  private async whoHasTelegram(engine: Engine) {
+    // Reading the inbox here already: "online" would be this PC itself.
+    if (engine.telegram.reading && !this.telegramThere) return;
+    const online = await engine.telegram.status?.(true).then((s) => !!s.paired?.online, () => undefined);
+    if (online) { this.telegramThere = true; this.quietThere = 0; }
+    else if (online === false && this.telegramThere && ++this.quietThere >= TELEGRAM_QUIET) this.telegramThere = false;
   }
   /** The worker's client through a live connection. SSH answering while the worker doesn't, beat after beat, means
    *  the worker is down (stopped, crashed, hung): Clem starts it again, at most once in ten minutes. */

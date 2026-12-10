@@ -23,8 +23,9 @@ export function serveHooks(o: { port: number; host: string; target: () => Promis
         return send(403, { error: "Use this webhook over HTTPS." });
       const who = req.socket.remoteAddress || "?", now = Date.now(), hits = (recent.get(who) || []).filter((t) => now - t < 60_000);
       if (hits.length >= 30) return send(429, { error: "Too many requests" });
-      recent.set(who, [...hits, now]);
-      if (recent.size > 5000) recent.clear();
+      // Newest last, so past the cap the address heard from longest ago goes, never everyone's count at once.
+      recent.delete(who); recent.set(who, [...hits, now]);
+      if (recent.size > 5000) recent.delete(recent.keys().next().value!);
       const chunks: Buffer[] = []; let size = 0;
       for await (const c of req) { size += (c as Buffer).length; if (size > 65_536) return send(413, { error: "Too large" }); chunks.push(c as Buffer); }
       const raw = Buffer.concat(chunks).toString("utf8");

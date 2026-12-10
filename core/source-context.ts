@@ -1,3 +1,4 @@
+import { cut, whole as wholeAt } from "./text-cut.ts";
 /** Normalised for matching file names against a request: "Lecture_03.pdf" → "lecture 03". */
 const plain = (text: string) => text.toLowerCase().replace(/\.[a-z0-9]{1,5}$/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
@@ -28,9 +29,9 @@ export function fileIndex(sources: { name: string; text: string }[], focus: numb
   const lines = order.map((i, n) => {
     const { name, text } = sources[i];
     const count = pages(text);
-    const start = text.replace(/\[[^\]\n]*\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+    const start = text.replace(/\[[^\]\n]*\]/g, " ").replace(/\s+/g, " ").trim(), begins = cut(start, 160);
     const where = focus.includes(i) ? "attached to this request" : related.includes(i) ? "from earlier in this chat" : "in this subject, project or linked folder";
-    return `${n + 1}. ${name} — ${where} · ${count ? `${count} page${count === 1 ? "" : "s"} · ` : ""}${size(text.length)}${start ? ` · begins: "${start}${text.length > 160 ? "…" : ""}"` : ""}`;
+    return `${n + 1}. ${name} — ${where} · ${count ? `${count} page${count === 1 ? "" : "s"} · ` : ""}${size(text.length)}${start ? ` · begins: "${begins}${text.length > 160 ? "…" : ""}"` : ""}`;
   });
   // A short file attached to this request goes along whole: reading it would cost a step of its own. Never a PDF: the
   // AI opens it itself and reads its pages as drawn, as a PDF sent to it is read, not from Clem's text of it.
@@ -118,7 +119,7 @@ export function sourceExcerpts(
     if (limit < 400) { status.push(`${source.name}: not included (no room left in this request; read it with the file tools, or ask about it by name)`); continue; }
     const chunks: { start: number; text: string; score: number }[] = [];
     for (let start = 0; start < source.text.length; start += STEP) {
-      const text = source.text.slice(start, start + CHUNK), low = text.toLowerCase();
+      const text = source.text.slice(wholeAt(source.text, start), wholeAt(source.text, start + CHUNK)), low = text.toLowerCase();
       chunks.push({ start, text, score: terms.reduce((n, t) => n + (low.includes(t) ? rarity.get(t)! : 0), 0) });
     }
     // Equal scores are taken in a spread order (middle, quarters, eighths…), so a long file is covered end to end.

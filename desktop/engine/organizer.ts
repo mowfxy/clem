@@ -49,7 +49,7 @@ export type Outward = Exclude<Channel, "app">;
 /** What is worth telling away from the window goes wherever the person can be reached (Telegram once paired). */
 const ASKED: Outward[] = [...OUTWARD];
 /** The Telegram relay as the organizer sees it (desktop/engine/telegram.ts). */
-export type TelegramChannel = { available: boolean; paired(): Promise<boolean>; status(): Promise<{ configured: boolean }>; deliver(n: { title: string; body: string; cards?: string; open?: Open }): Promise<void> };
+export type TelegramChannel = { available: boolean; held?: boolean; paired(): Promise<boolean>; status(): Promise<{ configured: boolean }>; deliver(n: { title: string; body: string; cards?: string; open?: Open; key?: string }): Promise<void> };
 const RECENT_UNDO_MS = 7 * 864e5;
 /** A reminder left 'ringing' this long (Clem stopped mid-ring) is taken over by the next runner. */
 const RING_LEASE_MS = 10 * 60_000;
@@ -115,6 +115,13 @@ export class Organizer {
     const t = setTimeout(() => void this.catchUp().catch((e) => this.host.log("warn", "[organizer] catch-up: " + (e as Error).message)), 20_000);
     t.unref?.();
   }
+  /** The other machine's reminders, routines and settings were just merged in (organizer-sync.ts): the job runner here
+   *  follows them. Nothing when this engine doesn't run the jobs (it reads them when it starts to). */
+  async rearm() {
+    if (!this.jobs) return;
+    await this.reschedule(await this.settings());
+    await this.armRoutines();
+  }
   /** Clem was closed when a routine was due: the latest one missed today runs now, once. Opened at night, that is the
    *  evening prep, not a morning plan for a day that is over; the weekly review too, on its day. */
   async catchUp() {
@@ -174,7 +181,7 @@ export class Organizer {
   // ---------- A sweep ----------
   private async workspace(): Promise<Snapshot> { return snapshotOf(await this.host.workspace?.().catch(() => null), this.clock()); }
   private async done() { return new Set((await this.db.query<{ key: string }>("select key from organizer_actions where owner_id = $1", [this.owner])).map((r) => r.key)); }
-  private async mutes(): Promise<Mute[]> { return (await this.db.query<{ mute: Mute }>("select mute from organizer_mutes where owner_id = $1", [this.owner])).map((r) => r.mute); }
+  private async mutes(): Promise<Mute[]> { return (await this.db.query<{ mute: Mute }>("select mute from organizer_mutes where owner_id = $1 and not removed", [this.owner])).map((r) => r.mute); }
   /** GUC events since the last sweep, as changes with their subject. Only what is still true and not yet said gets
    *  through: a deadline is one change however often it moved between sweeps, and only at the date it has now; a mail
    *  that repeats a CMS announcement (GUC mails those out too) is dropped for the announcement, whichever came first;
@@ -375,6 +382,8 @@ export class Organizer {
       if (r === "app") { await this.db.query("insert into notifications_sent (owner_id, event_key, channel) values ($1, $2, $3) on conflict do nothing", [this.owner, key, ch]); return "seen"; }
       if (!reaches(r, ch)) return "off";
     }
+    // The VPS is out of this PC's reach but still talks on Telegram: it says things there, this PC here.
+    if (ch === "telegram" && this.telegram?.held) return "off";
     if (ch === "telegram" && !(await this.telegram?.paired().catch(() => false))) return "off";
     if ((await this.db.query("select 1 from notifications_sent where owner_id = $1 and event_key = $2 and channel = $3", [this.owner, key, ch])).length) return "sent-before";
     // Held (again): a row already queued moves to its new time, so a failed retry from flush is not dropped.
@@ -388,7 +397,7 @@ export class Organizer {
       catch (e) { await this.db.query("delete from notifications_sent where owner_id = $1 and event_key = $2 and channel = 'push'", [this.owner, key]); throw e; }
       return "sent";
     }
-    try { await this.telegram!.deliver({ title, body, cards, open }); return "sent"; }
+    try { await this.telegram!.deliver({ title, body, cards, open, key }); return "sent"; }
     catch (e) {
       this.host.log("warn", "[organizer] telegram: " + (e as Error).message);
       await this.db.query("delete from notifications_sent where owner_id = $1 and event_key = $2 and channel = 'telegram'", [this.owner, key]);
@@ -407,6 +416,8 @@ export class Organizer {
     if (saved) return false;
     // Balanced: news that matters and deadline reminders are said; routine uploads wait as one line under the next card.
     await this.setSettings({ level: "balanced", jobs: { morning: { on: false }, midday: { on: false }, evening: { on: false }, weekly: { on: false } } });
+    // Nothing the person chose: what they set on their other machine (the PC or the VPS) always counts over it.
+    await this.db.query("update organizer_settings set updated_at = to_timestamp(0) where owner_id = $1", [this.owner]);
     return true;
   }
   /** The Telegram pair card in the main thread. The engine posts it only when the person asks (Settings → Pair in
@@ -544,7 +555,7 @@ export class Organizer {
     const made: Mute[] = [];
     for (const kind of o.kinds) {
       const m: Mute = { kind, ...(o.subjectId ? { subjectId: o.subjectId } : {}), ...(o.words?.length ? { words: o.words } : {}) };
-      await this.db.query("insert into organizer_mutes (owner_id, mute_key, mute) values ($1, $2, $3) on conflict do nothing", [this.owner, muteKey(m), m]);
+      await this.db.query("insert into organizer_mutes (owner_id, mute_key, mute) values ($1, $2, $3) on conflict (owner_id, mute_key) do update set removed = false, updated_at = now()", [this.owner, muteKey(m), m]);
       made.push(m);
     }
     return made;
@@ -554,11 +565,11 @@ export class Organizer {
     const [row] = await this.db.query<{ action: { change?: Change } }>("select action from organizer_actions where owner_id = $1 and key = $2", [this.owner, key]);
     if (!row?.action?.change) return null;
     const m = muteFor(row.action.change);
-    await this.db.query("insert into organizer_mutes (owner_id, mute_key, mute) values ($1, $2, $3) on conflict do nothing", [this.owner, muteKey(m), m]);
+    await this.db.query("insert into organizer_mutes (owner_id, mute_key, mute) values ($1, $2, $3) on conflict (owner_id, mute_key) do update set removed = false, updated_at = now()", [this.owner, muteKey(m), m]);
     return m;
   }
-  async unmute(key: string) { await this.db.query("delete from organizer_mutes where owner_id = $1 and mute_key = $2", [this.owner, key]); }
-  async mutesList() { return (await this.db.query<{ mute_key: string; mute: Mute }>("select mute_key, mute from organizer_mutes where owner_id = $1 order by created_at", [this.owner])).map((r) => ({ key: r.mute_key, ...r.mute })); }
+  async unmute(key: string) { await this.db.query("update organizer_mutes set removed = true, updated_at = now() where owner_id = $1 and mute_key = $2", [this.owner, key]); }
+  async mutesList() { return (await this.db.query<{ mute_key: string; mute: Mute }>("select mute_key, mute from organizer_mutes where owner_id = $1 and not removed order by created_at", [this.owner])).map((r) => ({ key: r.mute_key, ...r.mute })); }
 
   // ---------- Reminders and study time (docs/MAIN-THREAD.md) ----------
   /** A reminder at `at`. It rings in the main thread and, for the person's own, on the desktop and Telegram. */
@@ -769,7 +780,7 @@ export class Organizer {
   /** A new key for a webhook routine; the old one stops working at once. */
   async rotateRoutineKey(id: string) {
     const secret = newHookKey();
-    await this.db.query("update organizer_routines set secret = $3 where owner_id = $1 and id = $2 and secret is not null and not stopped", [this.owner, id, secret]);
+    await this.db.query("update organizer_routines set secret = $3, updated_at = now() where owner_id = $1 and id = $2 and secret is not null and not stopped", [this.owner, id, secret]);
     return this.routines();
   }
   /** A routine from the AI's clem.routine: checked, saved, and its schedule set. */

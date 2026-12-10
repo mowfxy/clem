@@ -1,3 +1,4 @@
+import { isRtl } from "../core/rtl.ts";
 import PptxGenJS from "pptxgenjs";
 import { kinetraCall } from "./kinetra-runtime.ts";
 import { figureRetries, withoutFigure, FIGURE_ATTEMPTS } from "./figure-retry.ts";
@@ -331,7 +332,12 @@ async function draw(spec: DeckSpec, t: Theme, figures: Map<number, string>, rast
   };
   const memo = async (key: string, make: () => Promise<Shot>) => { const hit = cache.get(key); if (hit) return hit; const shot = await make(); cache.set(key, shot); return shot; };
 
-  const text = (slide: any, value: any, o: Record<string, unknown>) => slide.addText(value, { fontFace: t.body, color: t.text, margin: 0, valign: "top", ...o });
+  // Arabic and Hebrew read from the right: the paragraph runs that way, and starts there unless the design centres it.
+  const rtl = (value: any, o: Record<string, unknown>) => {
+    const said = (v: any): string => (Array.isArray(v) ? v.map(said).join(" ") : typeof v === "object" && v ? said(v.text) : String(v ?? ""));
+    return isRtl(said(value)) ? { rtlMode: true, align: o.align === "center" ? "center" : "right" } : {};
+  };
+  const text = (slide: any, value: any, o: Record<string, unknown>) => slide.addText(value, { fontFace: t.body, color: t.text, margin: 0, valign: "top", ...o, ...rtl(value, o) });
   const fill = (color: string, transparency = 0) => ({ color, transparency });
   const head = { fontFace: t.head, bold: t.headBold };
   const decorate = (slide: any, kind: "content" | "cover") => {

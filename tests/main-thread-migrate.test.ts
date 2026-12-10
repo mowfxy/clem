@@ -21,7 +21,7 @@ test("a workspace gets one pinned main thread and its standalone chats move to E
   assert.equal(next.chats.find((c) => c.id === "b")!.archived, undefined);
   assert.equal(next.chats.find((c) => c.id === "t")!.archived, undefined, "temporary chats are never saved, so never archived");
   assert.equal(next.chats.length, state.chats.length + 1, "nothing is deleted");
-  assert.deepEqual(next.migrations, [EARLIER_MIGRATION]);
+  assert.deepEqual((next as { migrations?: string[] }).migrations, [EARLIER_MIGRATION]);
 });
 
 test("the migration is idempotent", () => {

@@ -171,7 +171,7 @@ test("portal marks fill items by name, parts added up; a typed mark never overri
 test("guc.planner: set up from words, mark a quiz missed, what-if without saving; the window's edits share the store", async () => {
   const dir = await mkdtemp(join(tmpdir(), "clem-plan-")), owner = "owner-plan";
   const guc = fakeGuc(site());
-  const engine = await Engine.open(owner, host({ files: join(dir, "Files"), temp: join(dir, "temp"), reader: true }), { http: guc.http, sleep: noWait, memory: true, jobs: false });
+  const engine = await Engine.open(owner, host({ files: join(dir, "Files"), temp: join(dir, "temp") }), { http: guc.http, sleep: noWait, memory: true, jobs: false });
   try {
     await engine.connect("student.name", "secret");
     await engine.link("subj-emb", "1201:64");
@@ -255,7 +255,7 @@ test("MATH 301 as shown: the AI's text has each part's best-of average, the ceil
 test("guc.planner: a guess finds its item however it is spelled (\"quiz #2\"), in the part named; no plan means set it up, not ask", async () => {
   const dir = await mkdtemp(join(tmpdir(), "clem-plan-")), owner = "owner-plan-2";
   const guc = fakeGuc(site());
-  const engine = await Engine.open(owner, host({ files: join(dir, "Files"), temp: join(dir, "temp"), reader: true }), { http: guc.http, sleep: noWait, memory: true, jobs: false });
+  const engine = await Engine.open(owner, host({ files: join(dir, "Files"), temp: join(dir, "temp") }), { http: guc.http, sleep: noWait, memory: true, jobs: false });
   try {
     await engine.connect("student.name", "secret");
     await engine.link("subj-emb", "1201:64");

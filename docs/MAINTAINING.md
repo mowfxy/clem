@@ -17,7 +17,8 @@ The website's download page reads `public/desktop-release.json`. Releases are pu
 ## Website and account service
 
 - `npm run deploy` builds and deploys the website to Vercel.
-- `npm run deploy:accounts` deploys the account Worker in `cloudflare/`.
+- `npm run deploy:accounts` deploys the account Worker in `cloudflare/`. When `cloudflare/telegram-schema.sql` changed, run `npm run db:telegram` first.
+- Both refuse to run unless the working tree is clean and matches `origin/main` (`scripts/check-deploy-tree.mjs`); `CLEM_DEPLOY_ANYWAY=1` overrides it.
 
 ## Admin portal
 

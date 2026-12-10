@@ -174,6 +174,7 @@ export class ChatSessions {
       const [key, s] = this.kept.entries().next().value!;
       this.kept.delete(key);
       s.end();
+      this.changed?.(key);
     }
   }
   /** Ends every kept session (signing out, quitting). */

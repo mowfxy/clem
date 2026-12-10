@@ -24,17 +24,28 @@ type Node =
   | { t: "fn"; name: string; args: Node[] } | { t: "name"; name: string };
 
 const TOKEN = /\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+)|"((?:[^"]|"")*)"|(#(?:DIV\/0!|N\/A|NAME\?|NULL!|NUM!|REF!|VALUE!))|((?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?(\$?[A-Za-z]{1,3}\$?\d+)(?::(\$?[A-Za-z]{1,3}\$?\d+))?(?![\w(])|([A-Za-z_][\w.]*)(\()?|(<=|>=|<>|[-+*\/^&=<>(),%:]))/y;
+/** Whole columns or rows: A:A, $B:$D, 1:3, Sheet2!A:A. */
+const WHOLE = /\s*((?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?(?:\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})|\$?(\d{1,7}):\$?(\d{1,7}))(?![\w(!.])/y;
+const LAST_ROW = 1_048_576;
+const sheetOf = (said?: string) => said?.slice(0, -1).replace(/^'|'$/g, "").replace(/''/g, "'");
 function tokenize(text: string) {
   const tokens: { type: string; value: string; sheet?: string; end?: string }[] = [];
   TOKEN.lastIndex = 0;
   while (TOKEN.lastIndex < text.length) {
     if (!text.slice(TOKEN.lastIndex).trim()) break;
+    WHOLE.lastIndex = TOKEN.lastIndex;
+    const w = WHOLE.exec(text);
+    if (w) {
+      tokens.push(w[2] ? { type: "ref", value: `${w[2]}1`, sheet: sheetOf(w[1]), end: `${w[3]}${LAST_ROW}` } : { type: "ref", value: `A${w[4]}`, sheet: sheetOf(w[1]), end: `XFD${w[5]}` });
+      TOKEN.lastIndex = WHOLE.lastIndex;
+      continue;
+    }
     const m = TOKEN.exec(text);
     if (!m) throw Error("bad token");
     if (m[1] !== undefined) tokens.push({ type: "num", value: m[1] });
     else if (m[2] !== undefined) tokens.push({ type: "str", value: m[2].replace(/""/g, '"') });
     else if (m[3]) tokens.push({ type: "err", value: m[3] });
-    else if (m[5]) tokens.push({ type: "ref", value: m[5], sheet: m[4]?.slice(0, -1).replace(/^'|'$/g, "").replace(/''/g, "'"), end: m[6] });
+    else if (m[5]) tokens.push({ type: "ref", value: m[5], sheet: sheetOf(m[4]), end: m[6] });
     else if (m[7]) tokens.push(m[8] ? { type: "fn", value: m[7].toUpperCase() } : /^(true|false)$/i.test(m[7]) ? { type: "bool", value: m[7].toUpperCase() } : { type: "name", value: m[7] });
     else tokens.push({ type: "op", value: m[9] });
   }
@@ -89,6 +100,25 @@ export function parseFormula(source: string): Node {
   return tree;
 }
 
+/**
+ * What is plainly wrong with a formula's writing, or undefined: Excel "repairs" a file holding one by deleting it. Only
+ * what no Excel formula can have; a function or a reference this module does not know is fine.
+ */
+export function formulaProblem(source: string): string | undefined {
+  const bare = source.replace(/^=/, "").replace(/"(?:[^"]|"")*"/g, '""').replace(/'(?:[^']|'')+'(?=!)/g, "S");
+  if (!bare.trim()) return "it is empty";
+  if ((bare.match(/"/g) || []).length % 2) return "a quote is not closed";
+  let depth = 0;
+  for (const c of bare) { if (c === "(") depth++; else if (c === ")" && --depth < 0) return "it has a ) too many"; }
+  if (depth) return "a ( is not closed";
+  const odd = /[×÷−–—·≤≥≠“”‘’²³√]/.exec(bare);
+  if (odd) return `"${odd[0]}" is not an Excel operator (use * / - <= >= <> ^ and straight quotes)`;
+  const left = /\{(?:row|first|last)\}|\{[A-Za-z_]\w*\}/.exec(bare);
+  if (left) return `"${left[0]}" is not something Clem fills in (use {row}, {first}, {last})`;
+  if (/[-+*/^&=<>,(]\s*$/.test(bare)) return "it stops in the middle";
+  return undefined;
+}
+
 const num = (v: Value): number | ErrorValue => {
   if (isError(v)) return v;
   if (v === null || v === "") return 0;
@@ -126,10 +156,18 @@ function criterion(c: Value): (v: Value) => boolean {
 type Range = { range: Value[][] };
 const isRange = (v: unknown): v is Range => typeof v === "object" && v !== null && "range" in v;
 
+/** A cell too far down a chain to reach from here: it is worked out first, then what needed it. */
+class Deep extends Error { sheet: string; row: number; col: number; constructor(sheet: string, row: number, col: number) { super("deep"); this.sheet = sheet; this.row = row; this.col = col; } }
+/** How many cells one calculation follows before it stops to work the next one out by itself: far from the stack's end. */
+const DEPTH = 150;
+/** A range larger than this is read only as far as its sheet is filled. */
+const WIDE = 200_000;
+
 /** A workbook's cells with their formulas calculated on demand. */
 export class Calculator {
   private done = new Map<string, Value>();
   private active = new Set<string>();
+  private extents = new Map<string, { rows: number; cols: number }>();
   private sheets = new Map<string, string>();
   private grid: Grid;
   private stored: boolean;
@@ -144,10 +182,33 @@ export class Calculator {
     const key = name + "!" + row + "," + col;
     if (this.done.has(key)) return this.done.get(key)!;
     if (this.active.has(key)) return err("#REF!");
+    if (this.active.size >= DEPTH) throw new Deep(name!, row, col);
+    // The outermost cell works out any cell too deep below it first, one at a time, however long the chain is.
+    if (!this.active.size) return this.settle(name!, row, col);
+    return this.work(name!, row, col, cell, key);
+  }
+  private settle(sheet: string, row: number, col: number): Value {
+    const waiting = [{ sheet, row, col }], keyOf = (c: { sheet: string; row: number; col: number }) => c.sheet + "!" + c.row + "," + c.col;
+    for (;;) {
+      const c = waiting.at(-1)!, key = keyOf(c);
+      try {
+        const result = this.done.has(key) ? this.done.get(key)! : this.work(c.sheet, c.row, c.col, this.grid.get(c.sheet)!.get(cellKey(c.row, c.col))!, key);
+        waiting.pop();
+        if (!waiting.length) return result;
+      } catch (e) {
+        this.active.clear();
+        if (!(e instanceof Deep)) throw e;
+        // Waiting for itself, however far round: the same answer a short loop gets.
+        if (waiting.some((w) => keyOf(w) === keyOf(e))) this.done.set(keyOf(e), err("#REF!"));
+        else waiting.push(e);
+      }
+    }
+  }
+  private work(name: string, row: number, col: number, cell: Cell, key: string): Value {
     this.active.add(key);
     let result: Value;
-    try { const out = this.run(parseFormula(cell.formula), name!); result = isRange(out) ? out.range[0]?.[0] ?? null : out; }
-    catch { result = err("#NAME?"); }
+    try { const out = this.run(parseFormula(cell.formula!), name); result = isRange(out) ? out.range[0]?.[0] ?? null : out; }
+    catch (e) { if (e instanceof Deep) throw e; result = err("#NAME?"); }
     this.active.delete(key);
     // A function the viewer does not know keeps whatever the file saved for it.
     if (isError(result) && result.error === "#NAME?" && cell.value !== undefined && cell.value !== null) result = cell.value;
@@ -158,8 +219,16 @@ export class Calculator {
     const name = n.sheet ? this.sheets.get(n.sheet.toLowerCase()) : sheet;
     if (!name) return { range: [[err("#REF!")]] };
     const rows: Value[][] = [];
-    for (let r = n.r1; r <= Math.min(n.r2, n.r1 + 100000); r++) { const row: Value[] = []; for (let c = n.c1; c <= Math.min(n.c2, n.c1 + 1000); c++) row.push(this.value(name, r, c)); rows.push(row); }
+    let { r2, c2 } = n;
+    if ((r2 - n.r1 + 1) * (c2 - n.c1 + 1) > WIDE) { const used = this.extent(name); r2 = Math.max(n.r1, Math.min(r2, used.rows)); c2 = Math.max(n.c1, Math.min(c2, used.cols)); }
+    for (let r = n.r1; r <= r2; r++) { const row: Value[] = []; for (let c = n.c1; c <= c2; c++) row.push(this.value(name, r, c)); rows.push(row); }
     return { range: rows };
+  }
+  /** The last row and column of a sheet that hold anything. */
+  private extent(name: string) {
+    let e = this.extents.get(name);
+    if (!e) { e = { rows: 1, cols: 1 }; for (const key of this.grid.get(name)!.keys()) { const [r, c] = key.split(",").map(Number); if (r > e.rows) e.rows = r; if (c > e.cols) e.cols = c; } this.extents.set(name, e); }
+    return e;
   }
   private scalar(n: Node, sheet: string): Value {
     const v = this.run(n, sheet);
@@ -217,8 +286,8 @@ export class Calculator {
         if (name === "PRODUCT") return xs.length ? xs.reduce((a, b) => a * b, 1) : 0;
         if (!xs.length) return name === "AVERAGE" || name === "MEDIAN" ? err("#DIV/0!") : 0;
         if (name === "AVERAGE") return xs.reduce((a, b) => a + b, 0) / xs.length;
-        if (name === "MIN") return Math.min(...xs);
-        if (name === "MAX") return Math.max(...xs);
+        if (name === "MIN") return xs.reduce((a, b) => Math.min(a, b));
+        if (name === "MAX") return xs.reduce((a, b) => Math.max(a, b));
         const sorted = [...xs].sort((a, b) => a - b), mid = sorted.length >> 1;
         return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
       }
@@ -298,7 +367,7 @@ export class Calculator {
       case "DATE": { const y = numberArg(0), m = numberArg(1), d = numberArg(2);
         if (isError(y)) return y; if (isError(m)) return m; if (isError(d)) return d;
         // Excel counts a 29 February 1900 that never was, so days before 1 March 1900 are one serial lower.
-        const serial = Date.UTC(y, m - 1, d) / 86400000 + 25569; return serial < 61 ? serial - 1 : serial; }
+        const serial = Date.UTC(y, m - 1, d) / 86400000 + 25569; return y === 1900 && m === 2 && d === 29 ? 60 : serial < 61 ? serial - 1 : serial; }
       case "YEAR": case "MONTH": case "DAY": { const x = numberArg(0); if (isError(x)) return x; const dt = serialDate(x); return name === "YEAR" ? dt.getUTCFullYear() : name === "MONTH" ? dt.getUTCMonth() + 1 : dt.getUTCDate(); }
       default: return err("#NAME?");
     }

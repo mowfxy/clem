@@ -113,18 +113,24 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
       // Coursework shows only after a postback, so the landing page's hash says nothing about it: always read.
       const page = await portalPage(client, portalUrls.grades);
       if (page.unavailable) return undefined;
-      const body = page.body;
-      next.midterms = parseMidterms(body);
-      const list = courseworkOptions(body), work = [];
-      let form = body;
+      const body = page.body, list = courseworkOptions(body), mid = parseMidterms(body), work = [];
+      // A page without its course list (an error page, a term not open yet) holds nothing: what was read before stays.
+      if (!list && !mid.length && (prev.data.coursework?.length || prev.data.midterms?.length)) return false;
+      next.midterms = mid;
+      let form = body, whole = true;
       for (const [i, c] of (list?.options || []).slice(0, 15).entries()) {
         say("grades", i + 1, (list?.options.length || 0) + 1, `Reading coursework… ${i + 1} of ${list!.options.length}`);
         const res = await client.page(page.url, {}, { method: "POST", form: postbackForm(form, list!.field, c.value) });
-        if (res.unavailable) break;
+        if (res.unavailable) { whole = false; break; }
         work.push(parseCoursework(res.body, c));
         form = res.body;
       }
       const before = sameJson([prev.data.midterms, prev.data.coursework]);
+      // Stopped part of the way: the courses not read this time keep what they had, so no mark vanishes for a while.
+      if (!whole) for (const c of list!.options.slice(work.length)) {
+        const had = prev.data.coursework?.find((w) => w.id === parseCoursework("", c).id);
+        if (had) work.push(had);
+      }
       next.coursework = work;
       return sameJson([next.midterms, next.coursework]) !== before;
     }, () => { seen.portal = true; readAt("grades"); });
@@ -143,15 +149,20 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
       const report = parseAbsenceReport(page.body), list = attendanceOptions(page.body);
       if (!list && !report.length) throw new SiteChanged("attendance");
       const out = [];
-      let form = page.body;
+      let form = page.body, whole = true;
       for (const [i, c] of (list?.options || []).slice(0, 15).entries()) {
         say("attendance", i + 1, (list?.options.length || 0) + 1, `Reading attendance… ${i + 1} of ${list!.options.length}`);
         const res = await client.page(page.url, {}, { method: "POST", form: { ...postbackForm(form, list!.field, c.value), __EVENTTARGET: list!.field, __EVENTARGUMENT: "" } });
-        if (res.unavailable) break;
+        if (res.unavailable) { whole = false; break; }
         out.push(parseCourseAttendance(res.body, c, report));
         form = res.body;
       }
       const before = sameJson(prev.data.attendance || []);
+      // The same here: the courses not reached keep their sessions, with the warning the report gives them now.
+      if (!whole) for (const c of list!.options.slice(out.length)) {
+        const now = parseCourseAttendance("", c, report), had = (prev.data.attendance || []).find((a) => a.id === now.id);
+        if (had) out.push({ ...had, level: now.level, warning: now.warning });
+      }
       next.attendance = [...out, ...reportOnly(report, out)];
       return sameJson(next.attendance) !== before;
     }, () => { seen.attendance = true; readAt("attendance"); });

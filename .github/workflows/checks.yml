@@ -18,10 +18,11 @@ jobs:
     # A healthy run takes about 2 minutes; a hung test or runner fails here instead of holding the queue for 45.
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: 25
+          # The Node inside the Electron that ships (24), so tests run on what people run.
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm test
@@ -31,6 +32,7 @@ jobs:
           ELECTRON_DISABLE_SANDBOX: "1"
       - run: npx tsc -p desktop/tsconfig.json
       - run: npm run typecheck:server
+      - run: npm run typecheck:tests
       - run: npm run build:vercel
       - run: node scripts/check-performance-budget.mjs
   # What people install: the Windows app packaged the way a release packages it (electron-builder --dir, so no
@@ -42,10 +44,11 @@ jobs:
     # Packaging takes about 6 minutes on a hosted runner; a hung app or build fails here instead of holding the queue.
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: 25
+          # The Node inside the Electron that ships (24), so tests run on what people run.
+          node-version: 24
           cache: npm
       - run: npm ci
       # electron-builder copies the runtime from node_modules/electron/dist (electron-builder.cjs), which npm ci leaves
@@ -62,7 +65,7 @@ jobs:
           CLEM_SMOKE_PACKAGED: "1"
           CLEM_ALLOW_NO_SIGNIN: "1"
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-smoke
           path: artifacts/desktop

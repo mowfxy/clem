@@ -53,6 +53,7 @@ function helpers(files: Record<string, Uint8Array>, crops: Record<string, { meta
       }
     },
     crop: async (id) => crops[id],
+    raster: async () => { throw Error("These tests turn no page into a picture."); },
   };
 }
 
@@ -116,7 +117,7 @@ test("highlight finds the text on the page, marks every place it is printed with
   const pg = await pdf.getPage(1), vp = pg.getViewport({ scale: 2 });
   const c = kit.create(Math.round(vp.width), Math.round(vp.height)), ctx = c.getContext("2d");
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-  await pg.render({ canvasContext: ctx, canvas: c, viewport: vp, intent: "print", annotationMode: lib.AnnotationMode.ENABLE }).promise;
+  await pg.render({ canvasContext: ctx, canvas: c as never, viewport: vp, intent: "print", annotationMode: lib.AnnotationMode.ENABLE }).promise;
   const [x0, y0, x1, y1] = r.spec.ops[0].boxes[0];
   const [px, py] = vp.convertToViewportPoint(x0 + 1, (y0 + y1) / 2 - (y1 - y0) * 0.35);
   const rgba = ctx.getImageData(Math.round(px), Math.round(py), 1, 1).data;

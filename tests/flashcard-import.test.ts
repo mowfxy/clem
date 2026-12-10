@@ -18,7 +18,7 @@ test("Quizlet exports import with the separator found by itself", () => {
   ], "a header row is skipped; quoted commas, quotes and new lines stay in the card");
   assert.equal(detectSeparator("a - b\nc - d"), "dash");
   assert.equal(detectSeparator("a;b\nc;d"), "semicolon");
-  assert.deepEqual(parseQuizlet("one\ttwo\nlonely\n\n\tno front", "tab"), { cards: [{ question: "one", answer: "two" }], separator: "tab", skipped: 2 });
+  assert.deepEqual(parseQuizlet("lonely\none\ttwo\nmore of it\n\n\tno front", "tab"), { cards: [{ question: "one", answer: "two\nmore of it" }], separator: "tab", skipped: 2 });
   assert.equal(parseQuizlet("﻿term\tdef").cards[0].question, "term", "a byte-order mark is dropped");
   assert.equal(parseQuizlet("x\t" + "y".repeat(20_000)).cards[0].answer.length, 8000);
 });

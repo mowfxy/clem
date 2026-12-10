@@ -1,5 +1,5 @@
 import { zipSync, strToU8 } from "fflate";
-import { Calculator, cellKey, isError, type Grid, type Value } from "../core/xlsx-formulas.ts";
+import { Calculator, cellKey, formulaProblem, isError, type Grid, type Value } from "../core/xlsx-formulas.ts";
 
 /**
  * Excel workbooks written directly as Office Open XML: typed cells, live formulas, number formats, a styled header,
@@ -106,6 +106,14 @@ export function workbookProblems(spec: any): string[] {
     else if (s.rows.length > 100_000) problems.push(`${at}: at most 100,000 rows.`);
     if (s?.totals && (typeof s.totals.columns !== "object" || !s.totals.columns || Array.isArray(s.totals.columns))) problems.push(`${at}: "totals" must be {"label"?, "columns": {"<header>": "sum" | "average" | "min" | "max" | "count"}}.`);
     for (const c of s?.columns || []) if (c?.format && !formats[String(c.format).toLowerCase()] && !/^[#0.,%$€£¥"\[\]\-\s:;@a-zA-Z/\\()]+$/.test(c.format)) problems.push(`${at}: unknown format "${c.format}". Use ${Object.keys(formats).join(", ")} or an Excel format code.`);
+    // A formula Excel cannot read makes it "repair" the file on opening, deleting the formula.
+    const bad: string[] = [];
+    if (Array.isArray(s?.rows) && Array.isArray(s?.columns)) {
+      const headers = s.columns.map((c: any) => String(c?.header ?? "")), first = (s.title ? 3 : 1) + 1, last = first + Math.max(1, s.rows.length) - 1;
+      for (let r = 0; r < s.rows.length && bad.length < 8; r++) for (const v of Array.isArray(s.rows[r]) ? s.rows[r] : [])
+        if (typeof v === "string" && v.startsWith("=") && v.length > 1) { const wrong = formulaProblem(resolveFormula(v.slice(1), first + r, first, last, headers)); if (wrong) bad.push(`row ${r + 1} "${v.slice(0, 80)}": ${wrong}`); }
+    }
+    if (bad.length) problems.push(`${at}: these formulas cannot be read by Excel: ${bad.slice(0, 8).join("; ")}. A text that starts with "=" is written with a leading space.`);
     for (const chart of s?.charts || []) {
       if (!["column", "bar", "line", "area", "pie", "doughnut", "scatter"].includes(chart?.type)) problems.push(`${at}: chart "type" must be column, bar, line, area, pie, doughnut or scatter.`);
       const headers = (s.columns || []).map((c: any) => c?.header);

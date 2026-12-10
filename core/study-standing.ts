@@ -1,5 +1,5 @@
 import type { StudySet } from "./types";
-import { isWeak } from "./srs.ts";
+import { daysUntil, isDue, isWeak } from "./srs.ts";
 
 const DAY = 86_400_000;
 /** A card the learner recalls for three weeks or more is one they know, unless they are struggling with it now (just
@@ -13,15 +13,15 @@ const KNOWN_DAYS = 21;
  */
 export function studyStanding(sets: StudySet[], examDate?: string, now = Date.now()) {
   const lines: string[] = [];
-  if (examDate && /^\d{4}-\d{2}-\d{2}$/.test(examDate)) {
-    const days = Math.ceil((new Date(examDate + "T09:00:00").getTime() - now) / DAY);
+  const days = examDate ? daysUntil(examDate, now) : undefined;
+  if (days !== undefined) {
     if (days >= 0) lines.push(`Exam on ${examDate} (${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}).`);
   }
   const cards = sets.flatMap((set) => set.items.map((_, i) => set.cards?.[i] || null));
   const seen = cards.filter((c) => c && c.reps);
   if (seen.length) {
     const known = seen.filter((c) => c!.stability >= KNOWN_DAYS && !isWeak(c)).length;
-    const due = seen.filter((c) => c!.due <= now).length;
+    const due = seen.filter((c) => isDue(c!, now)).length;
     lines.push(`Reviewed ${seen.length} of ${cards.length} cards and questions; knows ${known} well${due ? `, ${due} due for review now` : ""}.`);
   }
   const quizzes = sets

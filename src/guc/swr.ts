@@ -8,6 +8,7 @@ export type Entry<T> = { data?: T; at: number; error?: string; loading: boolean 
 export class Swr {
   private entries = new Map<string, Entry<unknown>>();
   private inflight = new Map<string, Promise<unknown>>();
+  private edits = new Map<string, number>();
   private fetchers = new Map<string, () => Promise<unknown>>();
   private listeners = new Map<string, Set<() => void>>();
   private hydrating = new Map<string, Promise<void>>();
@@ -46,21 +47,27 @@ export class Swr {
     if (fetcher) this.fetchers.set(key, fetcher);
     const run = this.fetchers.get(key) as (() => Promise<T>) | undefined;
     if (!run) return Promise.resolve(this.get<T>(key)?.data);
-    const running = this.inflight.get(key);
+    const edits = this.edits.get(key) || 0, running = this.inflight.get(key);
+    // One that began before an edit is read again when it ends (below), so it can be shared either way.
     if (running) return running as Promise<T>;
     const have = this.get<T>(key);
     if (maxAge && have?.data !== undefined && !have.error && this.now() - have.at < maxAge) return Promise.resolve(have.data);
     this.put(key, { loading: true });
-    const job = run().then(
-      (data) => { const at = this.now(); this.put(key, { data, at, error: undefined, loading: false }); void this.persist?.set(key, { data, at }).catch(() => {}); return data; },
+    const job: Promise<unknown> = run().then(
+      (data) => {
+        // Edited here since it was asked: what it read is from before the edit, so it is read again instead of undoing it.
+        if ((this.edits.get(key) || 0) !== edits) { this.inflight.delete(key); return this.revalidate<T>(key); }
+        const at = this.now(); this.put(key, { data, at, error: undefined, loading: false }); void this.persist?.set(key, { data, at }).catch(() => {}); return data;
+      },
       (e) => { this.put(key, { error: String((e as Error)?.message || e), loading: false }); return this.get<T>(key)?.data; },
-    ).finally(() => this.inflight.delete(key));
+    ).finally(() => { if (this.inflight.get(key) === job) this.inflight.delete(key); });
     this.inflight.set(key, job);
-    return job;
+    return job as Promise<T | undefined>;
   }
 
   /** Changes what is shown now (optimistic), and keeps it. */
   mutate<T>(key: string, change: (data: T | undefined) => T | undefined) {
+    this.edits.set(key, (this.edits.get(key) || 0) + 1);
     const data = change(this.get<T>(key)?.data);
     const at = this.now();
     this.put(key, { data, at });

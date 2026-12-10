@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.server.json",
+  "compilerOptions": {
+    "esModuleInterop": true,
+    "verbatimModuleSyntax": false
+  },
+  "include": [
+    "tests",
+    "scripts/**/*.ts",
+    "src/**/*.d.ts"
+  ]
+}

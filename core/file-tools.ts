@@ -15,7 +15,13 @@ const PASSAGE = 1400;
 
 /** Lower case with every offset unchanged: the few letters whose lower case is longer (Turkish İ) stay as they are,
  *  so a passage found in the folded text starts at the same place in the file. */
+// Arabic letters people write either way count as one: the alefs, the final ta and ha, the final ya. The marks over
+// letters are dropped from what is asked (terms below), since most text is written without them.
+const ARABIC: Record<string, string> = { "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ة": "ه", "ى": "ي" };
+const arabic = (text: string) => (/[أإآٱةى]/.test(text) ? text.replace(/[أإآٱةى]/g, (c) => ARABIC[c]) : text);
+const unmarked = (text: string) => text.replace(/[\u064b-\u065f\u0670\u0640]/g, "");
 const fold = (text: string) => {
+  text = arabic(text);
   const lower = text.toLowerCase();
   return lower.length === text.length ? lower : Array.from(text, (c) => { const l = c.toLowerCase(); return l.length === c.length ? l : c; }).join("");
 };
@@ -96,15 +102,16 @@ export function readFile(files: LibraryFile[], request: { file?: unknown; from?:
 /** The best passages for a query across all files (or one), each with its offset and nearest page, best first. */
 export function searchFiles(files: LibraryFile[], request: { query?: unknown; file?: unknown; limit?: unknown }) {
   const query = String(request.query ?? "").slice(0, 500);
-  const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])];
+  const terms = [...new Set(fold(unmarked(query)).match(/[\p{L}\p{N}]{2,}/gu) || [])];
   if (!terms.length) return { error: "Give a query with at least one word." };
   let scope = files;
   if (request.file !== undefined) { const one = findFile(files, request.file); if (!one) return missing(files, request.file); scope = [one]; }
   const lower = scope.map((f) => fold(f.text));
   // Rarer words decide more, as in the source excerpts; a phrase found whole counts most.
   const rarity = new Map(terms.map((t) => [t, Math.log(1 + scope.length / Math.max(1, lower.filter((l) => l.includes(t)).length)) + 0.2]));
-  const phrase = terms.length > 1 ? query.toLowerCase().replace(/\s+/g, " ").trim() : "";
-  const hits: { file: string; from: number; score: number; page?: number; text: string }[] = [];
+  const phrase = terms.length > 1 ? fold(unmarked(query)).replace(/\s+/g, " ").trim() : "";
+  // Places only; the passages themselves are cut for the few that are returned.
+  const hits: { file: string; from: number; score: number; page?: number; of: LibraryFile }[] = [];
   scope.forEach((file, i) => {
     const text = lower[i];
     if (!terms.some((t) => text.includes(t))) return;
@@ -118,7 +125,7 @@ export function searchFiles(files: LibraryFile[], request: { query?: unknown; fi
       // The page of the passage's strongest match: the last page marker before it.
       const at = start + part.indexOf(top);
       const page = marks.filter((m) => m.at <= at).at(-1)?.page;
-      hits.push({ file: file.name, from: start, score, page, text: file.text.slice(start, start + PASSAGE) });
+      hits.push({ file: file.name, from: start, score, page, of: file });
     }
   });
   const limit = Math.min(12, Math.max(1, Math.floor(Number(request.limit) || 6)));
@@ -130,7 +137,7 @@ export function searchFiles(files: LibraryFile[], request: { query?: unknown; fi
     if (best.length >= limit) break;
   }
   return best.length
-    ? { query, results: best.map(({ score: _score, ...h }) => ({ ...h, read: { action: "read", file: h.file, from: h.from } })) }
+    ? { query, results: best.map(({ score: _score, of, ...h }) => ({ ...h, text: of.text.slice(h.from, h.from + PASSAGE), read: { action: "read", file: h.file, from: h.from } })) }
     : { query, results: [], note: "No passage matches. Try other words, or list the files." };
 }
 
@@ -147,7 +154,7 @@ export function relevantPages(text: string, query: string, limit = 8): number[] 
 
 /** Every page that matches the question, with how well, best first (relevantPages). */
 export function pageScores(text: string, query: string): { page: number; score: number }[] {
-  const terms = [...new Set(fold(query).match(/[\p{L}\p{N}]{3,}/gu) || [])].filter((t) => !COMMON.has(t));
+  const terms = [...new Set(fold(unmarked(query)).match(/[\p{L}\p{N}]{3,}/gu) || [])].filter((t) => !COMMON.has(t));
   if (!terms.length) return [];
   const marks = markers({ name: "", text });
   const pageText = marks.map((m, i) => ({ page: m.page, text: fold(text.slice(m.at, marks[i + 1]?.at ?? text.length)) }));

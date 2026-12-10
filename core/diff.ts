@@ -55,7 +55,7 @@ const lookalikes: Record<string, string> = { "'": "['‘’]", '‘': "['‘’]
 /** `find` as a pattern that ignores how the text is spaced: any run of spaces and tabs matches any other, a line break
  *  matches any line break and indentation (blank lines included), and quotes match their curly or straight forms. */
 function loosePattern(find: string) {
-  return find.trim().split(/(\s+)/).map((part) => /^\s+$/.test(part) ? (part.includes('\n') ? '[ \\t]*(?:\\r?\\n[ \\t]*)+' : '[ \\t]+') : [...part].map((c) => lookalikes[c] ?? c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')).join('');
+  return find.trim().split(/(\s+)/).map((part) => /^\s+$/.test(part) ? (part.includes('\n') ? '[ \\t]*(?:\\r?\\n[ \\t]*)+' : '[ \\t]+') : [...part].map((c) => lookalikes[c] ?? c.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')).join('')).join('');
 }
 const indentOf = (line: string) => /^[ \t]*/.exec(line)![0];
 
@@ -80,7 +80,10 @@ export function applyEdit(current: string, edit: { find?: string; replace?: stri
     if (current.indexOf(find, first + 1) >= 0) throw Error('The text to replace appears more than once in the file, so it is not clear which one to change.');
     return current.slice(0, first) + native(replace) + current.slice(first + find.length);
   }
-  const matches = [...current.matchAll(new RegExp(loosePattern(edit.find), 'g'))].slice(0, 2);
+  // Whole words only: "x = 1" is not found inside "max  = 10".
+  const said = edit.find.trim(), word = /[\p{L}\p{N}_]/u;
+  const bounded = (word.test([...said][0]) ? '(?<![\\p{L}\\p{N}_])' : '') + loosePattern(edit.find) + (word.test([...said].at(-1)!) ? '(?![\\p{L}\\p{N}_])' : '');
+  const matches = [...current.matchAll(new RegExp(bounded, 'gu'))].slice(0, 2);
   if (!matches.length) throw Error('The text to replace is not in the file as it is now.');
   if (matches.length > 1) throw Error('The text to replace appears more than once in the file, so it is not clear which one to change.');
   const at = matches[0].index!, found = matches[0][0];

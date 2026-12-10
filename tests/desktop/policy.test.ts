@@ -6,6 +6,7 @@ import {
   ownerEligible,
   subscriptionActive,
   verifySignature,
+// @ts-expect-error plain JavaScript worker module
 } from "../../cloudflare/account-policy.js";
 import { requestSchema } from "../../desktop/contracts.ts";
 test("username normalization is canonical and reserved names are rejected", () => {

@@ -14,15 +14,19 @@ const PHRASES = [
   "who (?:are|r) (?:you|u)", "what(?:'s| is) your name", "what are (?:you|u)",
   "no worries", "np", "all good", "no problem", "that(?:'s| is) all", "thats all", "you(?:'re| are) welcome", "youre welcome",
   "i(?:'m| am) (?:good|fine|great|ok|okay)", "im (?:good|fine|great|ok|okay)", "(?:and|what about) (?:you|u)",
-  "there", "clem", "buddy", "bro", "man", "dude", "friend", "again", "and", "too", "you", "u",
+  "there", "clem", "buddy", "bro", "man", "dude", "friend",
 ];
-const ONLY_TALK = new RegExp(`^(?:(?:${PHRASES.join("|")})(?:\\s+|$))+$`, "i");
+/** Words that join those, and say nothing alone: "again" by itself asks for the answer once more, with its files. */
+const JOINERS = ["again", "and", "too", "you", "u"];
+const ONLY_TALK = new RegExp(`^(?:(?:${[...PHRASES, ...JOINERS].join("|")})(?:\\s+|$))+$`, "i");
 
 /** True when the message is only a greeting, thanks, a reaction or a goodbye: nothing in it is about the person's files. */
 export function smallTalk(text: string) {
   const plain = text.toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}\s':)]/gu, " ").replace(/\s+/g, " ").trim();
   if (!plain || plain.split(" ").length > 8) return false;
-  return ONLY_TALK.test(plain);
+  // "great, again" still asks for it again; "hello again" and "thanks again" don't.
+  if (/(?:^|\s)again$/.test(plain) && !/\b(?:hi+|hey+|hello+|hiya|thanks?|thank (?:you|u)|thx|ty|bye|goodbye|welcome|morning|evening) again$/.test(plain)) return false;
+  return plain.split(" ").some((w) => !JOINERS.includes(w)) && ONLY_TALK.test(plain);
 }
 
 /** True when the message asks for the files sent in a subject or project chat to be kept there ("save this to the

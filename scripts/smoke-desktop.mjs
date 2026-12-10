@@ -7,7 +7,7 @@ const userData = await mkdtemp(join(tmpdir(), "clem-desktop-smoke-"));
 const app = await electron.launch({
   ...(process.env.CLEM_SMOKE_PACKAGED
     ? {
-        executablePath: resolve("release/win-unpacked/Clem.exe"),
+        executablePath: resolve(process.env.CLEM_RELEASE_DIR || "release", "win-unpacked/Clem.exe"),
         args: ["--user-data-dir=" + userData],
       }
     : {

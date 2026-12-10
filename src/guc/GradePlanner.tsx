@@ -130,7 +130,7 @@ function Ask({ view, actions, onChanged }: { view: HubPlan; actions?: GucActions
   const [reply, setReply] = useState<{ text: string; error?: boolean } | null>(null);
   const [notes, setNotes] = useState<PartNote[]>([]);
   const history = useRef<{ role: "user" | "assistant"; content: string }[]>([]);
-  const live = useRef(true), turn = useRef(0);
+  const live = useRef(true), turn = useRef(0), stop = useRef<AbortController | null>(null);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   // A note goes once its items change again (the reset, another turn, a portal mark), so a × never undoes the wrong thing.
   useEffect(() => { setNotes((n) => { if (!n.length) return n; const kept = stillTrue(n, view.plan); return kept.length === n.length ? n : kept; }); }, [view.plan]);
@@ -140,7 +140,7 @@ function Ask({ view, actions, onChanged }: { view: HubPlan; actions?: GucActions
     e.preventDefault();
     const message = text.trim();
     if (!message || busy || !actions?.askPlanner) return;
-    const id = ++turn.current, before = view.plan;
+    const id = ++turn.current, before = view.plan, stopping = stop.current = new AbortController();
     setBusy(true); setReply(null); setNotes([]); setText("");
     // Clem changes the plan before it answers, so by its first words the change is saved: a turn that changed something
     // shows its notes instead of the answer (the grades it leads to are on the planner already). Until that check is
@@ -156,12 +156,13 @@ function Ask({ view, actions, onChanged }: { view: HubPlan; actions?: GucActions
         if (!live.current || !partial || turn.current !== id) return;
         latest = partial;
         if (changed === undefined) void check(); else if (!changed.length) setReply({ text: partial });
-      });
+      }, stopping.signal);
       history.current = [...history.current, { role: "user" as const, content: plannerAsk(view, message) }, { role: "assistant" as const, content: answer }].slice(-8);
       // The plan as it is once Clem is done: a change saved after its first words still shows as notes.
       await checking; checking = undefined; latest = answer || "Done."; await check();
     } catch (err) {
-      if (live.current && turn.current === id) { setReply({ text: String((err as Error)?.message || "That didn't go through. Try again."), error: true }); setText(message); }
+      if (live.current && turn.current === id && stopping.signal.aborted) { setReply(null); setText(message); }
+      else if (live.current && turn.current === id) { setReply({ text: String((err as Error)?.message || "That didn't go through. Try again."), error: true }); setText(message); }
     } finally {
       onChanged();
       if (live.current && turn.current === id) setBusy(false);
@@ -181,7 +182,8 @@ function Ask({ view, actions, onChanged }: { view: HubPlan; actions?: GucActions
         <input value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} disabled={busy}
           placeholder={view.plan ? `Ask about ${view.code}: “what if I get 10/10 in the next quiz?”` : `How is ${view.code} graded? “Quizzes 10%, best 2 of 3…”`}
           aria-label={`Ask Clem about ${view.code}`} />
-        <button type="submit" className="gp-ask-send" disabled={!text.trim() || busy} aria-label="Send">{busy ? <span className="gp-spin" aria-hidden="true" /> : <Icon name="send" size={14} />}</button>
+        {busy ? <button type="button" key="stop" className="gp-ask-send working" aria-label="Stop" title="Stop" onClick={() => stop.current?.abort()}><span className="gp-spin" aria-hidden="true" /></button>
+          : <button type="submit" key="send" className="gp-ask-send" disabled={!text.trim()} aria-label="Send"><Icon name="send" size={14} /></button>}
       </form>
       {whatIfs > 0 && <WhatIfs view={view} disabled={undoing || busy} onClear={(n) => void takeBack(n ? clearEdits(n) : null)} />}
     </div>

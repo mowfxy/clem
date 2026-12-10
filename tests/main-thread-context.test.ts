@@ -76,7 +76,7 @@ test("folding: past days fold to day digests, finished weeks to week digests, re
   assert.match(foldPrompt(week)[0].content, /one week/);
   assert.equal(planFolds(next, now, { minParts: 1 }).length, 2, "with minParts 1 the lone day folds too");
   const folded = applyFold(next, week, "the week", "w1");
-  assert.ok(folded.filter((m) => m.digest?.into === "w1").length === 3);
+  assert.ok(folded.filter((m) => (m as { digest?: { into?: string } }).digest?.into === "w1").length === 3);
   assert.equal(folded.findIndex((m) => m.id === "w1") > folded.findIndex((m) => m.id === "d-2026-11-04"), true);
   const ctx = buildContext({ prefix: [], messages: folded, current: "q" });
   assert.equal(ctx.digests, 2, "the week digest and the lone Nov 1 day digest; the week's days are folded into it");

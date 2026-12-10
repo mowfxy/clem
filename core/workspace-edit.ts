@@ -54,6 +54,8 @@ export function findSpaceIn(spaces: Space[], arg: string | undefined, here?: str
   if (near.length === 1) return near[0];
   return { error: near.length ? `"${s}" could be ${near.slice(0, 4).map((x) => x.name).join(" or ")}: say which.` : `No subject or project is called "${s}". There are: ${spaces.slice(0, 20).map((x) => x.name).join(", ") || "none yet"}.` };
 }
+/** An ending that is a file type, not the end of a title ("Section 2.10", "notes.final"). */
+const FILE_TYPE = /\.(?:pdf|docx?|dotx?|xlsx?|xlsm|pptx?|potx?|odt|ods|odp|rtf|txt|md|markdown|csv|tsv|json|xml|ya?ml|html?|css|jsx?|mjs|tsx?|py|ipynb|java|c|h|cpp|hpp|cs|go|rs|rb|php|sh|sql|m|r|tex|bib|png|jpe?g|gif|webp|svg|bmp|heic|heif|avif|tiff?|mp3|m4a|wav|ogg|flac|mp4|mov|webm|mkv|avi|zip|rar|7z|epub|apkg|ics|log)$/i;
 /** A file by id, exact name, name without its extension, then one name that contains it. */
 export function findFileIn(files: StoredFile[], arg: string, spaceId?: string | null): StoredFile | { error: string } {
   const s = arg.trim().replace(/^guc[_:]/, "guc_"), n = norm(s), st = stem(s);
@@ -108,6 +110,9 @@ function editFile<W extends EditWorkspace>(w: W, a: Record<string, any>, here: s
   const f = findFileIn(w.files, a.file, here);
   if ("error" in f) return f;
   if (a.delete) {
+    // A delete never guesses from part of a name.
+    const said = a.file.trim();
+    if (said.replace(/^guc[_:]/, "guc_") !== f.id && norm(said) !== norm(f.name) && norm(said) !== stem(f.name)) return { error: `edit.file: to delete, give the file's whole name or id. Did they mean ${f.name} (${f.id})?` };
     if (a.rename || a.move || a.folder) return { error: "edit.file: delete can't be sent with rename, move or folder." };
     return { state: { ...w, files: w.files.filter((x) => x.id !== f.id), spaces: w.spaces.map((s) => (s.sources.includes(f.id) ? { ...s, sources: s.sources.filter((id) => id !== f.id) } : s)) }, said: `Deleted ${f.name} (from ${place(w, f)}).`, gone: [f] };
   }
@@ -116,7 +121,7 @@ function editFile<W extends EditWorkspace>(w: W, a: Record<string, any>, here: s
   if (a.rename) {
     // The extension stays unless a new one is given.
     const ext = /\.[a-z0-9]{1,5}$/i.exec(f.name)?.[0] || "", clean = a.rename.replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "-").trim();
-    next.name = /\.[a-z0-9]{1,5}$/i.test(clean) ? clean : clean + ext;
+    next.name = (ext ? FILE_TYPE.test(clean) || clean.toLowerCase().endsWith(ext.toLowerCase()) : /\.[a-z0-9]{1,5}$/i.test(clean)) ? clean : clean + ext;
   }
   if (a.move !== undefined) {
     if (/^(none|no subject|loose|files|nowhere)$/i.test(a.move)) { next.spaceId = null; next.folderId = null; }
@@ -138,6 +143,8 @@ function editFile<W extends EditWorkspace>(w: W, a: Record<string, any>, here: s
       next.folderId = r.folder?.id ?? null;
     }
   }
+  // It left the chat it was sent in: deleting that chat no longer takes it along (core/chat-files.ts).
+  if ((next.spaceId || null) !== (f.spaceId || null)) delete next.chatId;
   next = { ...next, updated: now };
   state = { ...state, files: state.files.map((x) => (x.id === f.id ? next : x)) };
   const did = [a.rename && next.name !== f.name ? `renamed ${f.name} to ${next.name}` : "", next.spaceId !== f.spaceId || next.folderId !== f.folderId ? `moved ${a.rename ? "it" : f.name} to ${place(state, next)}` : ""].filter(Boolean);

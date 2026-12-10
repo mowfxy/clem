@@ -2,7 +2,7 @@
 // memory and in IndexedDB, so a tab draws its last copy on the first frame and refreshes behind it. A finished sync
 // (onGuc "done"), and its first step being saved (onGuc "saved": news, files, grades and mail, before deadlines are read),
 // refresh everything on screen.
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { get, set } from "idb-keyval";
 import type { DesktopRequest } from "../../desktop/contracts";
 import { desktop } from "../desktop/bridge";
@@ -33,7 +33,8 @@ const none = () => () => {};
  *  `placeholder` shows while a new key has nothing cached (another week of the same timetable). */
 export function useGuc<T>(request: DesktopRequest | null, o: { maxAge?: number; placeholder?: T } = {}) {
   const key = request && desktop ? gucKey(request) : "";
-  const entry = useSyncExternalStore(key ? (fn) => gucCache.subscribe(key, fn) : none, () => (key ? gucCache.get<T>(key) : undefined)) as Entry<T> | undefined;
+  const subscribe = useCallback((fn: () => void) => key ? gucCache.subscribe(key, fn) : none(), [key]);
+  const entry = useSyncExternalStore(subscribe, () => (key ? gucCache.get<T>(key) : undefined)) as Entry<T> | undefined;
   useEffect(() => {
     if (!key || !request) return;
     listen();

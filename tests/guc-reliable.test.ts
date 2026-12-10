@@ -70,7 +70,7 @@ test("course names: 'Physics 3' is the two Physics III parts, never Mathematics 
   const physics3 = resolveSubject("Physics 3", d) as { error: string; options: { code: string }[] };
   assert.deepEqual(physics3.options.map((o) => o.code).sort(), ["PHYSP 301", "PHYST 301"]);
   assert.deepEqual(courseFamily(physics3.options as never)?.map((o) => o.code).sort(), ["PHYSP 301", "PHYST 301"], "one course in two parts: answered for both");
-  assert.deepEqual(courseFamily((resolveSubject("physics", d) as { options: never[] }).options)?.length, 2);
+  assert.deepEqual(courseFamily((resolveSubject("physics", d) as unknown as { options: never[] }).options)?.length, 2);
   assert.equal((resolveSubject("Physics III (t)", d) as { code: string }).code, "PHYST 301", "a part named exactly is that part");
   assert.equal((resolveSubject("math", d) as { code: string }).code, "MATH 301");
   assert.equal(courseFamily([{ courseKey: "a", code: "MATH 301", name: "Mathematics III" }, { courseKey: "b", code: "DE 303", name: "Basic German 3" }]), null, "different courses still ask which");

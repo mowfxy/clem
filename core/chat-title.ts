@@ -1,6 +1,7 @@
 // Chat titles and summaries follow what a conversation is about, not just its first message. The answering model adds
 // hidden <!--title: …--> (first, so a new chat is named while the work runs) and <!--summary: …--> (last) markers to a reply, so naming costs no extra request and
 // never waits on the single-request desktop runtime. The markers are removed before anything is shown or saved.
+import { cut } from "./text-cut.ts";
 import type { Chat } from './types.ts';
 
 const MARKER = /<!--\s*(title|summary|mark|chapter):\s*([\s\S]*?)-->/gi;
@@ -24,7 +25,7 @@ function clean(title: string) {
 }
 function cleanSummary(summary: string) {
   const s = plainText(summary).replace(/^["'“”‘’\s]+|["'“”‘’\s]+$/g, "");
-  return s.length >= 8 ? (s.length > 220 ? s.slice(0, 220).replace(/\s+\S*$/, "") + "…" : s) : undefined;
+  return s.length >= 8 ? (s.length > 220 ? cut(s, 220).replace(/\s+\S*$/, "") + "…" : s) : undefined;
 }
 
 /** Splits a finished reply into what the user sees, the suggested title and the chat summary (the last marker of each wins). */
@@ -33,7 +34,7 @@ export function takeTitle(reply: string): { content: string; title?: string; sum
   for (const m of reply.matchAll(MARKER)) {
     if (m[1].toLowerCase() === "title") title = clean(m[2]) ?? title;
     else if (m[1].toLowerCase() === "mark") mark = m[2].trim().toLowerCase() || mark;
-    else if (m[1].toLowerCase() === "chapter") chapter = clean(m[2])?.slice(0, 48) ?? chapter;
+    else if (m[1].toLowerCase() === "chapter") chapter = cut(clean(m[2]) ?? "", 48) || chapter;
     else summary = cleanSummary(m[2]) ?? summary;
   }
   return { content: reply.replace(MARKER, "").replace(/\s+$/, ""), title, ...(summary ? { summary } : {}), ...(mark ? { mark } : {}), ...(chapter ? { chapter } : {}) };

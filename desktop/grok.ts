@@ -1,3 +1,4 @@
+import { mendHalves } from "../core/text-cut.ts";
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {describeTool,StepCounter} from './tool-status.ts';
 import {copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
@@ -180,7 +181,7 @@ export const GROK_RULES_MAX=24_000;
  */
 export function grokRules(system?:string,inFolder=false){
   const rules=system?system+'\n\n'+(inFolder?GROK_FOLDER_NOTE:GROK_NOTE):undefined;
-  return rules&&rules.length<=GROK_RULES_MAX?rules:undefined;
+  return rules&&rules.length<=GROK_RULES_MAX?mendHalves(rules):undefined;
 }
 /**
  * Grok Build is a coding agent: in Clem its own tools only open the pictures a message names and reach the web. Without

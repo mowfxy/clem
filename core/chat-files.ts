@@ -12,6 +12,8 @@ export function filesOfDeletedChat(chat: Chat, chats: Chat[], files: StoredFile[
   for (const m of chat.messages) for (const id of m.attachments || []) if (!first.has(id)) first.set(id, { role: m.role, at: m.at });
   return files.filter((f) => {
     if (elsewhere.has(f.id) || f.id.startsWith("drive_")) return false;
+    // Moved out of the chat's own place (into a subject, or to another one): it belongs there now.
+    if ((f.spaceId || null) !== (chat.spaceId || null) && f.spaceId) return false;
     if (f.chatId) return f.chatId === chat.id && (!f.made || !chat.spaceId);
     const seen = first.get(f.id);
     if (!seen) return false;

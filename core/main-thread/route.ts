@@ -1,3 +1,4 @@
+import { cut } from "../text-cut.ts";
 import Fuse from 'fuse.js';
 
 /** A subject or project as the main thread sees it when it tells the AI which spaces a message may be about
@@ -48,10 +49,10 @@ export function scoreSpaces(message: string, spaces: RouteSpace[]) {
 /** The short note a handed-off message carries: the last few main-thread turns, clipped, oldest first. */
 export function carriedNote(turns: { role: 'user' | 'assistant'; content: string }[], { turns: count = 4, chars = 700 } = {}) {
   const lines = turns.filter((t) => t.content.trim() && !t.content.includes('```clem-card')).slice(-count)
-    .map((t) => `${t.role === 'user' ? 'You' : 'Clem'}: ${t.content.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, ' ').trim().slice(0, 220)}`);
+    .map((t) => `${t.role === 'user' ? 'You' : 'Clem'}: ${cut(t.content.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, ' ').trim(), 220)}`);
   let note = lines.join('\n');
   while (note.length > chars && lines.length > 1) { lines.shift(); note = lines.join('\n'); }
-  return note.slice(0, chars);
+  return cut(note, chars);
 }
 
 /** The space names an `@` query matches, best first: fuzzy and forgiving, keyboard-first (the composer's popover). */

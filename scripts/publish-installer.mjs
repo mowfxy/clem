@@ -48,6 +48,9 @@ if(liveSize&&liveSize!==info.size)throw Error(`The uploaded ${name} is ${liveSiz
 const feed=await fetch(`https://github.com/mowfxy/clem-releases/releases/download/v${pkg.version}/latest.yml`,{redirect:'follow'}).then(r=>r.ok?r.text():'').catch(()=>'');
 const local=await readFile(join(RELEASE,'latest.yml'),'utf8').catch(()=>'');
 if(!feed||feed.trim()!==local.trim()||!feed.includes(`version: ${pkg.version}`))throw Error(`latest.yml on the v${pkg.version} release is missing or differs from ${join(RELEASE,'latest.yml')}. Upload it so installed copies can update; nothing was changed.`);
+// What installed copies really read is the release GitHub marks as latest: a pre-release or an older mark means no one updates.
+const latest=await fetch('https://github.com/mowfxy/clem-releases/releases/latest/download/latest.yml',{redirect:'follow',cache:'no-store'}).then(r=>r.ok?r.text():'').catch(()=>'');
+if(latest.trim()!==local.trim())throw Error(`v${pkg.version} is not the release GitHub marks as latest on mowfxy/clem-releases, so installed copies would not update. Mark it as the latest release (not a pre-release); nothing was changed.`);
 const vercelFile='vercel.json',vercel=await readFile(vercelFile,'utf8');
 const redirect=JSON.parse(vercel).redirects?.find(r=>r.source==='/download/windows');
 if(!redirect)throw Error(`${vercelFile} has no /download/windows redirect; nothing was changed.`);

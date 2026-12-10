@@ -37,7 +37,9 @@ function formatDate(value: number, code: string, date1904: boolean) {
   // Without a fraction of a second on show, times round to the nearest second, as Excel does.
   if (!/\.0/.test(code)) value = Math.round(value * 86400) / 86400;
   const d = serialDate(value, date1904);
-  const y = d.getUTCFullYear(), mo = d.getUTCMonth(), day = d.getUTCDate(), wd = d.getUTCDay(), h = d.getUTCHours(), mi = d.getUTCMinutes(), s = d.getUTCSeconds();
+  // The day Excel counts that never was.
+  const leap = !date1904 && Math.floor(value) === 60;
+  const y = d.getUTCFullYear(), mo = leap ? 1 : d.getUTCMonth(), day = leap ? 29 : d.getUTCDate(), wd = d.getUTCDay(), h = d.getUTCHours(), mi = d.getUTCMinutes(), s = d.getUTCSeconds();
   const twelve = /am\/pm|a\/p/i.test(code);
   // "m" is a minute right after an hour or before a second, a month otherwise.
   const tokens = code.match(/\[[hms]+\]|"[^"]*"|\\.|_.|\[[^\]]*\]|yyyy|yy|mmmmm|mmmm|mmm|mm|m|dddd|ddd|dd|d|hh|h|ss|s|am\/pm|a\/p|\.0+|[^a-zA-Z]|./gi) || [];
@@ -69,6 +71,19 @@ function formatDate(value: number, code: string, date1904: boolean) {
     if (/^(hh?|\[h+\])$/.test(l)) lastWasHour = true; else if (!/^[:\s]$/.test(t) && !/^(am\/pm|a\/p)$/.test(l)) lastWasHour = false;
   }
   return out;
+}
+
+/** A number as the nearest fraction a "# ?/?" format can write: the denominator fixed ("?/8") or of so many digits. */
+function formatFraction(value: number, whole: string, top: string, bottom: string) {
+  value = Math.abs(value);
+  const fixed = /^[1-9]\d*$/.test(bottom) ? Number(bottom) : 0, most = fixed || 10 ** Math.min(4, bottom.length) - 1;
+  let units = whole ? Math.floor(value + 1e-12) : 0;
+  const rest = value - units;
+  let n = Math.round(rest * (fixed || 1)), d = fixed || 1;
+  if (!fixed) for (let k = 1, best = Infinity; k <= most; k++) { const a = Math.round(rest * k), off = Math.abs(rest - a / k); if (off < best - 1e-12) { best = off; n = a; d = k; } }
+  if (whole && n === d) { units++; n = 0; }
+  if (whole && !n) return String(units);
+  return (whole && (units || /0/.test(whole)) ? units + " " : "") + String(n).padStart(/^0+$/.test(top) ? top.length : 1, "0") + "/" + d;
 }
 
 /** The digits of a number set into a pattern of # 0 ? , . — with grouping, decimals, a percent sign and a scientific exponent. */
@@ -103,7 +118,10 @@ function formatDigits(value: number, pattern: string) {
 
 function applyPattern(value: number, section: string, negativeShown: boolean) {
   // Literals and the digit pattern: everything between the first and last of # 0 ? . , % E is the number.
-  const literal = (s: string) => s.replace(/"([^"]*)"|\\(.)|_.|\*.|\[(?:\$([^\]-]*)[^\]]*|[A-Za-z]+\d*)\]/g, (_, q, e, cur) => q ?? e ?? (cur !== undefined ? cur : "") ?? "");
+  // "_)" leaves the width of a ")", which a space stands for here.
+  const literal = (s: string) => s.replace(/_./g, (x, i: number) => (s[i - 1] === "\\" ? x : "\\ ")).replace(/"([^"]*)"|\\(.)|\*.|\[(?:\$([^\]-]*)[^\]]*|[A-Za-z]+\d*)\]/g, (_, q, e, cur) => q ?? e ?? (cur !== undefined ? cur : "") ?? "");
+  const ratio = /^((?:"[^"]*"|\[[^\]]*\]|[^"[\]#0?])*)(?:([#0?]+)(\s+))?([#0?]+)\/([#0?]+|[1-9]\d*)(.*)$/.exec(section);
+  if (ratio) return (negativeShown ? "-" : "") + literal(ratio[1]) + formatFraction(value, ratio[2] || "", ratio[4], ratio[5]) + literal(ratio[6]);
   const m = /[#0?][#0?,.]*(?:E[+-]0+)?%*|%+/.exec(section.replace(/"[^"]*"/g, (x) => "\u0001".repeat(x.length)).replace(/\\./g, "\u0001\u0001").replace(/\[[^\]]*\]/g, (x) => "\u0001".repeat(x.length)));
   if (!m) return (negativeShown ? "-" : "") + literal(section);
   const number = formatDigits(value, section.slice(m.index, m.index + m[0].length).replace(/,(?=[^#0?]|$)/g, (x) => x));
@@ -123,6 +141,15 @@ export function formatNumber(value: number, code = "General", date1904 = false):
     return Math.abs(value) >= 1e11 || (value !== 0 && Math.abs(value) < 1e-9) || /e/i.test(text) ? Number(value.toPrecision(6)).toExponential().replace("e", "E").replace(/E([+-]?)(\d)$/, (_, sign, d) => "E" + (sign || "+") + "0" + d).replace(/E(\d\d)$/, "E+$1") : text;
   }
   const parts = sections(code);
+  // Sections may carry their own test ("[>=100]…;[<0]…;…"): the first that holds, else the one without.
+  const tests = parts.map((p) => /^((?:\[(?![<>=])[^\]]*\])*)\[(<=|>=|<>|<|>|=)\s*(-?[\d.]+)\]/.exec(p));
+  if (tests.some(Boolean)) {
+    const holds = (op: string, n: number) => (op === "<" ? value < n : op === ">" ? value > n : op === "<=" ? value <= n : op === ">=" ? value >= n : op === "=" ? value === n : value !== n);
+    const i = parts.findIndex((_, k) => (tests[k] ? holds(tests[k]![2], Number(tests[k]![3])) : k < 3));
+    if (i < 0) return "#######";
+    const chosen = tests[i] ? tests[i]![1] + parts[i].slice(tests[i]![0].length) : parts[i];
+    return isDateFormat(chosen) ? formatDate(value, chosen, date1904) : applyPattern(value, chosen, value < 0);
+  }
   const section = value < 0 && parts.length > 1 ? parts[1] : value === 0 && parts.length > 2 ? parts[2] : parts[0];
   const negativeShown = value < 0 && parts.length <= 1;
   if (isDateFormat(section)) return formatDate(value, section, date1904);

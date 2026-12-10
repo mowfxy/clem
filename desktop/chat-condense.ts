@@ -1,3 +1,4 @@
+import { cut, cutEnd } from "../core/text-cut.ts";
 import { createHash } from "node:crypto";
 import { boundedConversation, compressReply, BRIEF_PREFIX, SOURCE_PREFIX, type ContextMessage } from "../core/chat-context.ts";
 import { slashCommands } from "../core/commands.ts";
@@ -13,6 +14,9 @@ type Io = {
    *  needs writing is not waited for. The free shortening goes instead, and `later` writes the brief once the answer is
    *  done, ready for a message that has to start a new session. */
   defer?: boolean;
+  /** Nothing is kept for this chat (a temporary one): no brief is written after the answer, since the next message could
+   *  never find it and would only ask for another. */
+  temporary?: boolean;
 };
 const cost = (m: ContextMessage) => JSON.stringify(m).length + 1;
 const isSource = (m: ContextMessage) => m.role === "user" && m.content.startsWith(SOURCE_PREFIX);
@@ -27,7 +31,7 @@ export const briefKey = (scope: string, first: string, chat?: string) => scope +
 
 /** Older turns as a transcript for the summary: requests near whole (they carry the requirements), answers as outlines. */
 function transcript(turns: ContextMessage[]) {
-  return turns.map((m) => (m.role === "user" ? "User: " + (m.content.length > 6000 ? m.content.slice(0, 4200) + " […] " + m.content.slice(-1800) : m.content) : "Assistant: " + compressReply(m.content, 3500)));
+  return turns.map((m) => (m.role === "user" ? "User: " + (m.content.length > 6000 ? cut(m.content, 4200) + " […] " + cutEnd(m.content, 1800) : m.content) : "Assistant: " + compressReply(m.content, 3500)));
 }
 /** One brief from the earlier brief (if any) and the turns since, a request at a time so even a very long chat fits. */
 async function summarize(ask: Io["ask"], prior: string | undefined, turns: ContextMessage[]) {
@@ -46,7 +50,7 @@ async function summarize(ask: Io["ask"], prior: string | undefined, turns: Conte
     )).trim();
     if (!brief) throw Error("The summary was empty.");
   }
-  return brief!.slice(0, 24_000);
+  return cut(brief!, 24_000);
 }
 
 /**
@@ -77,6 +81,7 @@ export async function condenseConversation(messages: ContextMessage[], budget: n
     const tail = usable ? older.slice(usable.covered) : older;
     let summary = usable?.summary || "", verbatim: ContextMessage[] = [];
     if (usable && tail.reduce((n, m) => n + cost(m), 0) <= target * 0.25) verbatim = tail;
+    else if (io.defer && io.temporary) return { messages: bounded, condensed: false };
     else if (io.defer) return { messages: bounded, condensed: false, later: async () => { await io.save({ covered: older.length, prefix: fingerprint(older), summary: await summarize(io.ask, usable?.summary, tail) }); } };
     else {
       summary = await summarize(io.ask, usable?.summary, tail);

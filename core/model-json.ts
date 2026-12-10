@@ -6,21 +6,31 @@
 // After a backslash, a letter run that is a LaTeX command rather than a JSON escape. \f and \b are never wanted in a
 // document (form feed, backspace), so \frac, \beta, \bar… keep their backslash; \n, \t and \r stay escapes unless the
 // word is a common command (\nabla, \theta, \rho…), because "\nThe" is a new line far more often than a command.
-const LATEX = /^(?:f[a-z]|b[a-z]|n(?:abla|eq|eg|u|leq|geq|subset|exists|parallel|ewline)\b|t(?:heta|au|imes|ext|frac|o|ilde|op|riangle|herefore)\b|r(?:ho|ight|angle|ceil|floor|ightarrow|m)\b)/;
+const LATEX = /^(?:f[a-z]|b[a-z]|n(?:abla|eq|eg|u|leq|geq|subset|exists|parallel|ewline)(?![a-zA-Z])|t(?:heta|au|imes|ext|frac|o|ilde|op|riangle|herefore)(?![a-zA-Z])|r(?:ho|ight|angle|ceil|floor|ightarrow|m)(?![a-zA-Z]))/;
+
+// "\nu", "\neg", "\neq"…: a command, or a new line before "u = 5", "e.g.", "exists". A command only in mathematics: between
+// dollar signs or \( \), at the very start of the text, or with something LaTeX hangs on it.
+const EITHER = /^n(?:u|eg|eq|exists|parallel|subset)(?![a-zA-Z])/;
+function inMath(said: string, rest: string) {
+  if (!said.trim() || /^[a-z]+\s*[{^\\]/.test(rest)) return true;
+  const open = said.replace(/\\\\?\$/g, ''), dollars = (open.match(/\$/g) || []).length;
+  return dollars % 2 === 1 || Math.max(said.lastIndexOf('\\('), said.lastIndexOf('\\[')) > Math.max(said.lastIndexOf('\\)'), said.lastIndexOf('\\]'));
+}
 
 /** Escapes what JSON does not allow inside strings, leaving everything outside strings alone. */
 export function mendJsonStrings(text: string, { quotes = false } = {}) {
-  let out = '', inString = false;
+  let out = '', inString = false, began = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (!inString) { out += c; if (c === '"') inString = true; continue; }
+    if (!inString) { out += c; if (c === '"') { inString = true; began = i + 1; } continue; }
     // With `quotes`, a quote ends the string only where JSON could go on after it; any other is a quote in the text
     // ("the "inconclusive" case") that the model forgot to escape.
     if (c === '"' && quotes && !closes(text, i + 1)) { out += '\\"'; continue; }
     if (c === '"') { out += c; inString = false; continue; }
     if (c === '\\') {
       const next = text[i + 1] ?? '';
-      if (/[bfnrt]/.test(next) && LATEX.test(text.slice(i + 1, i + 14))) { out += '\\\\'; continue; }
+      const rest = text.slice(i + 1, i + 16);
+      if (/[bfnrt]/.test(next) && LATEX.test(rest) && (!EITHER.test(rest) || inMath(text.slice(began, i), rest))) { out += '\\\\'; continue; }
       if (/["\\/bfnrt]/.test(next)) { out += c + next; i++; continue; }
       if (next === 'u' && /^[0-9a-fA-F]{4}$/.test(text.slice(i + 2, i + 6))) { out += c + next; i++; continue; }
       out += '\\\\'; continue; // a lone backslash: keep it as a character
@@ -53,7 +63,21 @@ export function parseModelJson<T = any>(raw: string, missing = 'The reply held n
   if (spans.length > 1 && text.startsWith('[')) spans.reverse();
   let failure: unknown;
   for (const [start, end] of spans) { try { return readBody(text.slice(start, end + 1)); } catch (error) { failure ??= error; } }
+  // Words after the JSON that hold a brace of their own ("Note {x}"): the first object that closes is the answer.
+  for (const [start] of spans) { const end = closing(text, start); if (end > start) try { return readBody(text.slice(start, end + 1)); } catch { /* the first error says more */ } }
   throw failure;
+}
+/** Where the bracket at `start` closes, strings skipped; -1 when it doesn't. */
+function closing(text: string, start: number) {
+  let depth = 0, inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) { if (c === '\\') i++; else if (c === '"') inString = false; continue; }
+    if (c === '"') inString = true;
+    else if (c === '{' || c === '[') depth++;
+    else if ((c === '}' || c === ']') && --depth === 0) return i;
+  }
+  return -1;
 }
 
 /** Drops the commas models leave before a closing } or ] ({"a":1,} or [1,2,]), outside strings only. */

@@ -38,12 +38,12 @@ test("an item the person added stays in Coming up through a sync, once, until a 
   const item = { id: "you-1", courseKey: "45:70", title: "Quiz 2", kind: "quiz", due: "2026-11-26T14:30:00.000Z", source: "you", timeKnown: true, place: "H17" };
   const add: Correction = { id: "fix1", kind: "add", at: 1, label: "Added", itemId: item.id, fingerprint: fingerprint(item), courseKey: item.courseKey, patch: { item } };
   const now = Date.parse("2026-11-21T00:00:00Z");
-  assert.deepEqual(applyCorrections([], [add], { now, course: "45:70" }).map((d) => d.id), ["you-1"], "the reader dropped it: it comes back");
+  assert.deepEqual(applyCorrections([], [add], { now, course: "45:70" }).map((d: { id: string }) => d.id), ["you-1"], "the reader dropped it: it comes back");
   assert.deepEqual(applyCorrections([], [add], { now, course: "45:99" }), [], "only in its own course");
   const read = { ...item, id: "post-q2", source: "post", place: "H18" };
-  assert.deepEqual(applyCorrections([read], [add], { now, course: "45:70" }).map((d) => d.id), ["post-q2"], "a post about the same quiz is that quiz, never a second row");
+  assert.deepEqual(applyCorrections([read], [add], { now, course: "45:70" }).map((d: { id: string }) => d.id), ["post-q2"], "a post about the same quiz is that quiz, never a second row");
   const moved: Correction = { id: "fix2", kind: "edit", at: 2, label: "Moved", itemId: item.id, courseKey: item.courseKey, patch: { place: "H20" } };
-  assert.equal(applyCorrections([], [add, moved], { now, course: "45:70" })[0].place, "H20", "later corrections apply to it");
+  assert.equal((applyCorrections([], [add, moved], { now, course: "45:70" }) as { place?: string }[])[0].place, "H20", "later corrections apply to it");
 });
 
 test("a briefing's answer is its messages, split where the AI said, or none", () => {

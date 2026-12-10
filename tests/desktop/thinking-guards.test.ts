@@ -4,7 +4,7 @@ import { markdownSource, withMarkdownSource, checkProblems, uncheckedExamples } 
 import { answerReview, calculationIntent } from "../../desktop/answer-review.ts";
 import { runKinetraTurn } from "../../desktop/kinetra-turn.ts";
 import { WRITERS_NOTE } from "../../desktop/claude.ts";
-import { unwritten, STUB_WORDS } from "../../desktop/pdf-document.ts";
+import { unwritten, STUB_WORDS, type DocumentSpec } from "../../desktop/pdf-document.ts";
 import { failureMemory } from "../../desktop/repeat-guard.ts";
 import { kinetraCli, kinetraFiles } from "../../desktop/kinetra-runtime.ts";
 
@@ -30,7 +30,7 @@ test("a Markdown document is checked against its plan: a missing section and a s
     "",
   ].join("\n");
   const plan = ["Ohm's law", "Worked example 3.1", "Exercises", "Figure", "Kirchhoff's laws"];
-  const spec = withMarkdownSource({ action: "pdf", markdown: "Drafts/l3.md", plan }, md);
+  const spec = withMarkdownSource({ action: "pdf", markdown: "Drafts/l3.md", plan }, md) as unknown as DocumentSpec;
   assert.deepEqual(spec.plan, plan);
   // A placeholder and a section of a line or two are stubs; a figure on its own is content; a missing heading is missing.
   assert.deepEqual(unwritten(spec, { stubs: true }), ["Worked example 3.1", "Exercises", "Kirchhoff's laws"]);
@@ -38,10 +38,10 @@ test("a Markdown document is checked against its plan: a missing section and a s
   assert.deepEqual(unwritten(spec), ["Kirchhoff's laws"]);
   // Once written in full, nothing is left.
   const done = withMarkdownSource({ action: "pdf", markdown: "Drafts/l3.md", plan }, md.replace("TODO", words(STUB_WORDS)).replace("A few lines only.", words(STUB_WORDS + 5)) + "## Kirchhoff's laws\n" + words(60) + "\n");
-  assert.deepEqual(unwritten(done, { stubs: true }), []);
+  assert.deepEqual(unwritten(done as unknown as DocumentSpec, { stubs: true }), []);
   // The text after a figure counts toward the section it continues.
   const split = withMarkdownSource({ plan: ["Nodes"] }, "## Nodes\nShort intro.\n```figure\n{\"module\":\"clem\",\"fn\":\"x\",\"args\":[]}\n```\n" + words(60) + "\n");
-  assert.deepEqual(unwritten(split, { stubs: true }), []);
+  assert.deepEqual(unwritten(split as unknown as DocumentSpec, { stubs: true }), []);
 });
 
 test("a stated value that differs from its check refuses the file, naming the line; checks are never printed", () => {

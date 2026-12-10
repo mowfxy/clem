@@ -171,6 +171,7 @@ test("worker: an inbox pull writes last_seen at most once a minute (D1's daily w
 });
 
 test("limits: Cloudflare's rate-limit binding when present (no D1 write), the D1 counter otherwise", async () => {
+  // @ts-expect-error plain JavaScript worker module
   const { limitFast } = await import("../cloudflare/lib/http.js");
   const env = ENV();
   const rows = () => (env.DB.db.prepare("SELECT count(*) AS n FROM desktop_rate_limits").get() as any).n;

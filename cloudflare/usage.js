@@ -1,6 +1,10 @@
 // The desktop app reports anonymous daily usage counts: provider, model, reasoning level and message totals. No content.
 import { HttpError, json, readJson } from "./lib/http.js";
 
+// The app reports every half hour at most, and at each start. These are far above that; they keep one account from using
+// up the database's daily writes for everyone.
+const REPORTS_PER_HOUR = 20, DEVICES = 8;
+
 const PROVIDERS = new Set(["chatgpt", "claude", "grok", "antigravity"]);
 const label = (value) => {
   const text = String(value ?? "");
@@ -31,11 +35,17 @@ async function deviceKey(request, body) {
 
 export async function handleUsage(request, env, user, path) {
   if (path !== "/usage" || request.method !== "POST") return null;
+  const hour = Math.floor(Date.now() / 3600_000), bucket = "usage:" + user.id + ":" + hour;
+  const sent = await env.DB.prepare("INSERT INTO desktop_rate_limits(key,count,expires) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<=? RETURNING count").bind(bucket, hour * 60 + 60, REPORTS_PER_HOUR).first();
+  if (!sent || sent.count > REPORTS_PER_HOUR) return json({ error: "Try again later." }, 429);
   const body = await readJson(request);
   const device = await deviceKey(request, body);
   if (!Array.isArray(body.days) || body.days.length > 14) throw new HttpError(400, "Send at most 14 days.");
   const oldest = new Date(Date.now() - 15 * 86400000).toISOString().slice(0, 10);
   const newest = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  // A PC not seen lately is taken only while this account has few of them.
+  const known = (await env.DB.prepare("SELECT DISTINCT device FROM desktop_usage WHERE user_id=? AND day>=? LIMIT ?").bind(user.id, oldest, DEVICES + 1).all()).results || [];
+  if (known.length >= DEVICES && !known.some((r) => r.device === device)) return json({ ok: true, skipped: true });
   const statements = [];
   for (const entry of body.days) {
     const day = String(entry?.day || "");
@@ -49,7 +59,7 @@ export async function handleUsage(request, env, user, path) {
       if (!PROVIDERS.has(provider)) throw new HttpError(400, "Unknown provider.");
       statements.push(
         env.DB.prepare(
-          "INSERT INTO desktop_usage(user_id,day,device,provider,model,reasoning,turns,images) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id,day,device,provider,model,reasoning) DO UPDATE SET turns=MAX(turns,excluded.turns),images=MAX(images,excluded.images)",
+          "INSERT INTO desktop_usage(user_id,day,device,provider,model,reasoning,turns,images) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id,day,device,provider,model,reasoning) DO UPDATE SET turns=MAX(turns,excluded.turns),images=MAX(images,excluded.images) WHERE excluded.turns>turns OR excluded.images>images",
         ).bind(user.id, day, device, provider, label(row.model) || "default", label(row.reasoning), count(row.turns), count(row.images)),
       );
     }
@@ -57,7 +67,7 @@ export async function handleUsage(request, env, user, path) {
       if (!Array.isArray(entry.hours) || entry.hours.length !== 24) throw new HttpError(400, "Invalid hours.");
       statements.push(
         env.DB.prepare(
-          "INSERT INTO desktop_usage_hours(user_id,day,device,hours) VALUES(?,?,?,?) ON CONFLICT(user_id,day,device) DO UPDATE SET hours=excluded.hours",
+          "INSERT INTO desktop_usage_hours(user_id,day,device,hours) VALUES(?,?,?,?) ON CONFLICT(user_id,day,device) DO UPDATE SET hours=excluded.hours WHERE hours<>excluded.hours",
         ).bind(user.id, day, device, entry.hours.map((h) => count(h)).join(",")),
       );
     }

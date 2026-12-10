@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { zip, unzip, strToU8, strFromU8, type AsyncZippable } from "fflate";
-import { studySchema } from "./study.ts";
+import { MAX_STORED_ITEMS, storedStudySchema } from "./study.ts";
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
   text = z.string().max(2_000_000);
 const task = z.object({
@@ -80,7 +80,7 @@ export const archiveSchema = z.object({
     .max(1000),
   studySets: z
     .array(
-      studySchema.extend({
+      storedStudySchema.extend({
         id,
         spaceId: id,
         chatId: id.optional(),
@@ -108,7 +108,7 @@ export const archiveSchema = z.object({
               })
               .nullable(),
           )
-          .max(30)
+          .max(MAX_STORED_ITEMS)
           .optional(),
       }),
     )

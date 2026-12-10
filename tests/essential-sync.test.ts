@@ -77,7 +77,7 @@ test("a workspace whose file was missing asks not to be compared with the baseli
   const state = await loadedWorkspace(null);
   assert.equal(state.essentialsUnsynced, true);
   assert.equal(essentials(state).noBaseline, true);
-  assert.equal(requestSchema.parse({ action: "essentialSync", ...essentials(state) }).noBaseline, true, "the flag survives the desktop contract");
+  assert.equal((requestSchema.parse({ action: "essentialSync", ...essentials(state) }) as { noBaseline?: boolean }).noBaseline, true, "the flag survives the desktop contract");
 });
 
 test("a saved workspace with everything deleted is an ordinary sync", async () => {

@@ -1,3 +1,4 @@
+import { htmlDirections } from "../core/rtl.ts";
 import { figureRetries, FIGURE_ATTEMPTS } from "./figure-retry.ts";
 import { textProblems } from "./figure-audit.ts";
 import { kinetraCall } from "./kinetra-runtime.ts";
@@ -751,7 +752,7 @@ export function documentHtml(spec: DocumentSpec, figures: (string | undefined)[]
     (design.css ? winning(cleanCss(design.css)) : "");
   return (
     '<!doctype html><html lang="en"><meta charset="utf-8"><title>' + escape(spec.title) + '</title><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\'"><style>' + katexPrintCss() +
-    pageCss(layout, type, spec.title, label, study && design.runningHead === undefined ? { ...design, runningHead: false } : design) + ":root{--body:" + type.body + ";--head:" + type.head + "}" + documentCss + custom + '</style><body class="' + classes + '">' + body + "</body></html>"
+    pageCss(layout, type, spec.title, label, study && design.runningHead === undefined ? { ...design, runningHead: false } : design) + ":root{--body:" + type.body + ";--head:" + type.head + "}" + documentCss + custom + (/[\u0590-\u08ff]/.test(body) ? '[dir=rtl]{direction:rtl}p[dir=rtl],li[dir=rtl],td[dir=rtl],th[dir=rtl],h2[dir=rtl],h3[dir=rtl],h4[dir=rtl]{text-align:right!important}ul[dir=rtl],ol[dir=rtl]{padding-left:0;padding-right:18pt}' : '') + '</style><body class="' + classes + '">' + htmlDirections(body) + "</body></html>"
   );
 }
 

@@ -158,13 +158,13 @@ test("what waits to be seen again goes with its chat, when forgotten, and when m
   let s = learn(empty(), [space("Weak spots", "parametrization")], { scope: "subject:calc", chat: "a", day: 1 });
   s = learn(s, [space("Weak spots", "eigenvalues")], { scope: "subject:calc", chat: "b", day: 1 });
   assert.equal(s.pending?.length, 2);
-  assert.deepEqual(forgetChat(s, "a").pending?.map((p) => p.note), ["eigenvalues"]);
+  assert.deepEqual((forgetChat(s, "a") as MemoryState).pending?.map((p) => p.note), ["eigenvalues"]);
   const asked = forgetWords(s, "subject:calc", ["parametrization"]);
   assert.deepEqual(asked.removed, ["parametrization"]);
   assert.deepEqual(asked.state.pending?.map((p) => p.note), ["eigenvalues"]);
-  assert.equal(dropPending(s).pending, undefined);
-  assert.equal(dropPending(s, { scope: "subject:calc" }).pending, undefined);
-  assert.equal(dropPending(s, { scope: "subject:other" }).pending?.length, 2);
+  assert.equal((dropPending(s) as MemoryState).pending, undefined);
+  assert.equal((dropPending(s, { scope: "subject:calc" }) as MemoryState).pending, undefined);
+  assert.equal((dropPending(s, { scope: "subject:other" }) as MemoryState).pending?.length, 2);
   // Gone after 60 days without a second session.
   const later = learn(s, [space("Weak spots", "limits")], { scope: "subject:calc", chat: "c", day: 1 });
   const months = learnMemories(later, [space("Weak spots", "limits")], { scope: "subject:calc", sourceId: "chat:d", explicit: false, now: "2027-02-15T10:00:00.000Z" });

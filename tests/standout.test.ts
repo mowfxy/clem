@@ -119,7 +119,7 @@ test('FSRS schedules longer gaps after successful reviews and resets lapses', ()
   assert.ok(isDue(undefined) && !isDue(second, first.due));
   const pace = examPace([undefined, undefined, undefined, first], '2026-01-04', t0);
   assert.equal(pace.unseen, 3);
-  assert.equal(pace.days, 4);
+  assert.equal(pace.days, 3, 'days on the calendar, as the exam countdown says');
   assert.equal(pace.perDay, 1);
 });
 

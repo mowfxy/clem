@@ -111,7 +111,7 @@ test("engine: a first run posts nothing; mail for everyone makes no post, push o
     ], "one plain message each, course and subject first, no system sender, no card");
     assert.ok(posts.every((p) => !cardsIn(p.content).length && !/Email from|Notification System|DO NOT REPLY/.test(p.content)));
     assert.equal(h.notices.length, 2, "one notification per message");
-    assert.ok(h.notices.every((n) => n.startsWith("Clem | ")), "titled Clem, the message as the body");
+    assert.ok(h.notices.every((n: string) => n.startsWith("Clem | ")), "titled Clem, the message as the body");
     assert.equal((await o.sweep("event")).posted, false, "said once");
     assert.equal((await o.inbox()).posts.length, 2);
   } finally { await engine.close(); }

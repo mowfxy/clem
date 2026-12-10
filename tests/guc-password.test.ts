@@ -39,7 +39,7 @@ test("engine: retry once, then password_needed: jobs paused, nothing wiped, told
   try {
     await engine.connect("student.name", "secret");
     await engine.link("subj-1", "1201:64");
-    await engine.organizer.setSettings({ events: { grade: { channels: ["app", "push", "telegram"] } } });
+    await engine.organizer.setSettings({ events: { grade: { channels: ["app", "push", "telegram"] } } } as any);
     const before = await schedules(), data = await rows(), settings = (await engine.subject("subj-1")).settings;
     assert.deepEqual(before, ["guc.check/subj-1/m0h12.21d0", "guc.sync"]);
 
