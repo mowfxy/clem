@@ -1,3 +1,4 @@
+import { safeFileName } from "../core/safe-name";
 import { createPortal } from "react-dom";
 import {bootDone} from "./boot";
 import {ModelsSettings} from "./ModelsSettings";
@@ -110,7 +111,7 @@ import type {PlanCardInfo} from './chat/PlanProposal';
 import {boundedConversation,compressReply,SOURCE_PREFIX} from '../core/chat-context';
 import {SavedFilePicker} from './files/SavedFilePicker';
 import {CmsFilePicker} from './guc/CmsFilePicker';
-import {Toast} from './Toast';
+import {Toast,isProblem} from './Toast';
 import {RenameField,PencilIcon} from './files/RenameField';
 const REPLY_SOURCE = "reply";
 /** Sent to carry on a task the plan's usage limit stopped; the conversation and the working folder hold what was done. */
@@ -138,6 +139,9 @@ const MAX_CHAT_SOURCES = 400;
 const listedFolders = new Set<string>();
 /** The longest a change waits before the workspace is written (streamed answers change it on every token). */
 const SAVE_MS = 400;
+/** A save that failed is tried again after this, and said until one goes through. */
+const SAVE_RETRY_MS = 15000;
+const SAVE_FAILED = "Your latest changes could not be saved yet. Clem keeps trying; keep it open until this goes away.";
 // While an answer streams the whole workspace would be rewritten every SAVE_MS; it waits longer then, and is written when the answer ends.
 const STREAM_SAVE_MS = 3000;
 import {SecuritySettings,IconPicker} from './AccountSettings';
@@ -551,7 +555,15 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   }
   const status = (id: string) => (text: string) => setRuns((r) => (id in r ? { ...r, [id]: text } : r));
   const stopChat = (id: string) => controllers.current.get(id)?.abort();
-  const stopAll = () => { for (const c of controllers.current.values()) c.abort(); };
+  // Asks outside the chats (a subject's setup, the Plan tab's and the Grade planner's boxes): signing out stops them too.
+  const asides = useRef(new Set<AbortController>());
+  const aside = async <T,>(run: (signal: AbortSignal) => Promise<T>, stop?: AbortSignal): Promise<T> => {
+    const controller = new AbortController(), end = () => controller.abort();
+    asides.current.add(controller);
+    if (stop?.aborted) end(); else stop?.addEventListener("abort", end, { once: true });
+    try { return await run(controller.signal); } finally { asides.current.delete(controller); stop?.removeEventListener("abort", end); }
+  };
+  const stopAll = () => { for (const c of controllers.current.values()) c.abort(); for (const c of asides.current) c.abort(); };
   const [apiReady, setApiReady] = useState(false);
   const [settingsTab, setSettingsTab] = useState("General");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -584,7 +596,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // A message waiting to be sent, bound to the chat it was written in (none: the chat on screen).
   // `from`: a sent message answered again by Retry or Edit; it and everything after it are replaced.
   // `carry`: the files a resent or continued message goes with, instead of what is in the message box (left as it is).
-  const [queued,setQueued]=useState<{prompt:string;chat?:string;from?:string;carry?:Carry;turn?:Turn}|null>(null);
+  const [queued,setQueued]=useState<{prompt:string;chat?:string;from?:string;carry?:Carry;turn?:Turn;/** What was on the box when it was sent, for when the person has moved to another chat before it goes. */box?:Carry}|null>(null);
   /** Chats whose running answer continues a task after a usage limit by itself: another limit keeps it continuing. */
   const autoContinued=useRef(new Set<string>());
   const [editingMessage,setEditingMessage]=useState<string|null>(null);
@@ -631,11 +643,14 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     pendingSave.current = null;
     return (saveQueue.current = saveQueue.current
       .then(() => saveState(job.state, job.owner))
-      .catch(() =>
-        setToast(
-          "Your changes could not be saved. Export your workspace before closing this tab.",
-        ),
-      ));
+      .then(() => setToast((now) => now === SAVE_FAILED ? "" : now), () => {
+        // Nothing newer is waiting: the same changes are tried again in a while, not only at the next edit.
+        if (!pendingSave.current && job.owner === ownerRef.current) {
+          pendingSave.current = job;
+          saveTimer.current ??= setTimeout(() => void flushSaveRef.current(), SAVE_RETRY_MS);
+        }
+        setToast(SAVE_FAILED);
+      }));
   };
   const flushSaveRef = useRef(flushSave);
   flushSaveRef.current = flushSave;
@@ -654,7 +669,9 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // A notice stays long enough to be read: longer messages (often a reason something failed) stay longer.
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(""), Math.min(10000, 3500 + toast.length * 45));
+    if (toast === SAVE_FAILED) return;
+    // A problem stays well past a glance elsewhere; a failed save stays until a save goes through.
+    const t = setTimeout(() => setToast(""), isProblem(toast) ? 20000 : Math.min(10000, 3500 + toast.length * 45));
     return () => clearTimeout(t);
   }, [toast]);
   useEffect(() => {
@@ -701,10 +718,12 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       const r = await fetch("/api/models");
       if (!r.ok) throw Error();
       const list: Model[] = await r.json();
-      setModels((desktop ? list : (list.length ? list : modelPlaceholders)).filter(m=>m.id!=='google').map(m=>m.id==='anthropic'?{...m,name:'Claude',connected:false}:m));
+      const offered=(desktop ? list : (list.length ? list : modelPlaceholders)).filter(m=>m.id!=='google').map(m=>m.id==='anthropic'?{...m,name:'Claude',connected:false}:m);
+      setModels(offered);
       // The AI chosen in setup answers first.
       const chosen=firstAi.current;
-      setDefaultModel((m) => list.some(x=>x.id===m&&x.connected)?m:(chosen&&(list.find(x=>x.connected&&x.isDefault&&modelOf(chosen,x.id))||list.find(x=>x.connected&&modelOf(chosen,x.id)))?.id)||list.find(x=>x.connected&&x.isDefault)?.id||list.find(x=>x.connected)?.id||"");
+      // Only from what the pickers show: a model left out of them could never answer.
+      setDefaultModel((m) => offered.some(x=>x.id===m&&x.connected)?m:(chosen&&(offered.find(x=>x.connected&&x.isDefault&&modelOf(chosen,x.id))||offered.find(x=>x.connected&&modelOf(chosen,x.id)))?.id)||offered.find(x=>x.connected&&x.isDefault)?.id||offered.find(x=>x.connected)?.id||"");
       setApiReady(true);
     } catch {
       setApiReady(false);
@@ -727,7 +746,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
           void refreshModels();
         }
         observedActiveAccount.current=result.active;
-        // Polled every second but cached for ten in the app: an unchanged snapshot keeps the workspace from re-rendering.
+        // Polled every ten seconds (what the app keeps it for): an unchanged snapshot keeps the workspace from re-rendering.
         const {resets:_,...snapshot}=result,seen=JSON.stringify(snapshot);
         if(seen!==lastAccountSnapshot.current){lastAccountSnapshot.current=seen;setAccountData(result);}
         if(result.resets?.length)for(const event of result.resets){const windows=[...new Set(event.windows.map(w=>w.endsWith('weekly')?'weekly':'short-window'))];notify({kind:'reset',title:'Usage limits reset',detail:event.email||windows.join(' and ')});}
@@ -735,10 +754,13 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       finally{inFlight=false;}
     };
     void poll();
-    // Every second while visible; every 30 seconds in the background (or the tray), so usage and resets stay current.
+    // Every ten seconds while visible and when the window comes back; every 30 seconds in the background (or the tray), so
+    // usage and resets stay current.
     let hiddenTick=0;
-    const timer=setInterval(()=>{if(!document.hidden||++hiddenTick%30===0)void poll(true);},1000);
-    return()=>{live=false;clearInterval(timer);};
+    const timer=setInterval(()=>{if(!document.hidden||++hiddenTick%3===0)void poll(true);},10_000);
+    const focus=()=>void poll();
+    window.addEventListener('focus',focus);
+    return()=>{live=false;clearInterval(timer);window.removeEventListener('focus',focus);};
   },[ready,session.user?.id]);
   useEffect(()=>{
     if(!desktop||!ready||!session.user)return;
@@ -917,8 +939,13 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       if(item.name!==f.name)patch(s=>({...s,files:s.files.map(x=>x.id===f.id?{...x,name:item.name}:x)}));
       if(!item.modified||!f.driveModified||item.modified===f.driveModified||Date.parse(item.modified)<=Date.parse(f.driveModified))continue;
       void driveBytes(item.id).then(async blob=>{
+        // Edited here while it was read: that change waits for approval and is never written over.
+        if(stateRef.current.files.find(x=>x.id===f.id)?.drivePending)return;
+        // What was here is kept as a version, so a change made in Drive can be undone like one made here.
+        const before=await getBlob(f.id).catch(()=>undefined),version=before&&{blob:'v-'+crypto.randomUUID(),at:Date.now(),summary:'Changed in Google Drive',size:before.size};
+        if(before&&version)await storeBlob(version.blob,before);
         await storeBlob(f.id,blob);
-        patch(s=>({...s,files:s.files.map(x=>x.id===f.id&&!x.drivePending?{...x,size:blob.size,updated:Date.now(),driveModified:item.modified}:x)}));
+        patch(s=>({...s,files:s.files.map(x=>x.id===f.id&&!x.drivePending?{...x,size:blob.size,updated:Date.now(),driveModified:item.modified,...(version?{versions:addVersion(x.versions,version)}:{})}:x)}));
       }).catch(()=>{});
     }
   };
@@ -1228,7 +1255,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   gucAskRef.current = (messages, subjectId) => {
     const s = stateRef.current, ok = (m?: string) => (m && modelsRef.current.some((x) => x.id === m && x.connected) ? m : undefined);
     const chosen = ok(s.chats.find((c) => c.setup && c.spaceId === subjectId)?.model) || ok(s.organizer?.model) || ok(defaultModel) || "";
-    return streamChat(messages, chosen, new AbortController().signal, () => {}, "chat", undefined, undefined, { side: true, plain: true });
+    return aside((signal) => streamChat(messages, chosen, signal, () => {}, "chat", undefined, undefined, { side: true, plain: true }));
   };
   const gucSetup = useMemo(() => createSetup({
     spaces: () => stateRef.current.spaces, chats: () => stateRef.current.chats,
@@ -1401,7 +1428,10 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     if (running) {
       // A hand-off never interrupts the thread it goes to: it waits its turn (the queue only sends into idle threads).
       if (into) { handoffQueue.current.push({ prompt, carry: carry ?? { attachments: [], drive: [] }, turn: turn! }); setHandoffTick((n) => n + 1); return "waiting" as const; }
-      if (override === undefined) { setQueued({ prompt, chat: conversationTarget }); setDraft(""); stopChat(conversationTarget); }
+      if (override === undefined) { setQueued({ prompt, chat: conversationTarget, box: { attachments, drive: driveRefs }, turn: { ...turn, mentions: mentionIds } }); setDraft(""); stopChat(conversationTarget); }
+      // Sent for the person (a suggestion, a card's button): it waits for the answer instead of being dropped. The same
+      // words twice (a double click) are one message.
+      else if (activeChat?.messages.filter((m) => m.role === "user").at(-1)?.content !== prompt) setQueued((q) => q ?? { prompt, chat: conversationTarget, carry: carry ?? { attachments: [], drive: [] }, turn });
       return;
     }
     const files = carry?.attachments ?? attachments;
@@ -2012,7 +2042,7 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
   async function exportAnswer(format:'pdf'|'docx'|'pptx',content:string,title:string){
     // Visuals stay: every export prints them as figures (core/visual-print). Interactive-only blocks are left out.
     const clean=content.replace(/```(?:check|edit|automation|plan)[\s\S]*?(?:```|$)/g,'').trim();
-    const name=title.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').slice(0,80)||'Clem document';
+    const name=safeFileName(title||'Clem document',80);
     try{
       if(format==='pdf'){
         if(!desktop)throw Error('PDF export is available in the desktop app.');
@@ -2206,7 +2236,7 @@ ${planContext(current.spaces,current.plans||[],space.id)}${draft?`
 DRAFT (not saved yet): ${JSON.stringify({title:draft.plan.title,goal:draft.plan.goal,tasks:draft.plan.tasks})}`:''}${space.memory?`
 
 The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
-    const raw=await streamChat([{role:'system',content:system},...history,{role:'user',content:text}],chosen.id,new AbortController().signal,()=>{},'step',undefined,undefined,{chat:'plan-'+space.id});
+    const raw=await aside(signal=>streamChat([{role:'system',content:system},...history,{role:'user',content:text}],chosen.id,signal,()=>{},'step',undefined,undefined,{chat:'plan-'+space.id}));
     const notes:string[]=[];
     for(const {block} of planBlocksIn(raw)){
       if(!block)continue;
@@ -2357,7 +2387,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   /** The Grade planner's box under a course: one turn with Clem, its GUC tools on, about that course only. Built for many
    *  messages in a row (src/guc/planner-ask.ts): the planner is read before the AI is asked, the box keeps its own CLI
    *  session, and the reply streams into the box. */
-  async function askPlanner(course:{courseKey:string;code:string;name:string;plan:unknown},text:string,history:{role:'user'|'assistant';content:string}[],onText?:(partial:string)=>void){
+  async function askPlanner(course:{courseKey:string;code:string;name:string;plan:unknown},text:string,history:{role:'user'|'assistant';content:string}[],onText?:(partial:string)=>void,stop?:AbortSignal){
     if(offline)throw Error('You’re offline. Clem needs a connection.');
     if(!desktop)throw Error('This works in the Clem desktop app.');
     const models=modelsRef.current,s=stateRef.current,ok=(m?:string)=>m&&models.some(x=>x.id===m&&x.connected)?m:undefined;
@@ -2366,7 +2396,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     const queuedSince=Date.now();
     const snapshot=await soonPlanner(desktop.invoke({action:'gucPlannerRead',subject:course.code}) as Promise<string>);
     const chat='planner-'+course.courseKey.replace(/[^\w-]/g,'-');
-    const reply=await desktopChat(plannerMessages(course,text,history,snapshot),'chat:'+chat,new AbortController().signal,(t,work)=>onText?.(plannerReply(t,work)),{model:chosen,chat,side:true,own:true,queuedSince});
+    const reply=await aside(signal=>desktopChat(plannerMessages(course,text,history,snapshot),'chat:'+chat,signal,(t,work)=>onText?.(plannerReply(t,work)),{model:chosen,chat,side:true,own:true,queuedSince}),stop);
     return plannerReply(reply);
   }
   function bodyHandlers(chat:Chat,message:Chat["messages"][number]):BodyHandlers{
@@ -2849,16 +2879,10 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   // A queued message is sent after the destination conversation has rendered.
   useEffect(()=>{
     if(!queued)return;
-    // Interrupted in another chat: wait for that answer to stop, then go back so the message goes where it was written.
-    if(queued.chat&&queued.chat!==conversationTarget){
-      if(queued.chat in runs)return;
-      const chat=stateRef.current.chats.find(c=>c.id===queued.chat);
-      if(chat){setChatId(chat.id);setSpaceId(chat.spaceId);navigate('/app');}
-      else{setQueued(null);setDraft(queued.prompt);}
-      return;
-    }
+    const away=!!queued.chat&&queued.chat!==conversationTarget;
+    if(queued.chat&&queued.chat in runs)return;
+    if(away&&!stateRef.current.chats.some(c=>c.id===queued.chat)){setQueued(null);setDraft(d=>d.trim()?queued.prompt+"\n\n"+d:queued.prompt);return;}
     if(queued.from){
-      if(running)return;
       // The interrupted answer has stopped: cut the chat back to before the message, restore its files, then send it as new.
       const chat=stateRef.current.chats.find(c=>c.id===queued.chat),at=chat?chat.messages.findIndex(m=>m.id===queued.from):-1;
       const sent=chat&&at>=0?chat.messages[at]:undefined;
@@ -2866,27 +2890,50 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       setQueued({prompt:queued.prompt,chat:queued.chat,carry:{attachments:sent?.attachments||[],drive:sent?.drive||[]}});
       return;
     }
+    // Written for (or continued in) another chat than the one on screen: it goes there in the background, as a hand-off
+    // does, and the person stays where they are.
+    if(away){
+      const chat=stateRef.current.chats.find(c=>c.id===queued.chat)!,{prompt,carry,turn,box}=queued;
+      const taken=carry??box??{attachments:[],drive:[]};
+      // Its box keeps no copy of what has gone.
+      if(box&&drafts.current.get(chat.id)?.trim()===prompt)drafts.current.delete(chat.id);
+      setQueued(null);
+      void send(undefined,prompt,taken,{...turn,into:{id:chat.id,spaceId:chat.spaceId,...modelOfChat(chat)}}).catch(e=>setToast(cleanError(e)));
+      // What it took from the box it was written in doesn't stay on this one.
+      if(turn?.mentions)setMentions(m=>m.filter(x=>!turn.mentions!.includes(x.id)));
+      if(box||turn){setAttachments(a=>a.filter(x=>!taken.attachments.includes(x)));setDriveRefs(d=>d.filter(x=>!taken.drive.some(y=>y.id===x.id)));}
+      return;
+    }
     // A hand-off runs in its own chat, so it need not wait for the chat on screen; when it ends its result goes back.
     if(!running||queued.turn?.into){const {prompt,carry,turn}=queued;setQueued(null);void send(undefined,prompt,carry,turn).then((r)=>{if(r!=="waiting"&&turn?.userId)finishHandoff(turn.userId);},()=>{if(turn?.userId)finishHandoff(turn.userId);});}
   },[queued,running,conversationTarget,runs]);
+  /** The AI a chat answers with when it isn't the one on screen: the same choice `model` and `reasoning` make. */
+  function modelOfChat(chat:Chat):{model:string;reasoning:string}{
+    const effortOf=(id:string)=>models.find(m=>m.id===id)?.defaultReasoningEffort||"";
+    if(chat.kind==='main'){const id=organizerModel||defaultModel;return {model:id,reasoning:organizerModel?state.organizer?.reasoning??effortOf(id):defaultReasoning};}
+    const id=chat.model??defaultModel;
+    return {model:id,reasoning:chat.reasoning??(chat.model?effortOf(id):defaultReasoning)};
+  }
   /** Continues a task a usage limit stopped, in its own chat; `auto` when the reset time came rather than the person asking. */
   function continueAfterLimit(chat:string,messageId:string,auto=false){
     updateChat(chat,c=>({...c,messages:c.messages.map(m=>m.id===messageId&&m.limit?{...m,limit:{...m.limit,done:true}}:m)}));
     if(auto)autoContinued.current.add(chat);
+    // Pressed by the person from somewhere else: they go to it. On its own it runs where it is, and nothing on screen moves.
+    else if(chat!==conversationTarget){const c=stateRef.current.chats.find(x=>x.id===chat);if(c){setChatId(c.id);setSpaceId(c.spaceId);navigate('/app');}}
     setQueued({prompt:CONTINUE_AFTER_LIMIT,chat,carry:{attachments:[],drive:[]}});
   }
   // A task set to continue after its limit resets is continued then (at once if Clem was closed at the time).
   useEffect(()=>{
-    // Another answer or a queued message goes first: when it ends, this runs again.
-    // So is a message the person is writing, and a temporary chat, which going to the task's chat would end.
-    if(!ready||!desktop||queued||Object.keys(runs).length||draft.trim()||attachments.length||driveRefs.length||pointers.length||isTemporary)return;
-    const due=state.chats.flatMap(c=>{const m=c.messages.at(-1);return m?.role==='assistant'&&m.limit?.auto&&!m.limit.done?[{chat:c.id,message:m.id,at:resumeTime(m.limit)}]:[];});
+    // A queued message goes first, and so does an answer in the same chat: when it ends, this runs again. It continues in
+    // its own chat, off screen, so whatever the person is reading or writing meanwhile stays as it is.
+    if(!ready||!desktop||offline||queued)return;
+    const due=state.chats.flatMap(c=>{const m=c.messages.at(-1);return !(c.id in runs)&&m?.role==='assistant'&&m.limit?.auto&&!m.limit.done?[{chat:c.id,message:m.id,at:resumeTime(m.limit)}]:[];});
     if(!due.length)return;
     const next=due.reduce((a,b)=>a.at<=b.at?a:b);
     // A minute after the reset, so the plan has its usage back.
     const timer=setTimeout(()=>continueAfterLimit(next.chat,next.message,true),Math.min(Math.max(next.at+60_000-Date.now(),1000),2**31-1));
     return ()=>clearTimeout(timer);
-  },[state.chats,ready,runs,queued,draft,attachments,driveRefs,pointers,isTemporary]);
+  },[state.chats,ready,runs,queued,offline]);
   function resend(chatId:string,messageId:string,prompt:string){
     if(!prompt.trim())return;
     setEditingMessage(null);
@@ -3223,7 +3270,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     const sources = m.role === "assistant" ? openChatFiles : [];
     // One mark per chat, like Claude: beside "Thinking…" while Clem starts, then under the latest answer.
     const waiting = latest && !m.content && !m.limit;
-    const mark = latest && <div className="message-mark" key="mark"><Logo size={waiting ? 30 : 26} thinking={streaming}/></div>;
+    const mark = latest && <div className="message-mark" key="mark"><Logo size={28} thinking={streaming}/></div>;
     // React sits in the tools row beside copy, retry and edit; a message without that row keeps it under its chips.
     const assistantTools = !chat.archived && m.role === "assistant" && !!m.content && !onlyCard(m.content) && !streaming && !m.plan && !m.visual && m.review?.status !== "running" && m.verify?.status !== "running";
     const userTools = !chat.archived && m.role === "user" && !!m.content && editingMessage !== m.id;

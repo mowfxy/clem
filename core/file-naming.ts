@@ -1,3 +1,4 @@
+import { safeFileName } from "./safe-name.ts";
 /** Readable names for added files, from the name, the document's own first page and where it is saved.
  *  A lecture is named by what it covers and its number, "Nodal Analysis – Lecture 3", in a subject or not: the course
  *  or subject name is the same for every file, so it says nothing. Only when the document names no topic of its own
@@ -192,5 +193,5 @@ export function cleanAiName(reply: string, ext: string, place?: string) {
   name = tidy(name).replace(/\s+-\s+/g, ' – ');
   if (name.length < 3 || name.length > 90 || !meaningful(name) || /[{}[\]]|https?:/.test(name)) return undefined;
   if (place && sameName(name, place)) return undefined;
-  return name + ext;
+  return safeFileName(name) + ext;
 }

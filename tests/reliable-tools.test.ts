@@ -38,11 +38,11 @@ test('a module named by its source path is the module', () => {
 test('Kinetra call near-misses are mended before the call runs', () => {
   assert.deepEqual(normalizeCall({ module: 'clem', fn: 'solveCircuit', args: { elements: [] } }, modules, functions).args, [{ elements: [] }]);
   assert.deepEqual(normalizeCall({ fn: 'clem.solveCircuit', args: [1] }, modules, functions), { module: 'clem', fn: 'solveCircuit', args: [1] });
-  assert.deepEqual(normalizeCall({ fn: 'renderPulley', args: [] }, modules, functions).module, 'diagram/pulley');
+  assert.deepEqual((normalizeCall({ fn: 'renderPulley', args: [] }, modules, functions) as any).module, 'diagram/pulley');
   assert.deepEqual(normalizeCall({ module: 'core/src/circuit/spice.js', fn: 'solveNetlist', args: [] }, modules, functions).module, 'circuit/spice');
   // Unclear calls are left as sent, so the worker's own error (with the choices) goes back.
-  assert.equal(normalizeCall({ fn: 'nothing', args: [] }, modules, functions).module, undefined);
-  assert.equal(normalizeCall({ module: 'clem', fn: 'plot' }, modules, functions).args, undefined);
+  assert.equal((normalizeCall({ fn: 'nothing', args: [] }, modules, functions) as any).module, undefined);
+  assert.equal((normalizeCall({ module: 'clem', fn: 'plot' }, modules, functions) as any).args, undefined);
   assert.equal(normalizeCall({ module: 'fs', fn: 'readFile', args: [] }, modules, functions).module, 'fs');
 });
 

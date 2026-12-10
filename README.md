@@ -174,7 +174,7 @@ Each AI works as its own official CLI, inside a working folder built from your f
 
 ## Build from source
 
-You need **Windows 10/11**, **Node 25** and **npm**.
+You need **Windows 10/11**, **Node 24 or newer** and **npm**.
 
 ```powershell
 git clone https://github.com/mowfxy/clem.git

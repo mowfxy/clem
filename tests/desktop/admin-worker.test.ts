@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
+// @ts-expect-error plain JavaScript worker module
 import worker from "../../cloudflare/account-worker.js";
 
 function setup() {
@@ -296,6 +297,7 @@ test("sync accepts collections above 1 MB that core/sync allows", async () => {
 });
 
 test("database worker refuses every request when its secret is missing", async () => {
+  // @ts-expect-error plain JavaScript worker module
   const { default: database } = await import("../../cloudflare/database-worker.js");
   const request = () => new Request("https://db.example", { method: "POST", headers: { Authorization: "Bearer undefined" }, body: JSON.stringify({ queries: [{ sql: "SELECT 1", params: [] }] }) });
   const env: any = { DB: { prepare: () => ({ bind: () => ({}) }), batch: async () => [{ results: [] }] } };

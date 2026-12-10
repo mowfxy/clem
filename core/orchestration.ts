@@ -1,3 +1,4 @@
+import { parseModelJson } from './model-json.ts';
 import type { Model, Plan, Subtask, Skill } from './types';
 /** A long task has as many steps as the work needs: a couple for a focused job, up to a dozen for a large one. */
 export const MIN_STEPS = 2, MAX_STEPS = 12;
@@ -18,7 +19,7 @@ export function draftPlan(goal: string, lead: string): Plan {
  ['Validate the result','Check claims against evidence, calculations, units, and the original brief.','A validation report and required corrections'],
  ['Synthesize & deliver','Apply validated corrections and produce one coherent response with source references.','A final response or professional artifact'],
  ];
- return {id:crypto.randomUUID(),goal,lead,approved:false,revision:1,kind:'long',origin:'starter',tasks:stages.map(([title,instructions,output],i)=>({id:`step-${i+1}`,title,instructions,output,model:lead,dependsOn:i?[`step-${i}`]:[],status:'pending'}))};
+ return {id:crypto.randomUUID(),goal,lead,approved:false,revision:1,kind:'long',origin:'starter',tasks:stages.map(([title,instructions,output],i)=>({id:`step-${i+1}`,title,instructions,output,model:lead,dependsOn:i===stages.length-1?stages.slice(0,i).map((_,j)=>`step-${j+1}`):i?[`step-${i}`]:[],status:'pending'}))};
 }
 export function draftSkillPlan(skill:Skill,goal:string,lead:string):Plan{
  return {id:crypto.randomUUID(),goal,lead,approved:false,revision:1,kind:'skill',origin:'skill',skillId:skill.id,tasks:skill.steps.map((instructions,i)=>({id:`step-${i+1}`,title:instructions.split(/[.;]/)[0].slice(0,85),instructions,output:i===skill.steps.length-1?'Final checked artifact in Markdown, with explicit assumptions and source references':'Structured intermediate findings, source locators, uncertainties, and the work produced so far',model:lead,dependsOn:Array.from({length:i},(_,j)=>`step-${j+1}`),status:'pending'}))};
@@ -35,11 +36,15 @@ export function validatePlan(plan: Plan, models: Model[]) {
  }
 }
 export function parseLeadPlan(raw:string,goal:string,lead:string,models:Model[]):Plan{
- const json=JSON.parse(raw.replace(/^\s*```(?:json)?\s*/,'').replace(/\s*```\s*$/,''));
+ const json=parseModelJson<{tasks?:Record<string,unknown>[]}>(raw);
  if(!json||!Array.isArray(json.tasks)||json.tasks.length<MIN_STEPS||json.tasks.length>MAX_STEPS)throw new Error(`The lead must return ${MIN_STEPS}–${MAX_STEPS} tasks.`);
- const tasks:Subtask[]=json.tasks.map((t:Record<string,unknown>,i:number)=>{
-  if(typeof t.title!=='string'||typeof t.instructions!=='string'||typeof t.output!=='string'||!Array.isArray(t.dependsOn)||t.dependsOn.some(x=>typeof x!=='string'))throw new Error('The lead returned an invalid task.');
-  return {id:`step-${i+1}`,title:t.title.slice(0,150),instructions:t.instructions.slice(0,12000),output:t.output.slice(0,3000),dependsOn:t.dependsOn as string[],model:lead,status:'pending'};
+ const tasks:Subtask[]=json.tasks.map((t,i,all)=>{
+  if(typeof t.title!=='string'||typeof t.instructions!=='string'||typeof t.output!=='string'||(t.dependsOn!==undefined&&!Array.isArray(t.dependsOn)))throw new Error('The lead returned an invalid task.');
+  // "1", "step 1" and "Step-1" all name step-1; a step that isn't earlier can't be waited for. The last step brings
+  // everything together, so it reads every step before it, named or not.
+  const named=((t.dependsOn as unknown[]|undefined)||[]).map(x=>Number(/^\s*(?:step|task)?[\s_-]*(\d{1,2})\s*$/i.exec(String(x))?.[1])).filter(n=>n>=1&&n<=i);
+  const dependsOn=i===all.length-1?all.slice(0,i).map((_,j)=>`step-${j+1}`):[...new Set(named)].sort((a,b)=>a-b).map(n=>`step-${n}`);
+  return {id:`step-${i+1}`,title:t.title.slice(0,150),instructions:t.instructions.slice(0,12000),output:t.output.slice(0,3000),dependsOn,model:lead,status:'pending'};
  });
  const plan:Plan={id:crypto.randomUUID(),goal,lead,tasks,approved:false,revision:1,origin:'lead',kind:'long'};validatePlan(plan,models);return plan;
 }

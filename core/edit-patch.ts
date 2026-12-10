@@ -15,7 +15,7 @@ import { applyEdit } from './diff.ts';
 import { parseModelJson } from './model-json.ts';
 
 export type PatchBlock = { command: string; args: string[]; body: string };
-export type Patch = { summary: string; blocks: PatchBlock[] };
+export type Patch = { summary: string; blocks: PatchBlock[]; /** The reply closed with "@@@ END", so nothing after its last block was cut off. */ ended: boolean };
 
 const MARK = /^@@@[ \t]*([A-Za-z]+)[ \t]*(.*?)[ \t]*$/;
 
@@ -26,7 +26,7 @@ export function readPatch(raw: string): Patch {
   const fenced = /^\s*```[\w-]*\n([\s\S]*?)\n```\s*$/.exec(text);
   if (fenced && fenced[1].includes('@@@')) text = fenced[1];
   const lines = text.split('\n'), blocks: PatchBlock[] = [];
-  let summary = '', current: { command: string; args: string[]; lines: string[] } | null = null;
+  let summary = '', ended = false, current: { command: string; args: string[]; lines: string[] } | null = null;
   const close = () => {
     if (!current) return;
     const body = current.lines.join('\n').replace(/^\n+/, '').replace(/\s+$/, '');
@@ -35,13 +35,22 @@ export function readPatch(raw: string): Patch {
   };
   for (const line of lines) {
     const mark = MARK.exec(line);
-    if (mark) { close(); current = { command: mark[1].toUpperCase(), args: mark[2].split(/\s+/).filter(Boolean), lines: [] }; continue; }
+    if (mark) { close(); ended = mark[1].toUpperCase() === 'END'; current = { command: mark[1].toUpperCase(), args: mark[2].split(/\s+/).filter(Boolean), lines: [] }; continue; }
     if (current) { current.lines.push(line); continue; }
     const said = /^\s*\**SUMMARY\**\s*:\**\s*(.+)$/i.exec(line);
     if (said && !summary) summary = said[1].trim();
   }
   close();
-  return { summary: summary.replace(/\*+$/, '').trim(), blocks };
+  return { summary: summary.replace(/\*+$/, '').trim(), blocks, ended };
+}
+
+/** The line every reply ends with; a reply without it may have been cut off in the middle of its last block. */
+const END = '@@@ END            (the last line, always: it says the reply is complete)';
+/** `whole`: a reply that does not say it ended is asked for again (the first time; a model that keeps leaving it out is
+ *  taken at its word). */
+type Reading = { whole?: boolean };
+function checkEnded(patch: Patch, { whole }: Reading) {
+  if (whole && patch.blocks.length && !patch.ended) throw Error('The reply did not end with “@@@ END”, so it may have been cut off.');
 }
 
 const number = (block: PatchBlock, at = 0) => {
@@ -74,6 +83,8 @@ export function applySpecPatch(spec: Spec, patch: Patch): Spec {
     switch (block.command) {
       case 'SECTION': {
         const i = known(number(block), block), { heading, text } = headed(block.body);
+        // An empty block is a reply that stopped, not a wish for an empty section (DELETE removes one).
+        if (!text.trim() && !heading) throw Error(`“@@@ SECTION ${i + 1}” has no text. Send the section's complete text, or “@@@ DELETE ${i + 1}” to remove it.`);
         if (heading !== undefined) sections[i].heading = heading || undefined;
         if (text.trim() || heading === undefined) sections[i].text = text;
         break;
@@ -100,6 +111,8 @@ export function applySpecPatch(spec: Spec, patch: Patch): Spec {
       case 'SPEC': {
         const whole = parseModelJson<Spec>(block.body, 'The full specification was not JSON.');
         if (!whole || typeof whole !== 'object' || !Array.isArray(whole.sections)) throw Error('The full specification needs a "sections" list.');
+        // With other edits beside it, which of them the person would get is a guess.
+        if (patch.blocks.length > 1) throw Error('“@@@ SPEC” is the complete specification: send it alone, with every change in it.');
         return whole;
       }
       default: throw Error(`“@@@ ${block.command}” is not an edit Clem knows (use SECTION, HEADING, CAPTION, INSERT, DELETE, SET or SPEC).`);
@@ -115,8 +128,9 @@ export function applySpecPatch(spec: Spec, patch: Patch): Spec {
 }
 
 /** A Clem-made document's revised specification: from @@@ blocks, or from {"summary","spec"} when the model sent JSON. */
-export function revisedSpec(spec: Spec, raw: string): { summary: string; spec: Spec } {
+export function revisedSpec(spec: Spec, raw: string, reading: Reading = {}): { summary: string; spec: Spec } {
   const patch = readPatch(raw);
+  checkEnded(patch, reading);
   if (patch.blocks.length) return { summary: patch.summary || 'Edited the document.', spec: applySpecPatch(spec, patch) };
   if (/^\s*(?:```\w*\s*)?\{/.test(raw)) {
     const parsed = parseModelJson<{ summary?: string; spec?: Spec }>(raw);
@@ -135,13 +149,15 @@ export const SPEC_PATCH_FORMAT = [
   '@@@ INSERT AFTER n (a new section after section n; 0 means at the start; optional "HEADING: …" line, then its text)',
   '@@@ DELETE n',
   '@@@ SET field      (title, subtitle, author, date, summary, font or headingFont: the value on the next line; references: one per line; design: a JSON object)',
-  '@@@ SPEC           (only to change figures: the complete revised specification as JSON)',
+  '@@@ SPEC           (only to change figures: the complete revised specification as JSON, alone)',
+  END,
   'Section numbers are the "n" values you were given. Text after a block line is copied into the document exactly as written: no escaping, no quotes around it, real line breaks, LaTeX backslashes written once (\\frac, not \\\\frac).',
 ].join('\n');
 
 /** A text file with the reply's REPLACE/WITH pairs applied in order, or its FILE block as the whole new file. */
-export function revisedText(current: string, raw: string): { summary: string; text: string } {
+export function revisedText(current: string, raw: string, reading: Reading = {}): { summary: string; text: string } {
   const patch = readPatch(raw);
+  checkEnded(patch, reading);
   if (!patch.blocks.length) {
     if (/^\s*(?:```\w*\s*)?\{/.test(raw)) {
       const parsed = parseModelJson<{ summary?: string; text?: string }>(raw);
@@ -174,12 +190,14 @@ export const TEXT_PATCH_FORMAT = [
   '@@@ WITH',
   '…the new text for it…',
   'Repeat REPLACE/WITH pairs for each change. Only when most of the file changes, send "@@@ FILE" followed by the complete new file instead.',
+  END,
   'Text after a block line is used exactly as written: no escaping and no quotes around it.',
 ].join('\n');
 
 /** Office elements rewritten: "@@@ ELEMENT i" blocks, or {"edits":[{i,text}]} when the model sent JSON. */
-export function revisedElements(raw: string): { summary: string; edits: { i: number; text: string }[] } {
+export function revisedElements(raw: string, reading: Reading = {}): { summary: string; edits: { i: number; text: string }[] } {
   const patch = readPatch(raw);
+  checkEnded(patch, reading);
   if (patch.blocks.length) {
     const edits = patch.blocks.map((b) => {
       if (b.command !== 'ELEMENT') throw Error(`“@@@ ${b.command}” is not an edit Clem knows here (use ELEMENT i).`);
@@ -199,6 +217,7 @@ export const ELEMENT_PATCH_FORMAT = [
   'SUMMARY: one short sentence',
   '@@@ ELEMENT i',
   '…the complete new text of element i…',
+  END,
   'One block per changed element. Text after a block line is used exactly as written: no escaping and no quotes around it.',
 ].join('\n');
 
@@ -212,13 +231,13 @@ export class Settled extends Error {}
 export async function withRetry<T>(
   ask: (messages: { role: string; content: string }[]) => Promise<string>,
   messages: { role: string; content: string }[],
-  use: (raw: string) => Promise<T> | T,
+  use: (raw: string, first: boolean) => Promise<T> | T,
   { signal, tries = 2 }: { signal?: AbortSignal; tries?: number } = {},
 ): Promise<T> {
   let thread = messages, failure: unknown;
   for (let attempt = 0; attempt < tries; attempt++) {
     const raw = await ask(thread);
-    try { return await use(raw); }
+    try { return await use(raw, attempt === 0); }
     catch (error) {
       if (signal?.aborted || error instanceof Settled) throw error;
       failure = error;

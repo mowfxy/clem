@@ -93,9 +93,9 @@ test("said in words: in the app it is done at once; on Telegram with the PC off 
     // From the app's main thread (or Telegram with the PC on): the same tool, done at once.
     const done: boolean[] = [];
     const ctx = { engine: p.worker.engine, owner: "owner-1", subjects: [], vps: { run: async () => ({}), hold: async () => {}, waiting: async () => ({ items: [] }), keep: async () => ({}), copies: async (on: boolean) => { done.push(on); return { ok: true }; } } };
-    assert.deepEqual(await runThreadTool(ctx, { action: "vps.copies", on: true }), { ok: true });
+    assert.deepEqual(await runThreadTool(ctx as any, { action: "vps.copies", on: true }), { ok: true });
     assert.deepEqual(done, [true]);
-    assert.match(((await runThreadTool(ctx, { action: "vps.copies" })) as { error: string }).error, /needs "on"/);
+    assert.match(((await runThreadTool(ctx as any, { action: "vps.copies" })) as { error: string }).error, /needs "on"/);
     const main = await readFile("desktop/main.ts", "utf8");
     assert.match(main, /tool\.action === "vps\.waiting" \|\| tool\.action === "vps\.copies" \|\| tool\.action === "vps\.cleanup"\) return runThreadTool/, "the app's main thread reaches the same tool");
     assert.match(main, /copies: async \(on: boolean\) => \{ await m\.setCopies\(on\)/);

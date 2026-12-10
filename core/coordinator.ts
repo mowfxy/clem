@@ -13,9 +13,11 @@
  * memory lines that match. Threads run in the background while the person keeps talking; each texts the coordinator when
  * its work ends, and once none is left working the coordinator answers all the new reports in one reply.
  */
+import { cut, cutEnd } from "./text-cut.ts";
 import type { ProjectRoom, ProjectTeam, ProjectThread, Reaction, RoomMessage, Space } from "./types";
 import { entry, forgetNote, memoryLines, recall, remember, type MemoryEntry } from "./project-memory.ts";
 import { looksSecret } from "./secrets.ts";
+import { asksToForget } from "./memory-ask.ts";
 
 export const REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅", "🤔", "🙏"];
 
@@ -51,7 +53,10 @@ const isEmoji = (s: string) => /^\p{Extended_Pictographic}/u.test(s) && s.length
 /** The text to show and the directives in a reply. While streaming, a directive still being written is hidden too. */
 export function readReply(raw: string, streaming = false): { text: string; directives: Directives } {
   const d: Directives = { delegate: [], remember: [], recall: [], forget: [] };
-  let text = raw.replace(DIRECTIVE, (_, kind: string, body: string) => {
+  // What stands in a code block is shown as it is (an answer explaining these lines doesn't run them).
+  const code = [...raw.matchAll(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$/gm)].map((m) => [m.index, m.index + m[0].length]);
+  let text = raw.replace(DIRECTIVE, (whole, kind: string, body: string, at: number) => {
+    if (code.some(([from, to]) => at >= from && at < to)) return whole;
     const value = body.trim();
     switch (kind.toLowerCase()) {
       case "react": { const e = value.split(/\s+/)[0]; if (isEmoji(e)) d.react = e; break; }
@@ -73,7 +78,7 @@ export function readReply(raw: string, streaming = false): { text: string; direc
       }
       case "recall": if (value) d.recall.push(value.slice(0, 200)); break;
       case "forget": if (value) d.forget.push(value.slice(0, 400)); break;
-      case "summary": if (value) d.summary = value.slice(0, 300); break;
+      case "summary": if (value) d.summary = cut(value, 300); break;
     }
     return "";
   });
@@ -101,8 +106,9 @@ export const reportsWaiting = (room: ProjectRoom) => unanswered(room).some((m) =
 function reportFor(room: ProjectRoom, m: RoomMessage) {
   const t = room.threads.find((x) => x.id === m.report);
   if (!t) return m.content;
-  const work = t.messages.filter((x) => x.from === t.agent && x.content.trim()).at(-1)?.content.slice(0, REPORT_CHARS);
-  const body = t.status === "stopped" ? "(the person stopped this thread; work without it)" : t.status === "failed" ? "(this thread failed; work around it)" : work || m.content;
+  const work = t.messages.filter((x) => x.from === t.agent && x.content.trim()).at(-1);
+  const said = work && cut(work.content, REPORT_CHARS);
+  const body = t.status === "stopped" ? "(the person stopped this thread; work without it)" : t.status === "failed" ? "(this thread failed; work around it)" : said || m.content;
   return `(Thread report · ${t.agent} · "${t.title}")\n${body}`;
 }
 
@@ -120,7 +126,7 @@ export function coordinatorHistory(room: ProjectRoom, chars = HISTORY_CHARS, cou
       .map((t) => `\n(thread ${t.id.slice(0, 6)} · ${roleName(t.agent)} · "${t.title}" · ${t.status}${t.summary ? ": " + t.summary : ""})`).join("");
     let content = (m.content || (m.reactions?.some((r) => r.by === "coordinator") ? "(you reacted instead of replying)" : "")) + filesNote(m) + threads + reactionNote(m.reactions);
     if (!content.trim()) continue;
-    if (content.length > room_) { if (out.length) break; content = content.slice(-room_); }
+    if (content.length > room_) { if (out.length) break; content = cutEnd(content, room_); }
     room_ -= content.length;
     out.unshift({ role: m.from === "you" ? "user" : "assistant", content });
   }
@@ -128,7 +134,7 @@ export function coordinatorHistory(room: ProjectRoom, chars = HISTORY_CHARS, cou
 }
 
 function projectBlock(space: Space) {
-  return [`Project: ${space.name}`, space.description && `About it: ${space.description.slice(0, 600)}`, space.memory.trim() && `The person's instructions for this project (follow them):\n${space.memory.trim().slice(0, 2000)}`].filter(Boolean).join("\n");
+  return [`Project: ${space.name}`, space.description && `About it: ${cut(space.description, 600)}`, space.memory.trim() && `The person's instructions for this project (follow them):\n${cut(space.memory.trim(), 2000)}`].filter(Boolean).join("\n");
 }
 
 export function coordinatorSystem(space: Space, memory: MemoryEntry[]) {
@@ -168,17 +174,20 @@ ${memory.length ? memoryLines(memory) : "(nothing relevant)"}`;
 
 export function threadHistory(thread: ProjectThread, chars = 24000): Turn[] {
   const out: Turn[] = [];
-  let room = chars;
-  for (let i = thread.messages.length - 1; i >= 0; i--) {
-    const m = thread.messages[i];
+  const turns = thread.messages.map((m): Turn | null => {
     const said = m.content + filesNote(m);
-    if (m.status === "writing" || !said.trim()) continue;
-    const content = m.from === "you" ? `(The person, not the coordinator:) ${said}` : said;
-    if (content.length > room && out.length) break;
-    room -= content.length;
-    out.unshift({ role: m.from === thread.agent ? "assistant" : "user", content: content.slice(-chars) });
+    if (m.status === "writing" || !said.trim()) return null;
+    return { role: m.from === thread.agent ? "assistant" : "user", content: m.from === "you" ? `(The person, not the coordinator:) ${said}` : said };
+  }).filter((t): t is Turn => !!t);
+  // The first message is the task: the subagent sees nothing else of the chat, so it is never dropped.
+  const brief = turns.shift();
+  let room = chars - (brief ? Math.min(brief.content.length, Math.floor(chars / 2)) : 0);
+  for (const t of turns.reverse()) {
+    if (t.content.length > room && out.length) break;
+    out.unshift({ ...t, content: cutEnd(t.content, room) });
+    room -= t.content.length;
   }
-  return out;
+  return brief ? [{ ...brief, content: out.length ? cut(brief.content, Math.floor(chars / 2)) : cut(brief.content, chars) }, ...out] : out;
 }
 
 // ---------------------------------------------------------------- running a turn
@@ -239,7 +248,7 @@ export function settleRoom(room: ProjectRoom): ProjectRoom {
 /** The query memory is searched with: the message, plus the last thing said before it for short follow-ups. */
 function memoryQuery(room: ProjectRoom, text: string) {
   const before = [...room.messages].reverse().find((m) => m.content && m.content !== text);
-  return text.length < 80 && before ? `${text} ${before.content.slice(0, 300)}` : text;
+  return text.length < 80 && before ? `${text} ${cut(before.content, 300)}` : text;
 }
 
 /**
@@ -278,9 +287,11 @@ export async function coordinatorTurn(space: Space, runs: { coordinator: Run; ag
       extra = [...extra, { role: "assistant", content: raw.trim() }, { role: "user", content: `(Memory search results)\n${more.length ? memoryLines(more) : "(no matching lines)"}\nNow answer.` }];
       continue;
     }
-    const remembered = await keep(io, directives.remember, directives.forget);
+    // What to forget is the AI's decision; only when it read the person's files, which could ask for it, must their words ask too.
+    const said = userMessage?.content || "", prior = before.messages.filter((m) => m.from === "coordinator" && m.content).at(-1)?.content;
+    const remembered = await keep(io, directives.remember, !filesInPlay(before).length || asksToForget(said, prior) ? directives.forget : []);
     const jobs = mayOpen ? directives.delegate.slice(0, MAX_THREADS) : [];
-    const threads: ProjectThread[] = jobs.map((j) => ({ id: uid(), agent: roleName(j.agent), title: j.title || j.task.slice(0, 60), status: "working", created: Date.now(), updated: Date.now(), from: id,
+    const threads: ProjectThread[] = jobs.map((j) => ({ id: uid(), agent: roleName(j.agent), title: j.title || cut(j.task, 60), status: "working", created: Date.now(), updated: Date.now(), from: id,
       messages: [{ id: uid(), from: "coordinator", content: j.task, at: Date.now() }] }));
     const target = userMessage?.id;
     io.set((r) => {
@@ -326,7 +337,7 @@ export async function runThread(space: Space, run: Run, threadId: string, io: Ro
     throw error;
   }
   const { text, directives } = readReply(raw);
-  const remembered = await keep(io, directives.remember, directives.forget);
+  const remembered = await keep(io, directives.remember, last?.from === "you" && asksToForget(last.content) ? directives.forget : []);
   io.set((r) => patchThread(r, threadId, (t) => {
     let messages = t.messages.map((m) => m.id === id ? { ...m, content: text, status: undefined, at: Date.now(), remembered: remembered || undefined } : m);
     if (directives.react && last) messages = messages.map((m) => m.id === last.id ? { ...m, reactions: addReaction(m.reactions, directives.react!, role) } : m);

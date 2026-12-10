@@ -24,6 +24,9 @@ export const LOOK_MS = 1000, SEEN_CHECK = 20_000;
 // Both are bookkeeping: a write D1 refuses (its daily limit) never stops the inbox or the engine's sign-in.
 const seen = (env, userId) => env.DB.prepare("UPDATE telegram_links SET last_seen=?,offline_noted=0 WHERE user_id=? AND (last_seen<? OR offline_noted<>0)").bind(now(), userId, now() - SEEN_EVERY).run().catch((e) => console.error("Seen not recorded", e?.message));
 
+/** Wrong pairing codes a minute, over every chat, before codes have to wait. */
+const FAILED_PAIRS = "tgpair-failed", FAILS_PER_MINUTE = 40;
+
 const now = () => Date.now();
 const secretOk = (a, b) => { if (!a || !b || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
 const configured = (env) => !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET && env.TELEGRAM_BOT_USERNAME);
@@ -59,12 +62,20 @@ export function wire(bot, env) {
     const code = readCode(text);
     if (code) {
       if (!(await limit(env, "tgpair:" + chatId, TRIES_PER_MINUTE))) return void await ctx.reply("Too many tries. Wait a minute, then send the code again.");
+      // All chats together too: a code can't be guessed by spreading the tries over many Telegram accounts. Past this,
+      // codes wait a minute, whoever sends them.
+      const minute = Math.floor(now() / 60000);
+      const failed = await env.DB.prepare("SELECT count FROM desktop_rate_limits WHERE key=? AND expires>=?").bind(FAILED_PAIRS, minute).first();
+      if ((failed?.count || 0) >= FAILS_PER_MINUTE) return void await ctx.reply("Too many tries. Wait a minute, then send the code again.");
       // Single use: the code is deleted as it is read, so a second message with it finds nothing.
       const row = await env.DB.prepare("DELETE FROM telegram_pairings WHERE hash=? AND expires_at>? RETURNING user_id").bind(await codeHash(code, env.TELEGRAM_WEBHOOK_SECRET), now()).first();
-      if (!row) return void await ctx.reply(BAD_CODE);
+      if (!row) { await limit(env, FAILED_PAIRS, FAILS_PER_MINUTE); return void await ctx.reply(BAD_CODE); }
+      const before = await linkOf(env, row.user_id);
       await env.DB.prepare("DELETE FROM telegram_links WHERE chat_id=? OR user_id=?").bind(chatId, row.user_id).run();
       await env.DB.prepare("INSERT INTO telegram_links(user_id,chat_id,from_id,name,created_at) VALUES(?,?,?,?,?)").bind(row.user_id, chatId, ctx.from.id, nameOf(ctx.from), now()).run();
       await env.DB.prepare("DELETE FROM telegram_pairings WHERE user_id=?").bind(row.user_id).run();
+      // The chat it was paired with is told, so a pairing the person didn't make is seen.
+      if (before && before.chat_id !== chatId) await bot.api.sendMessage(before.chat_id, `Another Telegram chat${nameOf(ctx.from) ? ` (${nameOf(ctx.from)})` : ""} is now paired with your Clem, so it answers there. If that wasn't you, pair this chat again from Clem.`).catch(() => {});
       return void await ctx.reply(PAIRED);
     }
     if (!link || link.from_id !== ctx.from?.id) return void await ctx.reply(NOT_PAIRED);
@@ -143,11 +154,14 @@ export async function handleTelegram(request, env, user, path, o = {}) {
         if (results.length || now() >= end) {
           const k = await vaultKey(env), items = [];
           for (const r of results) {
-            await env.DB.prepare("UPDATE telegram_inbox SET lease_until=? WHERE user_id=? AND id=?").bind(now() + LEASE_MS, user.id, r.id).run();
+            // Taken by whoever gets there first: two engines looking at once (the PC and the VPS) never both have it.
+            const took = await env.DB.prepare("UPDATE telegram_inbox SET lease_until=? WHERE user_id=? AND id=? AND lease_until<?").bind(now() + LEASE_MS, user.id, r.id, now()).run();
+            if (took.meta?.changes === 0) continue;
             try { items.push({ id: r.id, kind: r.kind, at: r.created_at, ...JSON.parse(await open(k, user.id, "tg-" + r.id, r.sealed)) }); }
             catch { await env.DB.prepare("DELETE FROM telegram_inbox WHERE user_id=? AND id=?").bind(user.id, r.id).run(); }
           }
-          return json({ paired: true, items });
+          // Everything seen was the other engine's: keep looking.
+          if (items.length || now() >= end) return json({ paired: true, items });
         }
         await sleep(LOOK_MS);
       }
@@ -209,7 +223,17 @@ export async function handleTelegram(request, env, user, path, o = {}) {
       const html = String(body.html || "");
       if (!html.trim() || html.length > TG_TEXT_LIMIT) return json({ error: "Message is empty or too long." }, 400);
       if (body.buttons !== undefined && !keyboardOk(body.buttons)) return json({ error: "Invalid buttons." }, 400);
-      const sent = await sendText(api, link.chat_id, html, body.buttons);
+      // The same key again is the same message: its engine didn't hear that it was sent. Bookkeeping only, so a table
+      // that isn't there yet or a write D1 refuses never stops a message.
+      const key = typeof body.key === "string" && /^[\w-]{8,64}$/.test(body.key) ? body.key : "";
+      const claim = key && await env.DB.prepare("INSERT OR IGNORE INTO telegram_sent(user_id,key,at) VALUES(?,?,?)").bind(user.id, key, t).run().catch(() => null);
+      if (claim && claim.meta?.changes === 0) return json({ ok: true, again: true });
+      let sent;
+      try { sent = await sendText(api, link.chat_id, html, body.buttons); }
+      catch (error) {
+        if (claim) await env.DB.prepare("DELETE FROM telegram_sent WHERE user_id=? AND key=?").bind(user.id, key).run().catch(() => {});
+        throw error;
+      }
       return json({ ok: true, messageId: sent?.message_id });
     }
     if (path === "/telegram/file") {

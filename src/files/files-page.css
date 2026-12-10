@@ -65,3 +65,4 @@
   .fx-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
 }
 @media (prefers-reduced-motion:reduce){.fx-row,.fx-tools,.fx-card{transition:none}}
+.fx-more{height:1px}

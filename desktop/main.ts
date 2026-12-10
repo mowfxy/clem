@@ -1,4 +1,6 @@
+import { safeFileName } from "../core/safe-name.ts";
 import { submitSupport } from "./support";
+import { asksToForget, asksToKeep } from "../core/memory-ask.ts";
 import { onceEach } from "../core/main-thread/once";
 import { onMainThread, PRESENCE_EVERY_MS } from "../core/presence";
 import { collectDiagnostics, noteEvent, startMainLog } from "./diagnostics";
@@ -17,6 +19,7 @@ import {askedKind, markdownDocument, unwritten} from "./pdf-document";
 import { failureMemory } from "./repeat-guard";
 import {memoryQuery,replayBudget,retrievalQuery} from "../core/chat-context";
 import {condenseConversation,briefKey,type Brief} from "./chat-condense";
+import {handEditsProblem} from "../core/hand-edits";
 import {contextBudget} from "../core/context-budget";
 import {WorkspaceDisk} from "./workspace-disk";
 import {afterUpdate} from "./update-care";
@@ -28,7 +31,7 @@ import {StudyReminders} from "./study-reminders";
 import {BackupService,readEditsScript,writeEditsScript,type BackupDestination} from "./backup-service";
 import {UsageTally,usageLabel} from "./usage-tally";
 import { securityActions, handleSecurity } from "./security";
-import { contentSecurityPolicy } from "./csp";
+import { contentSecurityPolicy, guardedReply } from "./csp";
 import {
   app,
   BrowserWindow,
@@ -854,6 +857,7 @@ void app.whenReady().then(async () => {
     return value;
   }
   let memoryWrites = Promise.resolve();
+  let briefWrites: Promise<void> = Promise.resolve();
   /** What memory reads as when its file is not there: nothing, and marked so a sync never takes that for deletions. */
   const noMemory = async (owner: string): Promise<MemoryState> => ({ enabled: (await vault.read("setup-" + owner, setupDefault)).memory, records: [], unsynced: true });
   /** What Clem learned about the person, recalled for the main thread as the app's chat recalls it (Telegram's answers,
@@ -1190,7 +1194,8 @@ void app.whenReady().then(async () => {
     };
   }
   const root = resolve(__dirname, "../dist");
-  protocol.handle("clem", async (request) => {
+  protocol.handle("clem", async (request) => guardedReply(request, await answerPage(request)));
+  async function answerPage(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.hostname !== "app") return new Response("", { status: 403 });
     if (url.pathname === "/api/diagram") {
@@ -1299,7 +1304,7 @@ void app.whenReady().then(async () => {
     if (path.endsWith(".wasm")) response.headers.set("Content-Type", "application/wasm");
     response.headers.set("Content-Security-Policy", contentSecurityPolicy(url.pathname));
     return response;
-  });
+  }
   window = new BrowserWindow({
     show: !startedInBackground,
     // Started in the tray (--background, the login launch): the page loads and answers but stays hidden until the
@@ -1330,7 +1335,8 @@ void app.whenReady().then(async () => {
   type Background = { keepRunning: boolean; startWithWindows: boolean };
   const backgroundKey = "background-settings";
   let background = await vault.read<Background>(backgroundKey, { keepRunning: true, startWithWindows: true }).catch(() => ({ keepRunning: true, startWithWindows: true }) as Background);
-  const applyLogin = () => { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: background.keepRunning && background.startWithWindows, args: ["--background"] }); };
+  // A copy run on a profile of its own (the packaged smoke test) never takes the installed app's place at sign-in.
+  const applyLogin = () => { if (app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) app.setLoginItemSettings({ openAtLogin: background.keepRunning && background.startWithWindows, args: ["--background"] }); };
   applyLogin();
   const showWindow = () => { if (window.isDestroyed()) return; if (window.isMinimized()) window.restore(); window.show(); window.focus(); };
   tray = new Tray(nativeImage.createFromPath(join(__dirname, "../desktop/icon.ico")));
@@ -1430,7 +1436,14 @@ void app.whenReady().then(async () => {
       });
     }
     if (!engine) {
-      engine = Engine.open(owner, engineHost(owner));
+      // With a VPS running Clem's jobs, its heartbeat decides who runs them (vps/manager.ts): none start here before it
+      // has asked, or both would sync, sweep and read Telegram for the first minute of every start.
+      engine = (async () => {
+        const vps = await vpsConfigured(owner) && (await vault.read<{ worker?: { enabled?: boolean } }>("vps-" + owner, {}).catch(() => ({} as { worker?: { enabled?: boolean } }))).worker?.enabled;
+        const e = await Engine.open(owner, engineHost(owner), vps ? { jobs: false } : {});
+        if (vps) setTimeout(() => vpsFor(owner).startHeartbeat(), 0);
+        return e;
+      })();
       engines.set(owner, engine);
       engine.catch((error) => { engines.delete(owner); console.warn("[engine]", (error as Error).message); });
     }
@@ -1623,7 +1636,15 @@ void app.whenReady().then(async () => {
     if ((await m.vault()).worker?.enabled) m.startHeartbeat();
   }).catch(() => {});
   // The laptop woke (or was unlocked): the worker's connection is checked now, and the lease hands over cleanly.
-  const wakeVps = () => { for (const m of vpsManagers.values()) m.wake(); };
+  // A brief or weekly review whose time passed while the laptop slept is given once it is back (organizer.catchUp: today's
+  // only, once, and only what the person turned on); a timer set before the sleep doesn't fire for it.
+  let wokeAt: ReturnType<typeof setTimeout> | undefined;
+  const wakeVps = () => {
+    for (const m of vpsManagers.values()) m.wake();
+    if (wokeAt) clearTimeout(wokeAt);
+    wokeAt = setTimeout(() => { for (const e of engines.values()) void e.then((x) => (x.isRunner ? x.organizer.catchUp() : undefined)).catch((error) => console.warn("[organizer] catch-up:", (error as Error)?.message)); }, 60_000);
+    wokeAt.unref?.();
+  };
   powerMonitor.on("resume", wakeVps); powerMonitor.on("unlock-screen", wakeVps);
   const gucProgress = (progress: unknown) => { if (!window.isDestroyed()) window.webContents.send("clem:guc", progress); };
   const gucStatus = async (owner: string) => engines.has(owner) || await vault.read("guc-" + owner, undefined) ? (await engineFor(owner)).status() : { connected: false, syncing: false, courses: 0, linked: 0 };
@@ -2301,7 +2322,7 @@ void app.whenReady().then(async () => {
     if (request.action === "shareSave") {
       const folder = join(app.getPath("downloads"), "Clem");
       await mkdir(folder, { recursive: true });
-      const clean = request.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").trim() || "Study pack.clempack";
+      const clean = safeFileName(request.name || "Study pack.clempack", 150);
       const stem = clean.replace(/\.clempack$/i, "");
       let path = join(folder, stem + ".clempack");
       for (let n = 2; existsSync(path) && n < 100; n++) path = join(folder, `${stem} (${n}).clempack`);
@@ -2518,10 +2539,11 @@ void app.whenReady().then(async () => {
       // No message waits for a summary: one that is not ready goes out with the older turns outlined, and the brief is
       // written after the answer. A replay carries a part of the chat that leaves its new session room to grow.
       const condensed = await condenseConversation(request.messages, continuing ? budget.conversation : replayBudget(request.messages, budget.conversation), {
-        defer: true,
+        defer: true, temporary: !!request.temporary,
         ask: (text) => quickAsk(user.id, request.model, text, {}, "condense"),
         load: async () => (await vault.read<Record<string, Brief>>(briefs, {}))[briefKeyOf],
-        save: async (brief) => { if (request.temporary) return; const all = await vault.read<Record<string, Brief & { at: number }>>(briefs, {}); all[briefKeyOf] = { ...brief, at: Date.now() }; await vault.write(briefs, Object.fromEntries(Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 60))); },
+        // One at a time: two chats finishing a brief together would each write back the other's as it was before.
+        save: (brief) => (briefWrites = briefWrites.catch(() => {}).then(async () => { const all = await vault.read<Record<string, Brief & { at: number }>>(briefs, {}); all[briefKeyOf] = { ...brief, at: Date.now() }; await vault.write(briefs, Object.fromEntries(Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 60))); })),
       });
       const messages = condensed.messages;
       prep.mark("condensed");
@@ -2638,7 +2660,11 @@ void app.whenReady().then(async () => {
       const deliver = () => { for (const event of delivery.values()) send(event); delivery.clear(); };
       // The answer as the person sees it (an answer sent back is written again from the start), for its ```memory blocks.
       let answered = "";
+      // Whether this answer opened anything (a file, a page, mail, the portal): see the memory blocks at its end. Codex's
+      // own tools say so only in its status line.
+      let opened = false;
       const emit = (event: any) => {
+        if (event.type === "toolsteps" || event.type === "worked" || (!claude && event.type === "status" && event.text)) opened = true;
         if (event.type === "delta") answered += event.text || "";
         else if (event.type === "separator") answered += "\n\n";
         else if (event.type === "retract") answered = "";
@@ -2749,7 +2775,11 @@ void app.whenReady().then(async () => {
         const revise = typeof spec?.revise === "string" ? spec.revise : undefined;
         if (revise && !documents.has(revise)) throw Error(`No file with id "${revise}" in this conversation. Use an id from the files list, or leave out "revise" to make a new file.`);
         if (revise && !sameFormat(action, documents.get(revise)!)) throw Error(`"${documents.get(revise)}" is a .${documents.get(revise)!.split(".").pop()} file: revise it with the action that made it, or leave out "revise" to make a new ${action} file.`);
-        const { revise: _revise, change, action: _action, append, patch, noFigures, ...rest } = spec || {};
+        if (revise) {
+          const problem = handEditsProblem(JSON.parse((await blobs.readFile(user.id, "spec-" + revise))?.toString("utf8") || "{}"), spec);
+          if (problem) throw Error(problem);
+        }
+        const { revise: _revise, change, action: _action, append, patch, noFigures, handEditsKept: _kept, handEdits: _edits, ...rest } = spec || {};
         let clean = rest;
         const key = partsKey[action];
         // A long file is written in parts: "append" adds sections (or slides, or sheets) to the end of the same file, and
@@ -2761,7 +2791,7 @@ void app.whenReady().then(async () => {
           const current = await blobs.readFile(user.id, "spec-" + revise);
           if (!current) throw Error(`That file's source is missing, so it cannot be ${append ? "added to" : "changed in parts"}.`);
           // A change made without the Markdown file leaves the file behind the document, so it is no longer its source.
-          const { action: _made, draft: _draft, ...base } = JSON.parse(current.toString("utf8"));
+          const { action: _made, draft: _draft, handEdits: _handEdits, ...base } = JSON.parse(current.toString("utf8"));
           const parts = patch === undefined ? [...(base[key] || [])] : patchParts(base[key] || [], patch, key);
           if (append && (!Array.isArray(rest[key]) || !rest[key].length)) throw Error(`"append" needs the new "${key}" to add.`);
           if (!append && rest[key] !== undefined) throw Error(`Send changed ${key} inside "patch" ({"at":N,…}), or the whole file without "patch".`);
@@ -2926,6 +2956,7 @@ void app.whenReady().then(async () => {
       // is done once. File tools stay as they are (a page read again after an edit must be read again).
       const toolsOnce = onceEach((tool: any) => tools(tool));
       const tools = async (tool: any) => {
+        opened = true;
         // The main thread hands subject and project work to a new chat there (core/main-thread/handoff.ts): the window
         // opens it, runs it on the person's last AI, and brings the result back to the main thread when it is done.
         if (tool?.action === "clem.handoff") {
@@ -3173,10 +3204,15 @@ void app.whenReady().then(async () => {
           // A stopped answer teaches nothing, and neither does a fold.
           if (cancelledRuns.has(request.id) || request.temporary || folding) return;
           // Asked to remember something: what the AI wrote down is kept as it is, and no second pass guesses at it.
-          const asked = memoryBlocks(answered), forgot = forgetBlocks(answered);
+          // What to remember or forget is the AI's decision. Only an answer that read a file or a page, whose text could have
+          // written the block, needs the person's own words to ask for it too (core/memory-ask.ts); without them the
+          // learning pass below, an AI reading only their message, decides instead.
+          const before = [...messages].reverse().find((m) => m.role === "assistant")?.content || "";
+          const own = !opened && !pictures.length && !pdfs.length && !videos.length && !sources.length && !attachedSources(messages).some((s) => /\[Source:|^Source: /m.test(s.text));
+          const asked = own || asksToKeep(query, before) ? memoryBlocks(answered) : [], forgot = own || asksToForget(query, before) ? forgetBlocks(answered) : [];
           if (forgot.length) forgetAsked(user.id, request.scope, forgot);
           if (asked.length) rememberAsked(user.id, request.scope, request.id, "chat:" + (request.chat || request.id), asked);
-          else learnFromTurn(user.id, request.scope, request.id, "chat:" + (request.chat || request.id), query, request.model, [...messages].reverse().find((m) => m.role === "assistant")?.content,
+          else learnFromTurn(user.id, request.scope, request.id, "chat:" + (request.chat || request.id), query, request.model, before,
             { answer: answered, turn: request.messages.filter((m) => m.role === "user").length });
           tidyTopics(user.id, request.model);
         })

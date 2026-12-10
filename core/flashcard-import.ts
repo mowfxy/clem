@@ -53,11 +53,19 @@ function csvRecords(text: string) {
   if (current) records.push(current);
   return records;
 }
+/** Quizlet's "Between rows: Semicolon": the whole set on one line, each piece a term and its definition. */
+function semicolonRows(text: string, separator: Separator) {
+  const line = text.trim();
+  if (separator === 'semicolon' || /\n/.test(line)) return undefined;
+  const pieces = line.split(';').filter((p) => p.trim()), both = (p: string) => (separator === 'comma' ? csvFields(p) : p.split(marks[separator])).length === 2;
+  return pieces.length > 1 && pieces.every(both) ? pieces : undefined;
+}
 /** Cards from Quizlet's text export (or any two-column text): the first side is the question, the rest the answer.
  *  A first line that reads like column names ("Term, Definition") is skipped. */
 export function parseQuizlet(text: string, separator: Separator = detectSeparator(text)) {
   const clean = text.replace(/^﻿/, '');
-  const rows = separator === 'comma' ? csvRecords(clean).map(csvFields) : clean.split(/\r?\n/).map((l) => l.split(marks[separator]));
+  const pieces = semicolonRows(clean, separator) ?? (separator === 'comma' ? csvRecords(clean) : clean.split(/\r?\n/));
+  const rows = pieces.map((l) => (separator === 'comma' ? csvFields(l) : l.split(marks[separator])));
   const cards: ImportedCard[] = [];
   let skipped = 0;
   for (const [i, row] of rows.entries()) {
@@ -65,6 +73,9 @@ export function parseQuizlet(text: string, separator: Separator = detectSeparato
     const back = rest.join(separator === 'comma' ? ', ' : ' ').trim();
     if (!front && !back) continue;
     if (i === 0 && /^(term|front|question|word)$/i.test(front) && /^(definition|back|answer|meaning)$/i.test(back)) continue;
+    // A line with no separator goes on with the definition above it (a definition of several lines exports that way).
+    const above = cards.at(-1);
+    if (row.length === 1 && above && separator !== 'comma' && cards.length < MAX_CARDS) { above.answer = `${above.answer}\n${front}`.slice(0, MAX_SIDE); continue; }
     if (!front || !back) { skipped++; continue; }
     if (cards.length >= MAX_CARDS) { skipped++; continue; }
     cards.push({ question: front.slice(0, MAX_SIDE), answer: back.slice(0, MAX_SIDE) });

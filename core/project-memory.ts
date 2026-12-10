@@ -1,3 +1,4 @@
+import { cut } from "./text-cut.ts";
 /**
  * A project's memory, kept as one small Markdown file beside the project (never sent whole). Each line is one topic,
  * named by its first tag (one area of the project's work), with its notes in a few words:
@@ -48,7 +49,7 @@ const cleanTag = (t: string) => t.toLowerCase().replace(/^#/, "").replace(/[^\p{
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 export function entry(text: string, tags: string[] = [], at = new Date().toISOString().slice(0, 10)): MemoryEntry {
-  const clean = oneLine(text).slice(0, 400);
+  const clean = cut(oneLine(text), 400);
   return { id: idOf(clean), at, tags: [...new Set(tags.map(cleanTag).filter(Boolean))].slice(0, 6), text: clean };
 }
 
@@ -118,11 +119,16 @@ export function remember(entries: MemoryEntry[], added: MemoryEntry[]): MemoryEn
 
 export const forget = (entries: MemoryEntry[], id: string) => entries.filter((e) => e.id !== id);
 
+/** Part of a note stands for it when it is most of what the note says, so one common word never clears a project's memory. */
+function partOf(note: string, words: string) {
+  const list = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [], n = list(note), w = list(words);
+  return ` ${n.join(" ")} `.includes(` ${w.join(" ")} `) && (w.length >= 3 || w.length * 3 >= n.length);
+}
 /** Takes one note out by its words (the coordinator's [[forget: …]]); a line left with no notes goes. */
 export function forgetNote(entries: MemoryEntry[], words: string): MemoryEntry[] {
   const said = oneLine(words).replace(/^-?\s*\([^)]*\)\s*/, "").toLowerCase();
   if (said.length < 3) return entries;
-  const hit = (n: string) => n.toLowerCase() === said || overlap(n, said) >= 0.7 || (said.length >= 6 && n.toLowerCase().includes(said));
+  const hit = (n: string) => n.toLowerCase() === said || overlap(n, said) >= 0.7 || (said.length >= 6 && partOf(n, said));
   return entries.flatMap((e) => {
     const notes = noteList(e.text);
     const left = notes.filter((n) => !hit(n));

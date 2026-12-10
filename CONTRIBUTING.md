@@ -10,7 +10,7 @@ Thanks for wanting to make Clem better. Bug reports, fixes, docs and ideas are a
 
 ## Set up
 
-You need Windows 10 or 11, Node 25 and npm.
+You need Windows 10 or 11, Node 24 or newer and npm.
 
 ```powershell
 git clone https://github.com/mowfxy/clem.git

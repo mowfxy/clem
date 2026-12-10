@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { canReact, feedback, groups, label, reactIn, reactionOnly, settleReactionOnly, toggle, turnNote, withoutReact } from "../core/reactions.ts";
+import type { Reaction } from "../core/types.ts";
 
 test("toggle adds, then removes on a second tap", () => {
   const one = toggle(undefined, "👍", "you", 1);
@@ -48,7 +49,7 @@ test("chips say who reacted", () => {
 });
 
 test("reacting in a chat touches only that message, and survives a save round trip", () => {
-  const msgs = [{ id: "a", role: "user", content: "x" }, { id: "b", role: "assistant", content: "y" }];
+  const msgs: { id: string; role: string; content: string; reactions?: Reaction[] }[] = [{ id: "a", role: "user", content: "x" }, { id: "b", role: "assistant", content: "y" }];
   const next = reactIn(msgs, "b", "👎", "you", 5);
   assert.deepEqual(next[1].reactions, [{ emoji: "👎", by: "you", at: 5 }]);
   assert.equal(next[0], msgs[0]);
@@ -57,7 +58,7 @@ test("reacting in a chat touches only that message, and survives a save round tr
 });
 
 test("a reaction-only answer leaves only the reaction on the person's message", () => {
-  const msgs = [{ id: "q", role: "user", content: "ok thanks" }, { id: "a", role: "assistant", content: "[[react: 🙏]]" }];
+  const msgs: { id: string; role: string; content: string; reactions?: Reaction[] }[] = [{ id: "q", role: "user", content: "ok thanks" }, { id: "a", role: "assistant", content: "[[react: 🙏]]" }];
   const next = settleReactionOnly(msgs, "a", "🙏", 9);
   assert.equal(next.length, 1);
   assert.deepEqual(next[0].reactions, [{ emoji: "🙏", by: "clem", at: 9 }]);

@@ -12,7 +12,7 @@ async function drawn(bytes: Uint8Array, scale: number) {
   const page = await pdf.getPage(1), vp = page.getViewport({ scale });
   const c = kit.create(Math.round(vp.width), Math.round(vp.height)), ctx = c.getContext("2d");
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-  await page.render({ canvasContext: ctx, viewport: vp, canvas: c }).promise;
+  await page.render({ canvasContext: ctx, viewport: vp, canvas: c as never }).promise;
   await pdf.loadingTask.destroy();
   return { grey: greyOf(c), w: c.width, h: c.height };
 }

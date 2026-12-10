@@ -1,3 +1,4 @@
+import { wordDirections } from "../core/rtl.ts";
 import {
   Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, LevelFormat, BorderStyle,
   ShadingType, Header, Footer, PageNumber, AlignmentType, ImageRun, ExternalHyperlink, InternalHyperlink, Bookmark,
@@ -427,6 +428,6 @@ async function build(spec: DocumentSpec, figures: (string | undefined)[], raster
   });
   // Upright maths (units, function names, text) is marked while building and set in the finished XML.
   const files = unzipSync(new Uint8Array(await Packer.toBuffer(document)));
-  for (const part of ["word/document.xml", "word/footnotes.xml"]) if (files[part]) files[part] = strToU8(wordUpright(strFromU8(files[part])));
+  for (const part of ["word/document.xml", "word/footnotes.xml"]) if (files[part]) files[part] = strToU8(wordDirections(wordUpright(strFromU8(files[part]))));
   return zipSync(files, { level: 6 });
 }

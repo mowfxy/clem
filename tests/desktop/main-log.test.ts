@@ -29,7 +29,7 @@ test("routine lines are written off the main thread, the log rotates by renaming
 
     // A crash: what was queued and the error itself are written synchronously, before anything else can run.
     console.warn("just before the crash");
-    process.emit("uncaughtExceptionMonitor" as any, Error("boom"), "uncaughtException");
+    (process.emit as (...a: unknown[]) => boolean)("uncaughtExceptionMonitor", Error("boom"), "uncaughtException");
     const now = readFileSync(join(dir, MAIN_LOG), "utf8");
     assert.match(now, /warn just before the crash[\s\S]*fatal uncaught: Error: boom/);
 

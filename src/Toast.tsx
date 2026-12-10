@@ -4,6 +4,9 @@ import "./toast.css";
 
 const PROBLEM = /\b(could ?n[o’']?t|cannot|can[’']t|failed|error|unavailable|missing|not (?:connected|available|found|supported|allowed)|no longer|isn[’']t|limit|too (?:large|long|many)|invalid|denied|offline|needs attention|try again)\b/i;
 
+/** Whether a notice says something went wrong (it stays longer, and is read out at once). */
+export const isProblem = (message: string) => PROBLEM.test(message);
+
 /** A short confirmation, centred over the workspace (not the whole window) near its top edge,
  *  so it never covers the message box and always appears in the same place. */
 export function Toast({ message, onDismiss }: { message: string; onDismiss: () => void }) {
@@ -26,11 +29,12 @@ export function Toast({ message, onDismiss }: { message: string; onDismiss: () =
     addEventListener("resize", place);
     return () => removeEventListener("resize", place);
   }, [shown]);
-  if (!shown) return null;
-  const problem = PROBLEM.test(shown);
-  return <div className={"toast" + (problem ? " is-problem" : "") + (leaving ? " is-leaving" : "")} role={problem ? "alert" : "status"} style={center === null ? undefined : { left: center }} key={shown}>
+  const problem = isProblem(shown);
+  const card = shown && <div className={"toast" + (problem ? " is-problem" : "") + (leaving ? " is-leaving" : "")} style={center === null ? undefined : { left: center }} key={shown}>
     <span className="toast-mark" aria-hidden="true">{problem ? <b>!</b> : <Icon name="check" size={13} />}</span>
     <span className="toast-text">{shown}</span>
     <button type="button" className="toast-close" aria-label="Dismiss notification" onClick={onDismiss}><Icon name="close" size={13} /></button>
   </div>;
+  // Both live regions are always on the page: a screen reader misses words that arrive together with their region.
+  return <><div role="status" aria-live="polite">{!problem && card}</div><div role="alert">{problem && card}</div></>;
 }

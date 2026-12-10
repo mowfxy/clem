@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
+// @ts-expect-error plain JavaScript worker module
 import worker from "../../cloudflare/account-worker.js";
 const schema = readFileSync(
   new URL("../../cloudflare/account-schema.sql", import.meta.url),
@@ -192,6 +193,7 @@ test("a username belongs to the M4 Labs account and is mirrored to Supabase", as
 
 test("D1's daily write limit reached: signing in still works (owner grant and activity are bookkeeping)", async () => {
   const { database, env } = setup(), original = globalThis.fetch;
+  // @ts-expect-error plain JavaScript worker module
   const { ownerEmails } = await import("../../cloudflare/account-policy.js");
   const refused = () => { throw new Error("D1_ERROR: Exceeded maximum daily rows written"); };
   const readOnly = {

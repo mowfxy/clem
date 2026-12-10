@@ -53,6 +53,8 @@ function fakeWindow(entries: Map<string, unknown>) {
   return { state, store };
 }
 
+/** A backup kept in a folder always says where it is. */
+type Saved = Awaited<ReturnType<BackupService["backupNow"]>> & { path: string };
 async function setup(shared?: Map<string, unknown>) {
   const root = await mkdtemp(join(tmpdir(), "clem-backup-test-"));
   const account = join(root, "Accounts", OWNER);
@@ -94,7 +96,7 @@ test("a backup restores the whole workspace after the profile is wiped: chats, f
     await assert.rejects(service.configure(OWNER, { passphrase: "short" }), /at least 8/);
     await assert.rejects(service.configure(OWNER, { destination: { kind: "folder", path: join(account, "Files") } }), /outside/);
     await service.configure(OWNER, { destination: { kind: "folder", path: target }, passphrase: "correct horse battery", schedule: "daily", keep: 3 });
-    const made = await service.backupNow(OWNER);
+    const made = await service.backupNow(OWNER) as Saved;
     assert.equal(made.summary.chats, 1);
     assert.equal(made.summary.cards, 2);
     assert.equal(made.summary.reviewed, 1);
@@ -137,7 +139,7 @@ test("restoring over work asks first, keeps a copy of it, and a wrong or damaged
   try {
     const target = join(root, "Backups elsewhere");
     await service.configure(OWNER, { destination: { kind: "folder", path: target }, passphrase: "correct horse battery" });
-    const made = await service.backupNow(OWNER);
+    const made = await service.backupNow(OWNER) as Saved;
     const changed = { ...workspace, chats: [...workspace.chats, { id: "c2", title: "Newer chat", spaceId: null, updated: 9, messages: [] }] };
     await writeFile(join(account, "workspace.json"), JSON.stringify(changed));
     const item = { source: "folder" as const, path: made.path };
@@ -219,7 +221,7 @@ test("a restore uses the backup that was previewed, and nothing else", async () 
   try {
     const target = join(root, "Backups");
     await service.configure(OWNER, { destination: { kind: "folder", path: target }, passphrase: "correct horse battery" });
-    const made = await service.backupNow(OWNER);
+    const made = await service.backupNow(OWNER) as Saved;
     await writeFile(join(account, "workspace.json"), JSON.stringify({ ...workspace, chats: [] }));
     const item = { source: "folder" as const, path: made.path };
     // The window previewed a different backup (made at another time) than the one now asked for.
@@ -245,7 +247,7 @@ test("a workspace with only skills, visuals, plans or memory is not empty: resto
   const { root, account, service } = await setup();
   try {
     await service.configure(OWNER, { destination: { kind: "folder", path: join(root, "Backups") }, passphrase: "correct horse battery" });
-    const made = await service.backupNow(OWNER);
+    const made = await service.backupNow(OWNER) as Saved;
     const item = { source: "folder" as const, path: made.path };
     const onlySkills = { ...blank, skills: [{ id: "sk1", name: "Cite sources" }], visuals: [{ id: "v1", title: "Cell" }] };
     await writeFile(join(account, "workspace.json"), JSON.stringify(onlySkills));
@@ -294,7 +296,7 @@ test("two accounts on one PC: each backs up and restores only its own document e
     await mkdir(otherAccount, { recursive: true });
     await writeFile(join(otherAccount, "workspace.json"), JSON.stringify({ ...workspace, files: [{ id: "g1", name: "Essay.docx", size: 1, type: "x", created: 1 }] }));
     await service.configure(OWNER, { destination: { kind: "folder", path: join(root, "Backups") }, passphrase: "correct horse battery" });
-    const made = await service.backupNow(OWNER);
+    const made = await service.backupNow(OWNER) as Saved;
     assert.equal(made.summary.edits, 2, "owner-1's backup holds its own edit and checkpoint, not owner-2's");
     const dir = join(root, "look");
     await extractBackup(made.path, "correct horse battery", dir);
@@ -324,7 +326,7 @@ test("two accounts on one PC: each backs up and restores only its own document e
     });
     shared.set("clem-document-g1", { revision: 5, content: { text: "owner-2 at backup time" } });
     await legacy.configure(OWNER, { destination: { kind: "folder", path: join(root, "Old") } });
-    const old = await legacy.backupNow(OWNER);
+    const old = await legacy.backupNow(OWNER) as Saved;
     shared.set("clem-document-g1", { revision: 6, content: { text: "owner-2 now" } });
     service.allowFolder(join(root, "Old"));
     await service.restore(OWNER, { source: "folder", path: old.path }, undefined, true);
@@ -339,7 +341,7 @@ test("a restore whose document edits fail is undone, says so, and can be tried a
   const { root, account, service, idb, state } = await setup();
   try {
     await service.configure(OWNER, { destination: { kind: "folder", path: join(root, "Backups") }, passphrase: "correct horse battery" });
-    const made = await service.backupNow(OWNER);
+    const made = await service.backupNow(OWNER) as Saved;
     const changed = { ...workspace, chats: [...workspace.chats, { id: "c2", title: "Newer chat", spaceId: null, updated: 9, messages: [] }] };
     await writeFile(join(account, "workspace.json"), JSON.stringify(changed));
     idb.entries.set("clem-document-f2", { revision: 7, content: { text: "newer edit" } });
@@ -369,7 +371,7 @@ test("a restore that can't read the window's edits changes nothing", async () =>
   const { root, account, service, idb } = await setup();
   try {
     await service.configure(OWNER, { destination: { kind: "folder", path: join(root, "Backups") }, passphrase: "correct horse battery" });
-    const made = await service.backupNow(OWNER);
+    const made = await service.backupNow(OWNER) as Saved;
     await writeFile(join(account, "workspace.json"), JSON.stringify({ ...workspace, chats: [] }));
     (service as any).edits = { read: async () => { throw Error("Open Clem and try again."); }, write: async () => { throw Error("unreachable"); } };
     await assert.rejects(service.restore(OWNER, { source: "folder", path: made.path }, undefined, true), /Nothing was restored/);

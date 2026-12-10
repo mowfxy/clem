@@ -96,14 +96,14 @@ test("relay: a paired chat's message is answered by Clem's agent once, with typi
 });
 
 test("relay: an answer whose send fails is sent again once, never dropped in silence", async () => {
-  const { env, tg, engine, relay, pairNow } = await setup();
+  const { env, tg, h, engine, relay, pairNow } = await setup();
   setSendRetry(0);
   try {
     await pairNow();
     await hook(env, tg, msg(42, "what's due tomorrow?"));
-    const post = relay.post.bind(relay);
+    const account = h.account;
     let fails = 1;
-    relay.post = async (text: string) => { if (fails-- > 0) throw Error("Telegram is unavailable right now."); return post(text); };
+    h.account = async (path: string, init?: any) => { if (path === "/telegram/send" && fails-- > 0) return Response.json({ error: "Telegram is unavailable right now." }, { status: 502 }); return account(path, init); };
     assert.equal(await relay.pullOnce(), 1);
     assert.equal(sent(tg).at(-1), "<b>Sheet 3</b> is due tomorrow.", "the answer arrived on the second try");
     assert.ok(!sent(tg).some((t) => /couldn't answer/.test(t)), "and wasn't reported as unanswered");

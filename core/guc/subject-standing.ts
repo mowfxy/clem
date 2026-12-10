@@ -2,7 +2,7 @@
 // the course's coming exams, quizzes and deadlines, and its grade plan (core/guc/grade-plan.ts planText, read through
 // gucPlannerRead). Read live from Clem's copy of GUC, never kept in memory: grades and dates change with every sync.
 // The AI tutors from it (point at the next exam, spend effort where marks are still open) and never recites it unasked.
-import type { HubDeadline } from "./hub.ts";
+import { cairo, type HubDeadline } from "./hub.ts";
 import { codeKey } from "./codes.ts";
 
 /** How far ahead "coming up" looks, and how many items it lists. */
@@ -28,8 +28,10 @@ export function standingNote(o: { code: string; deadlines: HubDeadline[]; planne
   const now = o.now ?? Date.now();
   const soon = comingUp(o.deadlines, o.code, now);
   const items = soon.map((d) => {
-    const days = Math.max(0, Math.ceil((Date.parse(d.due) - now) / DAY));
-    return `- ${d.title}${d.kind ? ` (${d.kind})` : ""}: ${dayOf(d.due)}, in ${days === 0 ? "less than a day" : days === 1 ? "1 day" : days + " days"}${d.covers ? `, covers ${d.covers}` : ""}${d.place ? `, ${d.place}` : ""}`;
+    // By the calendar in Cairo, as the person counts: a quiz in two hours is today, not "in 1 day".
+    const left = Date.parse(d.due) - now, days = Math.round((Date.parse(cairo(Date.parse(d.due)).ymd) - Date.parse(cairo(now).ymd)) / DAY), hours = Math.round(left / 3_600_000);
+    const when = days > 1 ? `in ${days} days` : days === 1 ? "tomorrow" : d.timeKnown === false ? "today" : left <= 0 ? "today, already started" : hours < 1 ? "today, in less than an hour" : `today, in ${hours} hour${hours === 1 ? "" : "s"}`;
+    return `- ${d.title}${d.kind ? ` (${d.kind})` : ""}: ${dayOf(d.due)}, ${when}${d.covers ? `, covers ${d.covers}` : ""}${d.place ? `, ${d.place}` : ""}`;
   });
   const plan = (o.planner || "").trim();
   // A plan that is only "no plan yet" or an error says nothing worth sending on every message.

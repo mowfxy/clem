@@ -34,6 +34,8 @@ import type { ToolSubject } from "../core/guc/ai-tools.ts";
 
 /** The endpoint and behaviour this bundle has (core/vps/types.ts WORKER_PROTOCOL): a desktop expecting another refreshes it. */
 export const WORKER_VERSION = WORKER_PROTOCOL;
+/** Toasts older than an hour a PC still gets when it comes back. */
+const OLD_NOTICES = 3;
 const here = typeof __filename === "string" ? dirname(__filename) : process.cwd();
 type Config = { owner: string; accountService: string; publicHost?: string };
 
@@ -64,7 +66,13 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
   // Under the usage guard (core/usage-guard.ts); a call it holds back is not an AI failure, so it sits outside `watched`.
   const complete: Complete | undefined = watched && guardedComplete(watched.complete, new UsageGuard(undefined, undefined, (m) => log("warn", m)));
 
-  const notices: { key: string; title: string; body: string; open?: object }[] = [];
+  const notices: { key: string; title: string; body: string; open?: object; at?: number }[] = [];
+  // What waited for a PC that was off: everything from the last hour, and the latest few from before it, so opening the
+  // laptop in the morning doesn't throw up dozens of toasts (all of it is in the main thread).
+  const takeNotices = () => {
+    const all = notices.splice(0), old = all.filter((n) => Date.now() - (n.at ?? 0) > 3600_000), drop = new Set(old.slice(0, -OLD_NOTICES));
+    return all.filter((n) => !drop.has(n)).map(({ at: _at, ...n }) => n);
+  };
   const hookPort = Number(env.CLEM_HOOK_PORT || 7718);
   // Routines' webhooks reach this server from the internet only through HTTPS: CLEM_HOOK_URL names the https:// address
   // a TLS proxy (Caddy, nginx) serves and forwards to the hook port. Without one they answer on this machine only, so a
@@ -86,7 +94,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
   const host: EngineHost = {
     secrets: { get: (k) => secrets.get(k), set: (k, v) => secrets.set(k, v), delete: (k) => secrets.delete(k) },
     // No screen here: the desktop pulls these and shows them; Telegram gets its own pushes through the notifier.
-    notify: (n) => { notices.push(n); if (notices.length > 50) notices.shift(); },
+    notify: (n) => { notices.push({ ...n, at: Date.now() }); if (notices.length > 50) notices.shift(); },
     paths: { data, migrations: o.migrations || join(here, "migrations"), files, temp: join(data, "tmp") },
     log,
     // Something changed (a sweep posted, an action waits): applied to the workspace copy here when this worker runs.
@@ -215,8 +223,8 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
         // worker meant for the desktop go back with the answer, so they show within seconds, not at the next heartbeat.
         // The organizer's own state, exchanged with the PC whenever it is connected (desktop/engine/organizer-sync.ts).
         if (path === "worker.orgState") return exportState(engine!.db, config.owner);
-        if (path === "worker.orgMerge") { const n = await mergeState(engine!.db, config.owner, args[0] as OrganizerState); if (n && engine!.isRunner) void engine!.organizer.ring().catch(() => {}); return { changed: n }; }
-        if (path === "worker.presence") { engine!.organizer.present((args[0] || {}) as { main?: unknown }); return { notices: notices.splice(0) }; }
+        if (path === "worker.orgMerge") { const n = await mergeState(engine!.db, config.owner, args[0] as OrganizerState); if (n && engine!.isRunner) void engine!.organizer.rearm().then(() => engine!.organizer.ring()).catch((e) => log("warn", "[worker] merged state: " + (e as Error).message)); return { changed: n }; }
+        if (path === "worker.presence") { engine!.organizer.present((args[0] || {}) as { main?: unknown }); return { notices: takeNotices() }; }
         // What the worker left off the VPS at its limit (the PC fetches CMS files among them by itself).
         if (path === "worker.waiting") return { items: (await waiting.items()).filter((i) => !i.item.startsWith("pc:")), cms: (await waiting.items()).filter((i) => i.item.startsWith("cms:") || i.item.startsWith("pc:")) };
         // The person said in words, with the PC off, to keep (or stop keeping) copies of files on the VPS: the PC applies it.
@@ -266,7 +274,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
       health: async () => ({ ok: true, version: WORKER_VERSION, owner: config.owner, runner: engine!.isRunner ? "worker" : "desktop", model, ...(cli ? { cli: cli.names } : {}), ...(watched?.error() ? { aiError: watched.error() } : {}), db: env.DATABASE_URL ? "postgres" : "pglite", at: Date.now(), ws: await ws!.head().catch(() => null), waiting: await waiting.sentences().catch(() => []), disk: limit.last || null,
         copiesWish: (await state.get<boolean>("copies-wish").catch(() => undefined)) ?? null, waitingCms: (await waiting.items().catch(() => [])).filter((i) => i.item.startsWith("cms:") || i.item.startsWith("pc:")).length,
         pendingSends: ((await state.get<PendingSend[]>(PENDING_SENDS).catch(() => undefined)) || []).length }),
-      notices: () => notices.splice(0),
+      notices: takeNotices,
     },
   });
   log("info", `[worker] listening on ${env.CLEM_BIND || "127.0.0.1"}:${env.CLEM_PORT || 7717}`);

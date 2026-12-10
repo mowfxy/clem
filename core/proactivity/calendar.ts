@@ -69,10 +69,14 @@ export function whenOf(at: string, now: number): number | null {
     return Number.isFinite(t) && t > now - 60_000 ? t : null;
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const t = cairoAt(s, "09:00"); return t > now ? t : null; }
-  const hit = chrono.parse(s, { instant: new Date(now), timezone: "EET" }, { forwardDate: true })[0];
+  // Read against Cairo's clock now, then put on Cairo's clock on that day: chrono's own "EET" is winter time all year,
+  // so every reminder in the summer rang an hour late.
+  const c = cairo(now), offset = Math.round((Date.parse(`${c.ymd}T${c.time}:00Z`) - now) / 60_000);
+  const hit = chrono.parse(s, { instant: new Date(now), timezone: offset }, { forwardDate: true })[0];
   if (!hit) return null;
-  const known = hit.start.isCertain("hour");
-  const t = known ? hit.start.date().getTime() : cairoAt(cairo(hit.start.date().getTime()).ymd, "09:00");
+  const p = hit.start, two = (n: number | null) => String(n ?? 0).padStart(2, "0"), ymd = `${p.get("year")}-${two(p.get("month"))}-${two(p.get("day"))}`;
+  // "in 2 hours" and "3pm UTC" are exact moments already.
+  const t = !p.isCertain("hour") ? cairoAt(ymd, "09:00") : p.isCertain("timezoneOffset") ? p.date().getTime() : cairoAt(ymd, `${two(p.get("hour"))}:${two(p.get("minute"))}`);
   return t > now - 60_000 ? t : null;
 }
 

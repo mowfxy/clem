@@ -6,7 +6,7 @@
 // Codex CLI Clem signed in there).
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { nextAutomation } from "../../../core/automation-schedule.ts";
+import { nextAutomationCairo } from "../../../core/automation-cairo.ts";
 import { mainThreadOf, putMessage } from "../../../core/workspace/apply.ts";
 import { createHash } from "node:crypto";
 import { ownTurn, telegramTurn, THREAD_FAILED, type OwnBrief, type ThreadDeps } from "../../telegram-thread.ts";
@@ -290,7 +290,7 @@ export class WorkerAgent {
     const s = await this.d.ws.state();
     const task = s?.automations.find((a) => a.enabled && a.nextRun && a.nextRun <= this.clock());
     if (!s || !task) return false;
-    await this.d.ws.change((w) => ({ ...w, automations: w.automations.map((a) => (a.id === task.id ? { ...a, nextRun: nextAutomation(a.schedule, a.nextRun, this.clock()), lastRun: this.clock(), lastError: undefined } : a)) }));
+    await this.d.ws.change((w) => ({ ...w, automations: w.automations.map((a) => (a.id === task.id ? { ...a, nextRun: nextAutomationCairo(a.schedule, a.nextRun, this.clock()), lastRun: this.clock(), lastError: undefined } : a)) }));
     try {
       const space = s.spaces.find((x) => x.id === task.spaceId);
       const result = await this.d.complete({ system: "Complete this user-scheduled task. Do not claim external actions you cannot perform. User memory: " + (space ? space.memory : s.memory), user: task.prompt });

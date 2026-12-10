@@ -104,7 +104,7 @@ test("a content hash skips pages that come back identical without an ETag", asyn
   try {
     await engine.connect("student.name", "secret");
     // Only the view state changes between loads.
-    pages[urls.home] = pages[urls.home].replace("FAKEVIEWSTATE", "OTHERVIEWSTATE");
+    pages[urls.home] = (pages[urls.home] as string).replace("FAKEVIEWSTATE", "OTHERVIEWSTATE");
     const status = await engine.sync();
     assert.equal(status.stats!.changed, 0);
     assert.equal(status.stats!.skipped, 10, "CheckGrade and attendance are read every time but its grades are the same; every current course's page is unchanged");

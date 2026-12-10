@@ -21,7 +21,7 @@ Electron was selected to reuse the React design and Node document/CLI tooling. T
 
 ## Build and test
 
-Use Node 25 and npm. On Windows:
+Use Node 24 or newer and npm. On Windows:
 
 ```powershell
 npm ci

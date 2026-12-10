@@ -97,7 +97,7 @@ test("crop ids carry 64 random bits; ids made before (32 bits) still resolve", a
   const store = new Map<string, Uint8Array>();
   const crops = new CropAssets(memoryIo(store), "chat1");
   const meta = { file: "a.pdf", page: 1, box: [0, 0, 10, 10] as [number, number, number, number], units: "pt" as const, width: 10, height: 10, dpi: 72 };
-  const a = await crops.add(meta, new Uint8Array([1]));
+  const a = await crops.add(meta as Parameters<typeof crops.add>[0], new Uint8Array([1]));
   assert.match(a.id, /^crop-[a-f0-9]{16}$/);
   store.set("assets-chat2", new TextEncoder().encode(JSON.stringify([{ ...meta, id: "crop-0000aaaa", vector: false, created: 0 }])));
   store.set("crop-0000aaaa-png", new Uint8Array([2]));

@@ -28,12 +28,22 @@ const CLAIMS: { said: RegExp; backed: RegExp; what: string; how: string }[] = [
   },
 ];
 
+// A sentence that denies or offers claims nothing ("Nothing was added to Coming up", "If you like, I'll set reminders").
+// Only what leads up to the claim counts: "I've moved it in Coming up, so it's not on Monday" is still a claim.
+const DENIES = /\b(?:not|never|nothing|none|no|without|cannot|unable|if|unless|should i|shall i|can i|could i|may i|would you|do you|want me|like me)\b|n['’]t\b/i;
+const OFFERS = /\bi['’]?ll\b.*\b(?:if|once|when(?:ever)?) you\b|\bi['’]?ll\b.*\?\s*$/i;
+const sentences = (text: string) => text.match(/(?:[^.!?\n]|\.(?=\S))+[.!?]*/g) || [];
+const claims = (said: RegExp, sentence: string) => {
+  const s = sentence.replace(/^\W*(?:no|not a problem)\b[,.: ]*(?:problem|worries)?/i, ""), m = said.exec(s);
+  return !!m && !DENIES.test(s.slice(0, m.index + m[0].length)) && !OFFERS.test(s);
+};
+
 /** What the answer claims without a tool having done it, as the note it goes back with; undefined when it holds. */
 export function unbackedClaim(answer: string, history: Step[]): string | undefined {
   for (const c of CLAIMS) {
-    if (!c.said.test(answer) || did(history, c.backed)) continue;
+    if (!sentences(answer).some((s) => claims(c.said, s)) || did(history, c.backed)) continue;
     const failed = history.some((h) => c.backed.test(actionOf(h.request)) && !ok(h.result));
-    return `Your answer says you changed ${c.what}, but ${failed ? "the action failed, so" : "no action did it in this answer, so"} nothing changed yet. ${c.how} now and answer from its result; if it can't be done, say plainly that it wasn't changed and why. Never say something changed unless a result says so.`;
+    return `Your answer says you changed ${c.what}, but ${failed ? "the action failed, so" : "no action did it in this answer, so"} nothing changed yet. If the person asked for this change: ${c.how} now and answer from its result. If they didn't ask for it, don't do it: take the claim out, or offer it. If it can't be done, say plainly that it wasn't changed and why. Never say something changed unless a result says so.`;
   }
   return undefined;
 }

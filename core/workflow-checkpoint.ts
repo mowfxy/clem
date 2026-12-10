@@ -30,22 +30,31 @@ export function resumeWorkflow(
   checkpoint?: WorkflowCheckpoint,
 ): Plan {
   const reusable = checkpoint?.signature === signature;
+  const saved = new Map(
+    (reusable ? checkpoint.tasks : [])
+      .filter((t) => t.status === "complete" && t.result)
+      .map((t) => [t.id, t.result]),
+  );
+  // A finished step counts once everything it depends on does, whatever order the plan lists them in.
   const completed = new Set<string>();
-  return {
-    ...plan,
-    tasks: plan.tasks.map((task) => {
-      const saved = reusable
-        ? checkpoint.tasks.find((t) => t.id === task.id)
-        : undefined;
+  for (let more = true; more; ) {
+    more = false;
+    for (const task of plan.tasks)
       if (
-        saved?.status === "complete" &&
-        saved.result &&
+        !completed.has(task.id) &&
+        saved.has(task.id) &&
         task.dependsOn.every((id) => completed.has(id))
       ) {
         completed.add(task.id);
-        return { ...task, status: "complete", result: saved.result };
+        more = true;
       }
-      return { ...task, status: "pending", result: undefined };
-    }),
+  }
+  return {
+    ...plan,
+    tasks: plan.tasks.map((task) =>
+      completed.has(task.id)
+        ? { ...task, status: "complete", result: saved.get(task.id) }
+        : { ...task, status: "pending", result: undefined },
+    ),
   };
 }

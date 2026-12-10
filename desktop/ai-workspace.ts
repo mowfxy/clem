@@ -1,3 +1,4 @@
+import { safeFileName } from "../core/safe-name.ts";
 import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
@@ -49,11 +50,7 @@ export type MirrorFile = {
 export type MirrorPlan = { files: MirrorFile[]; keep: (path: string, recorded: string) => boolean };
 
 /** A name safe for Windows: no reserved characters, no trailing dot or space, never "..". */
-export function safeName(name: string, max = 100) {
-  // Kept short: Windows paths past 260 characters fail in some programs, and the folder itself is already deep.
-  const clean = String(name || "file").replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "_").trim().slice(0, max).replace(/[. ]+$/g, "").trim();
-  return !clean || /^\.+$/.test(clean) ? "file" : /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(clean) ? "_" + clean : clean;
-}
+export const safeName = safeFileName;
 
 /** Whether `path` is `root` or inside it. */
 export function within(root: string, path: string) {

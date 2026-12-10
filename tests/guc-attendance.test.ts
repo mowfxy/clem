@@ -70,7 +70,7 @@ test("the AI always has attendance warnings in front of it (the Now card), worst
 });
 
 test("warnings already on the portal when Clem first reads attendance are told once, on the next read", async () => {
-  const pages = site(), guc = fakeGuc(pages), h = host({ reader: true });
+  const pages = site(), guc = fakeGuc(pages), h = host();
   pages[portalUrls.attendance] = attendance({ level701: "Level 2", absent701: 3 });
   const engine = await Engine.open("owner-att-told", h, { http: guc.http, sleep: noWait, memory: true, jobs: false });
   try {
@@ -85,7 +85,7 @@ test("warnings already on the portal when Clem first reads attendance are told o
 });
 
 test("sync reads attendance once per course, keeps it in the snapshot, and says so only when a warning goes up", async () => {
-  const pages = site(), guc = fakeGuc(pages), h = host({ reader: true });
+  const pages = site(), guc = fakeGuc(pages), h = host();
   const engine = await Engine.open("owner-att", h, { http: guc.http, sleep: noWait, memory: true, jobs: false });
   try {
     await engine.connect("student.name", "secret");
@@ -118,7 +118,7 @@ test("sync reads attendance once per course, keeps it in the snapshot, and says 
 });
 
 test("an attendance page Clem can't read keeps the last attendance and the rest of GUC is still read", async () => {
-  const pages = site(), guc = fakeGuc(pages), h = host({ reader: true });
+  const pages = site(), guc = fakeGuc(pages), h = host();
   const engine = await Engine.open("owner-att2", h, { http: guc.http, sleep: noWait, memory: true, jobs: false });
   try {
     await engine.connect("student.name", "secret");

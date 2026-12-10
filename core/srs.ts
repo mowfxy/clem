@@ -61,14 +61,24 @@ export function label(ms: number) {
   return `${(d / 365).toFixed(1)}y`;
 }
 
-export const isDue = (card: CardState | undefined, now = Date.now()) => !card || card.due <= now;
+const startOfDay = (t: number) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+/** Due now. A card scheduled a day or more out is due from the start of its day: one reviewed at 23:00 is there for the
+ *  next morning's session and the day's reminder, not only from 23:00. Learning steps keep their minute. */
+export const isDue = (card: CardState | undefined, now = Date.now()) => !card || card.due <= now || (inReview(card) && startOfDay(card.due) <= now);
+
+/** Days from today to `day` (YYYY-MM-DD) on the calendar: 0 on the day itself, whatever the hour. Undefined: not a date. */
+export function daysUntil(day: string, now = Date.now()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
+  const d = new Date(now), n = Math.round((Date.parse(day + "T00:00:00Z") - Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())) / DAY);
+  return Number.isFinite(n) ? n : undefined;
+}
 
 /** Daily pace needed to see every card at least once, plus what is due, before an exam date. */
 export function examPace(cards: (CardState | undefined)[], examDate: string | undefined, now = Date.now()) {
   const unseen = cards.filter(c => !c || !c.reps).length;
-  const due = cards.filter(c => c && c.reps && c.due <= now).length;
-  if (!examDate) return { unseen, due, days: null as number | null, perDay: null as number | null };
-  const end = new Date(examDate + 'T09:00:00').getTime();
-  const days = Math.max(0, Math.ceil((end - now) / DAY));
+  const due = cards.filter(c => c && c.reps && isDue(c, now)).length;
+  const until = examDate ? daysUntil(examDate, now) : undefined;
+  if (until === undefined) return { unseen, due, days: null as number | null, perDay: null as number | null };
+  const days = Math.max(0, until);
   return { unseen, due, days, perDay: days > 0 ? Math.ceil(unseen / days) + due : unseen + due };
 }

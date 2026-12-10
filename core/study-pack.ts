@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { zip, unzip, strToU8, strFromU8, type AsyncZippable } from "fflate";
-import { studySchema } from "./study.ts";
+import { storedStudySchema } from "./study.ts";
 
 /**
  * A study pack is the shareable part of a subject: flashcards, quizzes and optionally the
@@ -17,7 +17,7 @@ export const packSchema = z.object({
   description: z.string().max(2000),
   author: z.string().trim().max(80).optional(),
   created: z.number().int().nonnegative(),
-  sets: z.array(studySchema.extend({ kind: z.enum(["quiz", "flashcards"]) })).max(50),
+  sets: z.array(storedStudySchema.extend({ kind: z.enum(["quiz", "flashcards"]) })).max(500),
   /** `folder` is the file's folder path inside the subject, such as "Worksheets/Week 2". */
   files: z.array(z.object({ id, name: z.string().min(1).max(300), type: z.string().max(200), size: z.number().int().nonnegative().max(MAX_FILE), folder: z.string().max(300).optional() })).max(60),
 });

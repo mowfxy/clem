@@ -1178,6 +1178,12 @@ export function forgetBlocks(answer: string): string[] {
   }
   return gone.slice(0, 10);
 }
+/** Part of a note stands for it when it is most of what the note says: one common word ("course") never takes notes with it. */
+function partOf(note: string, words: string) {
+  const list = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const n = list(note), w = list(words);
+  return words.length >= 6 && ` ${n.join(" ")} `.includes(` ${w.join(" ")} `) && (w.length >= 3 || w.length * 3 >= n.length);
+}
 /**
  * Takes out every note the person asked to forget, wherever this chat can see it (about them, this space, or shared into
  * it), matched by its words. Returns the new state and what went, so the caller only claims what was really removed.
@@ -1186,7 +1192,7 @@ export function forgetWords(state: MemoryState, scope: string, asked: string[]) 
   // The AI may copy a line as it was shown ("Studies: 2nd-year physics", "inferred: …"): the note is the words after the label.
   asked = [...new Set(asked.flatMap((w) => [w, w.replace(/^(?:[^:]{1,60}:\s+)?(?:inferred:\s+)?/iu, "").replace(/\s*\(inferred\)$/iu, "")]).map((w) => w.replace(/[.\s]+$/u, "").trim()).filter((w) => w.length >= 3))];
   const sees = (m: Memory) => !m.supersededBy && (m.scope === PROFILE_SCOPE || m.scope === scope || m.sharedWith.includes(scope));
-  const matches = (note: string, words: string) => sameWords(note, words) || sameNote(note, words) || (words.length >= 6 && note.toLowerCase().includes(words.toLowerCase()));
+  const matches = (note: string, words: string) => sameWords(note, words) || sameNote(note, words) || partOf(note, words);
   const removed: string[] = [];
   let next = state;
   for (const m of state.records.filter(sees)) {

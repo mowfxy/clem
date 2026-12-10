@@ -1,3 +1,4 @@
+import { cut } from "./text-cut.ts";
 /**
  * What of a chat's earlier messages goes to the AI when it has to be sent the conversation as text: a new chat, a
  * message edited or retried, or a switch to another AI (a different provider never continues the old one's CLI session,
@@ -16,7 +17,7 @@ const FILES_NOTE_AT_END = /\n\n\[Files with this message: [^\n]*\]$/;
 /** The files note on one message, or "" when it carried none that still exist. */
 export function filesNote(ids: string[] | undefined, nameOf: (id: string) => string | undefined) {
   const names = [...new Set((ids || []).map(nameOf).filter((n): n is string => !!n && !!n.trim()))].slice(0, 12);
-  return names.length ? FILES_NOTE + names.map((n) => n.replace(/[\]\n]/g, " ").slice(0, 120)).join(", ") + "]" : "";
+  return names.length ? FILES_NOTE + names.map((n) => cut(n.replace(/[\]\n]/g, " "), 120)).join(", ") + "]" : "";
 }
 
 /** A message's text without its files note (its own words, as the person typed them or the AI wrote them). */

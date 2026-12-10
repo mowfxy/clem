@@ -42,6 +42,8 @@ function withinFolder(folders: Folder[], path: string) {
   return path;
 }
 
+const samePath = (a: string, b: string) => { const plain = (p: string) => { const n = normalize(p), cut = n.length > 3 ? n.replace(/[\\/]+$/, "") : n; return process.platform === "win32" ? cut.toLowerCase() : cut; }; return plain(a) === plain(b); };
+
 /** Finds the one linked folder that holds `path`. New files are allowed only when a single folder is linked.
  *  Files the folder's .gitignore or .clemignore leave out of the index are out of reach here too. */
 export async function locate(folders: Folder[], path: string, create = false) {
@@ -49,7 +51,8 @@ export async function locate(folders: Folder[], path: string, create = false) {
   const matches: { folder: Folder; absolute: string; exists: boolean }[] = [];
   for (const folder of folders) {
     const root = await realpath(folder.path).catch(() => null);
-    if (!root || root !== folder.path) continue;
+    // The same folder written another way (Windows ignores letter case, and a trailing separator) is still it.
+    if (!root || !samePath(root, folder.path)) continue;
     // Models sometimes start the path with the folder's own name ("project/src/a.ts" in the folder "project"). The path
     // as written comes first, so a subfolder with the folder's name ("src/src/…") is never skipped over.
     const base = root.split(sep).pop()!.toLowerCase();

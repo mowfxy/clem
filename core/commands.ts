@@ -82,7 +82,9 @@ const byId = new Map(slashCommands.map((c) => [c.id, c]));
 
 /** The first command in a message ("/name" at the start or after a space) and the message without it, or null. */
 export function readCommand(text: string): { command: SlashCommand; rest: string } | null {
-  for (const m of text.matchAll(/(^|\s)\/([a-z]+(?:-[a-z]+)*)(?=\s|$)/gi)) {
+  // Code the message quotes is not a command: ``` blocks and `inline` code keep their length, so places still match.
+  const read = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]+`/g, (code) => ".".repeat(code.length));
+  for (const m of read.matchAll(/(^|\s)\/([a-z]+(?:-[a-z]+)*)(?=\s|$)/gi)) {
     const command = byId.get(m[2].toLowerCase());
     if (!command) continue;
     const start = m.index + m[1].length, end = start + m[2].length + 1;

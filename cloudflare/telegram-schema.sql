@@ -18,6 +18,12 @@ CREATE TABLE IF NOT EXISTS telegram_inbox (
  user_id TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('message','tap')), sealed BLOB NOT NULL,
  created_at INTEGER NOT NULL, lease_until INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, id)
 ) WITHOUT ROWID;
+-- Messages sent in the last day, by the key their engine gave them: one asked for twice (the first answer was lost on
+-- the way) is sent once. Cleared by the hourly cron.
+CREATE TABLE IF NOT EXISTS telegram_sent (
+ user_id TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(user_id, key)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS telegram_sent_at ON telegram_sent(at);
 -- A VPS worker's relay token (docs/GUC-VPS-ENGINE.md "What goes to the VPS"): works only for /telegram/*, kept as a
 -- SHA-256 hash, one per account (a new one replaces the old), revocable from the app.
 CREATE TABLE IF NOT EXISTS engine_tokens (

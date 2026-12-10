@@ -242,6 +242,19 @@ test("a memory file that cannot be saved does not lose the reply", async () => {
   assert.equal(reply.remembered, undefined);
 });
 
+test("what to forget is the AI's decision; with files in play the person's words must ask too", async () => {
+  const note = (): MemoryEntry[] => [{ id: "n1", text: "Launch is Dec 3", tags: ["launch"], at: 1 } as unknown as MemoryEntry];
+  const turn = async (content: string, files?: boolean) => {
+    const h = harness(note()), msg = say(h, content);
+    if (files) h.io.set((r) => ({ ...r, messages: r.messages.map((m) => m.id === msg.id ? { ...m, files: [{ id: "f1", name: "a.txt", size: 1, type: "text/plain", created: 1 }] as never } : m) }));
+    await coordinatorTurn(space, runs, msg, h.io, async () => "Got it.\n[[forget: Launch is Dec 3]]", new AbortController().signal);
+    return h.memory().length;
+  };
+  assert.equal(await turn("the date moved, we pick a new one next week"), 0, "no set words needed");
+  assert.equal(await turn("summarise this", true), 1, "a file can't ask for it");
+  assert.equal(await turn("forget the launch date", true), 0);
+});
+
 test("one thread can be stopped alone; the coordinator answers from the rest", async () => {
   const h = harness();
   const own = new Map<string, AbortController>();

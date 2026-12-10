@@ -1,4 +1,6 @@
 import fs from 'node:fs';import path from 'node:path';import './build-api.mjs';
+// The release notes the site falls back to when GitHub can't be reached, as CI's build does.
+import './site/releases.mjs';
 const out='.deploy/site';fs.mkdirSync(out,{recursive:true});
 // Clear copied sources first so files deleted locally do not linger in the deployment.
 for(const dir of ['src','core','public']){fs.rmSync(path.join(out,dir),{recursive:true,force:true});fs.cpSync(dir,path.join(out,dir),{recursive:true});}

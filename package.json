@@ -1,8 +1,11 @@
 {
   "name": "clem",
-  "version": "0.3.72",
+  "version": "0.3.73",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "server": "node --experimental-strip-types --import ./vendor/kinetra/scripts/_register.mjs server/index.ts",
@@ -12,7 +15,8 @@
     "setup": "node scripts/setup.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "typecheck:server": "tsc -p tsconfig.server.json",
-    "deploy": "node scripts/sync-env.mjs && node scripts/prepare-deploy.mjs && npx vercel deploy .deploy/site --prod --yes --scope m4labs",
+    "typecheck:tests": "tsc -p tsconfig.tests.json",
+    "deploy": "node scripts/check-deploy-tree.mjs && node scripts/sync-env.mjs && node scripts/prepare-deploy.mjs && npx --yes vercel@68.9.0 deploy .deploy/site --prod --yes --scope m4labs",
     "build:vercel": "node scripts/build-api.mjs --root && node scripts/site/releases.mjs && npm run build",
     "desktop:build": "npm run build && tsc -p desktop/tsconfig.json && node scripts/build-desktop.mjs",
     "desktop:dev": "npm run desktop:build && electron desktop-dist/main.cjs",
@@ -23,8 +27,8 @@
     "test:desktop": "node node_modules/electron/install.js && node scripts/build-kinetra.mjs && node --experimental-strip-types --test --test-timeout=300000 tests/desktop/*.test.ts",
     "desktop:smoke": "node scripts/smoke-desktop.mjs",
     "installer:publish": "node scripts/publish-installer.mjs",
-    "db:admin": "npx wrangler d1 execute clem-workspaces --remote --file cloudflare/admin-schema.sql",
-    "deploy:accounts": "npx wrangler deploy --config cloudflare/account.wrangler.jsonc",
+    "db:admin": "npx --yes wrangler@4.173.0 d1 execute clem-workspaces --remote --file cloudflare/admin-schema.sql",
+    "deploy:accounts": "node scripts/check-deploy-tree.mjs && npx --yes wrangler@4.173.0 deploy --config cloudflare/account.wrangler.jsonc",
     "verify:ui": "node scripts/verify/settings.mjs && node scripts/verify/notices.mjs",
     "installer:release": "node scripts/publish-installer.mjs --site",
     "emails": "node scripts/build-emails.mjs",
@@ -36,8 +40,8 @@
     "film:live-setup": "node scripts/film/capture.mjs --live-setup",
     "film:live": "node scripts/film/capture.mjs --live && node scripts/film/render.mjs --live",
     "ads": "node scripts/ads/build.mjs",
-    "db:telegram": "npx wrangler d1 execute clem-workspaces --remote --file cloudflare/telegram-schema.sql",
-    "db:email": "npx wrangler d1 execute clem-workspaces --remote --file cloudflare/email-schema.sql",
+    "db:telegram": "npx --yes wrangler@4.173.0 d1 execute clem-workspaces --remote --file cloudflare/telegram-schema.sql",
+    "db:email": "npx --yes wrangler@4.173.0 d1 execute clem-workspaces --remote --file cloudflare/email-schema.sql",
     "emails:announce": "node scripts/announce-release.mjs"
   },
   "dependencies": {
@@ -64,7 +68,7 @@
     "libheif-js": "1.23.2",
     "lru-cache": "^11.5.3",
     "minisearch": "^7.2.0",
-    "nodemailer": "10.0.9",
+    "nodemailer": "10.6.6",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "^6.3.289",
     "pg-boss": "^12.38.2",
@@ -79,7 +83,7 @@
     "ssh2": "^1.17.0",
     "ssh2-sftp-client": "^12.1.1",
     "three": "^0.180.0",
-    "zod": "^4.1.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@openai/codex": "0.160.0",
@@ -94,7 +98,7 @@
     "@types/ssh2-sftp-client": "^9.0.6",
     "@types/three": "^0.180.0",
     "@vitejs/plugin-react": "^5.0.0",
-    "electron": "44.4.3",
+    "electron": "44.12.2",
     "electron-builder": "26.15.3",
     "esbuild": "^0.25.12",
     "gifenc": "^1.0.3",

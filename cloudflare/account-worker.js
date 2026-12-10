@@ -154,6 +154,7 @@ export default {
     await env.DB.prepare("DELETE FROM desktop_rate_limits WHERE expires<?")
       .bind(Math.floor(Date.now() / 60000) - 60)
       .run();
+    await env.DB.prepare("DELETE FROM telegram_sent WHERE at<?").bind(Date.now() - 864e5).run().catch(() => {});
     await purgeMailRecords(env);
   },
 };

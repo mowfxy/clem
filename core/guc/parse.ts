@@ -496,7 +496,8 @@ const byId = ($: cheerio.CheerioAPI, id: string) => $(`[id='${id}'], [id$='_${id
 /** GUC's warning words as a number: 0 none, 1 and 2 warnings, 3 the last (over a quarter missed: barred from the
  *  exam, "FA"). "Level 2", "Second warning", "3rd" and "FA" all read. */
 export function warningLevel(text: string) {
-  const t = oneLine(text).toLowerCase();
+  // A share or a count written beside the words ("First warning 3.5%") is not the level.
+  const t = oneLine(text).toLowerCase().replace(/\d+(?:[.,]\d+)?\s*%|\d+[.,]\d+/g, " ").trim();
   if (!t || /^(-+|none|no( warning)?s?|n\/a|0|level\s*0)$/.test(t)) return 0;
   if (/\bfa\b|\bdrop|\bbarr|\bfail|\bdeprived|\bthird\b|\b3(rd)?\b/.test(t)) return 3;
   if (/\bsecond\b|\b2(nd)?\b/.test(t)) return 2;
@@ -527,6 +528,17 @@ export function attendanceOptions(html: string) {
   return { field: select.attr("name") || "", options };
 }
 
+/** The course's own report row: by its code; by name only when the row has none, and then the whole name ("Mathematics I"
+ *  is not "Mathematics II"). A warning must never land on another course. */
+function reportRowFor(report: ReturnType<typeof parseAbsenceReport>, code: string, name: string) {
+  return (code ? report.find((x) => x.code && sameCode(x.code, code)) : undefined) || report.find((x) => !(code && x.code) && sameCourseName(x.name, name));
+}
+function sameCourseName(short: string, full: string) {
+  const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(), a = plain(short), b = plain(full);
+  const at = (` ${b} `).indexOf(` ${a} `);
+  return !!a && at >= 0 && !/^\s*(?:[ivx]+|\d+)\b/.test(` ${b} `.slice(at + a.length + 1));
+}
+
 /** One course's sessions after the postback (#, Attended/Absent, the session), merged with its absence-report row. */
 export function parseCourseAttendance(html: string, course: { name: string; value: string }, report: ReturnType<typeof parseAbsenceReport> = []): GucAttendance {
   const $ = cheerio.load(html), sessions: GucAttendance["sessions"] = [];
@@ -537,13 +549,13 @@ export function parseCourseAttendance(html: string, course: { name: string; valu
     sessions.push({ status: /excus|exempt|medical/.test(word) ? "excused" : /absent|^a$/.test(word) ? "absent" : "attended", session: tds[2] });
   });
   const code = normCode(course.name) || "";
-  const row = report.find((x) => (code && sameCode(x.code, code)) || (x.name && course.name.toLowerCase().includes(x.name.toLowerCase())));
+  const row = reportRowFor(report, code, course.name);
   const absent = sessions.filter((x) => x.status === "absent").length;
   return { id: stableId("att|" + course.value + "|" + course.name), course: withCode(course.name), code, level: row?.level || "", warning: row?.warning || 0, sessions, absent, total: sessions.length };
 }
 
 /** Report rows whose course has no dropdown entry (or whose postback failed) still count: kept with no sessions. */
 export function reportOnly(report: ReturnType<typeof parseAbsenceReport>, have: GucAttendance[]): GucAttendance[] {
-  return report.filter((r) => !have.some((a) => (a.code && sameCode(a.code, r.code)) || a.course.toLowerCase().includes(r.name.toLowerCase())))
+  return report.filter((r) => !have.some((a) => (a.code && r.code ? sameCode(a.code, r.code) : sameCourseName(r.name, a.course))))
     .map((r) => ({ id: stableId("att|report|" + r.code + "|" + r.name), course: withCode([r.code, r.name].filter(Boolean).join(" ")), code: r.code, level: r.level, warning: r.warning, sessions: [], absent: 0, total: 0 }));
 }

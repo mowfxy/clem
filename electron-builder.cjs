@@ -5,16 +5,23 @@ module.exports = {
   // CLEM_RELEASE_DIR lets a release build while a copy from release/win-unpacked is still open (Windows locks it).
   directories: { output: process.env.CLEM_RELEASE_DIR || "release", app: "desktop-package" },
   asar: true,
-  electronVersion: "44.4.3",
+  // The version npm installed, so the app never ships one Electron stamped as another.
+  electronVersion: require("./node_modules/electron/package.json").version,
   // Copy the Electron runtime npm already installed instead of re-extracting the zip; Windows antivirus
   // scanning of the freshly extracted electron.exe can block electron-builder's staging rename (EPERM).
   electronDist: process.env.CLEM_ELECTRON_DIST || "node_modules/electron/dist",
   extraResources:[{from:'node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc',to:'codex',filter:['**/*']}],
-  files: ["dist/**/*", "desktop-dist/**/*", "desktop/icon.ico", "licenses/**/*", "package.json","!node_modules/**/*"],
+  files: ["dist/**/*", "desktop-dist/**/*", "desktop/icon.ico", "licenses/**/*", "package.json","!node_modules/**/*",
+    // Only the website and the emails use these.
+    "!dist/email/**","!dist/shots/**","!dist/m4labs/**","!dist/og.png","!dist/releases.json"],
+  // The app runs only its own packaged code, and NODE_OPTIONS on the PC can't load anything into it. RunAsNode stays on:
+  // the code runner and the Gemini sign-in helper run Node through Clem.exe.
+  electronFuses: { enableNodeOptionsEnvironmentVariable: false, onlyLoadAppFromAsar: true },
   extraMetadata: { main: "desktop-dist/main.cjs", author: { name: "Clem" } },
   win: {
     target: [{ target: "nsis", arch: ["x64"] }],
     icon: "desktop/icon.ico",
+    // With a certificate this must be its exact subject name, or the first signed build refuses the next one.
     signtoolOptions: { publisherName: "Clem" },
     artifactName: "Clem-Setup-${version}.${ext}",
   },

@@ -9,6 +9,7 @@
  * of Friday wherever the person is, so a task is overdue only once that day has ended.
  */
 
+import { cut } from "./text-cut.ts";
 import { parseModelJson } from './model-json.ts';
 export type PlanTask = {
   id: string;
@@ -83,7 +84,7 @@ export function cleanTime(value: unknown): string | undefined {
 }
 
 /* ── Reading the model's blocks ── */
-const text = (v: unknown, max: number) => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+const text = (v: unknown, max: number) => typeof v === 'string' ? cut(v.replace(/\s+/g, ' ').trim(), max) : '';
 const record = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
 const ID = /^[A-Za-z0-9][\w-]{0,39}$/;
 

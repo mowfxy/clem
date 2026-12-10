@@ -27,7 +27,7 @@ const helpers = (files: Record<string, Uint8Array>, crops: Record<string, any> =
       const p = await pdf.getPage(page), vp = p.getViewport({ scale: 2, rotation: 0 });
       const c = kit.create(Math.round(vp.width), Math.round(vp.height)), ctx = c.getContext("2d");
       ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-      await p.render({ canvasContext: ctx, canvas: c, viewport: vp, intent: "print" }).promise;
+      await p.render({ canvasContext: ctx, canvas: c as never, viewport: vp, intent: "print" }).promise;
       ctx.fillStyle = `rgb(${fill.map((v) => v * 255).join(",")})`;
       for (const b of boxes) { const [ax, ay] = vp.convertToViewportPoint(b[0], b[1]), [bx, by] = vp.convertToViewportPoint(b[2], b[3]); ctx.fillRect(Math.floor(Math.min(ax, bx)), Math.floor(Math.min(ay, by)), Math.ceil(Math.abs(bx - ax)) + 1, Math.ceil(Math.abs(by - ay)) + 1); }
       return kit.encode(c, "image/jpeg", 0.92);
@@ -65,7 +65,7 @@ async function drawn(bytes: Uint8Array, scale = 2) {
     const p = await pdf.getPage(1), vp = p.getViewport({ scale });
     const c = kit.create(Math.round(vp.width), Math.round(vp.height)), ctx = c.getContext("2d");
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-    await p.render({ canvasContext: ctx, canvas: c, viewport: vp, intent: "print" }).promise;
+    await p.render({ canvasContext: ctx, canvas: c as never, viewport: vp, intent: "print" }).promise;
     return { grey: greyOf(c), w: c.width, h: c.height, vp };
   } finally {
     await pdf.loadingTask.destroy();
@@ -212,7 +212,7 @@ test("redacted words are cleaned from bookmarks, properties, XMP, tags, comments
   page.drawText("Patient: Amira Hassan", { x: 40, y: 200, size: 14, font: f });
   page.drawText("Seen on 3 March.", { x: 40, y: 150, size: 14, font: f });
   doc.setTitle("Notes on Amira Hassan");
-  doc.getInfoDict().set(PDFName.of("Author"), PDFString.of("AMIRA  hassan's doctor"));
+  (doc as any).getInfoDict().set(PDFName.of("Author"), PDFString.of("AMIRA  hassan's doctor"));
   doc.setSubject("Clinic");
   const target = ctx.register(ctx.obj([page.ref, PDFName.of("XYZ"), null, null, null]));
   const outlines = ctx.nextRef(), item = ctx.nextRef();
@@ -245,7 +245,7 @@ test("redacted words are cleaned from bookmarks, properties, XMP, tags, comments
   const out = await PDFDocument.load(r.bytes);
   assert.equal(out.getTitle(), "Notes on ████████████", "the same length, the rest of the title kept");
   assert.equal(out.getSubject(), "Clinic");
-  assert.match((out.getInfoDict().lookup(PDFName.of("Author")) as PDFHexString).decodeText(), /^█{13}'s doctor$/, "across case and doubled spaces");
+  assert.match(((out as any).getInfoDict().lookup(PDFName.of("Author")) as PDFHexString).decodeText(), /^█{13}'s doctor$/, "across case and doubled spaces");
   // The XMP is still XML, its markup and entities intact.
   const meta = all.match(/<\?xpacket begin="﻿"[\s\S]*?end="w"\?>/)![0];
   assert.match(meta, /pdf:Keywords="█{12}; clinic"/);

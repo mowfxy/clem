@@ -5,7 +5,7 @@
 // (core/telegram/thread.ts). Once paired, it says so in one plain message (TELEGRAM_INTRO), once. It pulls what the paired chat sent from the Worker's inbox, answers it (typing while it works), sends CMS files, and
 // is the notifier's Telegram channel: what Clem says by itself arrives as plain messages with no buttons, and the
 // person steers it in words. Taps on buttons of older messages still run through the same appliers. No electron here.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { TG_FILE_LIMIT } from "../../core/telegram/pairing.ts";
 import { cardsIn } from "../../core/guc/cards.ts";
@@ -33,6 +33,8 @@ export let SEND_RETRY_MS = 3000;
 export const setSendRetry = (ms: number) => { SEND_RETRY_MS = ms; };
 /** How often someone not let in yet is looked up in the background: there is nothing to pull, so rarely. */
 const WAITING_MS = 15 * 60_000;
+/** Said when Clem stopped (an update, a restart) while answering a message. */
+export const LOST = "Clem restarted while answering your last message. Send it again if you didn't get an answer.";
 const errorText = (e: unknown) => String((e as Error)?.message || e);
 
 export class TelegramRelay {
@@ -105,7 +107,20 @@ export class TelegramRelay {
   }
 
   // ---------- The inbox ----------
+  /** The VPS, out of this PC's reach, still answers Telegram (vps/manager.ts): this PC runs Clem's jobs meanwhile but
+   *  neither reads the inbox nor sends there. Let go, it starts at once if this engine wanted to. */
+  held = false; private wanted = false;
+  hold(on: boolean) {
+    if (on === this.held) return;
+    this.held = on;
+    if (on) { const was = this.wanted || !this.stopped; void this.stop(); this.wanted = was; }
+    else if (this.wanted) this.start();
+  }
+  /** Whether this engine reads the inbox now. */
+  get reading() { return !this.stopped; }
   start() {
+    this.wanted = true;
+    if (this.held) return;
     if (!this.host.account || !this.stopped) return;
     this.stopped = false; this.leaving = false;
     // A loop a stop is still waiting on (it finishes the answer under way) ends there: a start meanwhile begins its own
@@ -132,7 +147,7 @@ export class TelegramRelay {
   }
   /** Stops pulling. A message being answered is finished; what was pulled and not started goes back at once
    *  (/telegram/release), so the other side (the PC or the VPS, whichever runs Clem now) answers it, never both. */
-  async stop() { this.stopped = true; this.leaving = true; this.abort?.abort(); await this.loop?.catch(() => {}); }
+  async stop() { this.wanted = false; this.stopped = true; this.leaving = true; this.abort?.abort(); await this.loop?.catch(() => {}); }
   /** Pulled and not yet acknowledged: kept leased to this engine while it answers (the typing call holds them). */
   private holding = new Set<string>();
   private leaving = false;
@@ -153,8 +168,14 @@ export class TelegramRelay {
       for (let n = 0; n < items.length; n++) {
         const item = items[n];
         if (this.leaving) { await this.call("/telegram/release", { ids: items.slice(n).map((i) => i.id) }).catch(() => {}); break; }
-        const fresh = await this.db.query("insert into telegram_seen (owner_id, id) values ($1, $2) on conflict do nothing returning 1", [this.owner, item.id]);
-        if (fresh.length) await this.handle(item).catch((e) => this.host.log("warn", "[telegram] " + errorText(e)));
+        const fresh = await this.db.query("insert into telegram_seen (owner_id, id, answered) values ($1, $2, false) on conflict do nothing returning 1", [this.owner, item.id]);
+        // Started before and never finished: Clem stopped while answering it. It is not done twice (it may have set or
+        // sent something), and never dropped in silence.
+        const lost = !fresh.length && (await this.db.query("select 1 from telegram_seen where owner_id = $1 and id = $2 and not answered", [this.owner, item.id])).length > 0;
+        if (fresh.length || lost) {
+          await (lost ? this.say(LOST) : this.handle(item)).catch((e) => this.host.log("warn", "[telegram] " + errorText(e)));
+          await this.db.query("update telegram_seen set answered = true where owner_id = $1 and id = $2", [this.owner, item.id]);
+        }
         await this.call("/telegram/ack", { ids: [item.id] }).catch((e) => this.host.log("warn", "[telegram] ack: " + errorText(e)));
         this.holding.delete(item.id);
       }
@@ -185,13 +206,8 @@ export class TelegramRelay {
     } finally { done = true; wake(); await typing; }
     if (failed) return this.say(failed);
     const answered = Date.now();
-    // The answer is in the main thread already: a send that fails is tried once more, never dropped silently.
-    try { await this.post(text); }
-    catch (e) {
-      this.host.log("warn", "[telegram] send: " + errorText(e) + "; trying again");
-      await new Promise<void>((r) => { const t = setTimeout(r, SEND_RETRY_MS); t.unref?.(); });
-      await this.post(text);
-    }
+    // The answer is in the main thread already: a message of it that fails to send is tried once more (send below).
+    await this.post(text, { retry: true });
     // Where the time went, in milliseconds only: waiting in the inbox (from when Clem's server got it), the answer, the send.
     const sent = Date.now();
     this.host.log("info", `[telegram] replied in ${sent - (sentAt && sentAt <= began ? sentAt : began)} ms: inbox ${sentAt && sentAt <= began ? began - sentAt : "?"} ms, answer ${answered - began} ms, send ${sent - answered} ms`);
@@ -220,12 +236,23 @@ export class TelegramRelay {
     await this.db.query("insert into telegram_buttons (owner_id, token, tap) values ($1, $2, $3)", [this.owner, token, tap]);
     return token;
   }
-  async send(messages: TgMessage[]) {
+  /** `retry`: a message that fails is tried once more, on its own, so what already arrived is never sent again. `key`
+   *  names what is sent (one per message): the same key again is the same message, so a send that timed out after
+   *  Telegram had it isn't repeated (cloudflare/telegram.js; a server without it ignores the key). */
+  async send(messages: TgMessage[], o: { retry?: boolean; key?: string } = {}) {
     // Old buttons are cleared beside the send, never before it: the person waits for the message, not for this.
     if (messages.length) void this.db.query("delete from telegram_buttons where owner_id = $1 and created_at < now() - interval '30 days'", [this.owner]).catch(() => {});
-    for (const m of messages) {
+    const base = o.key ? createHash("sha256").update(o.key).digest("hex").slice(0, 32) : randomBytes(16).toString("hex");
+    for (const [i, m] of messages.entries()) {
       const buttons = await Promise.all(m.buttons.slice(0, 12).map((row) => Promise.all(row.slice(0, 4).map(async (b: Button) => ({ text: b.text.slice(0, 64), data: "b:" + await this.token(b.tap) })))));
-      await this.call("/telegram/send", { html: m.html, ...(buttons.length ? { buttons } : {}) });
+      const body = { html: m.html, ...(buttons.length ? { buttons } : {}), key: `${base}-${i}` };
+      try { await this.call("/telegram/send", body); }
+      catch (e) {
+        if (!o.retry) throw e;
+        this.host.log("warn", "[telegram] send: " + errorText(e) + "; trying again");
+        await new Promise<void>((r) => { const t = setTimeout(r, SEND_RETRY_MS); t.unref?.(); });
+        await this.call("/telegram/send", body);
+      }
     }
   }
   say(text: string) { return this.send([{ html: text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"), buttons: [] }]); }
@@ -236,18 +263,18 @@ export class TelegramRelay {
     return this.names;
   }
   /** Clem's answer (Markdown with clem-cards): its text, then each card (organizer cards as text, without buttons). */
-  async reply(content: string) {
+  async reply(content: string, o: { retry?: boolean; key?: string } = {}) {
     const names = await this.context();
-    await this.send(replyMessages(content, { name: (id) => (id ? names.get(id) : undefined) }));
+    await this.send(replyMessages(content, { name: (id) => (id ? names.get(id) : undefined) }), o);
   }
   /** The notifier's Telegram channel. What Clem says by itself is a plain message, as in the app: its words, no
    *  buttons (the person answers in words). Only the password notice, a security flow, keeps its card. */
-  async deliver(n: { title: string; body: string; cards?: string; open?: { route?: string; chat?: string; message?: string } }) {
-    if (n.cards && cardsIn(n.cards).some((c) => c.type === "guc_password")) return this.reply(n.cards);
-    return this.send([plainMessage(n.title === "Clem" || !n.title ? n.body : `${n.title}: ${n.body}`)]);
+  async deliver(n: { title: string; body: string; cards?: string; open?: { route?: string; chat?: string; message?: string }; key?: string }) {
+    if (n.cards && cardsIn(n.cards).some((c) => c.type === "guc_password")) return this.reply(n.cards, { key: n.key });
+    return this.send([plainMessage(n.title === "Clem" || !n.title ? n.body : `${n.title}: ${n.body}`)], { key: n.key });
   }
   /** An answer as Telegram messages: its text (split at paragraphs when long), cards as text. Telegram makes no files. */
-  async post(text: string) { await this.reply(text); }
+  async post(text: string, o: { retry?: boolean } = {}) { await this.reply(text, o); }
   private async upload(name: string, type: string, bytes: Uint8Array, caption?: string) {
     const form = new FormData();
     form.set("file", new Blob([new Uint8Array(bytes)], { type: type || "application/octet-stream" }), name);

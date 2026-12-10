@@ -107,6 +107,12 @@ function readCollection(db: DatabaseSync, zip: Record<string, Uint8Array>, fileN
   const pictures = new Set<string>(), cards: ImportedCard[] = [], deckCount = new Map<string, number>();
   let unmapped = 0, empty = 0, dropped = 0;
   const clozeSeen = new Set<string>();
+  // A sub-deck goes by its own name ("Bio::Week 1" is "Week 1"), unless another has the same: then by its whole path, so
+  // two subjects' weeks never become one set.
+  const used = new Set(rows.map((r) => String(r.did))), path = (id: string) => (decks.get(id) || "Default").split("::").map((p) => p.trim()).filter(Boolean);
+  const leaves = new Map<string, Set<string>>();
+  for (const id of used) { const p = path(id), leaf = (p.at(-1) || "Default").toLowerCase(); leaves.set(leaf, (leaves.get(leaf) || new Set()).add(p.join("::"))); }
+  const deckName = new Map([...used].map((id) => { const p = path(id), leaf = p.at(-1) || "Default"; return [id, leaves.get(leaf.toLowerCase())!.size > 1 ? p.join(" / ") : leaf]; }));
   for (const card of rows) {
     if (cards.length >= MAX_CARDS) { dropped++; continue; }
     const note = notes.get(String(card.nid)), model = note && models.get(note.mid);
@@ -129,7 +135,7 @@ function readCollection(db: DatabaseSync, zip: Record<string, Uint8Array>, fileN
     }
     const question = ankiText(qHtml, pictures).slice(0, MAX_SIDE), answer = ankiText(model.cloze ? aHtml : answerOnly(aHtml, qHtml), pictures).slice(0, MAX_SIDE);
     if (!question || !answer) { empty++; continue; }
-    const deck = (decks.get(String(card.did)) || "Default").split("::").at(-1)!.trim() || "Default";
+    const deck = deckName.get(String(card.did)) || "Default";
     deckCount.set(deck, (deckCount.get(deck) || 0) + 1);
     const state = ankiState(card, Number(col.crt), lastReview.get(String(card.id)));
     if (!state && card.reps > 0 && card.type !== 0) unmapped++;

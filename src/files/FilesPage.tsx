@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Space, StoredFile } from "../../core/types";
 import { Icon } from "../Icons";
 import { YouTubeLogo } from "../BrandLogos";
@@ -15,6 +15,8 @@ import "./files-page.css";
 
 type Sort = "newest" | "oldest" | "name" | "size";
 type View = "list" | "grid";
+/** Files drawn at once; more come as the list is scrolled. */
+const PAGE = 120;
 const remembered = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => { try { const v = localStorage.getItem(key) as T; return allowed.includes(v) ? v : fallback; } catch { return fallback; } };
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch {} };
 const when = (f: StoredFile) => f.updated || f.created;
@@ -71,6 +73,18 @@ export function FilesPage({ files, spaces, folders, actions }: { files: StoredFi
     for (const f of shown) { const label = period(when(f)); const last = out[out.length - 1]; if (last?.label === label) last.files.push(f); else out.push({ label, files: [f] }); }
     return out;
   }, [shown, sort]);
+  // A semester of files is drawn a screenful at a time: the rest follow as the end of the list comes near.
+  const [limit, setLimit] = useState(PAGE);
+  useEffect(() => setLimit(PAGE), [q, sort, shownKind, shownPlace, view]);
+  const end = useRef<HTMLDivElement>(null), more = shown.length > limit;
+  useEffect(() => {
+    if (!more || !end.current) return;
+    const seen = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) setLimit((n) => n + PAGE); }, { rootMargin: "800px" });
+    seen.observe(end.current);
+    return () => seen.disconnect();
+  }, [more, limit]);
+  let room = limit;
+  const drawn = groups.map((g) => { const files = g.files.slice(0, Math.max(0, room)); room -= g.files.length; return { label: g.label, total: g.files.length, files }; });
 
   const rename = (f: StoredFile, name: string) => { setRenaming(null); actions.onRename(f, f.video && !/\.md$/i.test(name) ? name + ".md" : name); };
   const meta = (f: StoredFile) => <>
@@ -117,8 +131,8 @@ export function FilesPage({ files, spaces, folders, actions }: { files: StoredFi
         {kinds.filter((k) => counts.has(k.id)).map((k) => <button type="button" key={k.id} aria-pressed={shownKind === k.id} onClick={() => setKind(k.id)}>{k.id === "video" && <YouTubeLogo size={13} />}{k.label}<small>{counts.get(k.id)}</small></button>)}
       </div>}
       {!shown.length && <p className="files-none" role="status">No files match{q ? ` “${query.trim()}”` : ""}{shownKind !== "all" ? ` in ${kinds.find((k) => k.id === shownKind)?.label}` : ""}.<button type="button" onClick={() => { setQuery(""); setKind("all"); setPlace("all"); }}>Show all files</button></p>}
-      {groups.filter((g) => g.files.length).map((g) => <section key={g.label || "all"} className="fx-group" aria-label={g.label || "Files"}>
-        {g.label && <h2 className="fx-group-title">{g.label}<span>{g.files.length}</span></h2>}
+      {drawn.filter((g) => g.files.length).map((g) => <section key={g.label || "all"} className="fx-group" aria-label={g.label || "Files"}>
+        {g.label && <h2 className="fx-group-title">{g.label}<span>{g.total}</span></h2>}
         {view === "list" ? <div className="fx-list">
           {g.files.map((f) => <div className={`fx-row${f.video ? " is-video" : ""}`} key={f.id}>
             <button className="fx-lead" tabIndex={-1} aria-hidden="true" onClick={() => actions.onOpen(f)}>{f.video ? <VideoThumb id={f.video.id} duration={durationLabel(f.video.durationSec)} /> : <FileGlyph file={f} size={32} />}</button>
@@ -133,6 +147,7 @@ export function FilesPage({ files, spaces, folders, actions }: { files: StoredFi
           </article>)}
         </div>}
       </section>)}
+      {more && <div ref={end} className="fx-more" aria-hidden="true" />}
     </>}
     {!files.length && <EmptyState scene="folder" line="No files yet. Upload a file, or save a YouTube video to ask Clem about.">
       <button className="lib-btn" onClick={actions.onSaveVideo}><YouTubeLogo size={16} />Save from YouTube</button>
