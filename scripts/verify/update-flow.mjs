@@ -18,7 +18,7 @@ assert.match(latest, new RegExp(`version: ${pkg.version.replace(/\./g, "\.")}`),
 const sha512 = latest.match(/^sha512: (.+)$/m)[1], size = (await stat(join(release, installer))).size;
 // The feed is signed with the release key, like a real release (scripts/sign-update.mjs).
 const key = await readFile(process.env.CLEM_UPDATE_KEY || join(homedir(), ".clem", "update-signing-key.pem"), "utf8");
-const feed = (hash, signed = true) => `version: 0.3.0-preview.999\nfiles:\n  - url: ${installer}\n    sha512: ${hash}\n    size: ${size}\npath: ${installer}\nsha512: ${hash}\nreleaseDate: '${new Date().toISOString()}'\n${signed ? `clemSignature: ${signUpdate(key, "0.3.0-preview.999", hash)}\n` : ""}`;
+const feed = (hash, signed = true) => `version: 99.0.0\nfiles:\n  - url: ${installer}\n    sha512: ${hash}\n    size: ${size}\npath: ${installer}\nsha512: ${hash}\nreleaseDate: '${new Date().toISOString()}'\n${signed ? `clemSignature: ${signUpdate(key, "99.0.0", hash)}\n` : ""}`;
 let served = feed("A".repeat(86) + "==");
 const server = createServer((req, res) => {
   const name = decodeURIComponent(new URL(req.url, "http://x").pathname.slice(1));
@@ -64,7 +64,7 @@ try {
   await page.evaluate(() => window.clemDesktop.update({ op: "check" }));
   const seen = new Set();
   const ready = await until((s) => { seen.add(s.phase); return s.phase === "ready"; });
-  assert.equal(ready.next, "0.3.0-preview.999");
+  assert.equal(ready.next, "99.0.0");
   console.log("Downloaded and verified:", JSON.stringify(ready), "phases seen:", [...seen].join(", "));
   // Switching automatic updates off and on is kept. It ends off: quitting with an update waiting would otherwise
   // install it over the Clem on this PC.

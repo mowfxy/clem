@@ -1,20 +1,24 @@
 # Production status
 
-## Current release: Clem 0.3.71 for Windows
+## Current release: Clem 0.3.73 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.3.71**, released 5 December 2026 (commit `1e47d82`) |
+| Version | **0.3.73**, released 10 December 2026 (commit `1b2b596`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.3.71.exe`, 255.5 MB, SHA-256 `e8a658e295f38af7b563a7a87073e063cb01644735fe60677d4353fae67a0391` |
+| Installer | `Clem-Setup-0.3.73.exe`, 247.4 MB, SHA-256 `15154169bd996224c7b3f611f3e8e46c4db2996a97d054ff3b5ae7fda9333198` |
 | Signing | **Not signed.** Windows SmartScreen shows a publisher warning |
-| Updates | Installed copies update themselves from the release's `latest.yml` (version and SHA-512 checked before installing) |
+| Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
 
-**Changes since 0.3.66:** Gemini no longer sends half of an emoji, which made every request fail with "Internal error" (0.3.71); Gemini says what went wrong instead of "busy" and replaces a stuck agent (0.3.70); Grade planner notes are one per part and each can be undone on its own (0.3.69); a closed sidebar gives the page the whole window (0.3.68); subject memory works as well as the main thread's (0.3.67).
+**Changes since 0.3.71:** fixes from a full review of the engine, study tools, documents, chat, interface, security and release steps (0.3.73); signed updates, memory quality, notifications and VPS sync, reply selection (0.3.72).
 
-**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. From the release after 0.3.71, also the Windows app packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
+**Waiting:** the account Worker's changes since 2 December (email two-step enforced on the server, limits on Telegram pairing codes and usage reports) are not deployed. `FILE_GATE_SECRET` must be set on it first, or people who use email two-step are locked out; then `npm run db:telegram` and `npm run deploy:accounts`.
+
+**Checked by hand for 0.3.73:** the packaged app starts; it refuses a tampered and an unsigned update and accepts a signed one (`scripts/verify/update-flow.mjs`); 0.3.72 and 0.3.73 read the same deadlines, grades and reminders from a copy of a real account. 33 of the 74 checks run from `scripts/verify` fail the same way on 0.3.72 and 0.3.73, many because they type into a message box Home no longer has; they need updating.
+
+**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
 
 **Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
 
