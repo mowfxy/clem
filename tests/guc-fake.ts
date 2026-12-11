@@ -21,6 +21,8 @@ export function fakeGuc(pages: Record<string, FakePage>, o: { password?: string;
     if (c.password !== (o.password ?? "secret") || (o.domain !== undefined && c.domain !== o.domain)) return { status: 401, headers: {}, body: "<h1>401 - Unauthorized: Access is denied due to invalid credentials.</h1>" };
     const file = o.files?.[r.url];
     if (r.method === "HEAD") return file ? { status: 200, headers: { "content-length": String(file.length) }, body: "" } : { status: 404, headers: {}, body: "" };
+    // A mail attachment is asked for as bytes too, but of the mail server, which answers by what was asked.
+    if (r.binary && r.url === EWS_URL) { const page = pages[r.url]; return { status: 200, headers: {}, body: "", bytes: new TextEncoder().encode(typeof page === "function" ? page(r) : page) }; }
     if (r.binary) return file ? { status: 200, headers: { "content-type": "application/pdf" }, body: "", bytes: file } : { status: 404, headers: {}, body: "", bytes: new Uint8Array() };
     // The transcript's 2024-2025 year, posted back, is a year before the student started: its dropdown and no semesters.
     if (r.url === urls.transcript && r.method === "POST" && Object.values(r.form || {}).includes("2024"))
@@ -113,6 +115,53 @@ export function fakeEws(inbox: { id: string; subject: string; from: string; at: 
       return env(`<m:UpdateItemResponse xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages"><m:ResponseMessages><m:UpdateItemResponseMessage ResponseClass="${code === "NoError" ? "Success" : "Error"}"><m:ResponseCode>${code}</m:ResponseCode></m:UpdateItemResponseMessage></m:ResponseMessages></m:UpdateItemResponse>`);
     }
     return env(`<s:Fault><faultstring>not allowed</faultstring></s:Fault>`);
+  };
+}
+
+export type BoxMail = { id: string; subject: string; from: string; at: string; html?: string; body?: string; read?: boolean; preview?: string; files?: { id: string; name: string; type: string; data: string; cid?: string; mail?: boolean }[] };
+/** The same Exchange with what the Mail tab asks of it (core/guc/mailbox.ts): folders, 50 a page, search, HTML bodies,
+ *  attachments and "mark all". Everything else is fakeEws's, over the same messages. `folders`: the other folders' mail.
+ *  `old`: a server without previews and without MarkAllItemsAsRead. `ops` logs each operation. */
+export function fakeMailbox(inbox: BoxMail[], o: { folders?: Record<string, BoxMail[]>; old?: boolean; refuse?: boolean; updates?: string[]; ops?: string[] } = {}): FakePage {
+  const basic = fakeEws(inbox, o) as (r: HttpRequest) => string;
+  const x = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const ns = 'xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"';
+  const env = (op: string, inner: string, code = "NoError") => `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><m:${op}Response ${ns}><m:ResponseMessages><m:${op}ResponseMessage><m:ResponseCode>${code}</m:ResponseCode>${inner}</m:${op}ResponseMessage></m:ResponseMessages></m:${op}Response></s:Body></s:Envelope>`;
+  const box = (f: string) => (f === "inbox" ? inbox : o.folders?.[f] || []);
+  const everything = () => [...inbox, ...Object.values(o.folders || {}).flat()];
+  const person = (n: string) => `<t:Mailbox><t:Name>${x(n)}</t:Name><t:EmailAddress>${x(n.toLowerCase().replace(/\s+/g, "."))}@guc.edu.eg</t:EmailAddress></t:Mailbox>`;
+  return (r) => {
+    const op = /messages\/(\w+)$/.exec(r.headers?.SOAPAction || "")?.[1] || "", body = r.body || "";
+    o.ops?.push(op);
+    const folder = /FolderId Id="([^"]+)"/.exec(body)?.[1] || "inbox";
+    if (op === "FindFolder") return env(op, `<m:RootFolder><t:Folders>${[["inbox", "IPF.Note"], ...Object.keys(o.folders || {}).map((f) => [f, "IPF.Note"]), ["calendar", "IPF.Appointment"]].map(([f, c]) => `<t:Folder><t:FolderId Id="${f === "inbox" ? "AAinbox" : f}"/><t:FolderClass>${c}</t:FolderClass><t:DisplayName>${f}</t:DisplayName><t:TotalCount>${box(f).length}</t:TotalCount><t:UnreadCount>${box(f).filter((m) => !m.read).length}</t:UnreadCount><t:DistinguishedFolderId>${f}</t:DistinguishedFolderId></t:Folder>`).join("")}</t:Folders></m:RootFolder>`);
+    if (op === "FindItem" && /MaxEntriesReturned="50"/.test(body)) {
+      if (o.old && /item:Preview/.test(body)) return env(op, "", "ErrorInvalidPropertyRequest");
+      const q = /<m:QueryString>([^<]*)</.exec(body)?.[1].toLowerCase(), offset = Number(/Offset="(\d+)"/.exec(body)?.[1] || 0);
+      const list = [...box(folder)].sort((a, b) => b.at.localeCompare(a.at)).filter((m) => (!/<m:Restriction>/.test(body) || !m.read) && (!q || `${m.subject} ${m.from} ${m.html || m.body || ""}`.toLowerCase().includes(q)));
+      const page = list.slice(offset, offset + 50);
+      return env(op, `<m:RootFolder IndexedPagingOffset="${offset + page.length}" TotalItemsInView="${list.length}" IncludesLastItemInRange="${offset + page.length >= list.length}"><t:Items>${page.map((m) => `<t:Message><t:ItemId Id="${m.id}" ChangeKey="x"/><t:Subject>${x(m.subject)}</t:Subject><t:DateTimeReceived>${m.at}</t:DateTimeReceived><t:HasAttachments>${!!m.files?.some((f) => !f.cid)}</t:HasAttachments>${/item:Preview/.test(body) ? `<t:Preview>${x(m.preview ?? m.body ?? "")}</t:Preview>` : ""}<t:DisplayTo>Student Name</t:DisplayTo><t:From>${person(m.from)}</t:From><t:IsRead>${!!m.read}</t:IsRead></t:Message>`).join("")}</t:Items></m:RootFolder>`);
+    }
+    if (op === "GetItem" && /<t:BodyType>HTML</.test(body)) {
+      const m = everything().find((y) => y.id === /ItemId Id="([^"]+)"/.exec(body)?.[1]);
+      if (!m) return env(op, "", "ErrorItemNotFound");
+      return env(op, `<m:Items><t:Message><t:ItemId Id="${m.id}" ChangeKey="x"/><t:Subject>${x(m.subject)}</t:Subject><t:Body BodyType="HTML">${x(m.html ?? `<html><body>${m.body || ""}</body></html>`)}</t:Body>${m.files?.length ? `<t:Attachments>${m.files.map((f) => f.mail ? `<t:ItemAttachment><t:AttachmentId Id="${f.id}"/><t:Name>${x(f.name)}</t:Name><t:Size>900</t:Size></t:ItemAttachment>` : `<t:FileAttachment><t:AttachmentId Id="${f.id}"/><t:Name>${x(f.name)}</t:Name><t:ContentType>${f.type}</t:ContentType>${f.cid ? `<t:ContentId>${f.cid}</t:ContentId>` : ""}<t:Size>${Math.round(f.data.length * 0.75)}</t:Size></t:FileAttachment>`).join("")}</t:Attachments>` : ""}<t:DateTimeReceived>${m.at}</t:DateTimeReceived><t:ToRecipients>${person("Student Name")}</t:ToRecipients><t:From>${person(m.from)}</t:From><t:IsRead>${!!m.read}</t:IsRead></t:Message></m:Items>`);
+    }
+    if (op === "GetAttachment") {
+      const files = everything().flatMap((m) => m.files || []).filter((f) => body.includes(`Id="${f.id}"`));
+      return files.length ? env(op, `<m:Attachments>${files.map((f) => f.mail ? `<t:ItemAttachment><t:AttachmentId Id="${f.id}"/><t:Name>${x(f.name)}</t:Name><t:Message><t:MimeContent CharacterSet="UTF-8">${f.data}</t:MimeContent></t:Message></t:ItemAttachment>` : `<t:FileAttachment><t:AttachmentId Id="${f.id}"/><t:Name>${x(f.name)}</t:Name><t:ContentType>${f.type}</t:ContentType><t:Content>${f.data}</t:Content></t:FileAttachment>`).join("")}</m:Attachments>`) : env(op, "", "ErrorItemNotFound");
+    }
+    if (op === "MarkAllItemsAsRead") {
+      if (o.old) return env(op, "", "ErrorInvalidOperation");
+      for (const m of box(folder)) m.read = true;
+      return env(op, "");
+    }
+    if (op === "UpdateItem" && (body.match(/<t:ItemChange>/g) || []).length > 1) {
+      o.updates?.push(body);
+      for (const [, id] of body.matchAll(/ItemId Id="([^"]+)"/g)) everything().find((m) => m.id === id)!.read = true;
+      return env(op, "");
+    }
+    return basic(r);
   };
 }
 

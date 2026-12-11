@@ -2,7 +2,7 @@
 // database. Every tab draws its cached copy on the first frame and refreshes behind it (src/guc/useGuc.ts).
 import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { attendanceName, dueGroup, hubPath, markText, relativeDue, weekGrid, weekLabel, weekStart, addDays, type HubAnnouncement, type HubCourse, type HubDeadline, type HubGrade, type HubHit, type HubMail, type HubTerm, type HubMaterial, type HubMaterials, type HubOverview, type HubRoute, type HubSchedule, type HubTab, type Page } from "../../core/guc/hub";
+import { attendanceName, dueGroup, hubPath, markText, relativeDue, weekGrid, weekLabel, weekStart, addDays, type HubAnnouncement, type HubCourse, type HubDeadline, type HubGrade, type HubHit, type HubTerm, type HubMaterial, type HubMaterials, type HubOverview, type HubRoute, type HubSchedule, type HubTab, type Page } from "../../core/guc/hub";
 import type { GucProgress } from "../../core/guc/types";
 import { sameCode } from "../../core/guc/codes";
 import { matchSubject } from "../../core/guc/match";
@@ -18,6 +18,7 @@ import { gucAsk, gucCache, gucPatch, gucPrefetch, useGuc } from "./useGuc";
 import { PasswordBanner } from "./GucPassword";
 import { PASSWORD_ROUTE } from "../../core/guc/password";
 import { GradePlanner } from "./GradePlanner";
+import { Mail } from "./Mailbox";
 import "../library.css";
 import "./guc.css";
 
@@ -32,7 +33,7 @@ const ago = (t?: number) => { if (!t) return "Not synced yet"; const m = Math.ro
 const asFile = (m: { id: string; name: string; type: string; firstSeen?: number }): StoredFile => ({ id: "guc_" + m.id, name: m.name, type: m.type, size: 0, created: m.firstSeen || Date.now(), spaceId: null, remote: true });
 
 function useNow(every = 60_000) { const [now, setNow] = useState(Date.now()); useEffect(() => { const t = setInterval(() => setNow(Date.now()), every); return () => clearInterval(t); }, [every]); return now; }
-function scrollerOf(node: Element | null): HTMLElement | null {
+export function scrollerOf(node: Element | null): HTMLElement | null {
   for (let el = node?.parentElement; el; el = el.parentElement) if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) return el;
   return (document.scrollingElement as HTMLElement | null) ?? null;
 }
@@ -61,7 +62,7 @@ export class PanelGuard extends Component<{ children: ReactNode; onConnect: () =
 }
 
 /** Rows in the page's own scroll, only the ones near the view mounted. */
-function VList<T>({ items, keyOf, estimate, render, onEnd, scrollTo, label }: { items: T[]; keyOf: (t: T) => string; estimate: (t: T) => number; render: (t: T, i: number) => ReactNode; onEnd?: () => void; scrollTo?: number; label?: string }) {
+export function VList<T>({ items, keyOf, estimate, render, onEnd, scrollTo, label }: { items: T[]; keyOf: (t: T) => string; estimate: (t: T) => number; render: (t: T, i: number) => ReactNode; onEnd?: () => void; scrollTo?: number; label?: string }) {
   const list = useRef<HTMLDivElement>(null), scroller = useRef<HTMLElement | null>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => { const el = (scroller.current = scrollerOf(list.current)); if (el && list.current) setMargin(Math.round(list.current.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop)); }, []);
@@ -137,7 +138,7 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
         : route.tab === "planner" ? <GradePlanner focus={route.id} onConnect={onConnect} actions={actions} />
         : route.tab === "attendance" ? <Attendance onConnect={onConnect} />
         : route.tab === "exams" ? <Deadlines onConnect={onConnect} />
-        : route.tab === "mail" ? <Mail onConnect={onConnect} />
+        : route.tab === "mail" ? <Mail onConnect={onConnect} onOpenFile={onOpenFile} onToast={onToast} />
         : <Deadlines focus={route.id} onConnect={onConnect} />}
     </PanelGuard></section>
   </div>;
@@ -152,7 +153,7 @@ function prefetchTab(tab: HubTab) {
   else if (tab === "planner") gucPrefetch({ action: "gucGradePlans" });
   else if (tab === "attendance") gucPrefetch({ action: "gucTerm" });
   else if (tab === "exams") gucPrefetch({ action: "gucDeadlines" });
-  else if (tab === "mail") gucPrefetch({ action: "gucMail" });
+  else if (tab === "mail") return; // read live when opened (src/guc/Mailbox.tsx)
   else gucPrefetch({ action: "gucDeadlines" });
 }
 
@@ -395,7 +396,7 @@ export function Grades({ onConnect, courseKey }: { onConnect: () => void; course
   })}</>;
 }
 
-// ---------- This term (CheckGrade), exam seats and mail ----------
+// ---------- This term (CheckGrade) and attendance ----------
 /** Midterms and coursework from the portal's CheckGrade page, above the transcript. Nothing posted yet: nothing shown. */
 export function ThisTerm({ onConnect, code }: { onConnect: () => void; code?: string }) {
   const term = useGuc<HubTerm>({ action: "gucTerm" });
@@ -464,41 +465,6 @@ function AttendanceSessions({ a }: { a: HubTerm["attendance"][number] }) {
   return <ol className="guc-att-sessions">{sorted.map(({ s, i }) => <li key={i} className={"is-" + s.status}>
     <span>{s.session || `Session ${i + 1}`}</span><b>{s.status === "absent" ? "Absent" : s.status === "excused" ? "Excused" : "Attended"}</b>
   </li>)}</ol>;
-}
-
-export function Mail({ onConnect }: { onConnect: () => void }) {
-  const mail = useGuc<HubMail>({ action: "gucMail" });
-  if (!mail.data) return mail.error ? <Problem message={mail.error} onRetry={() => void mail.reload()} onConnect={onConnect} /> : <Skeleton rows={5} />;
-  if (!mail.data.items.length) return <EmptyState scene="checklist" line={mail.data.missed ? "Clem couldn’t reach your GUC mail yet. It will try again in a few minutes." : "Your GUC Inbox will show here after the next check."} />;
-  const when = (iso: string) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""; };
-  return <ul className="guc-mail" aria-label="GUC mail">{mail.data.items.map((m) => <MailItem key={m.id} m={m} when={when} />)}<li className="guc-mail-note"><small>Opening a message here marks it read. Open Outlook to reply; Clem never sends, moves or deletes your mail.</small></li></ul>;
-}
-
-type OpenMail = { text: string; cut: boolean } | { error: string } | "loading";
-/** One message: its preview, and its whole text once opened (read from GUC then, kept only on screen). */
-function MailItem({ m, when }: { m: HubMail["items"][number]; when: (iso: string) => string }) {
-  const [open, setOpen] = useState<OpenMail | null>(null);
-  const toggle = () => {
-    if (open === "loading") return;
-    if (open) return setOpen(null);
-    setOpen("loading");
-    // Opening it marks it read (the engine does so on GUC and keeps it read itself): the list and the tab's count at once.
-    if (!m.read) {
-      gucPatch<HubMail>("gucMail", (d) => ({ ...d, items: d.items.map((x) => (x.id === m.id ? { ...x, read: true } : x)) }));
-      gucPatch<HubOverview>("gucOverview", (o) => ({ ...o, counts: { ...o.counts, mail: Math.max(0, (o.counts.mail ?? 0) - 1) } }));
-    }
-    gucAsk<{ text: string; cut: boolean }>({ action: "gucMailMessage", id: m.id }).then((r) => setOpen({ text: r.text, cut: r.cut }), (e) => { setOpen({ error: (e as Error)?.message || "Clem couldn’t open this message." }); if (!m.read) void gucCache.revalidateAll(); });
-  };
-  return <li className={(m.read ? "" : "is-unread") + (open ? " is-open" : "")}>
-    <button type="button" className="guc-mail-open" aria-expanded={!!open} onClick={toggle}>
-      <div className="guc-mail-head"><b>{m.from.replace(/\s*<[^>]+>$/, "")}</b><time>{when(m.received)}</time></div>
-      <strong>{m.subject}{m.attachments && <Icon name="attach" size={13} />}</strong>
-      {!open && m.preview && <p>{m.preview}</p>}
-    </button>
-    {open === "loading" ? <p className="guc-mail-body is-loading">Opening…</p>
-      : open && "error" in open ? <p className="guc-mail-body is-error">{open.error}</p>
-      : open ? <div className="guc-mail-body">{open.text || "This message has no text."}{open.cut && <small> (The message continues; open it in Outlook for the rest.)</small>}</div> : null}
-  </li>;
 }
 
 // ---------- Deadlines ----------

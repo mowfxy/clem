@@ -12,6 +12,8 @@ import { active, cronLines } from "../../core/guc/schedule-rules.ts";
 import { ALL_SUBJECTS, type InboxItem, type SettingsPatch, type SubjectView } from "../../core/guc/settings.ts";
 import { noStats, saveFiles, saveOne, type SaveStats } from "./check.ts";
 import { readMessage, type MailMessage } from "./guc-mail.ts";
+import { Mailbox } from "./mailbox.ts";
+import { mailId } from "../../core/guc/ews.ts";
 import { mirror, type MirrorResult } from "./drive-mirror.ts";
 import { DeviceStore, type FileStore } from "./storage.ts";
 import { extractText, textCache, type TextCacheOptions } from "./file-text.ts";
@@ -469,6 +471,19 @@ export class Engine {
     const { marked: _m, ...message } = await this.withReader((reader) => readMessage(reader, id, { markRead: o.markRead === true }));
     if (o.markRead === true) { await read.markMailOpened(this.db, this.owner, id); this.version++; }
     return message;
+  }
+
+  /** The Mail tab's live mailbox (desktop/engine/mailbox.ts), on the viewer's own connection so browsing never waits on
+   *  the AI's reads or the sync. Always from this PC, and nothing it reads is stored. */
+  readonly mailbox = new Mailbox((work) => this.withViewer(work));
+  /** Messages the person read in the Mail tab (Exchange ids, or the whole Inbox): the sync's own list shows them read
+   *  too, so the unread counts agree at once. Only the read mark changes. */
+  async mailSeen(opened: string[] | "inbox") {
+    const ids = opened === "inbox" ? undefined : new Set(opened.map(mailId));
+    const unread = (await this.mail()).items.filter((m) => !m.read && (!ids || ids.has(m.id)));
+    for (const m of unread) await read.markMailOpened(this.db, this.owner, m.id);
+    if (unread.length) this.version++;
+    return unread.length;
   }
 
   /** One CMS file the person asked for (guc.save), saved to their files under the course's linked subject, and, when

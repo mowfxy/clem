@@ -82,6 +82,8 @@ import type { EngineHost } from './engine/host';
 import { VpsManager } from './engine/vps/manager';
 import type { LocalBlobs, StorageRouter } from './engine/vps/router';
 import { RPC_METHODS } from './engine/vps/rpc';
+import { mailLink } from "../core/guc/mailbox";
+import { mailPictures } from "./mail-pictures";
 import { isVpsAction } from '../core/vps/tools';
 import { likelyNext, chatFiles } from '../core/vps/prefetch';
 import { runGucTool, runTelegramTool, type GucToolContext } from './engine/ai-tools';
@@ -1259,6 +1261,21 @@ void app.whenReady().then(async () => {
         return Response.json({ error: (error as Error).message || "This file could not be opened.", kind }, { status: kind === "auth" ? 401 : 502 });
       }
     }
+    // An attachment opened in the Mail tab: straight from the GUC mailbox, never written to disk.
+    const mailFile = /^\/api\/local\/guc\/mail-file\/([\w-]{1,1500})$/.exec(url.pathname);
+    if (request.method === "GET" && mailFile) {
+      try {
+        const user = await auth.user();
+        if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
+        if (request.headers.get("X-Clem-Owner") !== user.id) return Response.json({ error: "Account changed." }, { status: 409 });
+        if (!engines.has(user.id) && !await vault.read("guc-" + user.id, undefined)) return Response.json({ error: "Connect GUC first." }, { status: 409 });
+        const id = mailFile[1].replace(/-/g, "+").replace(/_/g, "/"), file = await (await engineFor(user.id)).mailbox.file(id + "=".repeat((4 - id.length % 4) % 4));
+        return new Response(new Uint8Array(Buffer.from(file.data, "base64")), { headers: { "Content-Type": /^[\w.+-]+\/[\w.+-]+$/.test(file.type) ? file.type : "application/octet-stream", "Cache-Control": "no-store" } });
+      } catch (error) {
+        const kind = (error as { kind?: string }).kind;
+        return Response.json({ error: (error as Error).message || "This attachment could not be opened.", kind }, { status: kind === "auth" ? 401 : 502 });
+      }
+    }
     if (url.pathname === "/api/models") {
       const user = await auth.user();
       // Every list comes from the provider itself (Codex's model/list, Claude Code's model handshake, grok models), so a model added to the person's plan shows up here without a Clem update.
@@ -2021,8 +2038,14 @@ void app.whenReady().then(async () => {
       }
       if (request.action === "gucDeadlines") return engine.deadlines();
       if (request.action === "gucTerm") return engine.term();
-      if (request.action === "gucMail") return engine.mail();
-      if (request.action === "gucMailMessage") return engine.mailMessage(request.id);
+      // The Mail tab. The read marks go to the engine the hub reads (the VPS worker's while it runs); one still on the
+      // previous version learns them from Exchange on its next check instead.
+      if (request.action === "gucMailFolders") return engine.mailbox.folders();
+      if (request.action === "gucMailPage") return engine.mailbox.page({ folder: request.folder, offset: request.offset, query: request.query });
+      if (request.action === "gucMailOpen") { const m = await engine.mailbox.open(request.id); if (m.opened) await engine.mailSeen([request.id]).catch(() => 0); return m; }
+      if (request.action === "gucMailReadAll") { await engine.mailbox.readAll(request.folder); if (request.folder === "inbox") await engine.mailSeen("inbox").catch(() => 0); return { ok: true }; }
+      if (request.action === "gucMailPictures") return mailPictures(request.urls);
+      if (request.action === "gucMailLink") { const to = mailLink(request.url); if (!to) throw Error("Clem opens only web and email links from a message."); await shell.openExternal(to); return { ok: true }; }
       if (request.action === "gucNow") return (await engine.status()).connected ? engine.now() : null;
       if (request.action === "gucFile") { const { path: _path, ...file } = await engine.file(request.materialId); return file; }
       if (request.action === "gucLinks") return engine.links();

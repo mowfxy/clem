@@ -286,26 +286,45 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 .guc-exam-seat small{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
 .guc-exam-seat b{font-size:15px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--ink)}
 
-/* Mail: sender and time, subject, a short preview; unread marked by weight and a dot. */
-.guc-mail{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-.guc-mail>li{display:grid;gap:3px;padding:10px 12px 10px 20px;border-radius:12px;position:relative}
-.guc-mail>li:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}
-.guc-mail>li.is-unread::before{content:"";position:absolute;left:7px;top:17px;width:6px;height:6px;border-radius:50%;background:var(--ember)}
-.guc-mail-head{display:flex;justify-content:space-between;gap:12px;font-size:12px;color:var(--muted)}
-.guc-mail-head b{font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.guc-mail-head time{flex:none;font-variant-numeric:tabular-nums}
-.guc-mail strong{display:flex;align-items:center;gap:6px;font-size:var(--text-s);font-weight:500;color:var(--ink)}
-.guc-mail .is-unread strong{font-weight:650}
-.guc-mail-open{all:unset;display:grid;gap:3px;cursor:pointer;min-width:0}
-.guc-mail-open:focus-visible{outline:2px solid var(--ember);outline-offset:4px;border-radius:6px}
-/* The row (its rounded card) is the only highlight: the global button:hover fill would draw a square box inside it. */
-.guc-mail>li .guc-mail-open:is(:hover,:focus,:active){background:none;box-shadow:none}
-.guc-mail>li:has(.guc-mail-open[aria-expanded=true]){background:color-mix(in srgb,var(--ink) 4%,transparent)}
-.guc-mail-body{margin:8px 0 2px;font-size:13px;line-height:1.55;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto;user-select:text}
-.guc-mail-body.is-loading,.guc-mail-body.is-error{color:var(--muted)}
-.guc-mail p{margin:0;font-size:12.5px;line-height:1.45;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.guc-mail>li.guc-mail-note{padding-top:14px}
-.guc-mail-note small{color:var(--muted);font-size:12px}
+/* Mail (src/guc/Mailbox.tsx). The list: sender and time, subject, a line of preview; unread marked by weight and a dot.
+   Rows are all one height, so the list keeps its place when a message is closed. */
+.guc-mail-tools{display:flex;align-items:center;gap:10px}
+.guc-mail-row{all:unset;box-sizing:border-box;display:grid;align-content:center;gap:3px;width:100%;height:76px;margin-bottom:2px;padding:0 14px 0 22px;border-radius:12px;position:relative;cursor:pointer}
+.guc-mail-row:is(:hover,:active){background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.guc-mail-row:focus-visible{outline:2px solid var(--ember);outline-offset:-2px}
+.guc-mail-row.is-unread::before{content:"";position:absolute;left:8px;top:14px;width:6px;height:6px;border-radius:50%;background:var(--ember)}
+.guc-mail-head{display:flex;justify-content:space-between;gap:12px;font-size:12px;line-height:1.35;color:var(--muted);min-width:0}
+.guc-mail-head b{font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.guc-mail-head time{flex:none}
+.guc-mail-row strong{display:flex;align-items:center;gap:6px;min-width:0;font-size:var(--text-s);line-height:1.35;font-weight:400;color:var(--ink)}
+.guc-mail-row strong span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.guc-mail-row strong .drawn-icon{flex:none;color:var(--muted)}
+.guc-mail-row.is-unread :is(strong,b){font-weight:650}
+.guc-mail-row small{min-height:1.4em;font-size:12.5px;line-height:1.4;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.guc-mail-more{margin:10px 0 0;text-align:center;font-size:12.5px;color:var(--muted)}
+/* One message: its head in Clem's type, its body on white paper. */
+.guc-message-back .drawn-icon{transform:scaleX(-1)}
+.guc-message header{display:grid;gap:6px;padding:2px 4px 16px;user-select:text}
+.guc-hub .guc-message h2{margin:0 0 4px;font:600 20px/1.3 var(--sans);letter-spacing:-.01em;color:var(--ink);overflow-wrap:anywhere}
+.guc-message header p{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;margin:0;font-size:13px;line-height:1.45;color:var(--muted)}
+.guc-message header b{font-weight:600;color:var(--ink)}
+.guc-message header time{margin-left:auto}
+.guc-message header .guc-message-people{display:grid;grid-template-columns:22px 1fr;font-size:12.5px}
+.guc-message-people button{all:unset;margin-left:5px;cursor:pointer;color:var(--ink);text-decoration:underline;text-underline-offset:2px}
+.guc-message-people button:focus-visible{outline:2px solid var(--ember);outline-offset:2px;border-radius:4px}
+.guc-message-files{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;padding:0 4px}
+.guc-message-files li{display:flex;align-items:center;max-width:100%;border-radius:11px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 12%,transparent);background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.guc-message-files li>button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:9px;min-width:0;height:42px;padding:0 4px 0 10px;border-radius:11px;cursor:pointer;font-size:13px;color:var(--ink)}
+.guc-message-files li>button:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.guc-message-files li>button:focus-visible{outline:2px solid var(--ember);outline-offset:-2px}
+.guc-message-files span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:320px}
+.guc-message-files small{flex:none;color:var(--muted);font-size:12px;padding-right:6px}
+.guc-message-files li>.guc-message-save{flex:none;width:38px;justify-content:center;padding:0;color:var(--muted)}
+.guc-message-files li>.guc-message-save:hover{color:var(--ink)}
+.guc-message-held{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 4px 14px;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.guc-message-held .lib-btn{flex:none}
+.guc-message-body{display:block;width:100%;border:0;border-radius:14px;background:#fff;color-scheme:light;box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 10%,transparent)}
+.guc-message-none{margin:8px 4px;color:var(--muted);font-size:13px}
 
 @media (max-width:640px){
   .guc-exam{grid-template-columns:1fr auto;gap:10px}

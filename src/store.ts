@@ -166,6 +166,12 @@ export async function getBlob(id: string) {
     if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || "This CMS file could not be opened.");
     return response.blob();
   }
+  // An attachment in the Mail tab ("mail_<its Exchange id>"): read from the GUC mailbox now, kept only while it is open.
+  if (desktop && id.startsWith("mail_")) {
+    const response = await fetch("/api/local/guc/mail-file/" + id.slice(5), { headers: { "X-Clem-Owner": namespace } });
+    if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || "This attachment could not be opened.");
+    return response.blob();
+  }
   if (desktop && id.startsWith("drive_")) {
     const response = await fetch("/api/drive/live/" + id.slice(6));
     if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || "This Drive file could not be opened.");
