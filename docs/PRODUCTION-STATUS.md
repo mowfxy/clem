@@ -1,22 +1,22 @@
 # Production status
 
-## Current release: Clem 0.3.73 for Windows
+## Current release: Clem 0.3.74 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.3.73**, released 10 December 2026 (commit `1b2b596`) |
+| Version | **0.3.74**, released 11 December 2026 (commit `5166d42`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.3.73.exe`, 247.4 MB, SHA-256 `15154169bd996224c7b3f611f3e8e46c4db2996a97d054ff3b5ae7fda9333198` |
+| Installer | `Clem-Setup-0.3.74.exe`, 247.4 MB, SHA-256 `be165b4d3d0e084e85201362d1de0c94658c8a4e2a19068e7ddc8464c47308c5` |
 | Signing | **Not signed.** Windows SmartScreen shows a publisher warning |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
 
-**Changes since 0.3.71:** fixes from a full review of the engine, study tools, documents, chat, interface, security and release steps (0.3.73); signed updates, memory quality, notifications and VPS sync, reply selection (0.3.72).
+**Changes since 0.3.71:** the Mail tab reads the live GUC mailbox (folders, search, messages as written, attachments, mark all as read) and unread replies get a pen line in the sidebar (0.3.74); fixes from a full review of the engine, study tools, documents, chat, interface, security and release steps (0.3.73); signed updates, memory quality, notifications and VPS sync, reply selection (0.3.72).
 
 **Waiting:** the account Worker's changes since 2 December (email two-step enforced on the server, limits on Telegram pairing codes and usage reports) are not deployed. `FILE_GATE_SECRET` must be set on it first, or people who use email two-step are locked out; then `npm run db:telegram` and `npm run deploy:accounts`.
 
-**Checked by hand for 0.3.73:** the packaged app starts; it refuses a tampered and an unsigned update and accepts a signed one (`scripts/verify/update-flow.mjs`); 0.3.72 and 0.3.73 read the same deadlines, grades and reminders from a copy of a real account. 33 of the 74 checks run from `scripts/verify` fail the same way on 0.3.72 and 0.3.73, many because they type into a message box Home no longer has; they need updating.
+**Checked for 0.3.74:** `scripts/verify/guc-mail.mjs` and `guc-hub.mjs` in both themes under the app's CSP, against a fake Exchange; not yet tried on the real GUC mailbox. **Checked by hand for 0.3.73:** the packaged app starts; it refuses a tampered and an unsigned update and accepts a signed one (`scripts/verify/update-flow.mjs`); 0.3.72 and 0.3.73 read the same deadlines, grades and reminders from a copy of a real account. 33 of the 74 checks run from `scripts/verify` fail the same way on 0.3.72 and 0.3.73, many because they type into a message box Home no longer has; they need updating.
 
 **Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
 
