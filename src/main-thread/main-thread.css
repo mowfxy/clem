@@ -6,7 +6,7 @@ body .sidebar .nav-item .nav-mark{display:inline-grid;place-items:center;width:v
 body .sidebar .nav-item.active .nav-mark{opacity:1}
 body .sidebar .nav-item .nav-mark svg{width:16px;height:16px}
 body .sidebar .nav-item{position:relative}
-body .sidebar .nav-item .history-new{right:12px}
+body .sidebar .nav-item .history-new{right:9px}
 
 body .sidebar .side-tree .side-label{min-height:26px;margin:6px 0 0;display:flex;align-items:center}
 body .sidebar .side-tree .side-vrow-static:first-child .side-label{margin-top:0}

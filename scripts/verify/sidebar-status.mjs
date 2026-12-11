@@ -20,7 +20,7 @@ const fixture = await openFixture(browser, { extraChats, replies: [long], viewpo
 const { page, errors } = fixture;
 let failed = false;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed = true; };
-const shot = (name) => page.screenshot({ path: `${out}/${name}.png`, clip: { x: 0, y: 0, width: 300, height: 420 } });
+const shot = (name) => page.screenshot({ path: `${out}/${name}.png`, clip: { x: 0, y: 0, width: 300, height: 480 } });
 try {
   await page.waitForTimeout(600);
   await page.locator(".history-title", { hasText: "Functions of several variables" }).click();
@@ -34,6 +34,16 @@ try {
   await page.locator(".history-row.is-unseen").first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(700);
   await shot("finished");
+  const line = page.locator(".history-row.is-unseen svg.history-new path");
+  const rest = await line.getAttribute("d"), box = await line.boundingBox();
+  check(box && box.width > box.height * 2, "the reply shows as a flat pen line");
+  await page.waitForTimeout(400);
+  check(await line.getAttribute("d") === rest, "the line rests once drawn");
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+    await page.waitForTimeout(500);
+    await shot(`finished-${theme}`);
+  }
   await page.locator(".history-row.is-unseen").first().hover();
   await page.waitForTimeout(300);
   await shot("finished-hover");
@@ -41,6 +51,16 @@ try {
   await page.locator(".history-row.is-unseen .history-item").click();
   await page.waitForTimeout(300);
   check(await page.locator(".history-row.is-unseen").count() === 0, "opening it clears the mark");
+  // The main thread's row wears the same line.
+  await page.locator(".nav-item", { hasText: "Clem" }).first().click();
+  await page.locator(".composer textarea").fill("And a summary");
+  await page.locator(".composer textarea").press("Enter");
+  await page.waitForTimeout(150);
+  await page.locator(".nav-item", { hasText: "Files" }).click();
+  await page.locator(".nav-item svg.history-new").waitFor({ timeout: 30000 });
+  await page.waitForTimeout(800);
+  await shot("main-thread");
+  check(await page.locator(".nav-item svg.history-new").count() === 1, "the main thread is marked the same way");
   check(!errors.length, "no page errors" + (errors.length ? ": " + errors.join("; ") : ""));
 } finally {
   await fixture.close();

@@ -1,9 +1,10 @@
 // Clem's working marks, drawn with the illustrations' pen (src/vectorFilm.ts): one ivory line that boils, drawn on twos
-// (twelve drawings a second), moving pose to pose with a little overshoot. Both return an SVG path in a 100-unit box.
+// (twelve drawings a second), moving pose to pose with a little overshoot. Each returns an SVG path in a 100-unit box.
 //
 // thinkingLine: one line of fixed length that keeps wobbling and bends itself from shape to shape: a wave that curls
 //   into a circle and turns around, unrolls into a line with a loop sliding along it, winds into a coil and unwinds
 //   back into the wave. The line is drawn from how it turns along its length, so every shape is the same line bent.
+// replyLine: the sidebar's working ring uncurling into a short wave that then rests: a reply you haven't read.
 // loadingArrow: a refresh arrow that kicks round a third of a turn at a time, for while Clem opens.
 
 type P = [number, number];
@@ -82,6 +83,22 @@ export function thinkingLine(seconds: number): string {
   const pts = raw.map(([a, b]): P => [a * c - b * si, a * si + b * c]);
   const cx = pts.reduce((t, p) => t + p[0], 0) / N, cy = pts.reduce((t, p) => t + p[1], 0) / N;
   return path(hand(pts.map(([a, b]): P => [50 + a - cx, 50 + b - cy]), boilOf(seconds)));
+}
+
+/** The reply line, from the ring (0) to the resting wave (1). It is drawn small, so it bends smoothly and never boils. */
+export function replyLine(progress: number): string {
+  const e = snap(progress), n = 48, step = (170 - 65 * e) / n;
+  let x = 0, y = 0;
+  const pts: P[] = [[0, 0]];
+  for (let i = 0; i < n; i++) {
+    const s = (i + .5) / n, ring = TAU * .95 * s - TAU / 4, wave = .95 * Math.cos(TAU * 1.75 * s + .3), h = ring + (wave - ring) * e;
+    x += Math.cos(h) * step;
+    y += Math.sin(h) * step;
+    pts.push([x, y]);
+  }
+  const mid = (k: 0 | 1) => { const v = pts.map((p) => p[k]); return (Math.min(...v) + Math.max(...v)) / 2; };
+  const cx = mid(0), cy = mid(1);
+  return path(pts.map(([a, b]): P => [50 + a - cx, 50 + b - cy]));
 }
 
 /** The opening arrow at a time in seconds. */
