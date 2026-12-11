@@ -19,6 +19,8 @@ const backupItem = z.union([z.object({ source: z.literal("folder"), path: z.stri
 const proKey = z.string().min(1).max(300);
 /** What a Telegram answer carries: files Clem made (by id) and its visuals drawn as PNGs (base64), sent as photos. */
 const gucCourse = z.string().regex(/^\d{1,10}:\d{1,10}$/), gucId = z.string().regex(/^[\w-]{1,100}$/);
+/** An Exchange item or folder id (base64), or one of Exchange's own folder names. */
+const ewsId = z.string().regex(/^[\w+/=-]{1,1500}$/);
 /** The ids the window answers Telegram turns by: an inbox item, or a briefing Clem speaks by itself. */
 export const TG_ANSWER_ID = /^(?:[mt]\d{1,20}|own-[\w-]{1,60})$/;
 export const requestSchema = z.discriminatedUnion("action", [
@@ -81,9 +83,14 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("memorySemester") }),
   z.object({ action: z.literal("gucDeadlines") }),
   z.object({ action: z.literal("gucTerm") }),
-  z.object({ action: z.literal("gucMail") }),
-  /** One message's whole text, read from GUC when opened; never cached. */
-  z.object({ action: z.literal("gucMailMessage"), id: gucId }),
+  /** The Mail tab: the person's GUC mailbox read live (desktop/engine/mailbox.ts), never cached. */
+  z.object({ action: z.literal("gucMailFolders") }),
+  z.object({ action: z.literal("gucMailPage"), folder: ewsId, offset: z.number().int().min(0).max(1_000_000).optional(), query: z.string().trim().max(200).optional() }),
+  z.object({ action: z.literal("gucMailOpen"), id: ewsId }),
+  z.object({ action: z.literal("gucMailReadAll"), folder: ewsId }),
+  /** The pictures a message keeps on other sites, when the person asks to see them. */
+  z.object({ action: z.literal("gucMailPictures"), urls: z.array(z.string().url().max(4000)).min(1).max(60) }),
+  z.object({ action: z.literal("gucMailLink"), url: z.string().min(1).max(8000) }),
   /** The main thread's Now card from GUC (today's classes, deadlines in 7 days, unread): cached in the engine. */
   z.object({ action: z.literal("gucNow") }),
   /** Makes a CMS file ready to view (saved copy, or fetched to a temp folder) and returns its name, type and size; the

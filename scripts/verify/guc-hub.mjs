@@ -28,7 +28,7 @@ const read = {
   gucOverview: () => engine.overview(), gucCourses: () => engine.courses(), gucSchedule: (r) => engine.schedule(r.weekStart),
   gucAnnouncements: (r) => engine.announcements({ courseKey: r.courseId, cursor: r.cursor }), gucMarkRead: (r) => engine.markRead(r.ids),
   gucMaterials: (r) => engine.materials(r.courseId), gucSearch: (r) => engine.search(r.query), gucGrades: (r) => engine.grades(r.courseId),
-  gucDeadlines: () => engine.deadlines(), gucTerm: () => engine.term(), gucMail: () => engine.mail(), gucFile: async (r) => { const { path, ...f } = await engine.file(r.materialId); return f; },
+  gucDeadlines: () => engine.deadlines(), gucTerm: () => engine.term(), gucMailFolders: () => engine.mailbox.folders(), gucMailPage: (r) => engine.mailbox.page(r), gucFile: async (r) => { const { path, ...f } = await engine.file(r.materialId); return f; },
   gucStatus: () => engine.status(), gucSync: () => engine.status(),
   gucSubject: (r) => engine.subject(r.subjectId), gucLinks: () => engine.links(), gucNewCourses: () => engine.newCourses(),
 };
@@ -190,8 +190,8 @@ try {
       check(await page.locator(".guc-deadline", { hasText: "Final exam" }).count() === 2, `${theme}: both exam seats show in Coming up`);
       check(!(await page.locator(".guc-tabs [role=tab]", { hasText: /^Exams/ }).count()), `${theme}: Exams is part of Coming up`);
       await shot("deadlines");
-      await timeTab("Mail", ".guc-mail li");
-      check(await page.locator(".guc-mail li", { hasText: "Welcome back" }).count() === 1, `${theme}: the Inbox shows`);
+      await timeTab("Mail", ".guc-mail-row");
+      check(await page.locator(".guc-mail-row", { hasText: "Welcome back" }).count() === 1, `${theme}: the Inbox shows`);
       await shot("mail");
       await timeTab("Grades", ".guc-term");
       check(await page.locator(".guc-term .guc-grade", { hasText: "81.5" }).count() === 1, `${theme}: this term's midterms show above the transcript`);
