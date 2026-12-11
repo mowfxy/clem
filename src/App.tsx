@@ -179,6 +179,7 @@ import {
 } from "./store";
 import type { State } from "./store";
 import { Icon, Logo } from "./Icons";
+import { ReplyMark } from "./ReplyMark";
 import {
   api,
   defaultSession,
@@ -537,8 +538,8 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   runsRef.current = runs;
   const answering = Object.keys(runs).length > 0;
   const controllers = useRef(new Map<string, AbortController>());
-  // Chats that finished answering while the person was looking at something else.
-  const [unseen, setUnseen] = useState<Set<string>>(new Set());
+  // Chats that finished answering while the person was looking at something else, and when each did.
+  const [unseen, setUnseen] = useState<Map<string, number>>(new Map());
   const viewing = useRef<string | null>(null);
   function begin(id: string) {
     controllers.current.get(id)?.abort();
@@ -551,7 +552,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     if (controllers.current.get(id) !== controller) return;
     controllers.current.delete(id);
     setRuns(({ [id]: _, ...rest }) => rest);
-    if (viewing.current !== id && !controller.signal.aborted) setUnseen((u) => new Set(u).add(id));
+    if (viewing.current !== id && !controller.signal.aborted) setUnseen((u) => new Map(u).set(id, Date.now()));
   }
   const status = (id: string) => (text: string) => setRuns((r) => (id in r ? { ...r, [id]: text } : r));
   const stopChat = (id: string) => controllers.current.get(id)?.abort();
@@ -1020,7 +1021,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     if(result?.busy)setToast("Something is still running. Update once it finishes.");
   };
   viewing.current=route==='/app'?chatId:null;
-  useEffect(()=>{if(chatId&&route==='/app')setUnseen(u=>{if(!u.has(chatId))return u;const next=new Set(u);next.delete(chatId);return next;});},[chatId,route]);
+  useEffect(()=>{if(chatId&&route==='/app')setUnseen(u=>{if(!u.has(chatId))return u;const next=new Map(u);next.delete(chatId);return next;});},[chatId,route]);
   // When Clem revises the file that is open beside the chat, the panel follows it.
   useEffect(()=>{if(!panelFile)return;const f=state.files.find(x=>x.id===panelFile.id);if(f&&f!==panelFile&&(f.updated!==panelFile.updated||f.size!==panelFile.size))setPanelFile(f);},[state.files]);
   // The file beside a chat belongs to that chat: moving to another chat closes it (or brings back that chat's own file),
@@ -3494,7 +3495,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                 >
                   {icon === "main" ? <span className="nav-mark"><Logo size={17} /></span> : <Icon name={icon} />}
                   <span>{label}</span>
-                  {icon === "main" && mainChat && unseen.has(mainChat.id) && <span className="history-new" role="img" aria-label="New reply" />}
+                  {icon === "main" && mainChat && unseen.has(mainChat.id) && <ReplyMark landed={unseen.get(mainChat.id)!} />}
                 </button>
                 );
               })}
@@ -3515,7 +3516,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                   >
                     {(() => { const space = c.spaceId ? state.spaces.find((x) => x.id === c.spaceId) : undefined; return space ? <SpaceMark space={space} /> : null; })()}
                     <span className="history-title">{c.title}</span>
-                    {c.id in runs ? <span className="history-live" role="status" aria-label="Clem is working on this chat" aria-description={runs[c.id] || "Working…"}><i /><i /><i /></span> : unseen.has(c.id) ? <span className="history-new" role="img" aria-label="New reply" /> : null}
+                    {c.id in runs ? <span className="history-live" role="status" aria-label="Clem is working on this chat" aria-description={runs[c.id] || "Working…"}><i /><i /><i /></span> : unseen.has(c.id) ? <ReplyMark landed={unseen.get(c.id)!} /> : null}
                   </button><ChatMenu title={c.title} pinned={!!c.pinned} disabled={c.id in runs} onPin={()=>patch(s=>({...s,chats:s.chats.map(chat=>chat.id===c.id?{...chat,pinned:!chat.pinned}:chat)}))} onRename={()=>setRenamingChat(c.id)} onDelete={()=>setDeleteChatId(c.id)} onExport={()=>void downloadMade(new Blob([c.messages.map(m=>`${m.role === "user" ? state.name : "Clem"}\n\n${m.content}`).join("\n\n---\n\n")],{type:"text/markdown"}),`${c.title.replace(/[<>:"/\\|?*]/g,"-").slice(0,40)}.md`).catch(()=>setToast("Conversation export failed. Try again."))}/></>}</div>
               )} />
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { THINKING_LOOP, loadingArrow, penWidth, thinkingLine } from "../core/wobble.ts";
+import { THINKING_LOOP, loadingArrow, penWidth, replyLine, thinkingLine } from "../core/wobble.ts";
 
 const points = (d: string) => d.split(/[ML]/).filter(Boolean).map((p) => p.split(",").map(Number));
 
@@ -16,6 +16,14 @@ test("the thinking line stays one open line inside its box at every drawing", ()
 test("the thinking line loops without a jump", () => {
   const a = points(thinkingLine(0)), b = points(thinkingLine(THINKING_LOOP));
   a.forEach(([x, y], i) => assert.ok(Math.hypot(x - b[i][0], y - b[i][1]) < .2));
+});
+
+test("the reply line uncurls from a ring into a flat wave, inside its box", () => {
+  const size = (d: string) => [0, 1].map((k) => { const v = points(d).map((p) => p[k]); return Math.max(...v) - Math.min(...v); });
+  for (let i = 0; i <= 40; i++) for (const [x, y] of points(replyLine(i / 40))) assert.ok(x > -8 && x < 108 && y > -8 && y < 108, `in the box at ${i / 40}`);
+  const [rw, rh] = size(replyLine(0)), [ww, wh] = size(replyLine(1));
+  assert.ok(Math.abs(rw - rh) < 6, "starts round");
+  assert.ok(ww > wh * 3, "ends flat");
 });
 
 test("the opening arrow is an arc and its head", () => {

@@ -6,7 +6,7 @@ import { loadingArrow, penWidth, thinkingLine } from "../core/wobble";
 type Draw = (seconds: number) => void;
 const marks = new Set<Draw>();
 let timer = 0, elapsed = 0, last = 0;
-const still = () =>
+export const still = () =>
   matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.quiet === "true" || document.hidden;
 function tick() {
   const now = performance.now();

@@ -32,7 +32,7 @@
 .history-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* A chat that lives in a subject or project wears a small drawn mark in the space's colour */
-/* Clem is working in this chat: a small spinner; a finished reply you haven't seen: one soft dot. Both sit at the row's
+/* Clem is working in this chat: a small spinner; a finished reply you haven't seen: that ring uncurled into a pen line (ReplyMark). Both sit at the row's
    right edge, in the slot the "···" menu takes on hover, so the title keeps its full width and nothing doubles up. */
 .history-live,.history-new{position:absolute;right:13px;top:50%;margin-top:-6px;pointer-events:none;transition:opacity .15s}
 .history-row:is(:hover,:focus-within,.chosen) :is(.history-live,.history-new){opacity:0}
@@ -40,7 +40,8 @@
 .history-live i{display:none}
 @keyframes history-spin{to{transform:rotate(360deg)}}
 @keyframes history-live{0%,100%{opacity:.35}50%{opacity:1}}
-.history-new{width:7px;height:7px;margin-top:-3.5px;right:15.5px;border-radius:50%;background:#9fb4ff;box-shadow:0 0 0 3px #9fb4ff1a}
+.history-new{width:20px;height:20px;margin-top:-10px;right:9px;overflow:visible;color:var(--ember)}
+.history-new path{fill:none;stroke:currentColor;stroke-width:9;stroke-linecap:round;stroke-linejoin:round}
 .history-row.is-working .history-title{color:#f4f3ee}
 .history-row.is-unseen .history-title{color:#f4f3ee;font-weight:400}
 /* What Clem is doing right now, under a reply that is still being written */
