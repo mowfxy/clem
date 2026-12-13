@@ -96,6 +96,8 @@ export const requestSchema = z.discriminatedUnion("action", [
   /** Makes a CMS file ready to view (saved copy, or fetched to a temp folder) and returns its name, type and size; the
    *  bytes come from clem://app/api/local/guc/file/<id>. */
   z.object({ action: z.literal("gucFile"), materialId: gucId }),
+  /** Opens a CMS video on its course page in the default browser: GUC encrypts its videos, so they play only there. */
+  z.object({ action: z.literal("gucOpenInCms"), materialId: gucId }),
   // Subjects and their courses (desktop/engine/subjects.ts): links, settings, checks and new-term courses.
   z.object({ action: z.literal("gucLinks") }),
   z.object({ action: z.literal("gucLink"), subjectId: gucId, courseId: gucCourse }),

@@ -805,6 +805,12 @@ export class Engine {
     }
     return job;
   }
+  /** The CMS course page with this material's card in view (CMS videos are encrypted, so they play only there). */
+  async cmsPage(materialId: string): Promise<string> {
+    const [m] = await this.db.query<{ course_key: string }>("select course_key from guc_materials where owner_id = $1 and material_id = $2", [this.owner, materialId]);
+    const [id, sid] = (m?.course_key || "").split(":").map(Number);
+    return id && sid ? `${urls.course(id, sid)}#content${encodeURIComponent(materialId)}` : urls.home;
+  }
   /** A CMS file's bytes as base64 (the desktop reads a worker's files this way through the tunnel). */
   async fileBytes(materialId: string) {
     const { path, ...f } = await this.file(materialId);

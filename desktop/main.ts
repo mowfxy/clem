@@ -172,6 +172,7 @@ import {
   type MemoryState,
 } from "./memory";
 import { semesterOrder } from "../core/guc/hub";
+import { urls as gucUrls } from "../core/guc/parse";
 import { upToDatePlans } from "../core/guc/grade-plan";
 /** The actions `onceEach` guards in a chat turn: Clem's organizer, GUC, Telegram, the VPS and workspace edits. */
 const ONCE_FAMILY = /^(?:clem|guc|telegram|vps|edit|ws)\./;
@@ -2048,6 +2049,13 @@ void app.whenReady().then(async () => {
       if (request.action === "gucMailLink") { const to = mailLink(request.url); if (!to) throw Error("Clem opens only web and email links from a message."); await shell.openExternal(to); return { ok: true }; }
       if (request.action === "gucNow") return (await engine.status()).connected ? engine.now() : null;
       if (request.action === "gucFile") { const { path: _path, ...file } = await engine.file(request.materialId); return file; }
+      if (request.action === "gucOpenInCms") {
+        // The worker answers while it runs Clem's jobs; one still on the previous version doesn't know cmsPage, so this PC's copy does.
+        const page = await engine.cmsPage(request.materialId).catch(() => rawEngineFor(user.id).then((e) => e.cmsPage(request.materialId))).catch(() => gucUrls.home);
+        if (!/^https:\/\/cms\.guc\.edu\.eg\//.test(page)) throw Error("Clem opens only GUC CMS pages here.");
+        await shell.openExternal(page);
+        return { ok: true };
+      }
       if (request.action === "gucLinks") return engine.links();
       if (request.action === "gucLink") return engine.link(request.subjectId, request.courseId, gucProgress);
       if (request.action === "gucUnlink") return engine.unlink(request.subjectId);
