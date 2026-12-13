@@ -84,6 +84,15 @@ export const FilePanel = forwardRef<FilePanelHandle, {
   sync?: "uploading" | "synced" | "failed" | "pending";
 }>(function FilePanel({ file, scope, selection, focus, onClose, onChange, onOpenExternally, onPoint, variant = "panel", onEditInChat, onMention, onApproved, sync }, ref) {
   const kind = kindOf(file.name, file.type);
+  // GUC encrypts its CMS videos, so no player outside the CMS can play them: the panel offers the CMS page instead of a download.
+  const cmsVideo = file.id.startsWith("guc_") && (kind === "video" || /\.(wmv|avi|mkv|flv|3gp|mpe?g)$/i.test(file.name));
+  const [openingCms, setOpeningCms] = useState(false);
+  const openInCms = async () => {
+    setOpeningCms(true); setError("");
+    try { await desktop!.invoke({ action: "gucOpenInCms", materialId: file.id.slice(4) }); }
+    catch (e) { setError(clean(e) || "The CMS page couldn\u2019t be opened."); }
+    finally { setOpeningCms(false); }
+  };
   const [blob, setBlob] = useState<Blob>();
   const [view, setView] = useState<View>();
   const [imageUrl, setImageUrl] = useState("");
@@ -171,6 +180,7 @@ export const FilePanel = forwardRef<FilePanelHandle, {
   async function load() {
     setError("");
     if (opened.current!.failed) openWait();
+    if (cmsVideo) { opened.current!.resolve(); return; }
     if ((kind === "video" || kind === "audio") && file.id.startsWith("drive_")) {
       const { mediaUrl } = await import("../drive/drive");
       setMediaSrc(await mediaUrl(file.id.slice(6)));
@@ -511,8 +521,9 @@ export const FilePanel = forwardRef<FilePanelHandle, {
         setAreaMode(false); setArea((a) => (a && a.w > 12 && a.h > 12 ? { ...a } : null));
       }}>
       {error && <p className="fp-error" role="alert">{error}</p>}
-      {!shown && !imageUrl && !mediaSrc && !error && kind !== "other" && <p className="fp-note">Opening…</p>}
-      {kind === "other" && <div className="fp-empty"><p>Clem can’t show this format here.</p><button className="fp-ghost" onClick={() => onOpenExternally(current)}>Open with its app</button></div>}
+      {cmsVideo && <div className="fp-empty"><p>GUC protects its videos, so this one plays only on the CMS.</p><button className="fp-ghost" disabled={openingCms || !desktop} onClick={() => void openInCms()}><Icon name="external" size={15} />{openingCms ? "Opening…" : "View in GUC CMS"}</button></div>}
+      {!cmsVideo && !shown && !imageUrl && !mediaSrc && !error && kind !== "other" && <p className="fp-note">Opening…</p>}
+      {kind === "other" && !cmsVideo && <div className="fp-empty"><p>Clem can’t show this format here.</p><button className="fp-ghost" onClick={() => onOpenExternally(current)}>Open with its app</button></div>}
       {imageUrl && <div className="fp-image"><img src={imageUrl} alt={file.name} /></div>}
       {mediaSrc && kind === "video" && <div className="fp-media"><video src={mediaSrc} controls autoPlay playsInline controlsList="nodownload" onError={() => setError("This video could not be played here. Open it in Drive instead.")} /></div>}
       {mediaSrc && kind === "audio" && <div className="fp-media is-audio"><audio src={mediaSrc} controls autoPlay /></div>}
