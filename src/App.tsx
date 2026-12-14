@@ -1007,6 +1007,21 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     window.addEventListener('paste',onPaste);
     return()=>window.removeEventListener('paste',onPaste);
   },[]);
+  // Files sent on Telegram with /send (desktop/telegram-drops.ts) are attached in the message box of the thread open now
+  // (main thread, a subject's or a project's), beside what is already there, as a paste would: nothing is sent. With no
+  // thread on screen (Home, Settings, the GUC pages) they go to the main thread's box.
+  const dropIn=useRef<(files:File[])=>void>(()=>{});
+  dropIn.current=files=>{
+    if(placeRef.current!=='home'&&document.querySelector('.composer')){pasteFiles.current(files);return;}
+    if(mainThreadOf(stateRef.current.chats))openMain(false);else navigate('/app');
+    let tries=0;
+    const land=()=>{if((placeRef.current==='main'&&document.querySelector('.composer'))||++tries>30)pasteFiles.current(files);else setTimeout(land,100);};
+    setTimeout(land,100);
+  };
+  useEffect(()=>{
+    if(!desktop?.onDrop)return;
+    return desktop.onDrop(({files})=>dropIn.current(files.map(f=>new File([f.bytes as BlobPart],f.name,{type:f.type||'application/octet-stream'}))));
+  },[]);
   const conversationTarget=chatId||draftChatId.current;
   const running=conversationTarget in runs;
   const anyRunning=Object.keys(runs).length>0;
