@@ -50,6 +50,14 @@ contextBridge.exposeInMainWorld(
       ipcRenderer.on("clem:telegram", handler);
       return () => ipcRenderer.removeListener("clem:telegram", handler);
     },
+    onDrop: (listener) => {
+      const handler = (_event, payload) => {
+        const files = Array.isArray(payload?.files) ? payload.files.filter((f) => f && typeof f.name === "string" && f.bytes instanceof Uint8Array).slice(0, 50) : [];
+        if (files.length) listener({ files: files.map((f) => ({ name: f.name.slice(0, 200), type: typeof f.type === "string" ? f.type.slice(0, 200) : "", bytes: f.bytes })) });
+      };
+      ipcRenderer.on("clem:drop", handler);
+      return () => ipcRenderer.removeListener("clem:drop", handler);
+    },
     onGuc: (listener) => {
       const handler = (_event, payload) => listener(payload);
       ipcRenderer.on("clem:guc", handler);

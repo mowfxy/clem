@@ -5,7 +5,7 @@
 // - /telegram/* (the person's Supabase sign-in): pair, unpair and status for the window; inbox, ack, send, typing and
 //   file for their engine (desktop now, a VPS later), which answers with Clem's own agent.
 import { Bot, InputFile } from "grammy";
-import { CODE_TTL_MS, TG_FILE_LIMIT, TG_PHOTO_LIMIT, TG_TEXT_LIMIT, TRIES_PER_MINUTE, canIssue, codeHash, deepLink, keyboardOk, newCode, readCode } from "../core/telegram/pairing.ts";
+import { CODE_TTL_MS, TG_FETCH_LIMIT, TG_FILE_LIMIT, TG_PHOTO_LIMIT, TG_TEXT_LIMIT, TRIES_PER_MINUTE, canIssue, codeHash, deepLink, keyboardOk, newCode, readCode } from "../core/telegram/pairing.ts";
 import { HttpError, json, limit, readJson } from "./lib/http.js";
 import { key as vaultKey, open, seal } from "./provider-vault.js";
 
@@ -53,6 +53,98 @@ async function keep(env, userId, id, kind, item) {
   await env.DB.prepare("INSERT OR IGNORE INTO telegram_inbox(user_id,id,kind,sealed,created_at) VALUES(?,?,?,?,?)").bind(userId, id, kind, await seal(env, userId, "tg-" + id, JSON.stringify(item)), now()).run();
 }
 
+// ---------- Send to computer (/send) ----------
+/** How long /send keeps sending what comes next to the PC, and how long a file sent before it waits for one. */
+export const ARM_MS = 3 * 60_000, PARK_MS = 3 * 60_000;
+/** How often the PC's waiting pull looks for files (reads only; the PC's "seen" is written at most once a minute). */
+const DROP_LOOK_MS = 2000;
+/** An album arrives as one update per file, in any order, a moment apart: its files are handed out only once the album
+ *  is this old, so the PC gets the whole album in one go. */
+export const ALBUM_SETTLE_MS = 1500;
+export const LAPTOP_TOO_BIG = "That file is over 20 MB, the most Telegram lets me pass on, so it can't go to your computer this way.";
+export const LAPTOP_HINT = "Send /send and I'll put this in Clem on your computer.";
+export const LAPTOP_OFFLINE = "Clem isn't open on your computer right now. It'll get these as soon as it is.";
+const isLaptop = (s) => /^\/send(@\w+)?$/i.test(String(s || "").trim());
+const extOf = (type, fallback) => ({ "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "video/mp4": "mp4", "video/quicktime": "mov", "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/mp4": "m4a", "application/pdf": "pdf" })[type] || fallback;
+/** The file a message carries (the largest size of a photo), or null. */
+export function fileOf(m, at = now()) {
+  const stamp = new Date(at).toISOString().slice(0, 19).replace("T", " ").replace(/:/g, ".");
+  const named = (f, kind, type, ext) => f && { fileId: f.file_id, size: f.file_size || 0, type: f.mime_type || type, name: String(f.file_name || `${kind} ${stamp}.${extOf(f.mime_type || type, ext)}`).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 120) };
+  if (m.document) return named(m.document, "File", "application/octet-stream", "bin");
+  if (m.photo?.length) return named([...m.photo].sort((a, b) => (b.file_size || b.width * b.height) - (a.file_size || a.width * a.height))[0], "Photo", "image/jpeg", "jpg");
+  if (m.video) return named(m.video, "Video", "video/mp4", "mp4");
+  if (m.animation) return named(m.animation, "Animation", "video/mp4", "mp4");
+  if (m.audio) return named(m.audio, "Audio", "audio/mpeg", "mp3");
+  if (m.voice) return named(m.voice, "Voice note", "audio/ogg", "ogg");
+  if (m.video_note) return named(m.video_note, "Video note", "video/mp4", "mp4");
+  return null;
+}
+const laptopOf = async (env, userId) => (await env.DB.prepare("SELECT armed_until,seen,cleanup,hinted,noted FROM telegram_laptops WHERE user_id=?").bind(userId).first()) || { armed_until: 0, seen: 0, cleanup: "[]", hinted: 0, noted: 0 };
+const ensureLaptop = (env, userId) => env.DB.prepare("INSERT OR IGNORE INTO telegram_laptops(user_id) VALUES(?)").bind(userId).run();
+/** Remembers a message to delete from the chat once the PC has the files. */
+async function toClean(env, userId, ...ids) {
+  const row = await laptopOf(env, userId);
+  let list = []; try { list = JSON.parse(row.cleanup); } catch {}
+  list = [...new Set([...list, ...ids.filter(Number.isInteger)])].slice(-200);
+  await env.DB.prepare("UPDATE telegram_laptops SET cleanup=? WHERE user_id=?").bind(JSON.stringify(list), userId).run();
+}
+/** Telling the person their PC isn't looking (once an hour at most); the note goes with the rest when the files do. */
+async function offlineNote(env, ctx, link) {
+  const row = await laptopOf(env, link.user_id);
+  if (now() - row.seen <= OFFLINE_AFTER || now() - row.noted < 3600_000) return;
+  await env.DB.prepare("UPDATE telegram_laptops SET noted=? WHERE user_id=?").bind(now(), link.user_id).run();
+  const sent = await ctx.reply(LAPTOP_OFFLINE).catch(() => null);
+  if (sent) await toClean(env, link.user_id, sent.message_id);
+}
+/** /send: what was sent in the last few minutes goes to the PC, and so does what comes next for a few minutes. */
+async function laptopCommand(env, ctx, link) {
+  const t = now();
+  await ensureLaptop(env, link.user_id);
+  await env.DB.prepare("UPDATE telegram_drops SET claimed=1 WHERE user_id=? AND claimed=0 AND created_at>?").bind(link.user_id, t - PARK_MS).run();
+  await env.DB.prepare("UPDATE telegram_laptops SET armed_until=?,hinted=0 WHERE user_id=?").bind(t + ARM_MS, link.user_id).run();
+  await toClean(env, link.user_id, ctx.message.message_id);
+  await offlineNote(env, ctx, link);
+}
+/** A file from the paired chat: to the PC if /send is on (or its caption says /send), else kept a few minutes. */
+async function dropIn(env, ctx, link, file, captioned) {
+  if (file.size > TG_FETCH_LIMIT) return void await ctx.reply(LAPTOP_TOO_BIG);
+  const t = now();
+  await ensureLaptop(env, link.user_id);
+  const row = await laptopOf(env, link.user_id), armed = captioned || row.armed_until > t;
+  const id = "d" + ctx.update.update_id, grp = String(ctx.message.media_group_id || "").slice(0, 64);
+  await env.DB.prepare("INSERT OR IGNORE INTO telegram_drops(user_id,id,sealed,created_at,grp,claimed) VALUES(?,?,?,?,?,?)")
+    .bind(link.user_id, id, await seal(env, link.user_id, "tgd-" + id, JSON.stringify({ ...file, messageId: ctx.message.message_id })), t, grp, armed ? 1 : 0).run();
+  // An album's files come as separate updates, maybe at the same moment, and only one carries the caption. Each one,
+  // once kept, claims its album if it is for the PC, or joins it if a file of it already is: whichever runs second sees
+  // the other, so no file of an album is left behind.
+  if (grp) {
+    if (armed) await env.DB.prepare("UPDATE telegram_drops SET claimed=1 WHERE user_id=? AND grp=? AND claimed=0").bind(link.user_id, grp).run();
+    else if (await env.DB.prepare("SELECT 1 FROM telegram_drops WHERE user_id=? AND grp=? AND claimed=1").bind(link.user_id, grp).first()) {
+      await env.DB.prepare("UPDATE telegram_drops SET claimed=1 WHERE user_id=? AND id=?").bind(link.user_id, id).run();
+      return;
+    }
+  }
+  if (armed) {
+    // An album is several messages, only one with the caption, in any order: the caption claims the ones before it and
+    // keeps the PC getting the ones after it.
+    if (captioned) await env.DB.prepare("UPDATE telegram_drops SET claimed=1 WHERE user_id=? AND claimed=0 AND created_at>?").bind(link.user_id, t - PARK_MS).run();
+    await env.DB.prepare("UPDATE telegram_laptops SET armed_until=?,hinted=0 WHERE user_id=?").bind(t + ARM_MS, link.user_id).run();
+    return offlineNote(env, ctx, link);
+  }
+  // Not for the PC (yet): one short note per batch, deleted with the files if /send follows.
+  if (t - row.hinted < PARK_MS) return;
+  await env.DB.prepare("UPDATE telegram_laptops SET hinted=? WHERE user_id=?").bind(t, link.user_id).run();
+  const sent = await ctx.reply(LAPTOP_HINT).catch(() => null);
+  if (sent) await toClean(env, link.user_id, sent.message_id);
+}
+/** Deletes messages from the chat (for both sides: Telegram lets a bot delete any message of a private chat for 48 hours). */
+async function deleteFromChat(api, chatId, ids) {
+  for (let i = 0; i < ids.length; i += 100) {
+    const part = ids.slice(i, i + 100);
+    await api.deleteMessages(chatId, part).catch(async () => { for (const m of part) await api.deleteMessage(chatId, m).catch(() => {}); });
+  }
+}
+
 /** What the bot does with one update from Telegram. Exported for tests. */
 export function wire(bot, env) {
   bot.on("message", async (ctx) => {
@@ -83,7 +175,10 @@ export function wire(bot, env) {
       await unpair(env, link.user_id);
       return void await ctx.reply("Unpaired. Pair again from Clem whenever you like.");
     }
-    if (/^\/(start|help)(@\w+)?$/.test(text)) return void await ctx.reply("You're paired with Clem. Just write to me here, as in your main thread: what's on today, reminders, deadlines, your marks, \"send me lecture 3 slides\".");
+    if (/^\/(start|help)(@\w+)?$/.test(text)) return void await ctx.reply("You're paired with Clem. Just write to me here, as in your main thread: what's on today, reminders, deadlines, your marks, \"send me lecture 3 slides\". To put screenshots or files in Clem on your computer, send them with /send.");
+    if (isLaptop(text)) return void await laptopCommand(env, ctx, link);
+    const file = fileOf(ctx.message, ctx.message.date * 1000);
+    if (file) return void await dropIn(env, ctx, link, file, isLaptop(ctx.message.caption));
     if (!text) return void await ctx.reply("I can read text messages here for now. Send files to Clem on your PC.");
     await keep(env, link.user_id, "m" + ctx.update.update_id, "message", { text: text.slice(0, 4000), messageId: ctx.message.message_id, at: ctx.message.date * 1000 });
     if (now() - link.last_seen > OFFLINE_AFTER && now() - link.offline_noted > 3600_000) {
@@ -119,6 +214,8 @@ export async function unpair(env, userId) {
   await env.DB.prepare("DELETE FROM telegram_links WHERE user_id=?").bind(userId).run();
   await env.DB.prepare("DELETE FROM telegram_inbox WHERE user_id=?").bind(userId).run();
   await env.DB.prepare("DELETE FROM telegram_pairings WHERE user_id=?").bind(userId).run();
+  await env.DB.prepare("DELETE FROM telegram_drops WHERE user_id=?").bind(userId).run().catch(() => {});
+  await env.DB.prepare("DELETE FROM telegram_laptops WHERE user_id=?").bind(userId).run().catch(() => {});
   return link;
 }
 
@@ -166,6 +263,7 @@ export async function handleTelegram(request, env, user, path, o = {}) {
         await sleep(LOOK_MS);
       }
     }
+    if (path.startsWith("/telegram/drops")) return await drops(request, env, user, path, o);
     if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
     if (path === "/telegram/join") {
       const access = await accessOf(env, user.id);
@@ -260,6 +358,74 @@ export async function handleTelegram(request, env, user, path, o = {}) {
     console.error("Telegram request failed", error?.message);
     return json({ error: "Telegram is unavailable. Try again shortly." }, 502);
   }
+}
+
+/** /telegram/drops*: the files sent with /send, for Clem on the person's PC only (a VPS's relay token is refused:
+ *  the files are for the screen the person sits at). GET drops?wait= (a long poll, leasing what it hands out), GET
+ *  drops/file?id= (the bytes, fetched from Telegram here so the bot token never leaves), POST drops/ack (done: the
+ *  messages are deleted from the chat) and POST drops/release (not taken: handed out again). */
+async function drops(request, env, user, path, o) {
+  if (o.engine) return json({ error: "Only Clem on your PC takes these." }, 403);
+  const link = await linkOf(env, user.id);
+  if (!link) return json({ paired: false, items: [] }, path === "/telegram/drops" ? 200 : 409);
+  const dropIds = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && /^d\d{1,20}$/.test(x)).slice(0, 100) : []);
+  if (path === "/telegram/drops" && request.method === "GET") {
+    const wait = Math.min(50, Math.max(0, Number(new URL(request.url).searchParams.get("wait")) || 0)) * 1000;
+    const sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+    await ensureLaptop(env, user.id);
+    for (const end = now() + wait, seenAt = { t: -Infinity }; ;) {
+      if (now() - seenAt.t >= SEEN_CHECK) { seenAt.t = now(); await env.DB.prepare("UPDATE telegram_laptops SET seen=?,noted=0 WHERE user_id=? AND seen<?").bind(now(), user.id, now() - SEEN_EVERY).run().catch(() => {}); }
+      const { results } = await env.DB.prepare("SELECT id,sealed FROM telegram_drops WHERE user_id=? AND claimed=1 AND lease_until<? AND (grp='' OR grp NOT IN (SELECT grp FROM telegram_drops WHERE user_id=? AND grp<>'' AND created_at>?)) ORDER BY length(id),id LIMIT 50").bind(user.id, now(), user.id, now() - ALBUM_SETTLE_MS).all();
+      if (results.length || now() >= end) {
+        const k = await vaultKey(env), items = [];
+        for (const r of results) {
+          const took = await env.DB.prepare("UPDATE telegram_drops SET lease_until=? WHERE user_id=? AND id=? AND lease_until<?").bind(now() + LEASE_MS, user.id, r.id, now()).run();
+          if (took.meta?.changes === 0) continue;
+          try { const f = JSON.parse(await open(k, user.id, "tgd-" + r.id, r.sealed)); items.push({ id: r.id, name: f.name, type: f.type, size: f.size }); }
+          catch { await env.DB.prepare("DELETE FROM telegram_drops WHERE user_id=? AND id=?").bind(user.id, r.id).run(); }
+        }
+        if (items.length || now() >= end) return json({ paired: true, items });
+      }
+      await sleep(DROP_LOOK_MS);
+    }
+  }
+  if (path === "/telegram/drops/file" && request.method === "GET") {
+    const id = dropIds([new URL(request.url).searchParams.get("id")])[0];
+    const row = id && await env.DB.prepare("SELECT sealed FROM telegram_drops WHERE user_id=? AND id=? AND claimed=1").bind(user.id, id).first();
+    if (!row) return json({ error: "Gone." }, 410);
+    const f = JSON.parse(await open(await vaultKey(env), user.id, "tgd-" + id, row.sealed));
+    const info = await botFor(env, o.client).api.getFile(f.fileId).catch(() => null);
+    if (!info?.file_path) return json({ error: "Telegram no longer has this file." }, 410);
+    const r = await (o.client?.fetch || fetch)(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${info.file_path}`);
+    if (!r.ok || !r.body) return json({ error: "Couldn't fetch the file from Telegram." }, 502);
+    return new Response(r.body, { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" } });
+  }
+  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  const ids = dropIds((await readJson(request, 20_000)).ids);
+  if (path === "/telegram/drops/release") {
+    for (const id of ids) await env.DB.prepare("UPDATE telegram_drops SET lease_until=0 WHERE user_id=? AND id=?").bind(user.id, id).run();
+    return json({ ok: true, released: ids.length });
+  }
+  if (path === "/telegram/drops/ack") {
+    // The PC has them: the files' messages and Clem's notes about them go from the chat, for both sides.
+    const k = await vaultKey(env), gone = [];
+    for (const id of ids) {
+      const row = await env.DB.prepare("DELETE FROM telegram_drops WHERE user_id=? AND id=? RETURNING sealed").bind(user.id, id).first();
+      if (row) try { gone.push(JSON.parse(await open(k, user.id, "tgd-" + id, row.sealed)).messageId); } catch {}
+    }
+    const laptop = await laptopOf(env, user.id);
+    let cleanup = []; try { cleanup = JSON.parse(laptop.cleanup); } catch {}
+    await env.DB.prepare("UPDATE telegram_laptops SET cleanup='[]' WHERE user_id=?").bind(user.id).run().catch(() => {});
+    const all = [...new Set([...gone, ...cleanup].filter(Number.isInteger))];
+    if (all.length) await deleteFromChat(botFor(env, o.client).api, link.chat_id, all);
+    return json({ ok: true, acked: ids.length, deleted: all.length });
+  }
+  return json({ error: "Not found" }, 404);
+}
+
+/** Clears files nobody sent /send for (they stay in the chat) and ones the PC never took within a week. Hourly cron. */
+export async function purgeDrops(env) {
+  await env.DB.prepare("DELETE FROM telegram_drops WHERE (claimed=0 AND created_at<?) OR created_at<?").bind(now() - PARK_MS, now() - 7 * 864e5).run().catch(() => {});
 }
 
 // ---------- A VPS worker's relay token ----------

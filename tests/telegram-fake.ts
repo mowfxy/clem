@@ -31,6 +31,8 @@ export function fakeTelegram() {
   const calls: { method: string; body: any }[] = [];
   let n = 100;
   const fetch = async (url: string | URL, init?: any) => {
+    // A file's bytes (cloudflare/telegram.js drops/file): its path, as getFile below gave it.
+    if (String(url).includes("/file/bot")) { calls.push({ method: "download", body: { url: String(url) } }); return new Response(new TextEncoder().encode("bytes of " + String(url).split("/").pop())); }
     const method = String(url).split("/").pop()!;
     let body: any = {};
     if (typeof init?.body === "string") body = JSON.parse(init.body);
@@ -39,7 +41,8 @@ export function fakeTelegram() {
     // A photo Telegram won't take (its name says so), to check the fall back to a document.
     if (method === "sendPhoto" && /refused/.test(body.multipart || "")) return Response.json({ ok: false, error_code: 400, description: "Bad Request: PHOTO_INVALID_DIMENSIONS" }, { status: 400 });
     if (method === "sendMessage" && /<broken/.test(body.text || "") && body.parse_mode) return Response.json({ ok: false, error_code: 400, description: "Bad Request: can't parse entities" }, { status: 400 });
-    return Response.json({ ok: true, result: method === "sendChatAction" || method === "answerCallbackQuery" ? true : { message_id: n++, date: 0, chat: { id: 1, type: "private" } } });
+    if (method === "getFile") return Response.json({ ok: true, result: { file_id: body.file_id, file_unique_id: "u", file_path: "files/" + body.file_id } });
+    return Response.json({ ok: true, result: method === "sendChatAction" || method === "answerCallbackQuery" || method === "deleteMessages" || method === "deleteMessage" ? true : { message_id: n++, date: 0, chat: { id: 1, type: "private" } } });
   };
   return { calls, client: { fetch: fetch as any }, said: () => calls.filter((c) => c.method === "sendMessage").map((c) => c.body) };
 }

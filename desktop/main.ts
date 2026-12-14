@@ -51,6 +51,7 @@ import {
   powerMonitor,
 } from "electron";
 import { captureRegion } from "./capture";
+import { TelegramDrops } from "./telegram-drops";
 import { clipboardFiles } from "./clipboard-files";
 import { spawn } from "node:child_process";
 import { applyChange, changeProblem, undoChange, locate, readText, type Change } from "./folder-edits";
@@ -1794,6 +1795,19 @@ void app.whenReady().then(async () => {
     const stamp = new Date().toTimeString().slice(0, 5).replace(":", ".");
     window.webContents.send("clem:capture", { bytes: new Uint8Array(bytes), name: `Screen capture ${stamp}.png`, mime: "image/png" });
   };
+  // Send to computer (desktop/telegram-drops.ts): files sent on Telegram with /send go into the thread open here, as a
+  // paste would. Only this PC pulls them, whether this PC or the VPS answers Telegram. The window isn't brought forward.
+  const drops = new TelegramDrops({
+    fetch: (path, init, signal, timeout) => auth.cloudFetch(path, init, signal, timeout),
+    signedIn: async () => !!(await auth.user(false).catch(() => null)),
+    deliver: async (files) => {
+      if (window.isDestroyed() || window.webContents.isLoading()) return false;
+      window.webContents.send("clem:drop", { files });
+      return true;
+    },
+  });
+  drops.start();
+  app.on("before-quit", () => void drops.stop());
   // Ctrl+Shift+Space works from any app. Registration fails quietly if another app owns it.
   try { globalShortcut.register("Control+Shift+Space", () => void capture(false).catch(() => {})); } catch { /* shortcut unavailable */ }
   let loginAttempt: Awaited<ReturnType<typeof browserLogin>> | undefined;
@@ -1983,7 +1997,7 @@ void app.whenReady().then(async () => {
       const engine = await engineFor(user.id), t = engine.telegram;
       if (request.action === "tgStatus") return t.status(request.fresh);
       if (request.action === "tgJoin") return t.join();
-      if (request.action === "tgPair") return t.pair();
+      if (request.action === "tgPair") { drops.wake(); return t.pair(); }
       if (request.action === "tgUnpair") return t.unpair();
       if (request.action === "tgOffer") return engine.organizer.offerTelegram("asked");
       if (request.action === "tgAnswered") {

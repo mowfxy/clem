@@ -1,5 +1,5 @@
 import { handleProviders } from "./provider-vault.js";
-import { engineUser, handleEngineTokens, handleTelegram, telegramWebhook } from "./telegram.js";
+import { engineUser, handleEngineTokens, handleTelegram, purgeDrops, telegramWebhook } from "./telegram.js";
 import { pack, unpack } from "./lib/pack.js";
 import { validateSync } from "../core/sync.ts";
 import {
@@ -155,6 +155,7 @@ export default {
       .bind(Math.floor(Date.now() / 60000) - 60)
       .run();
     await env.DB.prepare("DELETE FROM telegram_sent WHERE at<?").bind(Date.now() - 864e5).run().catch(() => {});
+    await purgeDrops(env);
     await purgeMailRecords(env);
   },
 };
@@ -186,7 +187,7 @@ async function route(request, env) {
         // every pull.
         if (path !== "/telegram/inbox" && !(await limitFast(env, "RL_USER", "user:" + owner.id, 60))) return json({ error: "Try again shortly." }, 429);
         if (await suspension(env, owner.id)) return json({ error: "This account is suspended.", reason: "suspended" }, 403);
-        return (await handleTelegram(request, env, owner, path)) || json({ error: "Not allowed" }, 403);
+        return (await handleTelegram(request, env, owner, path, { engine: true })) || json({ error: "Not allowed" }, 403);
       }
       if (!authorization?.startsWith("Bearer "))
         return json({ error: "Sign in required" }, 401);
@@ -231,7 +232,7 @@ async function route(request, env) {
         if (suspended) return json({ error: "This account is suspended. Contact support@m4labs.xyz." }, 403);
         return await handleAdmin(request, env, user, path, authorization);
       }
-      if (path !== "/telegram/inbox" && !(await limitFast(env, "RL_USER", "user:" + user.id, 60)))
+      if (path !== "/telegram/inbox" && path !== "/telegram/drops" && !(await limitFast(env, "RL_USER", "user:" + user.id, 60)))
         return json({ error: "Try again shortly." }, 429);
       // Suspended people keep support (to read replies and appeal), announcements, their profile and the
       // entitlement answer that explains the suspension. Everything else is blocked.

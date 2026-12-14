@@ -406,6 +406,8 @@ export type DesktopBridge = {
   onCapture?: (listener: (event: { bytes: Uint8Array; name: string; mime: string }) => void) => () => void;
   onFolder?: (listener: (event: FolderEvent) => void) => () => void;
   onPack?: (listener: (event: { bytes: Uint8Array; name: string }) => void) => () => void;
+  /** Files sent on Telegram with /send (desktop/telegram-drops.ts), for the open thread's composer. */
+  onDrop?: (listener: (event: { files: { name: string; type: string; bytes: Uint8Array }[] }) => void) => () => void;
   /** Progress of a GUC sync the window asked for ("Checking your courses… 3 of 7"). */
   onGuc?: (listener: (event: import("../core/guc/types").GucProgress) => void) => () => void;
   /** The VPS connector changed: status, a move's progress, the worker, or an install step ("progress:<label>"). */

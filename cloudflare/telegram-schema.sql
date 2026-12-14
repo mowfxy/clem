@@ -29,3 +29,17 @@ CREATE INDEX IF NOT EXISTS telegram_sent_at ON telegram_sent(at);
 CREATE TABLE IF NOT EXISTS engine_tokens (
  user_id TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, hash TEXT NOT NULL, created_at INTEGER NOT NULL, last_used INTEGER
 );
+-- Send to computer (/send): files sent from the paired chat for Clem on the person's PC, which puts them in the thread
+-- open there. Sealed like the inbox (file id, name, type, size, the Telegram message). claimed: the person sent /send
+-- for it (a file sent before the command waits a few minutes, unclaimed, for one). grp: the album it came in (several
+-- screenshots in one message), so the whole album goes together. Only the PC pulls these, never a VPS.
+CREATE TABLE IF NOT EXISTS telegram_drops (
+ user_id TEXT NOT NULL, id TEXT NOT NULL, sealed BLOB NOT NULL, created_at INTEGER NOT NULL, grp TEXT NOT NULL DEFAULT '',
+ claimed INTEGER NOT NULL DEFAULT 0, lease_until INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, id)
+) WITHOUT ROWID;
+-- Per account: until when files go to the PC without another /send, when the PC last looked, the messages to delete
+-- from the chat once the PC has the files (the /send command, Clem's short notes), and when a note was last sent.
+CREATE TABLE IF NOT EXISTS telegram_laptops (
+ user_id TEXT PRIMARY KEY, armed_until INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0,
+ cleanup TEXT NOT NULL DEFAULT '[]', hinted INTEGER NOT NULL DEFAULT 0, noted INTEGER NOT NULL DEFAULT 0
+);
