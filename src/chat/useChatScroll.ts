@@ -71,6 +71,9 @@ export function useChatScroll(chatId: string | null, messageCount: number, lastQ
   // While a reopened chat settles (pictures, visuals and code laying out), the view is held on the saved message.
   const pin = useRef<Spot | null>(null);
   const pinnedAt = useRef(0);
+  // While a mouse button is held in the chat (selecting text, dragging the scrollbar) a streaming answer is not
+  // followed: moving the text under the pointer stretched the selection and fought the drag. It catches up on release.
+  const pressed = useRef(false);
 
   const toEnd = useCallback((smooth = false) => {
     const el = scrollerOf(messages.current);
@@ -130,10 +133,24 @@ export function useChatScroll(chatId: string | null, messageCount: number, lastQ
       follow.current = end;
       setAway((was) => (was === !end ? was : !end));
     };
+    // The person taking hold of the view (wheel, touch, keys, or grabbing the scrollbar) ends the hold.
     const release = () => { pin.current = null; };
+    const press = (e: Event) => { release(); if ((e as PointerEvent).pointerType !== "touch") pressed.current = true; };
+    const lift = () => {
+      if (!pressed.current) return;
+      pressed.current = false;
+      if (follow.current && performance.now() >= settling.current) el.scrollTop = el.scrollHeight;
+    };
     target.addEventListener("scroll", onScroll, { passive: true });
     for (const t of ["wheel", "touchstart", "keydown"]) el.addEventListener(t, release, { passive: true });
-    return () => { cancelAnimationFrame(frame); target.removeEventListener("scroll", onScroll); for (const t of ["wheel", "touchstart", "keydown"]) el.removeEventListener(t, release); };
+    el.addEventListener("pointerdown", press, { passive: true });
+    addEventListener("pointerup", lift); addEventListener("pointercancel", lift); addEventListener("blur", lift);
+    return () => {
+      cancelAnimationFrame(frame); target.removeEventListener("scroll", onScroll);
+      for (const t of ["wheel", "touchstart", "keydown"]) el.removeEventListener(t, release);
+      el.removeEventListener("pointerdown", press);
+      removeEventListener("pointerup", lift); removeEventListener("pointercancel", lift); removeEventListener("blur", lift);
+    };
   }, [chatId, messageCount > 0]);
 
   // Growing content (a streamed answer, a picture that loads, a visual that draws) stays in view while followed, and a
@@ -143,7 +160,7 @@ export function useChatScroll(chatId: string | null, messageCount: number, lastQ
     if (!list || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (pin.current) { hold(); return; }
-      if (!follow.current) return;
+      if (!follow.current || pressed.current) return;
       const el = scrollerOf(list);
       if (!el) return;
       // During a glide to the end the glide carries on; the end it aims for is caught up with when it finishes.

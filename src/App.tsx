@@ -489,31 +489,45 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // Text selected in an answer, offered as a quote for the next message.
   const [replyPick, setReplyPick] = useState<{ text: string; x: number; y: number; messageId?: string } | null>(null);
   useEffect(() => {
+    let dragging = false, frame = 0;
+    // The quote of the selection last read, kept so following a scroll only moves the chip and never re-reads the page.
+    let last: { start: Node; startAt: number; end: Node; endAt: number; kept: Range; text: string; messageId?: string } | null = null;
+    /** The chip for the selection as it is now: beside where the drag ended, off the text the pointer is on (below the
+     *  last line, or above the first when the drag went upward), kept clear of the title bar, the chat box and the
+     *  window's edges. None when nothing in an answer is selected, or the selection's end is scrolled out of view. */
+    const place = () => {
+      const sel = window.getSelection();
+      const range = sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+      if (!sel || !range) { last = null; return null; }
+      if (!last || last.start !== range.startContainer || last.startAt !== range.startOffset || last.end !== range.endContainer || last.endAt !== range.endOffset) {
+        const answer = answerOf(range);
+        if (!answer) { last = null; return null; }
+        const kept = answerRange(range, answer);
+        last = { start: range.startContainer, startAt: range.startOffset, end: range.endContainer, endAt: range.endOffset, kept, text: quoteText(kept), messageId: answer.closest("[data-message-id]")?.getAttribute("data-message-id") || undefined };
+      }
+      if (!last.text) return null;
+      const { box, backward } = selectionEnd(sel, last.kept);
+      const top = Math.max(document.querySelector(".workspace-top")?.getBoundingClientRect().bottom ?? 0, 0) + 6;
+      const bottom = Math.min(innerHeight, document.querySelector(".chat-composer")?.getBoundingClientRect().top ?? innerHeight) - 6;
+      if (box.bottom < top || box.top > bottom) return null;
+      const y = backward ? box.top - 40 : box.bottom + 8;
+      return { text: last.text.slice(0, 8000), messageId: last.messageId, x: Math.min(innerWidth - 96, Math.max(8, (backward ? box.left : box.right) - 40)), y: Math.min(bottom - 32, Math.max(top, y)) };
+    };
     // Read once the drag is over (mouse up, or a key that changes the selection), never while it is under way: the chip
     // appearing mid-drag would sit under the pointer. The quote is read from the page (src/chat/selection-quote.ts),
     // not Selection.toString(), which tripled every formula and lost the line breaks.
-    let dragging = false;
-    const pick = () => setTimeout(() => {
-      if (dragging) return;
-      const sel = window.getSelection();
-      const range = sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
-      const answer = range ? answerOf(range) : null;
-      if (!sel || !range || !answer) { setReplyPick(null); return; }
-      const kept = answerRange(range, answer);
-      const text = quoteText(kept);
-      if (!text) { setReplyPick(null); return; }
-      // Beside where the drag ended, off the text the pointer is on: below the last line, or above the first when the
-      // drag went upward; kept clear of the title bar and the window's edges.
-      const { box, backward } = selectionEnd(sel, kept);
-      const top = Math.max(document.querySelector(".workspace-top")?.getBoundingClientRect().bottom ?? 0, 0) + 6;
-      const y = backward ? box.top - 40 : box.bottom + 8;
-      setReplyPick({ text: text.slice(0, 8000), messageId: answer.closest("[data-message-id]")?.getAttribute("data-message-id") || undefined, x: Math.min(innerWidth - 96, Math.max(8, (backward ? box.left : box.right) - 40)), y: Math.min(innerHeight - 48, Math.max(top, y)) });
-    }, 0);
+    const pick = () => setTimeout(() => { if (!dragging) setReplyPick(place()); }, 0);
     const down = (e: MouseEvent) => { if (e.button === 0 && !(e.target as Element | null)?.closest?.(".reply-pick")) { dragging = true; setReplyPick(null); } };
     const up = () => { dragging = false; pick(); };
-    const hide = () => setReplyPick(null);
-    document.addEventListener("mousedown", down, true); document.addEventListener("mouseup", up); document.addEventListener("keyup", pick); window.addEventListener("scroll", hide, true);
-    return () => { document.removeEventListener("mousedown", down, true); document.removeEventListener("mouseup", up); document.removeEventListener("keyup", pick); window.removeEventListener("scroll", hide, true); };
+    // Scrolling carries the chip along with the selection (it used to vanish), and brings it back when the selection
+    // scrolls into view again.
+    const follow = () => {
+      if (dragging || !last) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setReplyPick(place()));
+    };
+    document.addEventListener("mousedown", down, true); document.addEventListener("mouseup", up); document.addEventListener("keyup", pick); window.addEventListener("scroll", follow, true);
+    return () => { cancelAnimationFrame(frame); document.removeEventListener("mousedown", down, true); document.removeEventListener("mouseup", up); document.removeEventListener("keyup", pick); window.removeEventListener("scroll", follow, true); };
   }, []);
   const panelRef = useRef<FilePanelHandle>(null);
   /** The file open beside the chat now, for clem.editOpen (a tool call comes while the answer streams). */
@@ -4161,7 +4175,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       {packShare&&<Suspense fallback={null}><ShareSheet space={packShare.space} folderId={packShare.folderId} sets={state.studySets.filter(x=>x.spaceId===packShare.space.id)} files={state.files.filter(f=>f.spaceId===packShare.space.id)} author={state.name} onClose={()=>setPackShare(null)} onDone={message=>setToast(message)}/></Suspense>}
       {cardImport&&<Suspense fallback={null}><FlashcardImport source={cardImport.source} target={cardImport.target} subjects={state.spaces.filter(x=>x.kind==='subject')} onImport={addImportedCards} onCancel={()=>setCardImport(null)}/></Suspense>}
       {packOpen&&<Suspense fallback={null}><PackPreview opened={packOpen} subjects={state.spaces.filter(x=>x.kind==='subject')} onImport={addPack} onCancel={()=>setPackOpen(null)}/></Suspense>}
-      {replyPick && <button type="button" className="reply-pick" style={{ left: replyPick.x, top: replyPick.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { setPointers((all) => [...all, { id: uid(), file: REPLY_SOURCE, text: replyPick.text, ...(replyPick.messageId ? { messageId: replyPick.messageId } : {}) }].slice(-6)); window.getSelection()?.removeAllRanges(); setReplyPick(null); setTimeout(() => composer.current?.focus(), 20); }}><Icon name="chat" size={14} />Reply</button>}
+      {replyPick && <button type="button" className="reply-pick" style={{ left: replyPick.x, top: replyPick.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { setPointers((all) => [...all, { id: uid(), file: REPLY_SOURCE, text: replyPick.text, ...(replyPick.messageId ? { messageId: replyPick.messageId } : {}) }].slice(-6)); window.getSelection()?.removeAllRanges(); setReplyPick(null); setTimeout(() => composer.current?.focus({ preventScroll: true }), 20); }}><Icon name="chat" size={14} />Reply</button>}
       {savingVideo && <SaveVideoDialog places={savingVideo.choose ? [{ id: null, name: "Personal" }, ...state.spaces.map((x) => ({ id: x.id, name: x.name }))] : []} place={savingVideo.place} folderId={savingVideo.folderId ?? null} existing={state.files} store={(id, blob) => storeBlob(id, blob)} onSaved={(r) => videosSaved(r, savingVideo.folderId ?? null)} onClose={() => setSavingVideo(null)} />}
       {viewer?.video && <VideoViewer key={"video-" + viewer.id} file={viewer} onClose={() => setViewer(null)} onAsk={askAboutFile} />}
       {viewer && !viewer.video && <FilePanel key={"viewer-" + viewer.id} variant="modal" file={viewer} focus={viewerFocus} scope={desktopScope} selection={{model:model||undefined,reasoning:reasoning||undefined}}

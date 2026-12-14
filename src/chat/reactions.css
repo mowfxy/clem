@@ -2,8 +2,14 @@
    message tools. Without reactions the row takes no room until hovered; the chips themselves animate, never a parent. */
 .chat-reactions{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-height:0;margin-top:2px}
 .chat-reactions.user{justify-content:flex-end}
+/* Without reactions the row takes no room, hovered or not: its React button floats in the gap under the message. It
+   used to open a 32px row on hover, so every message the pointer crossed while scrolling grew and shrank, and the text
+   below it jumped. Only opening the picker (a click) makes room. */
 .chat-reactions:not(.has){height:0;margin:0}
-.message:is(:hover,:focus-within) .chat-reactions:not(.has),.chat-reactions:not(.has):has(.cr-pick){height:28px;margin-top:4px}
+.chat-reactions:not(.has)>.cr-add{position:absolute;top:2px;left:-4px}
+.chat-reactions.user:not(.has)>.cr-add{left:auto;right:-4px}
+.chat-reactions:not(.has):has(.cr-pick){height:28px;margin-top:4px}
+.chat-reactions:not(.has):has(.cr-pick)>.cr-add{position:static}
 .cr-chip{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:32px;height:24px;padding:0 8px;border-radius:99px;border:1px solid var(--c-line-2,#363633);background:#ffffff08;color:var(--c-soft,#b5b4ad);font:12px/1 var(--sans);cursor:pointer;transition:background .15s,border-color .15s,transform .18s var(--ease-spring,cubic-bezier(.2,1.25,.35,1));animation:cr-pop .3s var(--ease-spring,cubic-bezier(.2,1.25,.35,1)) backwards}
 .cr-chip:hover{background:#ffffff10;border-color:#4a4a46}
 .cr-chip:active{transform:scale(.94)}

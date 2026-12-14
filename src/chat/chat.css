@@ -42,6 +42,12 @@
 .katex-display>.katex>.katex-html{width:fit-content;margin-inline:auto}
 .katex-display>.katex[data-selected]{background:none}
 .katex-display>.katex[data-selected]>.katex-html{background:#6a9bcc4d;border-radius:3px}
+/* Inline code is banded the same way: the whole line's height in the selection colour, square like the text's band. */
+.message-text :not(pre)>code[data-selected]::selection,.message-text :not(pre)>code[data-selected] ::selection{background:transparent}
+html body .messages .message-text .md :not(pre)>code[data-selected][data-selected]{background:#6a9bcc4d;border-radius:0;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+/* A figure card in an answer is not text: a drag across it neither paints its drawing, title and buttons nor quotes them.
+   Its caption can still be selected and copied. */
+.message-text :is(.visual-frame,.md-image) :is(.visual-heading,.visual-stage,.spec-steps,.visual-body,.visual-exports,.visual-drafting),.message-text .md-image{-webkit-user-select:none;user-select:none}
 
 /* Code */
 .code-block{margin:1.1em 0;border:1px solid var(--c-line);border-radius:16px;background:#151514;overflow:hidden}
