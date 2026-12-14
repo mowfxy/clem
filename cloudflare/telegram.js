@@ -423,6 +423,19 @@ async function drops(request, env, user, path, o) {
   return json({ error: "Not found" }, 404);
 }
 
+/** The bot's command menu (what Telegram lists when the person types "/"). */
+export const COMMANDS = [
+  { command: "send", description: "Put files in Clem on your computer" },
+  { command: "help", description: "What I can do here" },
+  { command: "unpair", description: "Stop Clem answering here" },
+];
+/** Keeps the command menu as COMMANDS says, with the bot token the Worker already holds. Hourly cron: one cheap call,
+ *  so a change here is live within the hour of a deploy without anyone handling the token. */
+export async function setCommands(env, client) {
+  if (!configured(env)) return false;
+  return botFor(env, client).api.setMyCommands(COMMANDS).then(() => true, (e) => { console.error("Telegram commands not set", e?.message); return false; });
+}
+
 /** Clears files nobody sent /send for (they stay in the chat) and ones the PC never took within a week. Hourly cron. */
 export async function purgeDrops(env) {
   await env.DB.prepare("DELETE FROM telegram_drops WHERE (claimed=0 AND created_at<?) OR created_at<?").bind(now() - PARK_MS, now() - 7 * 864e5).run().catch(() => {});

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain JavaScript worker module
-import { ALBUM_SETTLE_MS, LAPTOP_HINT, LAPTOP_OFFLINE, LAPTOP_TOO_BIG, PARK_MS, ARM_MS, fileOf, handleTelegram, purgeDrops } from "../cloudflare/telegram.js";
+import { ALBUM_SETTLE_MS, LAPTOP_HINT, LAPTOP_OFFLINE, LAPTOP_TOO_BIG, PARK_MS, ARM_MS, fileOf, handleTelegram, purgeDrops, setCommands } from "../cloudflare/telegram.js";
 import { TelegramDrops, type DropFile } from "../desktop/telegram-drops.ts";
 import { account, call, fakeTelegram, hook, msg, workerEnv as ENV } from "./telegram-fake.ts";
 
@@ -179,4 +179,12 @@ test("more than 10 screenshots (two albums, one caption) and an album with no ca
   settle(env);
   assert.equal(await d.pullOnce(0), 0);
   assert.equal(texts(tg).length - before, 1);
+});
+
+test("the bot's command menu lists /send, set by the Worker with its own token", async () => {
+  const env = ENV(), tg = fakeTelegram();
+  assert.equal(await setCommands(env, tg.client), true);
+  const call = tg.calls.find((c: any) => c.method === "setMyCommands")!;
+  assert.deepEqual(call.body.commands.map((c: any) => c.command), ["send", "help", "unpair"]);
+  assert.equal(await setCommands(ENV({ TELEGRAM_BOT_TOKEN: "" }), tg.client), false, "nothing to do until Telegram is set up");
 });

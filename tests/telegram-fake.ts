@@ -42,7 +42,7 @@ export function fakeTelegram() {
     if (method === "sendPhoto" && /refused/.test(body.multipart || "")) return Response.json({ ok: false, error_code: 400, description: "Bad Request: PHOTO_INVALID_DIMENSIONS" }, { status: 400 });
     if (method === "sendMessage" && /<broken/.test(body.text || "") && body.parse_mode) return Response.json({ ok: false, error_code: 400, description: "Bad Request: can't parse entities" }, { status: 400 });
     if (method === "getFile") return Response.json({ ok: true, result: { file_id: body.file_id, file_unique_id: "u", file_path: "files/" + body.file_id } });
-    return Response.json({ ok: true, result: method === "sendChatAction" || method === "answerCallbackQuery" || method === "deleteMessages" || method === "deleteMessage" ? true : { message_id: n++, date: 0, chat: { id: 1, type: "private" } } });
+    return Response.json({ ok: true, result: method === "sendChatAction" || method === "answerCallbackQuery" || method === "deleteMessages" || method === "deleteMessage" || method === "setMyCommands" ? true : { message_id: n++, date: 0, chat: { id: 1, type: "private" } } });
   };
   return { calls, client: { fetch: fetch as any }, said: () => calls.filter((c) => c.method === "sendMessage").map((c) => c.body) };
 }

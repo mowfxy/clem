@@ -1,5 +1,5 @@
 import { handleProviders } from "./provider-vault.js";
-import { engineUser, handleEngineTokens, handleTelegram, purgeDrops, telegramWebhook } from "./telegram.js";
+import { engineUser, handleEngineTokens, handleTelegram, purgeDrops, setCommands, telegramWebhook } from "./telegram.js";
 import { pack, unpack } from "./lib/pack.js";
 import { validateSync } from "../core/sync.ts";
 import {
@@ -156,6 +156,7 @@ export default {
       .run();
     await env.DB.prepare("DELETE FROM telegram_sent WHERE at<?").bind(Date.now() - 864e5).run().catch(() => {});
     await purgeDrops(env);
+    await setCommands(env);
     await purgeMailRecords(env);
   },
 };
