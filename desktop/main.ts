@@ -32,6 +32,7 @@ import {BackupService,readEditsScript,writeEditsScript,type BackupDestination} f
 import {UsageTally,usageLabel} from "./usage-tally";
 import { securityActions, handleSecurity } from "./security";
 import { contentSecurityPolicy, guardedReply } from "./csp";
+import { dacastStream, StreamProxy } from "./cms-video";
 import {
   app,
   BrowserWindow,
@@ -361,6 +362,7 @@ void app.whenReady().then(async () => {
   const claudeFor=async(owner:string)=>(await claudes.selected(owner)).provider;
   /** Where an account's Claude sign-in is kept with the Clem account: the first as before, added ones by their own id. */
   const claudeLinkId=(id:string)=>id==='default'?CLAUDE_LINK_ID:'claude-'+id;
+  const cmsStreams=new StreamProxy((u,init)=>net.fetch(u,init));
   const driveLive=new DriveLive(async()=>{if(!await auth.user())return null;const {data}=await auth.client!.auth.getSession();return data.session?.access_token||null;});
   const driveMedia=new DriveMediaServer(driveLive,async()=>!!await auth.user());
   app.on("before-quit",()=>driveMedia.stop());
@@ -1262,6 +1264,12 @@ void app.whenReady().then(async () => {
         return Response.json({ error: (error as Error).message || "This file could not be opened.", kind }, { status: kind === "auth" ? 401 : 502 });
       }
     }
+    // A CMS video's stream (playlists, keys, segments), passed through for the player; only hosts Dacast named.
+    if (request.method === "GET" && url.pathname === "/api/guc/stream") {
+      if (!await auth.user()) return new Response("Sign in first.", { status: 401 });
+      try { return await cmsStreams.serve(url.searchParams.get("u") || "", request.headers.get("Range")); }
+      catch { return new Response("The video stream is unavailable.", { status: 502 }); }
+    }
     // An attachment opened in the Mail tab: straight from the GUC mailbox, never written to disk.
     const mailFile = /^\/api\/local\/guc\/mail-file\/([\w-]{1,1500})$/.exec(url.pathname);
     if (request.method === "GET" && mailFile) {
@@ -2049,6 +2057,14 @@ void app.whenReady().then(async () => {
       if (request.action === "gucMailLink") { const to = mailLink(request.url); if (!to) throw Error("Clem opens only web and email links from a message."); await shell.openExternal(to); return { ok: true }; }
       if (request.action === "gucNow") return (await engine.status()).connected ? engine.now() : null;
       if (request.action === "gucFile") { const { path: _path, ...file } = await engine.file(request.materialId); return file; }
+      if (request.action === "gucVideo") {
+        // The id is read with Clem's GUC login (the worker's engine, or this PC's when the worker predates cmsVideo); the
+        // stream link is asked for here, on the PC that plays it.
+        const { contentId } = await engine.cmsVideo(request.materialId).catch(() => rawEngineFor(user.id).then((e) => e.cmsVideo(request.materialId)));
+        const stream = await dacastStream(contentId, (u, init) => net.fetch(u, init));
+        if ("hls" in stream) cmsStreams.allow(stream.hls);
+        return stream;
+      }
       if (request.action === "gucOpenInCms") {
         // The worker answers while it runs Clem's jobs; one still on the previous version doesn't know cmsPage, so this PC's copy does.
         const page = await engine.cmsPage(request.materialId).catch(() => rawEngineFor(user.id).then((e) => e.cmsPage(request.materialId))).catch(() => gucUrls.home);

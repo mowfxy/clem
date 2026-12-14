@@ -272,6 +272,19 @@ export function parseCoursePage(html: string, courseKey: string): GucCoursePage 
   return { courseKey, announcements, weeks, materials };
 }
 
+/** The Dacast content id behind a CMS video card's "Watch Video" button (`input.vodbutton`, its id), or undefined. The
+ *  card's download link points at an encrypted upload, so this id is how the video plays (seiffhany/guc-cms-downloader's
+ *  reading). The card is the one whose `#content<id>` box or `data-contentid` is `materialId`. */
+export function cmsVodId(html: string, materialId: string): string | undefined {
+  const $ = cheerio.load(html);
+  const card = $(".card-body").filter((_, el) => {
+    const c = $(el);
+    return c.find("[id^=content]").first().attr("id") === "content" + materialId || c.find("[data-contentid]").first().attr("data-contentid") === materialId;
+  }).first();
+  const id = card.find("input.vodbutton[id], .vodbutton[id]").first().attr("id")?.trim();
+  return id && /^[\w-]{6,200}$/.test(id) ? id : undefined;
+}
+
 const DAYS = ["saturday", "sunday", "monday", "tuesday", "wednesday", "thursday", "friday"];
 const PERIODS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
 const TIMES = PERIOD_TIMES;

@@ -7,7 +7,7 @@
 export function contentSecurityPolicy(pathname: string) {
   if (/^\/assets\/run-worker-[\w-]+\.js$/.test(pathname)) return "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; connect-src clem://app/pyodide/";
   if (/^\/assets\/heic-worker-[\w-]+\.js$/.test(pathname)) return "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
-  return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; media-src 'self' blob: http://127.0.0.1:*; frame-src https://www.youtube-nocookie.com; object-src 'none'";
+  return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; media-src 'self' blob: http://127.0.0.1:*; frame-src https://www.youtube-nocookie.com https://iframe.dacast.com; object-src 'none'";
 }
 
 /**

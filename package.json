@@ -1,6 +1,6 @@
 {
   "name": "clem",
-  "version": "0.3.76",
+  "version": "0.3.77",
   "private": true,
   "type": "module",
   "engines": {
@@ -60,6 +60,7 @@
     "fflate": "0.8.3",
     "fuse.js": "^7.5.0",
     "grammy": "^1.46.0",
+    "hls.js": "^1.7.5",
     "httpntlm": "^1.8.14",
     "idb-keyval": "^6.2.2",
     "ignore": "7.0.5",
