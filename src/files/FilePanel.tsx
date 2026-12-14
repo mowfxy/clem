@@ -17,6 +17,7 @@ import { withHandEdits, type HandEdit } from "../../core/hand-edits";
 import { readOffice, exportOffice, applyOfficePatches, type OfficeBlock, type OfficePatch } from "../office";
 import { readingSpot, keepReadingSpot } from "./reading";
 import "../pdf/pdf-studio.css";
+import { CmsVideo } from "./CmsVideo";
 import "./file-panel.css";
 
 const OfficePreview = lazy(() => import("../office-preview"));
@@ -521,7 +522,7 @@ export const FilePanel = forwardRef<FilePanelHandle, {
         setAreaMode(false); setArea((a) => (a && a.w > 12 && a.h > 12 ? { ...a } : null));
       }}>
       {error && <p className="fp-error" role="alert">{error}</p>}
-      {cmsVideo && <div className="fp-empty"><p>GUC protects its videos, so this one plays only on the CMS.</p><button className="fp-ghost" disabled={openingCms || !desktop} onClick={() => void openInCms()}><Icon name="external" size={15} />{openingCms ? "Opening…" : "View in GUC CMS"}</button></div>}
+      {cmsVideo && <CmsVideo materialId={file.id.slice(4)} opening={openingCms} onOpenCms={() => void openInCms()} />}
       {!cmsVideo && !shown && !imageUrl && !mediaSrc && !error && kind !== "other" && <p className="fp-note">Opening…</p>}
       {kind === "other" && !cmsVideo && <div className="fp-empty"><p>Clem can’t show this format here.</p><button className="fp-ghost" onClick={() => onOpenExternally(current)}>Open with its app</button></div>}
       {imageUrl && <div className="fp-image"><img src={imageUrl} alt={file.name} /></div>}

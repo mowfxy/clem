@@ -166,6 +166,10 @@ dialog.fp-dialog::backdrop{background:#0000008c;backdrop-filter:blur(6px);animat
 .fp-media{display:grid;place-items:center;min-height:100%;padding:18px}
 .fp-media video{width:100%;max-height:calc(100vh - 170px);border-radius:12px;background:#000;box-shadow:0 20px 60px -30px #000}
 .fp-media.is-audio audio{width:min(520px,100%)}
+.fp-media.is-cms{align-content:center;gap:10px}
+.fp-media iframe{width:100%;aspect-ratio:16/9;max-height:calc(100vh - 210px);border:0;border-radius:12px;background:#000;box-shadow:0 20px 60px -30px #000}
+.fp-cms-alt{margin:0;color:#8f8e88;font-size:.85em;display:flex;align-items:center;gap:6px;justify-content:center}
+.fp-cms-alt .fp-ghost{margin:0}
 .fp-proposal.is-saved{border-color:#7fd08a33;background:linear-gradient(0deg,#7fd08a0a,#7fd08a0a),#1d1d1b}
 .fp-proposal.is-saved small .drawn-icon{display:inline-block;margin:0 6px -2px 0;color:#7fd08a}
 .fp-proposal.is-saved small .drawn-icon.is-waiting{color:#e9c46a}

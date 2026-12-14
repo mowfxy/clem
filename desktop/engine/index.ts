@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import { gucNow, type FileText, type GucNow } from "../../core/guc/ai-tools.ts";
 import { CMS_BUDGET, CMS_FILES, best, bestParts, clipText, score, termsOf } from "../../core/guc/source-check.ts";
 import { cairo, materialFile, type HubFile, type HubOverview } from "../../core/guc/hub.ts";
-import { urls } from "../../core/guc/parse.ts";
+import { cmsVodId, urls } from "../../core/guc/parse.ts";
 import { AUTH_RETRY_MS, PASSWORD_RECHECK_MS, PASSWORD_SAID } from "../../core/guc/password.ts";
 import { active, cronLines } from "../../core/guc/schedule-rules.ts";
 import { ALL_SUBJECTS, type InboxItem, type SettingsPatch, type SubjectView } from "../../core/guc/settings.ts";
@@ -810,6 +810,17 @@ export class Engine {
     const [m] = await this.db.query<{ course_key: string }>("select course_key from guc_materials where owner_id = $1 and material_id = $2", [this.owner, materialId]);
     const [id, sid] = (m?.course_key || "").split(":").map(Number);
     return id && sid ? `${urls.course(id, sid)}#content${encodeURIComponent(materialId)}` : urls.home;
+  }
+  /** The Dacast content id of a CMS video, read now from its course page with Clem's own GUC login. The desktop turns it
+   *  into a stream itself (desktop/cms-video.ts): Dacast's stream links are asked for from the PC that plays them. */
+  async cmsVideo(materialId: string): Promise<{ contentId: string }> {
+    const [m] = await this.db.query<{ course_key: string }>("select course_key from guc_materials where owner_id = $1 and material_id = $2", [this.owner, materialId]);
+    const [id, sid] = (m?.course_key || "").split(":").map(Number);
+    if (!id || !sid) throw new GucError("unavailable", "no such video", "This video is no longer on the CMS.");
+    const page = await this.withViewer((viewer) => viewer.page(urls.course(id, sid)));
+    const contentId = page.body ? cmsVodId(page.body, materialId) : undefined;
+    if (!contentId) throw new GucError("unavailable", "no vod button", "This video has no player on the CMS.");
+    return { contentId };
   }
   /** A CMS file's bytes as base64 (the desktop reads a worker's files this way through the tunnel). */
   async fileBytes(materialId: string) {
