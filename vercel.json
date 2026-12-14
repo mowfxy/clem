@@ -87,7 +87,7 @@
     },
     {
       "source": "/download/windows",
-      "destination": "https://github.com/mowfxy/clem-releases/releases/download/v0.3.75/Clem-Setup-0.3.75.exe",
+      "destination": "https://github.com/mowfxy/clem-releases/releases/download/v0.3.76/Clem-Setup-0.3.76.exe",
       "permanent": false
     },
     {
