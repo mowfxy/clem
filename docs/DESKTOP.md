@@ -101,7 +101,7 @@ Tests: `tests/telegram-worker.test.ts` (codes, expiry, single use, limits, only 
 4. Create the tables: `npm run db:telegram` (always before deploying the Worker; Send to computer added `telegram_drops` and `telegram_laptops`).
 5. Deploy the Worker: `npm run deploy:accounts`.
 6. Point Telegram at it: `curl "https://api.telegram.org/bot<TOKEN>/setWebhook" -d url=https://<account worker host>/webhooks/telegram -d secret_token=<TELEGRAM_WEBHOOK_SECRET> -d 'allowed_updates=["message","callback_query"]' -d drop_pending_updates=true`, then check it with `getWebhookInfo`.
-7. Optionally list the commands: `setMyCommands` with `laptop` ("Send files to Clem on your laptop"), `unpair` ("Stop Clem answering here") and `help`.
+7. The command menu (`/send`, `/help`, `/unpair`) is set by the Worker itself on its hourly cron (`setCommands`, `COMMANDS` in `cloudflare/telegram.js`), so it is live within the hour of a deploy.
 8. Ship the desktop build; Settings → Channels → Telegram then shows Get a code.
 
 ## Sources checked
