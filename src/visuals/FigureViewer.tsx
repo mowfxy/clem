@@ -5,7 +5,7 @@ import './figure-viewer.css';
 
 /**
  * A figure opened large: any figure in an answer (Kinetra figures, model-drawn visuals, pictures) can be expanded into
- * this view, which fills the window and zooms and pans like a photo viewer. The wheel or a pinch zooms where the pointer
+ * this view, a sheet centred under the title bar, which zooms and pans like a photo viewer. The wheel or a pinch zooms where the pointer
  * is, a drag moves the figure, a double click zooms in (or back to fit), and +, -, 0 and the arrow keys do the same from
  * the keyboard. It is a modal <dialog>, so it sits in the top layer above every glass surface, keeps focus inside, and
  * Escape closes it. Pictures stay sharp at any zoom: an SVG is redrawn as vectors, never scaled up as a bitmap.

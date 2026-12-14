@@ -286,11 +286,11 @@ function MessageBodyImpl({ content, streaming = false, handlers = {} }: { conten
 // Handlers read live state through refs in the workspace, so only content changes need a re-render.
 export const MessageBody = memo(MessageBodyImpl, (a, b) => a.content === b.content && a.streaming === b.streaming && a.handlers?.edits === b.handlers?.edits && a.handlers?.scope === b.handlers?.scope && a.handlers?.planStamp === b.handlers?.planStamp);
 
-/** A picture in an answer: shown in the text as before, and opened large (with zoom) from its corner button or a click. */
+/** A picture in an answer: shown in the text as before, and opened large (with zoom) from its corner button only. */
 function AnswerImage({ src, alt }: { src: string; alt: string }) {
   const [open, setOpen] = useState(false);
   return <span className="md-image figure-expandable">
-    <img className="figure-click" src={src} alt={alt} loading="lazy" onClick={() => { if (!window.getSelection()?.toString()) setOpen(true); }} />
+    <img src={src} alt={alt} loading="lazy" />
     <ExpandButton onClick={() => setOpen(true)} />
     {open && <FigureViewer title={alt || 'Picture'} source={() => ({ src })} onClose={() => setOpen(false)} />}
   </span>;

@@ -1,8 +1,8 @@
-/* A figure opened large (src/visuals/FigureViewer.tsx): one glass sheet almost the size of the window, its toolbar on
+/* A figure opened large (src/visuals/FigureViewer.tsx): one glass sheet centred under the title bar, smaller than the window (at most 1120 by 760) so the app shows round it, its toolbar on
    top, the figure on paper (or on the visual's own ground) below, the caption under it. The sheet animates itself,
    never a parent (a fading parent cuts its glass off from the app behind). Sizes follow the shared scale: small row 34,
    text 13.5, icon 18, label 12. */
-html:root body dialog.figure-viewer.figure-viewer{position:fixed;inset:18px;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;
+html:root body dialog.figure-viewer.figure-viewer{position:fixed;inset:var(--tb,0px) 0 0;width:min(1120px,calc(100vw - 160px));height:min(760px,calc(100vh - var(--tb,0px) - 96px));max-width:none;max-height:none;margin:auto;padding:0;
   display:flex;flex-direction:column;overflow:hidden;border-radius:20px!important;color:var(--ink,#f0efeb);font-family:var(--sans);
   animation:fv-in .22s cubic-bezier(.2,.9,.3,1)!important}
 html:root body dialog.figure-viewer.figure-viewer::backdrop{background:#02040acc!important;-webkit-backdrop-filter:blur(10px)!important;backdrop-filter:blur(10px)!important;animation:fv-fade .2s ease-out!important}
@@ -49,12 +49,10 @@ html:root[data-theme=light] .figure-viewer :is(.fv-icon:hover:not(:disabled),.fv
 .figure-expand:hover{background:#2a2a28e6}
 .figure-expand:focus-visible{outline:2px solid #f0efeb99;outline-offset:2px}
 @media (hover:none){.figure-expand{opacity:1;transform:none;pointer-events:auto}}
-/* A still figure opens with a click anywhere on it, too. */
-.figure-click{cursor:zoom-in}
 /* A picture in an answer: sized as before, with the same corner button. */
 .md-image{position:relative;display:inline-block;max-width:100%;vertical-align:top;line-height:0}
 .md-image>img{max-width:100%;height:auto;border-radius:10px}
 
 @media (prefers-reduced-motion:reduce){html:root body dialog.figure-viewer.figure-viewer,html:root body dialog.figure-viewer.figure-viewer::backdrop{animation:none!important}.figure-expand,.figure-viewer .fv-hint{transition:none}}
 html[data-quiet=true] body dialog.figure-viewer.figure-viewer,html[data-quiet=true] body dialog.figure-viewer.figure-viewer::backdrop{animation:none!important}
-@media (max-width:640px){html:root body dialog.figure-viewer.figure-viewer{inset:0;border-radius:0!important}.figure-viewer .fv-stage{margin:0}.figure-viewer .fv-hint{display:none}}
+@media (max-width:640px){html:root body dialog.figure-viewer.figure-viewer{inset:var(--tb,0px) 0 0;width:100vw;height:calc(100vh - var(--tb,0px));border-radius:0!important}.figure-viewer .fv-stage{margin:0}.figure-viewer .fv-hint{display:none}}
