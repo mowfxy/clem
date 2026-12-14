@@ -6,6 +6,7 @@ import { standardFonts } from '../../core/print-fonts';
 import { parseModelJson } from '../../core/model-json';
 import { paintSvg } from '../visuals/record';
 import { figurePng } from '../visuals/png-export';
+import { ExpandButton, FigureViewer } from '../visuals/FigureViewer';
 import '../visuals/visuals.css';
 
 /**
@@ -57,6 +58,8 @@ export function KinetraFigure({ body, streaming }: { body: string; streaming: bo
   const [svg, setSvg] = useState(''), [error, setError] = useState(''), [note, setNote] = useState('');
   // Downloads live behind one icon in the heading, like the interactive visuals; the menu closes on a click elsewhere or Escape.
   const [menu, setMenu] = useState(false), menuHost = useRef<HTMLDivElement>(null);
+  // Opened large (src/visuals/FigureViewer.tsx), from the corner button or a click on the figure.
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (!menu) return;
     const away = (e: PointerEvent) => { if (!menuHost.current?.contains(e.target as Node)) setMenu(false); };
@@ -95,13 +98,16 @@ export function KinetraFigure({ body, streaming }: { body: string; streaming: bo
           </div>}
         </div></div>}
       </header>
-      <div className="visual-stage">
-        {svg ? <div className="visual-figure" role="img" aria-label={parsed.caption || title} dangerouslySetInnerHTML={{ __html: svg }} />
+      <div className={`visual-stage ${svg ? 'figure-expandable' : ''}`}>
+        {svg ? <div className="visual-figure figure-click" role="img" aria-label={parsed.caption || title} onClick={() => { if (!window.getSelection()?.toString()) setExpanded(true); }} dangerouslySetInnerHTML={{ __html: svg }} />
           : <div className="visual-figure kinetra-pending" role="status"><span>Drawing the figure…</span></div>}
+        {svg && <ExpandButton onClick={() => setExpanded(true)} />}
       </div>
       {parsed.caption && <footer className="visual-caption"><span>{parsed.caption}</span></footer>}
       {note && <div className="visual-exports visual-status"><span className="visual-note" role="status">{note}</span></div>}
     </section>
+    {expanded && <FigureViewer title={title} kind={kindOf(parsed)} caption={parsed.caption} source={() => ({ svg })} onClose={() => setExpanded(false)}
+      actions={<button type="button" className="fv-icon" aria-label="Download PNG" title="Download PNG" onClick={png}><Icon name="download" size={18} /></button>} />}
   </div>;
 }
 

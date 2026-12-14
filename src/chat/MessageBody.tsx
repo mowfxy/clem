@@ -18,6 +18,7 @@ import { withoutBareRoutes } from '../../core/guc/hub';
 import { parseVisual } from '../../core/visual-spec';
 import { parseModelJson } from '../../core/model-json';
 import { KinetraFigure } from './KinetraFigure';
+import { ExpandButton, FigureViewer } from '../visuals/FigureViewer';
 import { parseChecks, showNumber, type CheckResult } from '../../core/checks';
 import { Icon } from '../Icons';
 import { copyText } from '../clipboard';
@@ -237,6 +238,7 @@ function MessageBodyImpl({ content, streaming = false, handlers = {} }: { conten
         p: ({ node, children }) => { const streaming = live.current.streaming, videos = streaming ? [] : videosIn(node); return <>{<p>{children}</p>}{videos.map((v) => <YouTubeEmbed key={v} href={v} />)}{!streaming && drivePlayers(node)}</>; },
         li: ({ node, children }) => { const streaming = live.current.streaming, videos = streaming ? [] : videosIn(node); return <li>{children}{videos.map((v) => <YouTubeEmbed key={v} href={v} />)}{!streaming && drivePlayers(node)}</li>; },
         table: ({ children }) => <TableWrap>{children}</TableWrap>,
+        img: ({ src, alt }) => typeof src === 'string' && src ? <AnswerImage src={src} alt={alt || ''} /> : null,
         pre: ({ node, children }) => {
           const { handlers, streaming } = live.current;
           const child = (Array.isArray(children) ? children[0] : children) as { props?: { className?: string; children?: ReactNode } } | undefined;
@@ -283,6 +285,16 @@ function MessageBodyImpl({ content, streaming = false, handlers = {} }: { conten
 }
 // Handlers read live state through refs in the workspace, so only content changes need a re-render.
 export const MessageBody = memo(MessageBodyImpl, (a, b) => a.content === b.content && a.streaming === b.streaming && a.handlers?.edits === b.handlers?.edits && a.handlers?.scope === b.handlers?.scope && a.handlers?.planStamp === b.handlers?.planStamp);
+
+/** A picture in an answer: shown in the text as before, and opened large (with zoom) from its corner button or a click. */
+function AnswerImage({ src, alt }: { src: string; alt: string }) {
+  const [open, setOpen] = useState(false);
+  return <span className="md-image figure-expandable">
+    <img className="figure-click" src={src} alt={alt} loading="lazy" onClick={() => { if (!window.getSelection()?.toString()) setOpen(true); }} />
+    <ExpandButton onClick={() => setOpen(true)} />
+    {open && <FigureViewer title={alt || 'Picture'} source={() => ({ src })} onClose={() => setOpen(false)} />}
+  </span>;
+}
 
 /** A table in an answer: as wide as the text column, or wider when its columns need it and the window has room (up
  *  to the workspace's width less its margins); wider still, it scrolls sideways inside its frame (chat.css). */

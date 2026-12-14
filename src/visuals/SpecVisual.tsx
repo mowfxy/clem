@@ -11,6 +11,7 @@ import { CanvasPen, SvgPen, C, H, W, useInk, darkInk } from './pen';
 import { defaultValues, type CompiledVisual } from '../../core/visual-spec';
 import { paintSvg, recordCanvas, videoFormat } from './record';
 import { figurePng, panelPng } from './png-export';
+import { ExpandButton, FigureViewer, type FigureSource } from './FigureViewer';
 import './visuals.css';
 
 const Spec3D = lazy(() => import('./Spec3D'));
@@ -40,6 +41,8 @@ export default function SpecVisual({ visual, compact = false, initial, headerAct
   const [recording, setRecording] = useState(false), [note, setNote] = useState('');
   // Downloads live behind one icon in the heading; the menu closes on a click elsewhere or Escape.
   const [menu, setMenu] = useState(false), menuHost = useRef<HTMLDivElement>(null);
+  // Opened large (src/visuals/FigureViewer.tsx) from the corner button.
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (!menu) return;
     const away = (e: PointerEvent) => { if (!menuHost.current?.contains(e.target as Node)) setMenu(false); };
@@ -98,6 +101,12 @@ export default function SpecVisual({ visual, compact = false, initial, headerAct
   useEffect(() => { if (!moving || !playing) setReadouts(visual.readouts(values, local())); }, [values]);
 
   const svg = () => { if (figure) return figureSvg(values, local(), step); const pen = new SvgPen(ink); pen.keyed = true; visual.draw(pen, values, local(), step); return pen.toString(spec.title); };
+  /** What the expanded view shows: the drawing as it is now (and, while it plays, each new frame); a 3D model as a still. */
+  const nowSvg = () => { if (figure) return figureSvg(valuesRef.current, local(), stepRef.current); const pen = new SvgPen(ink); pen.keyed = true; visual.draw(pen, valuesRef.current, local(), stepRef.current); return pen.toString(spec.title); };
+  const expandedSource = async (): Promise<FigureSource> => {
+    if (use3d && view3d.current) { const b = await view3d.current.capture(); if (!b) throw Error('The 3D view could not be captured.'); return { src: URL.createObjectURL(b), revoke: true }; }
+    return { svg: nowSvg() };
+  };
   // An export that fails says so beside the buttons instead of doing nothing.
   const exportFailed = (e: unknown) => setNote(`That export did not finish${(e as Error)?.message ? ': ' + (e as Error).message : ''}. Try again.`);
   const png = () => {
@@ -149,10 +158,11 @@ export default function SpecVisual({ visual, compact = false, initial, headerAct
         {headerAction}
       </div>
     </header>
-    <div className="visual-stage" ref={stage}>
+    <div className="visual-stage figure-expandable" ref={stage}>
       {use3d && visual.scene3d ? <Suspense fallback={<div className="visual-canvas-fallback">Building the 3D scene…</div>}><Spec3D scene={visual.scene3d} light={ink !== darkInk} clock={clock} handle={view3d} label={visual.describe()} onError={() => setFlat(true)} /><span className="visual-hint-3d">Drag to orbit · scroll to zoom</span></Suspense>
         : figure ? <div ref={figHost} className="visual-figure" role="img" aria-label={visual.describe()} />
         : <canvas ref={canvas} className="visual-canvas" role="img" aria-label={visual.describe()} />}
+      <ExpandButton onClick={() => setExpanded(true)} />
       {key.length > 0 && <div className={`visual-key ${keyOpen ? 'open' : ''}`}>
         <button type="button" className="visual-key-toggle" aria-expanded={keyOpen} aria-label={keyOpen ? 'Hide key' : 'Show key'} onClick={() => setKeyOpen(!keyOpen)}>
           <span className="visual-key-dots" aria-hidden="true">{[...new Set(key.filter(k => k.mark !== 'note').map(k => k.color))].slice(0, 4).map(c => <i key={c} style={{ background: ink(c) }} />)}</span>
@@ -177,6 +187,8 @@ export default function SpecVisual({ visual, compact = false, initial, headerAct
     </div>}
     {(spec.equation || spec.caption) && <footer className="visual-caption">{spec.equation && <Equation source={spec.equation} />}{spec.caption && <span>{spec.caption}</span>}</footer>}
     {!compact && (note || recording) && <div className="visual-exports visual-status"><span className="visual-note" role="status">{recording ? 'Recording the video…' : note}</span></div>}
+    {expanded && <FigureViewer title={spec.title} kind={kindLabel} caption={spec.caption} paper={!!figure || ink !== darkInk} live={moving && playing && !use3d} source={expandedSource} onClose={() => setExpanded(false)}
+      actions={<button type="button" className="fv-icon" aria-label="Download PNG" title="Download PNG" onClick={png}><Icon name="download" size={18} /></button>} />}
   </section>;
 }
 

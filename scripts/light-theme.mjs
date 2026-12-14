@@ -10,7 +10,7 @@ const PREFIX = ":root[data-theme=light]";
 // Colours that mean something on their own: a rendered Office document, a diagram on white, the logo.
 // The website and the M4 Labs admin are dark only, like m4labs.xyz.
 const SKIP_FILES = [/office-preview/, /[\\/]theme[\\/]light\.css$/, /[\\/]site[\\/]site\.css$/, /[\\/]admin[\\/]admin\.css$/];
-const SKIP_SELECTORS = [/\.kinetra-diagram/, /\.clem-mark/, /\.brand-logo/, /\.office-/, /\.yt-thumb i/];
+const SKIP_SELECTORS = [/\.kinetra-diagram/, /\.figure-viewer\.paper/, /\.clem-mark/, /\.brand-logo/, /\.office-/, /\.yt-thumb i/];
 const COLOUR_PROPS = /^(color|background(-color|-image)?|border(-(top|right|bottom|left|block|inline)(-start|-end)?)?(-color)?|outline(-color)?|box-shadow|text-shadow|fill|stroke|caret-color|accent-color|text-decoration(-color)?|column-rule(-color)?|scrollbar-color|filter|--.+)$/;
 const SHADOW_PROPS = /^(box-shadow|text-shadow|filter)$/;
 const NAMED = { white: "#ffffff", black: "#000000" };
