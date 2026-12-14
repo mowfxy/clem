@@ -11,7 +11,9 @@ import {gzipSync} from 'node:zlib';
 // Initial is what the first screen waits for. A lazy chunk is capped one by one (App.tsx, the workspace the desktop
 // window opens right after the entry, is the largest at about 610 KB in 0.3.71), and all JavaScript together is capped
 // so splitting a chunk cannot hide growth. Raise a number only in the change that needs it, and say why there.
-const BUDGET = {initial: 145_000, largestLazy: 650_000, total: 1_850_000};
+// total 1_850_000 → 1_950_000 in 0.3.77: hls.js (about 187 KB, a lazy chunk loaded only when a GUC CMS video opens) plays
+// Dacast's streams; its light build can't, because Dacast sends the audio as a separate track (alternate audio).
+const BUDGET = {initial: 145_000, largestLazy: 650_000, total: 1_950_000};
 const manifestPath = path.join('dist', '.vite', 'manifest.json');
 if (!fs.existsSync(manifestPath)) throw Error(`No build manifest at ${manifestPath}. Run the build first (npm run build).`);
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
