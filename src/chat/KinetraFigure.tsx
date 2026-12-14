@@ -58,7 +58,7 @@ export function KinetraFigure({ body, streaming }: { body: string; streaming: bo
   const [svg, setSvg] = useState(''), [error, setError] = useState(''), [note, setNote] = useState('');
   // Downloads live behind one icon in the heading, like the interactive visuals; the menu closes on a click elsewhere or Escape.
   const [menu, setMenu] = useState(false), menuHost = useRef<HTMLDivElement>(null);
-  // Opened large (src/visuals/FigureViewer.tsx), from the corner button or a click on the figure.
+  // Opened large (src/visuals/FigureViewer.tsx), from the corner button only.
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (!menu) return;
@@ -99,7 +99,7 @@ export function KinetraFigure({ body, streaming }: { body: string; streaming: bo
         </div></div>}
       </header>
       <div className={`visual-stage ${svg ? 'figure-expandable' : ''}`}>
-        {svg ? <div className="visual-figure figure-click" role="img" aria-label={parsed.caption || title} onClick={() => { if (!window.getSelection()?.toString()) setExpanded(true); }} dangerouslySetInnerHTML={{ __html: svg }} />
+        {svg ? <div className="visual-figure" role="img" aria-label={parsed.caption || title} dangerouslySetInnerHTML={{ __html: svg }} />
           : <div className="visual-figure kinetra-pending" role="status"><span>Drawing the figure…</span></div>}
         {svg && <ExpandButton onClick={() => setExpanded(true)} />}
       </div>
