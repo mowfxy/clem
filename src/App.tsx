@@ -63,6 +63,7 @@ import type {Ask} from '../core/coordinator';
 import {PACK_EXTENSION} from '../core/study-pack';
 import {FileCard,DocumentCard} from './FileCard';
 import {withMainThread,mainThreadOf,isSpaceChat,earlierChats,moveEarlier} from '../core/main-thread/migrate';
+import {clearMainThread,foldStillThere} from '../core/main-thread/clear';
 import {carriedNote} from '../core/main-thread/route';
 import {sameText} from '../core/main-thread/once';
 import {spaceHints,TO_MAIN_GUIDE,SENT_UP,SPACE_POST_GUIDE,resolveSpace as spaceNamed,lastUsedModel,taskTitle,spaceThreads,threadLines,carriedFrom,carriedLabel,handoffResult} from '../core/main-thread/handoff';
@@ -2530,7 +2531,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       if (!chosen || !mainChat) return Promise.reject(Error("No connected model."));
       return streamChat(foldPrompt(job), chosen, signal, () => {}, "step", undefined, undefined, { chat: "fold-" + mainChat.id, side: true, plain: true });
     },
-    apply: (job, summary) => { const main = mainThreadOf(stateRef.current.chats); if (main) updateChat(main.id, (c) => ({ ...c, messages: applyFold(c.messages, job, summary, uid()) as Chat["messages"] })); },
+    apply: (job, summary) => { const main = mainThreadOf(stateRef.current.chats); if (main && foldStillThere(main.messages, job)) updateChat(main.id, (c) => ({ ...c, messages: applyFold(c.messages, job, summary, uid()) as Chat["messages"] })); },
   });
   // The main thread's size cap (core/main-thread/trim.ts): over 650 MB of its own messages and files, the oldest go.
   useSizeCap({ enabled: ready && !!mainChat, idle: !anyRunning, read: () => stateRef.current as State & Record<string, unknown>, trim: trimMainThread }, [state.chats, state.files]);
@@ -2545,8 +2546,30 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     if (panelFile && ids.has(panelFile.id)) setPanelFile(null);
     setAttachments((a) => a.filter((x) => !ids.has(x)));
     console.info(`[main-thread] size cap: ${(plan.before / MB).toFixed(1)} MB → ${(plan.after / MB).toFixed(1)} MB; removed ${plan.files.length} files (${(plan.fileBytes / MB).toFixed(1)} MB) and ${plan.messages.length} folded messages (${(plan.messageBytes / MB).toFixed(1)} MB)`, { files: plan.files.map((f) => f.name), messages: plan.messages });
+    saveThenDelete(plan.files, owner);
+  }
+  /** Saves the workspace as it is now, then deletes the bytes of files that just left it. */
+  function saveThenDelete(files: StoredFile[], owner: string) {
     const next = stateRef.current, persistence = saveQueue.current.then(() => saveState(next, owner)); saveQueue.current = persistence.catch(() => {});
-    void persistence.then(() => Promise.allSettled(plan.files.flatMap((f) => [...(f.remote ? [api("files/" + f.id, "DELETE")] : []), deleteBlob(f.id, owner), deleteBlob("spec-" + f.id, owner), ...(f.versions || []).flatMap((v) => [deleteBlob(v.blob, owner), deleteBlob("spec-" + v.blob, owner)])]))).catch(() => {});
+    void persistence.then(() => Promise.allSettled(files.flatMap((f) => [...(f.remote ? [api("files/" + f.id, "DELETE")] : []), deleteBlob(f.id, owner), deleteBlob("spec-" + f.id, owner), ...(f.versions || []).flatMap((v) => [deleteBlob(v.blob, owner), deleteBlob("spec-" + v.blob, owner)])]))).catch(() => {});
+  }
+  /** Settings → Data & privacy: empties the main thread (core/main-thread/clear.ts). Memory, routines, plans, reminders,
+   *  subjects and their chats stay. */
+  async function clearMain() {
+    if (!await confirmDialog({ title: "Clear main thread?", message: "Every message in your main thread is removed, with files used only there. Your memory, routines, reminders, plans, subjects and other chats stay. This can’t be undone.", confirm: "Clear main thread", danger: true })) return;
+    // An answer may have started while the question was open (a routine, a message from Telegram).
+    if (Object.keys(runsRef.current).length) { setToast("Clem is answering. Clear the thread when it finishes."); return; }
+    const owner = ownerRef.current;
+    try {
+      await deleteWorkflowCheckpoints(owner, mainThreadOf(stateRef.current.chats)?.messages.flatMap((m) => (m.plan ? [m.plan] : [])) || []);
+      if (owner !== ownerRef.current) return;
+      const { files } = clearMainThread(stateRef.current), ids = new Set(files.map((f) => f.id));
+      patch((s) => clearMainThread(s).state);
+      if (panelFile && ids.has(panelFile.id)) setPanelFile(null);
+      setAttachments((a) => a.filter((x) => !ids.has(x)));
+      saveThenDelete(files, owner);
+      setToast("Main thread cleared.");
+    } catch (e) { setToast(cleanError(e)); }
   }
   async function runPlan(plan: Plan, messageId: string) {
     if (!chatId) return;
@@ -3608,6 +3631,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                           if(!await confirmDialog({title:"Delete all chats?",message:`All ${savedChats.length} conversations are removed from this PC, with the files sent in them and the files Clem made outside subjects and projects. Your main thread, skills and memory stay. This can’t be undone.`,confirm:"Delete all chats",danger:true}))return;
                           try{await deleteWorkflowCheckpoints(ownerRef.current,state.chats.flatMap(c=>c.messages.flatMap(m=>m.plan?[m.plan]:[])));if(desktop)void desktop.invoke({action:"memoryForgetChat",chats:state.chats.map(c=>c.id).filter(id=>/^[a-zA-Z0-9_-]{1,80}$/.test(id)).slice(0,5000)}).catch(()=>{});deleteChatFiles(state.chats.filter(c=>c.kind!=="main").map(c=>c.id));patch(s=>({...s,chats:s.chats.filter(c=>c.kind==="main"),visuals:[]}));newChat();setToast("All chats deleted.");}catch(e){setToast(cleanError(e));}
                         }}>Delete all chats</button></SettingRow>
+                        <SettingRow title="Main thread" description="Start it fresh. Memory and routines stay."><button className="secondary danger" disabled={!mainChat?.messages.length||anyRunning} onClick={()=>void clearMain()}>Clear</button></SettingRow>
                       </SettingsCard>
                       <EarlierChats chats={earlierChats(state.chats)} spaces={state.spaces} onOpen={(c) => { setSettingsOpen(false); setChatId(c.id); setSpaceId(null); navigate("/app"); }} onMove={(c, id) => { patch((s) => ({ ...s, chats: moveEarlier(s.chats, c.id, id) })); setToast(`${c.title} moved to ${state.spaces.find((x) => x.id === id)?.name}.`); }} />
                       {desktop&&<BackupSettings onError={setToast}/>}

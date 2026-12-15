@@ -176,6 +176,9 @@ The main thread never ends, so its own data is kept **under 650 MB** (`core/main
 - **When it runs:** `src/main-thread/useSizeCap.ts`, 2 seconds after start and then 15 seconds after the workspace stops changing, with nothing answering. The window applies the plan like deleting a chat's files: the workspace is saved first (notes and all), then the blobs go. It logs what went to the console (`[main-thread] size cap: …`) and adds one quiet line to the thread, e.g. "Cleared 52 MB of old main-thread files to stay under 650 MB." (`Message.trim`: shown small, left out of folds, recall and context).
 - 650 / 600 MB and 30 days are constants (`TRIM_LIMIT`, `TRIM_TARGET`, `KEEP_DAYS`), not a setting.
 
+## Clearing it (user, 2026-12-16)
+Settings → Data & privacy → Main thread → Clear empties the thread (`core/main-thread/clear.ts`, tested in `tests/main-thread-clear.test.ts`): its messages and digests, and the files only it used (the size cap's rule above). The thread keeps its id. Memory (including what was learned there), routines, reminders, plans, subjects, other chats, study sets and saved visuals stay. It asks once first, is off while Clem is answering, and a summary being written at that moment is dropped. A VPS worker's copy is cleared by the next push.
+
 ## Libraries
 `minisearch` for local recall: no dependencies, maintained, small.
 
