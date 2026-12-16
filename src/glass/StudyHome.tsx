@@ -91,10 +91,10 @@ export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, on
     const rows: { key: string; icon: string; text: string; path: string }[] = [];
     const c = overview?.counts;
     if (c?.unread) rows.push({ key: 'ann', icon: 'megaphone', text: plural(c.unread, 'new announcement'), path: hubPath('announcements') });
-    const fresh = (grades || []).filter((g) => g.fresh).length + (term?.midterms || []).filter((m) => m.fresh).length;
-    if (fresh) rows.push({ key: 'grades', icon: 'analysis', text: plural(fresh, 'new grade'), path: hubPath('grades') });
+    const finals = (grades || []).filter((g) => g.fresh).length, marked = [...(term?.midterms || []).filter((m) => m.fresh), ...(term?.coursework || []).flatMap((w) => w.entries.filter((e) => e.fresh).map(() => w))].map((x) => x.code), fresh = finals + marked.length;
+    if (fresh) rows.push({ key: 'grades', icon: 'analysis', text: plural(fresh, 'new grade'), path: finals ? hubPath('transcript') : hubPath('grades', new Set(marked).size === 1 ? marked[0] : undefined) });
     if (c?.mail) rows.push({ key: 'mail', icon: 'mail', text: plural(c.mail, 'unread email'), path: hubPath('mail') });
-    for (const a of (term?.attendance || []).filter((a) => a.warning > 0)) rows.push({ key: 'att-' + a.id, icon: 'alert', text: `${a.code || a.course}: attendance warning ${a.warning}`, path: hubPath('grades') });
+    for (const a of (term?.attendance || []).filter((a) => a.warning > 0)) rows.push({ key: 'att-' + a.id, icon: 'alert', text: `${a.code || a.course}: attendance warning ${a.warning}`, path: hubPath('attendance', a.code) });
     return rows;
   }, [overview, grades, term]);
 

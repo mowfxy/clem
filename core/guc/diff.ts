@@ -2,12 +2,15 @@
 import { sameCode } from "./codes.ts";
 import { mailAbout } from "./mail-about.ts";
 import { DEADLINE_VERSION, dueText, whenText } from "./deadlines.ts";
-import { isSitting, markText } from "./hub.ts";
+import { isMarked, isSitting, markText } from "./hub.ts";
+import { gradeCourses } from "./match.ts";
 import { ANNOUNCEMENT_VERSION, stableId } from "./parse.ts";
 import type { GucAnnouncement, GucEvent, GucSnapshot } from "./types.ts";
 
 /** What was read at least once, so its first read is a baseline. `mailIds`: hashes of every Inbox id seen. */
 export type Seen = { courses: string[]; grades: boolean; schedule: boolean; portal?: boolean; exams?: boolean; attendance?: boolean; /** Attendance warnings already on the portal have been told once (they used to be a silent first read). */ attendanceTold?: boolean; mailIds?: string[]; /** When each part was last read (ms), for the pulse. */ lastRead?: Record<string, number>; /** The transcript's study years: when each was last read, and the oldest one there is. */ transcript?: { at: Record<string, number>; end?: string }; /** The deadline extractor's version, and the courses whose deadlines it read. */ deadlines?: { v: number; courses: string[]; /** Per course, the ids of the posts the deadline reader has read. */ read?: Record<string, string[]>; /** Per course, the model's failed tries on the same unread texts (`texts`: their ids' hash). */ fails?: Record<string, { texts: string; n: number; at?: number }>; /** Per course, posts counted as read while no model was set up: read again by the AI once there is one. */ blind?: Record<string, string[]> }; /** The announcement reader's version (ANNOUNCEMENT_VERSION), and the courses whose page it has read. */ announcements?: { v: number; courses: string[] }; /** Hashes of the mail ids the person opened in the hub (last 500): read, whatever Exchange says. */ mailRead?: string[]; /** Grade events (their keys, last 500) the person has seen in the hub's Grades tab: no longer shown as new. */ gradesSeen?: string[]; /** Course pages the last sync couldn't read: read again on the next pulse, whatever their pace. */ retry?: string[]; /** Seating plans and schedules read as files: material ids read (last 500), and failed tries of the rest. */ files?: { read: string[]; tries: Record<string, number> } };
+/** One assessment of a course's coursework, in its event's key ("cw:<id>:<marks>"). */
+export const workId = (course: string, entry: string) => stableId(course + "|" + entry);
 const short = (s: string, n = 140) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 /** A post's lines, compared without case or spacing. */
@@ -94,7 +97,7 @@ export function diffSnapshots(prev: GucSnapshot, next: GucSnapshot, seen: Seen, 
       if (g.year && !seen.transcript?.at?.[g.year]) continue;
       const was = oldGrades.get(g.id), before = was ? was.letter || (was.numeric ?? "") : "";
       // A grade belongs to the newest course with its code, so it reaches that course's subject.
-      const courseKey = g.code ? next.courses.filter((c) => sameCode(c.code, g.code)).sort((a, b) => b.seasonId - a.seasonId)[0]?.key : undefined;
+      const courseKey = g.code ? next.courses.filter((c) => sameCode(c.code, g.code)).sort((a, b) => b.seasonId - a.seasonId)[0]?.key : gradeCourses(g, next.courses)[0]?.key;
       if (String(before) !== String(mark)) events.push({ kind: "new_grade", key: `grade:${g.id}:${mark}`, ...(courseKey ? { courseKey } : {}), title: `Grade out: ${g.code || g.name}`, detail: `${g.name} · ${markText(mark)} (${g.semester})` });
     }
   }
@@ -107,13 +110,18 @@ export function diffSnapshots(prev: GucSnapshot, next: GucSnapshot, seen: Seen, 
       const courseKey = courseOf(m.code);
       events.push({ kind: "new_grade", key: `mid:${m.id}:${m.grade}`, ...(courseKey ? { courseKey } : {}), title: `Midterm grade out: ${m.code || m.course}`, detail: `${m.course} · ${markText(m.grade)}` });
     }
-    const marks = (w: NonNullable<GucSnapshot["coursework"]>[number]) => new Map(w.entries.flatMap((e) => e.elements.map((x) => [`${e.name}|${x.name}`, x.grade] as const)));
+    // Only marks someone has given: an assessment listed as "/ 10" is still waiting for one. An assessment marked in
+    // parts is one piece of news.
+    const marks = (w: NonNullable<GucSnapshot["coursework"]>[number]) => new Map(w.entries.map((e) => [e.name, e.elements.filter((x) => isMarked(x.grade))] as const));
     const oldWork = new Map((prev.coursework || []).map((w) => [w.course, marks(w)]));
     for (const w of next.coursework || []) {
-      const was = oldWork.get(w.course) || new Map<string, string>(), courseKey = courseOf(w.code);
-      for (const [k, grade] of marks(w)) if (grade && was.get(k) !== grade) {
-        const [entry, part] = k.split("|");
-        events.push({ kind: "new_grade", key: `cw:${stableId(w.course + "|" + k)}:${grade}`, ...(courseKey ? { courseKey } : {}), title: `New mark in ${w.code || w.course}: ${entry}`, detail: `${[entry, part].filter(Boolean).join(" · ")} · ${markText(grade)}` });
+      const was = oldWork.get(w.course), courseKey = courseOf(w.code);
+      for (const [entry, parts] of marks(w)) {
+        const had = new Map((was?.get(entry) || []).map((x) => [x.name, x.grade])), news = parts.filter((x) => had.get(x.name) !== x.grade);
+        if (!news.length) continue;
+        // "Question1" alone, or a part named after its assessment, says nothing the assessment doesn't.
+        const said = parts.length === 1 ? markText(parts[0].grade) : news.map((x) => `${x.name} ${markText(x.grade)}`.trim()).join(", ");
+        events.push({ kind: "new_grade", key: `cw:${workId(w.course, entry)}:${stableId(parts.map((x) => x.name + x.grade).join("|"))}`, ...(courseKey ? { courseKey } : {}), title: `New mark in ${w.code || w.course}: ${entry}`, detail: `${entry} · ${said}` });
       }
     }
   }

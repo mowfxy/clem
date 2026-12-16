@@ -14,6 +14,7 @@ import { download, getBlob, storageNamespace } from "../store";
 import { EmptyState } from "../ui/Calm";
 import { PickMenu } from "../ui/PickMenu";
 import { Problem, scrollerOf, Skeleton, VList } from "./GucHub";
+import { compose } from "./draft";
 import { gucAsk, gucCache, gucPatch } from "./useGuc";
 
 const ROW = 78, REFRESH_MS = 60_000;
@@ -165,8 +166,9 @@ function Message({ row, onBack, onOpened, onConnect, onOpenFile, onToast }: { ro
     } catch (e) { setPictures("held"); onToast(clean(e) || "Those pictures couldn’t be loaded."); }
   };
   const save = async (f: MailFile) => { try { const blob = await getBlob(asFile(f).id); if (blob) download(blob, f.name); } catch (e) { onToast(clean(e) || "This attachment could not be downloaded."); } };
+  const sender = /<([^<>\s]+@[^<>\s]+)>$/.exec(mail?.from || "")?.[1];
   return <article className="guc-message" aria-label={row.subject}>
-    <div className="guc-bar"><button ref={back} type="button" className="lib-btn guc-message-back" onClick={onBack}><Icon name="arrow" size={15} />Back</button></div>
+    <div className="guc-bar"><button ref={back} type="button" className="lib-btn guc-message-back" onClick={onBack}><Icon name="arrow" size={15} />Back</button>{sender && <button type="button" className="lib-btn" onClick={() => compose({ name: nameOf(mail!.from), email: sender }, /^re:/i.test(row.subject) ? row.subject : "Re: " + row.subject)}><Icon name="new-reply" size={15} />Reply</button>}</div>
     <header>
       <h2>{row.subject}</h2>
       <p><b>{nameOf(mail?.from || row.from)}</b><span>{/<([^>]+)>$/.exec(mail?.from || row.from)?.[1]}</span><time dateTime={row.received}>{longWhen(row.received)}</time></p>

@@ -10,7 +10,8 @@ import type { Space, StoredFile } from "../../core/types";
 import { Icon } from "../Icons";
 import { EmptyState } from "../ui/Calm";
 import { dayShort, type GucActions } from "./GucCards";
-import { Announcements, Attendance, CourseFiles, Deadlines, Grades, Problem, Skeleton, ThisTerm } from "./GucHub";
+import { Announcements, Attendance, CourseFiles, Deadlines, Problem, Skeleton } from "./GucHub";
+import { CourseGrades } from "./CourseGrades";
 import { checkSubjectNow, unlinkSubject, useSubject } from "./subject";
 import { confirmDialog } from "../dialogs";
 import { useGuc } from "./useGuc";
@@ -52,7 +53,7 @@ export function SubjectGuc({ space, actions, onOpenFile, onToast }: { space: Spa
       {tab === "files" ? <CourseFiles courseKey={course.key} linked onOpenFile={onOpenFile} onConnect={connect} onToast={onToast} />
         : tab === "announcements" ? <Announcements only={course.key} onConnect={connect} />
         : tab === "deadlines" ? <Deadlines courseKey={course.key} onConnect={connect} />
-        : tab === "grades" ? <><ThisTerm code={course.code} onConnect={connect} /><Grades courseKey={course.key} onConnect={connect} /></>
+        : tab === "grades" ? <CourseGrades course={course} onConnect={connect} actions={actions} />
         : tab === "attendance" ? <Attendance code={course.code} onConnect={connect} />
         : slots.length ? <ul className="guc-classes">{slots.map((s) => <li key={s.id}>
             <b>{dayShort(s.day)}</b><span>{s.start || PERIOD_TIMES[s.period - 1]?.[0]}–{s.end || PERIOD_TIMES[s.period - 1]?.[1]}</span><span>{s.type || "Class"}</span><small>{[s.location, s.group].filter(Boolean).join(" · ")}</small>

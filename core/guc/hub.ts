@@ -1,7 +1,7 @@
 // The GUC hub's shared shapes and pure helpers: the read API's results, the Sat–Thu week grid, deadline order and
 // relative times in Cairo, semester order and the hub's #/app/guc routes. No I/O, no cheerio: the window imports it.
 import { sameCode } from "./codes.ts";
-import type { GucAttendance, GucCoursework, GucDeadline, GucErrorKind, GucExam, GucMail, GucMidterm, GucSlot } from "./types.ts";
+import type { GucAttendance, GucCoursework, GucDeadline, GucErrorKind, GucExam, GucGpa, GucMail, GucMidterm, GucSlot } from "./types.ts";
 
 export const TZ = "Africa/Cairo";
 /** GUC's teaching slots ("periods"), first to eighth. */
@@ -17,7 +17,9 @@ export type HubOverview = {
   /** Parts of GUC the last sync couldn't read ("schedule", "grades", "mail"…). */
   missed?: string[];
 };
-export type HubTerm = { midterms: (GucMidterm & { fresh?: boolean })[]; coursework: GucCoursework[]; exams: GucExam[]; /** Each course's attendance; `attendanceRead`: the portal's attendance page has been read at least once. */ attendance: GucAttendance[]; attendanceRead?: boolean };
+export type HubTerm = { midterms: (GucMidterm & { fresh?: boolean })[]; coursework: HubWork[]; exams: GucExam[]; /** The GPAs the transcript page prints (missing until it was read by this version). */ gpa?: GucGpa; /** Each course's attendance; `attendanceRead`: the portal's attendance page has been read at least once. */ attendance: GucAttendance[]; attendanceRead?: boolean };
+/** A course's coursework; `fresh` assessments have a mark the person hasn't seen yet. */
+export type HubWork = Omit<GucCoursework, "entries"> & { entries: (GucCoursework["entries"][number] & { fresh?: boolean })[] };
 export type HubMail = { items: GucMail[]; missed: boolean };
 export type HubCourse = { key: string; code: string; name: string; season: string; active: boolean; subjectId?: string; unread: number; materials: number };
 export type HubSchedule = { weekStart: string; slots: GucSlot[] };
@@ -55,6 +57,9 @@ export function markText(mark: string | number | null | undefined): string {
   if (mark === null || mark === undefined) return "";
   return String(mark).replace(/\d+(?:\.\d+)?/g, (n) => (n.includes(".") ? String(Math.round(Number(n) * 10) / 10) : n));
 }
+
+/** Whether the portal has posted this mark: it lists an assessment as "/ 10" before anyone marks it. */
+export const isMarked = (mark: string | null | undefined) => /[A-Za-z0-9]/.test((mark || "").replace(/^\s*\/.*$/, ""));
 
 /** Winter 2025 → Spring 2026 → Summer 2026 → Winter 2026: year, then term (winter is the autumn term). */
 export function semesterOrder(label: string) {
@@ -126,17 +131,66 @@ export function withoutBareRoutes(text: string) {
 }
 
 // ---------- Routes: #/app/guc/<tab>/<id>/<sub> ----------
-export const HUB_TABS = ["schedule", "announcements", "cms", "grades", "planner", "attendance", "exams", "deadlines", "mail"] as const;
+export const HUB_TABS = ["overview", "schedule", "announcements", "cms", "grades", "planner", "attendance", "exams", "deadlines", "mail", "transcript", "subject"] as const;
 export type HubTab = (typeof HUB_TABS)[number];
 export type HubRoute = { tab: HubTab; id?: string; sub?: string };
 export function parseHubRoute(route: string): HubRoute | null {
   const m = /^\/app\/guc(?:\/([a-z]+))?(?:\/([^/]+))?(?:\/([^/]+))?\/?$/.exec(route);
   if (!m) return null;
-  const tab = (HUB_TABS as readonly string[]).includes(m[1] || "") ? (m[1] as HubTab) : "schedule";
+  const tab = (HUB_TABS as readonly string[]).includes(m[1] || "") ? (m[1] as HubTab) : "overview";
   const dec = (s?: string) => { if (!s) return undefined; try { return decodeURIComponent(s); } catch { return undefined; } };
   return { tab, id: dec(m[2]), sub: dec(m[3]) };
 }
 export const hubPath = (tab: HubTab, id?: string, sub?: string) => "/app/guc/" + [tab, id, sub].filter(Boolean).map((s) => encodeURIComponent(s!)).join("/");
+
+/** What a subject's page in the hub shows. Its files keep their own route (`cms/<course>/<file>`), as links to them do. */
+export const COURSE_VIEWS = ["files", "announcements", "upcoming", "grades", "attendance", "people"] as const;
+export type CourseView = (typeof COURSE_VIEWS)[number];
+export const coursePath = (key: string, view: CourseView = "files") => view === "files" ? hubPath("cms", key) : hubPath("subject", key, view);
+/** The course a route is about and what of it is shown; undefined on the pages about every course. */
+export function routeCourse(r: HubRoute): { key?: string; view: CourseView } | undefined {
+  if (r.tab === "cms") return { key: r.id, view: "files" };
+  // Grades, the planner and attendance were pages of their own; links to them (in older messages too) open the subject's.
+  if (r.tab === "grades" || r.tab === "planner") return { key: r.id, view: "grades" };
+  if (r.tab === "attendance") return { key: r.id, view: "attendance" };
+  return r.tab === "subject" ? { key: r.id, view: (COURSE_VIEWS as readonly string[]).includes(r.sub || "") ? (r.sub as CourseView) : "files" } : undefined;
+}
+
+/** The course a link names: by its key, its code or the subject linked to it; a current one before an older one. */
+export function findCourse<T extends Pick<HubCourse, "key" | "code" | "active" | "subjectId">>(list: T[], id: string) {
+  const hits = list.filter((c) => c.key === id || c.subjectId === id || sameCode(c.code, id));
+  return hits.find((c) => c.key === id) || hits.find((c) => c.active) || hits[0];
+}
+
+// ---------- The day, for the hub's first page ----------
+const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+export type HubDay = { name: string; date: string; /** 0 today, 1 tomorrow, … */ in: number; periods: { n: number; start: string; end: string; slots: GucSlot[]; state: "past" | "now" | "ahead" }[]; /** Where the clock is across the periods, 0 to 1 (today only). */ clock?: number; next?: GucSlot; live?: GucSlot };
+/** Today by period while it still has classes, else the next day that has some (within a week); undefined with none. */
+export function hubDay(slots: GucSlot[], now: number): HubDay | undefined {
+  const c = cairo(now), at = minutes(c.time);
+  for (let i = 0; i < 8; i++) {
+    const date = addDays(c.ymd, i), name = WEEK_DAYS[(new Date(date + "T12:00:00Z").getUTCDay() + 1) % 7];
+    const mine = name ? slots.filter((s) => s.day.toLowerCase() === name.toLowerCase() && PERIOD_TIMES[s.period - 1]) : [];
+    const endOf = (s: GucSlot) => minutes(PERIOD_TIMES[s.period - 1][1]), startOf = (s: GucSlot) => minutes(PERIOD_TIMES[s.period - 1][0]);
+    if (!mine.some((s) => i > 0 || endOf(s) > at)) continue;
+    const count = Math.max(5, ...mine.map((s) => s.period)), times = PERIOD_TIMES.slice(0, count);
+    const periods = times.map(([start, end], p) => ({ n: p + 1, start, end, slots: mine.filter((s) => s.period === p + 1), state: i > 0 || at < minutes(start) ? "ahead" as const : at < minutes(end) ? "now" as const : "past" as const }));
+    const passed = times.filter(([, end]) => minutes(end) <= at).length, open = times[passed];
+    const within = open ? Math.max(0, Math.min(1, (at - minutes(open[0])) / (minutes(open[1]) - minutes(open[0])))) : 0;
+    const order = [...mine].sort((a, b) => a.period - b.period);
+    return { name, date, in: i, periods, ...(i === 0 ? { clock: Math.min(1, (passed + within) / count) } : {}),
+      next: order.find((s) => i > 0 || startOf(s) > at), ...(i === 0 ? { live: order.find((s) => startOf(s) <= at && endOf(s) > at) } : {}) };
+  }
+  return undefined;
+}
+
+// ---------- The transcript ----------
+/** Marks weighted by their hours, GUC's way of averaging (0.7 is an A+, 5 an F). Rows without a numeric grade or hours
+ *  are left out; undefined with none. */
+export function transcriptAverage(rows: { numeric: number | null; hours: number | null }[]) {
+  const counted = rows.filter((r) => r.numeric !== null && r.hours), hours = counted.reduce((n, r) => n + r.hours!, 0);
+  return hours ? { average: counted.reduce((n, r) => n + r.numeric! * r.hours!, 0) / hours, hours, courses: counted.length } : undefined;
+}
 
 // ---------- Coming up: everything at uni with a time ----------
 /** Kept this long after it is over, in the Done section; then removed (tracked items are pruned by the sync). */

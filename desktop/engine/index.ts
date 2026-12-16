@@ -13,6 +13,7 @@ import { ALL_SUBJECTS, type InboxItem, type SettingsPatch, type SubjectView } fr
 import { noStats, saveFiles, saveOne, type SaveStats } from "./check.ts";
 import { readMessage, type MailMessage } from "./guc-mail.ts";
 import { Mailbox } from "./mailbox.ts";
+import { Outbox, People } from "./people.ts";
 import { mailId } from "../../core/guc/ews.ts";
 import { mirror, type MirrorResult } from "./drive-mirror.ts";
 import { DeviceStore, type FileStore } from "./storage.ts";
@@ -406,8 +407,8 @@ export class Engine {
   announcements(o: { courseKey?: string; cursor?: string } = {}) { return read.announcements(this.db, this.owner, o); }
   markRead(ids: string[]) { this.version++; return read.markRead(this.db, this.owner, ids); }
   markAllRead(courseKey?: string) { this.version++; return read.markAllRead(this.db, this.owner, courseKey); }
-  /** The Grades tab was looked at: grades new until now stop showing as new (read.markGradesSeen). */
-  async markGradesSeen() { const n = await read.markGradesSeen(this.db, this.owner); if (n) this.version++; return n; }
+  /** A course's grades, or the transcript, were looked at: the new ones stop showing as new (read.markGradesSeen). */
+  async markGradesSeen(of?: { courseKey?: string; transcript?: boolean }) { const n = await read.markGradesSeen(this.db, this.owner, of); if (n) this.version++; return n; }
   materials(courseKey: string) { return read.materials(this.db, this.owner, courseKey); }
   search(query: string) { return read.search(this.db, this.owner, query); }
   grades(courseKey?: string) { return read.grades(this.db, this.owner, courseKey); }
@@ -476,6 +477,10 @@ export class Engine {
   /** The Mail tab's live mailbox (desktop/engine/mailbox.ts), on the viewer's own connection so browsing never waits on
    *  the AI's reads or the sync. Always from this PC, and nothing it reads is stored. */
   readonly mailbox = new Mailbox((work) => this.withViewer(work));
+  /** Who teaches the student and their addresses, and the one thing that sends an email (desktop/engine/people.ts): on the
+   *  viewer's connection, from this PC. Nothing the AI can call reaches `outbox`. */
+  readonly people = new People((work) => this.withViewer(work));
+  readonly outbox = new Outbox((work) => this.withViewer(work));
   /** Messages the person read in the Mail tab (Exchange ids, or the whole Inbox): the sync's own list shows them read
    *  too, so the unread counts agree at once. Only the read mark changes. */
   async mailSeen(opened: string[] | "inbox") {

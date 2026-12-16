@@ -157,7 +157,7 @@ async function act(ctx: GucToolContext, action: GucAction, a: Record<string, any
       return materialsText(await e.materials(c.courseKey), c);
     }
     case "guc.search": return searchText(await e.search(a.query), a.query, course);
-    case "guc.grades": return gradesText(await e.grades(), course, await e.term());
+    case "guc.grades": return gradesText(await e.grades(), course, await e.term(), await e.courses());
     case "guc.attendance": return attendanceText((await e.term()).attendance, course);
     case "guc.read": return readFile(ctx, a.file, a.from, course);
     case "guc.planner": return planner(ctx, a, course || undefined);
@@ -329,9 +329,9 @@ async function planner(ctx: GucToolContext, a: Record<string, any>, course?: Res
   const out = views.map((v) => {
     if (!v.plan || !v.result) {
       const seen = term ? unlinkedMarks(null, portalFor(v.code, term)) : [];
-      return `${v.code} ${v.name}: no grade plan yet ${link("planner", v.courseKey)}. Set it up yourself without asking: from how the person described it, else from its outline (guc.grading), then send "set"; ask only what neither says (a missing weight, which quizzes count).${seen.length ? ` The portal already lists: ${seen.join("; ")}. Name the items so they match these, and the marks fill in by themselves.` : ""}`;
+      return `${v.code} ${v.name}: no grade plan yet ${link("grades", v.courseKey)}. Set it up yourself without asking: from how the person described it, else from its outline (guc.grading), then send "set"; ask only what neither says (a missing weight, which quizzes count).${seen.length ? ` The portal already lists: ${seen.join("; ")}. Name the items so they match these, and the marks fill in by themselves.` : ""}`;
     }
-    if (!a.suppose || !term) return planText(v.plan, v.result, link("planner", v.courseKey));
+    if (!a.suppose || !term) return planText(v.plan, v.result, link("grades", v.courseKey));
     let plan: GradePlan = v.plan;
     const unknown: string[] = [];
     for (const [name, value] of Object.entries(a.suppose as Record<string, number | string>)) {
@@ -344,7 +344,7 @@ async function planner(ctx: GucToolContext, a: Record<string, any>, course?: Res
       if ("error" in next) unknown.push(name); else plan = next;
     }
     const r = computePlan(plan, portalFor(v.code, term));
-    return `Supposing ${Object.entries(a.suppose).map(([k, x]) => `${k} = ${typeof x === "number" ? x + "%" : x}`).join(", ")} (not saved):\n` + planText(plan, r, link("planner", v.courseKey)) + (unknown.length ? `\nNot in the plan (left out): ${unknown.join(", ")}.` : "");
+    return `Supposing ${Object.entries(a.suppose).map(([k, x]) => `${k} = ${typeof x === "number" ? x + "%" : x}`).join(", ")} (not saved):\n` + planText(plan, r, link("grades", v.courseKey)) + (unknown.length ? `\nNot in the plan (left out): ${unknown.join(", ")}.` : "");
   });
   return (did ? did.trim() + " Tell the person what changed in a sentence.\n" : "") + out.join("\n\n");
 }

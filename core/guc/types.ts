@@ -36,7 +36,11 @@ export type GucSnapshot = {
   exams?: GucExam[];
   mail?: GucMail[];
   attendance?: GucAttendance[];
+  /** The GPAs the transcript page prints, as GUC works them out. */
+  gpa?: GucGpa;
 };
+/** By semester label ("Winter 2025"), and over every semester when the page says it. */
+export type GucGpa = { semesters: Record<string, number>; cumulative?: number };
 
 export type GucEventKind = "new_grade" | "new_announcement" | "new_material" | "deadline_added" | "deadline_changed" | "schedule_changed" | "new_course" | "exam_posted" | "new_mail" | "attendance_warning";
 /** `key` is unique per real change, so an event is never stored or notified twice. */

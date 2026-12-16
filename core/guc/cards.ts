@@ -1,3 +1,4 @@
+import { mendJsonStrings } from '../model-json.ts';
 import { z } from 'zod';
 import { aiSaveRules } from './rules.ts';
 import { checkSchema } from './settings.ts';
@@ -81,13 +82,18 @@ export const telegramPairCard = z.object({ type: z.literal('telegram_pair') });
  *  live from the engine, so an old card says it works again once it does. */
 export const gucPasswordCard = z.object({ type: z.literal('guc_password') });
 
+/** An email Clem wrote for the person, shown whole with Send (src/guc/EmailCard.tsx): only their press sends it. `to`: names
+ *  as Clem knows them, "CSEN 301 TA", or addresses it was given. */
+export const emailCard = z.object({ type: z.literal('email'), to: z.union([z.string(), z.array(z.string())]).transform((t) => [...new Set([t].flat().flatMap((x) => x.split(/[;\n]/)).map((x) => x.trim().slice(0, 200)).filter(Boolean))].slice(0, 20)), subject: z.string().default('').transform((s) => s.trim().slice(0, 255)), body: z.string().trim().min(1).max(20_000) });
+export type EmailCard = z.infer<typeof emailCard>;
+
 /** An older version's "Move everything to my VPS" (up) or back (down) finished; older posts still render it. */
 export const vpsMovedCard = z.object({ type: z.literal('vps_moved'), direction: z.enum(['up', 'down']), files: z.number().int().min(0), bytes: z.number().min(0), failed: z.number().int().min(0).optional() });
 /** A VPS command or overwrite the AI asked for that waits for the person's tap (Run it / Cancel); the action itself
  *  stays in the main process under `id`. */
 export const vpsConfirmCard = z.object({ type: z.literal('vps_confirm'), id: z.string().regex(/^[a-f0-9]{16}$/), action: z.enum(['run', 'write']), command: z.string().max(600).optional(), path: z.string().max(300).optional(), reason: z.string().max(200).optional() });
 
-export const clemCard = z.discriminatedUnion('type', [handoffCard, briefCard, reminderCard, digestCard, organizerCard, lectureCard, watchCard, routineCard, courseLinkCard, saveRulesCard, checkScheduleCard, driveFolderCard, storageCard, setupDoneCard, settingsUpdateCard, newCoursesCard, fileSavedCard, announcementCard, gradeCard, deadlineCard, telegramPairCard, gucPasswordCard, vpsMovedCard, vpsConfirmCard]);
+export const clemCard = z.discriminatedUnion('type', [emailCard, handoffCard, briefCard, reminderCard, digestCard, organizerCard, lectureCard, watchCard, routineCard, courseLinkCard, saveRulesCard, checkScheduleCard, driveFolderCard, storageCard, setupDoneCard, settingsUpdateCard, newCoursesCard, fileSavedCard, announcementCard, gradeCard, deadlineCard, telegramPairCard, gucPasswordCard, vpsMovedCard, vpsConfirmCard]);
 export type ClemCard = z.infer<typeof clemCard>;
 export type HandoffCard = z.infer<typeof handoffCard>;
 export type OrganizerCard = z.infer<typeof organizerCard>;
@@ -107,10 +113,16 @@ export function cardsIn(content: string): ClemCard[] {
 /** A card from its block's body, or null when it is not JSON or not a card this build knows. */
 export function readCard(body: string): ClemCard | null {
   let json: unknown;
-  try { json = JSON.parse(body); } catch { return null; }
+  // An email's text often comes with its line breaks written as they are, which JSON doesn't allow inside a string.
+  try { json = JSON.parse(body); } catch { try { json = JSON.parse(mendJsonStrings(body)); } catch { return null; } }
   const parsed = clemCard.safeParse(json);
   return parsed.success ? parsed.data : null;
 }
 
 /** The fenced block for a card, as it is stored in a message. */
 export const cardBlock = (card: ClemCard) => '```clem-card\n' + JSON.stringify(clemCard.parse(card)) + '\n```';
+/** `content` with its card number `at` (its first is 0) written anew; as it was when there is no such card. */
+export function replaceCard(content: string, at: number, card: ClemCard) {
+  let i = 0; const next = cardBlock(card);
+  return content.replace(/```clem-card[^\n]*\n[\s\S]*?\n[ \t]*```/g, (had) => (i++ === at ? next : had));
+}

@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { pageState } from "../../core/guc/parse.ts";
 import { GucError, asGucError } from "./errors.ts";
 
-export type HttpRequest = { method: "GET" | "POST" | "HEAD"; url: string; headers?: Record<string, string>; form?: Record<string, string>; /** A raw request body (EWS SOAP), sent as is. */ body?: string; /** A 3xx is an error, not followed (mail). */ noRedirect?: boolean; /** The body as bytes (a file), not text. */ binary?: boolean };
+export type HttpRequest = { method: "GET" | "POST" | "HEAD"; url: string; headers?: Record<string, string>; form?: Record<string, string>; /** Sent at most once: no retry after a failure, whose answer may only have been lost (an email). */ once?: boolean; /** A raw request body (EWS SOAP), sent as is. */ body?: string; /** A 3xx is an error, not followed (mail). */ noRedirect?: boolean; /** The body as bytes (a file), not text. */ binary?: boolean };
 export type HttpResponse = { status: number; headers: Record<string, string | string[] | undefined>; body: string; bytes?: Uint8Array };
 export type Credentials = { username: string; password: string; domain?: string };
 /** One NTLM exchange. Swapped for a fake in tests. */
@@ -70,7 +70,7 @@ export class GucClient {
       const release = await this.slot(new URL(url).host);
       let response: HttpResponse | undefined, failure: unknown;
       try {
-        for (let attempt = 0; attempt < 3; attempt++) {
+        for (let attempt = 0; attempt < (request.once ? 1 : 3); attempt++) {
           if (attempt) await this.sleep(500 * 2 ** (attempt - 1));
           this.requests++;
           const jar = this.cookies.get(new URL(url).host), cookie = jar && [...jar].map(([k, v]) => k + "=" + v).join("; ");

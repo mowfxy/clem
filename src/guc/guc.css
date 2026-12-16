@@ -95,14 +95,6 @@ html:root[data-theme=light] .guc-skel span{background:linear-gradient(90deg,#1b2
 .guc-hub .is-focus{box-shadow:inset 0 0 0 1.5px var(--sky)}
 
 /* CMS browser */
-.guc-cms{display:grid;grid-template-columns:minmax(200px,250px) 1fr;gap:18px;align-items:start}
-.guc-courses{display:flex;flex-direction:column;gap:2px;position:sticky;top:calc(var(--tb,0px) + 12px)}
-.guc-courses button{display:grid;grid-template-columns:1fr auto;align-items:center;justify-items:start;column-gap:8px;padding:7px 10px;border-radius:10px;text-align:left;color:var(--ink)}
-.guc-courses button b{font-size:var(--text-s);font-weight:600}
-.guc-courses button span:not(.guc-dot){grid-column:1;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
-.guc-courses button .guc-dot{grid-column:2;grid-row:1}
-.guc-courses button:hover{background:var(--calm-hover)}
-.guc-courses button.active{background:var(--calm-tile);box-shadow:var(--glass-rim)}
 .guc-hub .guc-course-title{margin:2px 0 10px;font:600 var(--text)/1.3 var(--sans);color:var(--ink)}
 .guc-hub .guc-course-title span{font-weight:400;color:var(--muted)}
 .guc-hub .guc-week{display:flex;align-items:center;gap:8px;height:40px;margin:0;padding:12px 4px 4px;font:600 var(--text-label)/1 var(--sans);color:var(--muted)}
@@ -247,9 +239,6 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 @media(max-width:760px){
   .guc-classes li{grid-template-columns:44px 1fr;row-gap:2px}
   .guc-card-body{padding-left:14px}
-  .guc-cms{grid-template-columns:1fr}
-  .guc-courses{position:static;flex-direction:row;overflow-x:auto;scrollbar-width:none}
-  .guc-courses button{flex:none}
   .guc-when{width:96px}
   .guc-file .icon-button{opacity:1}
 }
@@ -344,15 +333,15 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 .guc-att-level{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:6px;font-size:11px;font-weight:600;color:var(--muted);background:color-mix(in srgb,var(--ink) 6%,transparent)}
 .warn-1 .guc-att-level,.warn-2 .guc-att-level{color:var(--ink);background:color-mix(in srgb,var(--ember) 18%,transparent)}
 .warn-3 .guc-att-level{color:#fff;background:var(--ember)}
-.guc-att-sessions{list-style:none;margin:2px 0 8px;padding:0 8px 0 90px;display:grid;gap:0}
+.guc-att-sessions{list-style:none;margin:2px 0 8px;padding:0 8px;display:grid;gap:0}
+.guc-att-sessions time{display:inline-block;min-width:92px;color:var(--ink)}
 .guc-att-sessions li{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:5px 0;border-top:1px solid color-mix(in srgb,var(--ink) 7%,transparent);font-size:var(--text-s);color:var(--muted)}
 .guc-att-sessions li:first-child{border-top:0}
 .guc-att-sessions li>span{min-width:0;overflow-wrap:anywhere}
 .guc-att-sessions li b{flex:none;font-weight:500;font-size:12px}
 .guc-att-sessions li.is-absent{color:var(--ink)}
 .guc-att-sessions li.is-absent b{color:var(--ember);font-weight:600}
-.guc-att-none{margin:4px 8px 8px 98px;color:var(--muted);font-size:var(--text-s)}
-@media (max-width:640px){.guc-att-sessions{padding-left:8px}.guc-att-none{margin-left:8px}}
+.guc-att-none{margin:4px 8px 8px;color:var(--muted);font-size:var(--text-s)}
 
 /* ---------- Grade planner (src/guc/GradePlanner.tsx) ---------- */
 .gp-lede{margin:0 2px 14px;font-size:var(--text-s);line-height:1.5;color:var(--muted)}
@@ -361,8 +350,7 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 /* Head: the course on the left, the number that matters on the right. */
 .gp-head{display:flex;align-items:flex-start;gap:16px}
 .gp-title{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding-top:2px}
-.gp-title b{font-size:11.5px;font-weight:600;letter-spacing:.02em;color:var(--muted)}
-.gp-title span{font-size:14px;font-weight:600;color:var(--ink);line-height:1.3}
+.gp-title b{font-size:var(--text);font-weight:500;color:var(--ink);line-height:1.3}
 .gp-title small{font-size:12px;color:var(--muted)}
 .gp-headline{flex:none;display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:8px;row-gap:1px;text-align:right}
 .gp-headline>small{grid-column:1/-1;font-size:11px;color:var(--muted);letter-spacing:.02em}
@@ -460,3 +448,22 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 .gp-whatifs-all{display:flex;align-items:center;justify-content:flex-start;height:30px;margin-top:2px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--menu-ink);font-size:12.5px;font-weight:500;text-align:left}
 .gp-whatifs-all:hover:not(:disabled){background:var(--menu-hover)}
 @media (prefers-reduced-motion:reduce){.gp-spin{animation-duration:2.4s}}
+
+/* ---------- An email Clem drafted (src/guc/EmailCard.tsx) ---------- */
+.edit-proposal.email-card{max-width:600px}
+.email-card dl{display:grid;grid-template-columns:54px minmax(0,1fr);gap:6px 10px;margin:0;padding:2px 16px 11px;border-bottom:1px solid color-mix(in srgb,var(--ink) 9%,transparent);font-size:var(--text-s);line-height:20px;color:var(--ink)}
+.email-card dt{color:var(--muted);font-size:12.5px}
+.email-card dd{display:grid;gap:6px;min-width:0;margin:0;overflow-wrap:anywhere}
+.email-card dd small{font-size:12.5px;color:var(--muted)}
+.email-to>span:first-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px}
+.email-to b{font-weight:500}
+.email-to:is(.is-none,.is-choose)>span:first-child small{color:var(--ember)}
+.email-pick{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}
+html:root body .email-pick button{height:30px;min-height:0;padding:0 12px;border:0;border-radius:9px;background:color-mix(in srgb,var(--ink) 10%,transparent);color:var(--ink);font:400 var(--text-label)/1 var(--sans)}
+html:root body .email-pick button:hover{background:color-mix(in srgb,var(--ink) 17%,transparent)}
+.md .email-card .email-body{margin:0;padding:13px 16px 15px;font:400 14px/1.55 var(--sans);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.email-card footer{align-items:center}
+.md .email-card .email-error{flex:1;min-width:0;margin:0;padding:0 8px 0 6px;font:400 12.5px/16px var(--sans);color:var(--ember)}
+.email-card footer button{flex:none}
+.email-card footer button .drawn-icon{width:14px;height:14px}
+.email-card footer button:disabled{opacity:.45;cursor:default}

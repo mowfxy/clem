@@ -124,7 +124,7 @@ Ask in any chat for a **watch**, such as "tell me when the Circuits midterm room
 ### GUC (German University in Cairo)
 
 1. **Sign in.** Settings → Connectors → GUC, with your GUC username and password. They stay in this PC's vault; Clem never sees them in the window.
-2. **Link a course.** Create a subject while GUC is connected (or use **Create subject from this course** in the hub) and Clem opens a pinned **Setup** chat. It suggests the matching course ("This looks like CSEN 701, link it?"), then asks what to save and when to check.
+2. **Link a course.** Create a subject while GUC is connected (or use **Create subject** in the hub) and Clem opens a pinned **Setup** chat. It suggests the matching course ("This looks like CSEN 701, link it?"), then asks what to save and when to check.
 3. **Say it your way.** Answer in your own words: "only slides and sheets under 50 MB", "everything except videos", "only week 3 onwards" for what to save; "after each lecture", "every 2 hours on weekdays 8am–10pm", "hourly during exams" for check times. Times are Cairo time, and never more often than every 30 minutes. You can change either later in the subject's chat, on its CMS tab, or in Settings → Connectors → GUC.
 4. **Checks.** Each check reads the course page only when it changed and downloads only new files your rules keep. Saved files land in the subject's Files, and its Setup chat gets a card for them and for news (announcements, grades, deadlines).
 5. **Password changes.** When GUC asks you for a new password, Clem pauses every check (nothing is deleted), tells you once in the main thread, and shows a banner in the hub. **Update password** opens the field in Settings → Connectors → GUC; saving it resumes checks and catches up.

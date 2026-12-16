@@ -119,7 +119,7 @@ test("grades: this term's midterm and coursework marks come first, what isn't po
   const final = [{ id: "g", semester: "Summer 2026", code: "CSEN 202", name: "Intro", hours: 4, numeric: 1.3, letter: "A-", latest: true, fresh: false }];
   const csen = { courseKey: "351:70", code: "CSEN 301", name: "Data structures" };
   const one = gradesText(final, csen, term);
-  assert.match(one, /- Midterm: 63\.76%\n- Lab Test 1: 9\.5 \/ 10\n- Quiz 1: 6\.5 \/ 10\n- Quiz 2: not posted yet \(out of 10\)$/);
+  assert.match(one, /- Midterm: 63\.76%\n- Lab Test 1: 9\.5 \/ 10\n- Quiz 1: 6\.5 \/ 10\n- Quiz 2: not posted yet \(out of 10\)\n- Final grade: not out yet$/);
   assert.doesNotMatch(one, /CPS 402|CSEN 202/);
   const all = gradesText(final, undefined, term);
   assert.match(all, /CPS 402:\n- Presentations: Bonus 2 5 \/ 5; presentation 1 80 \/ 100/);

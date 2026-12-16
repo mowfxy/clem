@@ -62,7 +62,7 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("gucAnnouncements"), courseId: gucCourse.optional(), cursor: z.string().regex(/^\d{1,15}\.[\w-]{1,100}$/).optional() }),
   z.object({ action: z.literal("gucMarkRead"), ids: z.array(gucId).min(1).max(200) }),
   z.object({ action: z.literal("gucMarkAllRead"), courseId: gucCourse.optional() }),
-  z.object({ action: z.literal("gucGradesSeen") }),
+  z.object({ action: z.literal("gucGradesSeen"), courseId: gucCourse.optional(), transcript: z.boolean().optional() }),
   z.object({ action: z.literal("gucMaterials"), courseId: gucCourse }),
   z.object({ action: z.literal("gucSearch"), query: z.string().trim().min(2).max(200) }),
   z.object({ action: z.literal("gucSourceExcerpts"), answer: z.string().min(1).max(40000), subjectId: gucId.optional() }),
@@ -88,6 +88,13 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("gucMailPage"), folder: ewsId, offset: z.number().int().min(0).max(1_000_000).optional(), query: z.string().trim().max(200).optional() }),
   z.object({ action: z.literal("gucMailOpen"), id: ewsId }),
   z.object({ action: z.literal("gucMailReadAll"), folder: ewsId }),
+  /** The composer (src/guc/Compose.tsx): who teaches the person, the directory, one teacher's address, "Write it for me",
+   *  and sending, which only the person's press of Send asks for (`id`: one per press). */
+  z.object({ action: z.literal("gucPeople") }),
+  z.object({ action: z.literal("gucDirectory"), query: z.string().trim().min(2).max(100) }),
+  z.object({ action: z.literal("gucAddress"), id: z.string().regex(/^\d{0,12}$/), name: z.string().trim().min(2).max(200) }),
+  z.object({ action: z.literal("gucMailDraft"), ask: z.string().trim().min(2).max(4000), to: z.array(z.string().max(200)).max(20), subject: z.string().max(255), body: z.string().max(20000), about: z.string().max(600).optional() }),
+  z.object({ action: z.literal("gucMailSend"), id: z.string().uuid(), to: z.array(z.string().trim().email().max(320)).min(1).max(20), cc: z.array(z.string().trim().email().max(320)).max(20).optional(), subject: z.string().max(255), body: z.string().min(1).max(20000) }),
   /** The pictures a message keeps on other sites, when the person asks to see them. */
   z.object({ action: z.literal("gucMailPictures"), urls: z.array(z.string().url().max(4000)).min(1).max(60) }),
   z.object({ action: z.literal("gucMailLink"), url: z.string().min(1).max(8000) }),

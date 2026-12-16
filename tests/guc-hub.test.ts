@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cairo, hubPath, materialFile, parseHubRoute, relativeDue, semesterOrder, sortDeadlines, weekGrid, weekLabel, weekStart } from "../core/guc/hub.ts";
+import { cairo, coursePath, hubDay, hubPath, materialFile, parseHubRoute, relativeDue, routeCourse, semesterOrder, sortDeadlines, transcriptAverage, weekGrid, weekLabel, weekStart } from "../core/guc/hub.ts";
 import { Swr } from "../src/guc/swr.ts";
 import { Engine } from "../desktop/engine/index.ts";
 import { GucError } from "../desktop/engine/errors.ts";
@@ -50,10 +50,10 @@ test("deadlines sort soonest first, past ones last, with relative times in Cairo
 });
 
 test("hub routes round-trip, unknown tabs fall back to the schedule", () => {
-  assert.deepEqual(parseHubRoute("/app/guc"), { tab: "schedule", id: undefined, sub: undefined });
+  assert.deepEqual(parseHubRoute("/app/guc"), { tab: "overview", id: undefined, sub: undefined });
   assert.deepEqual(parseHubRoute(hubPath("cms", "1201:64", "900301")), { tab: "cms", id: "1201:64", sub: "900301" });
   assert.deepEqual(parseHubRoute("/app/guc/announcements/abc123"), { tab: "announcements", id: "abc123", sub: undefined });
-  assert.equal(parseHubRoute("/app/guc/nope")!.tab, "schedule");
+  assert.equal(parseHubRoute("/app/guc/nope")!.tab, "overview");
   assert.equal(parseHubRoute("/app/gucx"), null);
   assert.equal(parseHubRoute("/app/space/x"), null);
 });
@@ -227,4 +227,28 @@ test("posts first seen together page in their page order, without repeats across
     const old = await engine.announcements({ cursor: first.next!.replace(/\.39\./, ".") });
     assert.ok(old.items.length > 0 && !old.items.some((a) => a.text === "Post 0"));
   } finally { await engine.close(); }
+});
+
+test("a subject's views have their own links, and links to its files keep working", () => {
+  assert.equal(coursePath("1201:64"), hubPath("cms", "1201:64"));
+  assert.deepEqual(routeCourse(parseHubRoute(coursePath("1201:64", "grades"))!), { key: "1201:64", view: "grades" });
+  assert.deepEqual(routeCourse(parseHubRoute("/app/guc/cms/1201%3A64/900301")!), { key: "1201:64", view: "files" });
+  assert.equal(routeCourse(parseHubRoute("/app/guc/transcript")!), undefined);
+});
+
+test("the overview's day: the class on now, the next one, then the next day with classes", () => {
+  const slot = (day: string, period: number) => ({ id: day + period, day, period, start: "", end: "", code: "C" + period, name: "", type: "", group: "", location: "" });
+  const slots = [slot("Sunday", 1), slot("Sunday", 3), slot("Tuesday", 2)], at = (t: string) => Date.parse(t + "+02:00"); // 13 December 2026 is a Sunday
+  const now = hubDay(slots, at("2026-12-13T09:00"))!;
+  assert.deepEqual([now.in, now.live?.period, now.next?.period, now.periods.length], [0, 1, 3, 5]);
+  assert.ok(now.clock! > 0.09 && now.clock! < 0.11, "halfway through the first of five");
+  const after = hubDay(slots, at("2026-12-13T14:00"))!;
+  assert.deepEqual([after.in, after.name, after.next?.period, after.clock], [2, "Tuesday", 2, undefined]);
+  assert.equal(hubDay(slots, at("2026-12-18T12:00"))!.name, "Sunday", "Friday has no classes");
+  assert.equal(hubDay([], at("2026-12-13T09:00")), undefined);
+});
+
+test("the transcript's average weighs grades by hours and leaves out rows without one", () => {
+  assert.deepEqual(transcriptAverage([{ numeric: 1, hours: 2 }, { numeric: 2.5, hours: 4 }, { numeric: null, hours: 3 }, { numeric: 1, hours: null }]), { average: 2, hours: 6, courses: 2 });
+  assert.equal(transcriptAverage([]), undefined);
 });

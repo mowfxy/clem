@@ -49,6 +49,7 @@ import {youtubeReferences} from "./youtube";
 import {isMediaType, stamp, videoContentIntent, videoContext, type VideoCaptions} from "../core/captions";
 import {desktop,desktopChat,LimitReached,setWorkspaceEditor} from './desktop/bridge';
 import {plannerMessages,plannerReply,soon as soonPlanner} from './guc/planner-ask';
+import {EmailDock} from './guc/EmailDock';
 import {applyEdit} from '../core/workspace-edit';
 import {conversationPictures,NO_PDF_VIEW,pageImages,pdfView,type PdfView} from './desktop/page-images';
 import type {Finder} from './files/finder';
@@ -73,7 +74,7 @@ import type {GucNow} from '../core/guc/ai-tools';
 import {applyFold,foldPrompt} from '../core/main-thread/fold';
 import {applyTrim,trimLine,TRIM_LIMIT,MB,type TrimPlan} from '../core/main-thread/trim';
 import {useSizeCap} from './main-thread/useSizeCap';
-import {cardBlock} from '../core/guc/cards';
+import {cardBlock,replaceCard} from '../core/guc/cards';
 import {MAIN_THREAD_NOTE} from '../core/main-thread/guide';
 import {windowTelegram} from './telegram/thread';
 import {ChatReactions, ReactButton} from './chat/Reactions';
@@ -2435,6 +2436,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   function bodyHandlers(chat:Chat,message:Chat["messages"][number]):BodyHandlers{
     return {
       guc:desktop?gucActions:undefined,chatSpace:chat.spaceId,pro:desktop?proActions:undefined,
+      email:desktop?key=>({id:message.id+':'+key,outcome:message.edits?.[key],mark:(outcome,card)=>patchMessage(chat.id,message.id,m=>({...m,...(card?{content:replaceCard(m.content,+key.split('-').at(-1)!,card)}:{}),...(outcome?{edits:{...m.edits,[key]:outcome}}:{})})),toast:setToast}):undefined,
       scope:desktopScope,edits:message.edits,canCite,onCite:openCitation,
       onOpenChat:(id,spaceId)=>{const c=stateRef.current.chats.find(x=>x.id===id);if(c){setChatId(c.id);setSpaceId(c.spaceId);navigate('/app');}else if(stateRef.current.spaces.some(x=>x.id===spaceId))openSpace(spaceId);else setToast('That chat isn’t here any more.');},
       spaceName:(id)=>stateRef.current.spaces.find(x=>x.id===id)?.name,
@@ -4232,6 +4234,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         onApproved={(f) => { if (!remoteFile(f.id)) void syncToDrive(f); }} sync={syncOf(viewer.id)}
         onEditInChat={remoteFile(viewer.id) ? undefined : (f) => { setViewer(null); newChat(f.spaceId); openInPanel(f); }}
         onMention={viewer.id.startsWith("guc_") && !cmsAdding ? (f, blob) => { setViewer(null); void attachCms({ id: f.id.slice(4), name: f.name, type: f.type }, blob); } : undefined} />}
+      {desktop && !hubRoute && <EmailDock onToast={setToast} />}
       <Toast message={toast} onDismiss={() => setToast("")} />
     </>
   );
