@@ -142,6 +142,12 @@ try {
     check(sent.length === 0, `${n}: writing it sends nothing`);
     await go(page, "/app/guc/schedule");
     check((await page.locator(".gm-body").inputValue()).includes("Best regards"), `${n}: the email stays while moving around`);
+    // In another tab the email is out of sight and still there on the way back.
+    await page.locator(".tab-new").click(); await page.waitForTimeout(500); await shot("compose-other-tab");
+    check(await page.locator(".gm:visible").count() === 0, `${n}: another tab doesn't show the GUC tab's email`);
+    await page.locator(".tab-open").first().click(); await page.waitForTimeout(500);
+    check(await page.locator(".gm:visible").count() === 1 && (await page.locator(".gm-body:visible").inputValue()).includes("Best regards"), `${n}: the email is there again in the GUC tab`);
+    await page.locator(".tab-close").last().click(); await page.waitForTimeout(300);
     await page.getByRole("button", { name: "Close and keep the draft" }).click(); await go(page, "/app/guc/mail");
     await page.getByRole("button", { name: "Open draft" }).click();
     check((await page.locator(".gm-body").inputValue()).includes("Best regards"), `${n}: a closed draft opens again from Mail`);
