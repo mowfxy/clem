@@ -88,9 +88,16 @@ test("a full sync reads every current course's page (files listed, none download
     // New grades stay new until the person looks at Grades, then stop being new, also after the next sync.
     assert.ok((await engine.term()).midterms.some((m) => m.fresh), "the new midterm mark is new");
     assert.ok((await engine.grades()).some((g) => g.fresh), "the new transcript grade is new");
+    const quiz = async () => (await engine.term()).coursework.flatMap((w) => w.entries).filter((e) => e.fresh).map((e) => e.name);
+    assert.deepEqual(await quiz(), ["Quiz 1"], "so is the coursework mark, on its assessment");
+    // Looking at one subject, or at the transcript, leaves what is new elsewhere.
+    assert.equal(await engine.markGradesSeen({ courseKey: "1202:64" }), 0);
+    assert.equal(await engine.markGradesSeen({ transcript: true }), 1);
+    assert.ok(!(await engine.grades()).some((g) => g.fresh) && (await quiz()).length === 1, "only the final grade was seen");
+    assert.deepEqual((await engine.term()).gpa, { semesters: { "Winter 2025": 1.65, "Spring 2026": 0.7 } }, "GUC's own GPAs, as its transcript prints them");
     assert.ok(await engine.markGradesSeen() > 0);
     assert.ok(!(await engine.term()).midterms.some((m) => m.fresh), "seen: the midterm is no longer new");
-    assert.ok(!(await engine.grades()).some((g) => g.fresh), "seen: the grade is no longer new");
+    assert.deepEqual(await quiz(), [], "seen: the coursework mark is no longer new");
     assert.equal(await engine.markGradesSeen(), 0, "nothing left to mark");
     await engine.sync();
     assert.ok(!(await engine.term()).midterms.some((m) => m.fresh), "a sync keeps them seen");

@@ -255,7 +255,7 @@ function FileSaved({ card, actions }: { card: FileSavedCard; actions?: GucAction
 
 // ---------- News a check found ----------
 function News({ card, actions }: { card: NewsCard; actions?: GucActions }) {
-  const [icon, path] = card.type === "announcement" ? ["megaphone", hubPath("announcements", card.id)] : card.type === "grade" ? ["spark", hubPath("grades")] : ["hourglass", hubPath("deadlines", card.id)];
+  const [icon, path] = card.type === "announcement" ? ["megaphone", hubPath("announcements", card.id)] : card.type === "grade" ? ["spark", hubPath("grades", card.subjectId)] : ["hourglass", hubPath("deadlines", card.id)];
   return <Frame icon={icon} className="guc-news" title={card.title} sub={card.detail}
     footer={<button type="button" onClick={() => actions?.openHub(path)}><Icon name="external" size={14} />{card.type === "announcement" ? "Open announcement" : card.type === "grade" ? "Open grades" : "Open deadlines"}</button>} />;
 }

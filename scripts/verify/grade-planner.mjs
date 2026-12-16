@@ -148,22 +148,16 @@ try {
       }, { state: hash === "/app" ? state : null, hash });
     };
     try {
-      await boot("/app/guc/planner");
+      await boot("/app/guc/planner/1201%3A64");
       await page.locator(".gp-course").first().waitFor({ timeout: 15000 });
       const n = await page.locator(".gp-course").count();
-      check(n >= 2, `${theme}: one card per course this term (${n})`);
+      check(n === 1, `${theme}: an old planner link opens its own subject's grades (${n})`);
       const head = await page.locator(".gp-course").first().locator(".gp-headline").innerText();
       check(/Highest possible/.test(head) && /secured/.test(head), `${theme}: highest possible and secured shown: ${head.replace(/\s+/g, " ")}`);
       check(await page.locator(".gp-row.is-missed").count() === 1, `${theme}: Quiz 2 shows missed`);
       check(await page.locator(".gp-row.is-graded").count() >= 1, `${theme}: portal marks are in`);
       check(await page.locator(".gp-row.is-guess").count() === 1 && /if 21 \/ 25/.test(await page.locator(".gp-row.is-guess").innerText()), `${theme}: the typed midterm is a guess, shown as an if`);
       check(await page.locator(".gp-needs li").count() > 0, `${theme}: what each letter needs`);
-      const order = await page.locator(".gp-course").evaluateAll((els) => els.map((e) => e.classList.contains("is-empty")));
-      check(order.indexOf(true) === -1 || order.slice(order.indexOf(true)).every(Boolean), `${theme}: courses not set up come last (${order.join(",")})`);
-      const gaps = await page.locator(".guc-tabs").evaluate((bar) => { const b = bar.getBoundingClientRect(), t = [...bar.querySelectorAll("[role=tab]")].map((x) => x.getBoundingClientRect()); return [t[0].left - b.left, b.right - t.at(-1).right]; });
-      check(Math.abs(gaps[0] - gaps[1]) <= 2, `${theme}: tabs centred (${gaps.map(Math.round).join(" / ")})`);
-      const widths = await page.evaluate(() => [document.querySelector(".gp-lede").getBoundingClientRect().right, document.querySelector(".gp-course").getBoundingClientRect().right]);
-      check(widths[1] - widths[0] < 8, `${theme}: the intro runs the full width (${widths.map(Math.round).join(" / ")})`);
       check(await page.locator(".gp-ask").count() === n, `${theme}: a box to Clem under every course`);
       await page.waitForTimeout(500);
       await page.screenshot({ path: join(out, `planner-${theme}.png`), fullPage: true });

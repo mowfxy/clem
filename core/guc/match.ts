@@ -2,7 +2,8 @@
 // otherwise the name's words (prefixes, small typos, roman numerals, initials) and fuse.js's fuzzy score decide.
 // `sure` means good enough to ask "This looks like CSEN 701 — link it?"; otherwise the alternatives are offered.
 import Fuse from "fuse.js";
-import { codeKey, normCode } from "./codes.ts";
+import { codeKey, normCode, sameCode } from "./codes.ts";
+import { semesterOrder } from "./hub.ts";
 
 export type MatchCourse = { key: string; code: string; name: string; active?: boolean; seasonId?: number };
 export type MatchSubject = { id: string; name: string; description?: string };
@@ -80,6 +81,16 @@ export function matchSubject<T extends MatchSubject>(course: MatchCourse, subjec
   const byCode = subjects.find((s) => code && normCode(s.name + " " + (s.description || "")) === code);
   if (byCode) return { best: { item: byCode, score: 1 }, confidence: 1, sure: true, alternatives: [] };
   return rank(course.name, subjects, (s) => ({ code: normCode(s.name + " " + (s.description || "")), name: s.name }));
+}
+
+/** The courses a transcript row is the final grade of. The portal prints no course code there, so a row without one is
+ *  matched by name within its own semester; "Physics III" is both Physics III (t) and (P). */
+export function gradeCourses<T extends MatchCourse & { season: string }>(g: { code: string; name: string; semester: string }, courses: T[]): T[] {
+  const term = courses.filter((c) => semesterOrder(c.season) === semesterOrder(g.semester));
+  if (g.code) return term.filter((c) => sameCode(c.code, g.code));
+  const flat = (s: string) => words(s).join(" "), bare = (s: string) => flat(s.replace(/\([^)]*\)/g, " "));
+  const exact = term.filter((c) => flat(c.name) === flat(g.name));
+  return exact.length ? exact : term.filter((c) => bare(c.name) === bare(g.name));
 }
 
 /** The course a schedule slot is. The portal's schedule cell names the course ("Mathematics III", "Physics III (t)"),

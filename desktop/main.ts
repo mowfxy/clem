@@ -85,6 +85,7 @@ import { VpsManager } from './engine/vps/manager';
 import type { LocalBlobs, StorageRouter } from './engine/vps/router';
 import { RPC_METHODS } from './engine/vps/rpc';
 import { mailLink } from "../core/guc/mailbox";
+import { mailDraftPrompt, parseMailDraft } from "../core/guc/mail-draft";
 import { mailPictures } from "./mail-pictures";
 import { isVpsAction } from '../core/vps/tools';
 import { likelyNext, chatFiles } from '../core/vps/prefetch';
@@ -173,7 +174,7 @@ import {
   type Learned,
   type MemoryState,
 } from "./memory";
-import { semesterOrder } from "../core/guc/hub";
+import { semesterOrder, weekStart } from "../core/guc/hub";
 import { urls as gucUrls } from "../core/guc/parse";
 import { upToDatePlans } from "../core/guc/grade-plan";
 /** The actions `onceEach` guards in a chat turn: Clem's organizer, GUC, Telegram, the VPS and workspace edits. */
@@ -2041,7 +2042,7 @@ void app.whenReady().then(async () => {
       if (request.action === "gucAnnouncements") return engine.announcements({ courseKey: request.courseId, cursor: request.cursor });
       if (request.action === "gucMarkRead") return engine.markRead(request.ids);
       if (request.action === "gucMarkAllRead") return engine.markAllRead(request.courseId);
-      if (request.action === "gucGradesSeen") return engine.markGradesSeen();
+      if (request.action === "gucGradesSeen") return engine.markGradesSeen({ courseKey: request.courseId, transcript: request.transcript });
       if (request.action === "gucMaterials") return engine.materials(request.courseId);
       if (request.action === "gucSearch") return engine.search(request.query);
       if (request.action === "gucSourceExcerpts") return (await engine.status()).connected ? engine.sourceExcerpts(request.answer, request.subjectId) : "";
@@ -2067,6 +2068,22 @@ void app.whenReady().then(async () => {
       if (request.action === "gucMailPage") return engine.mailbox.page({ folder: request.folder, offset: request.offset, query: request.query });
       if (request.action === "gucMailOpen") { const m = await engine.mailbox.open(request.id); if (m.opened) await engine.mailSeen([request.id]).catch(() => 0); return m; }
       if (request.action === "gucMailReadAll") { await engine.mailbox.readAll(request.folder); if (request.folder === "inbox") await engine.mailSeen("inbox").catch(() => 0); return { ok: true }; }
+      if (request.action === "gucPeople") {
+        // The courses, timetable and marks come from the engine that syncs (the VPS worker's while it runs), the portal's
+        // staff list and the addresses from this PC.
+        const [courses, week, term] = await Promise.all([engine.courses(), engine.schedule(weekStart(Date.now())), engine.term()]);
+        return engine.people.teaching({ courses: courses.filter((c) => c.active).map(({ key, code }) => ({ key, code })), slots: week.slots, coursework: term.coursework });
+      }
+      if (request.action === "gucDirectory") return engine.people.search(request.query);
+      if (request.action === "gucAddress") return engine.people.address({ id: request.id, name: request.name });
+      if (request.action === "gucMailSend") return engine.outbox.send(request.id, { to: request.to, cc: request.cc, subject: request.subject, body: request.body });
+      if (request.action === "gucMailDraft") {
+        const [last, setup] = await Promise.all([vault.read<{ model?: string }>(lastModelKey(user.id), {}), vault.read("setup-" + user.id, setupDefault)]);
+        const { action: _a, ...ask } = request;
+        const draft = parseMailDraft(await quickAsk(user.id, last.model, mailDraftPrompt({ ...ask, me: setup.displayName || undefined })));
+        if (!draft) throw Error("Clem couldn't write it this time. Try again, or say it another way.");
+        return draft;
+      }
       if (request.action === "gucMailPictures") return mailPictures(request.urls);
       if (request.action === "gucMailLink") { const to = mailLink(request.url); if (!to) throw Error("Clem opens only web and email links from a message."); await shell.openExternal(to); return { ok: true }; }
       if (request.action === "gucNow") return (await engine.status()).connected ? engine.now() : null;

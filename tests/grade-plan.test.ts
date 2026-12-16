@@ -182,7 +182,7 @@ test("guc.planner: set up from words, mark a quiz missed, what-if without saving
     const set = await run({ action: "guc.planner", subject: "CSEN 701", set: { parts: [{ name: "Quizzes", weight: 20, count: 3, best: 2 }, { name: "Midterm", weight: 30 }, { name: "Final exam", weight: 50 }], note: "best 2 of 3 quizzes" } }) as string;
     assert.match(set, /Saved how CSEN 701 is graded/);
     assert.match(set, /Highest possible/);
-    assert.match(set, /#\/app\/guc\/planner\/1201%3A64/);
+    assert.match(set, /#\/app\/guc\/grades\/1201%3A64/);
     const missed = await run({ action: "guc_grade_plan", subject: "CSEN 701", item: "Quiz 2", status: "missed" }) as string;
     assert.match(missed, /Quiz 2 missed/);
     const what = await run({ action: "guc.planner", subject: "CSEN 701", suppose: { "Quiz 3": "10/10" } }) as string;

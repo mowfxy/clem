@@ -101,10 +101,12 @@ export function cardMessage(card: ClemCard, c: RenderContext = {}): TgMessage | 
         buttons: [[{ text: "Summarize", tap: { t: "summarize", subjectId: card.subjectId, fileId: f.id, name: f.name } }, { text: "Send me the file", tap: { t: "send", fileId: f.id } }], [{ text: "Check now", tap: { t: "check", subjectId: card.subjectId } }]],
       };
     }
+    case "email":
+      return { html: lines([`<b>${esc(card.subject || "Email draft")}</b>`, `To ${esc(card.to.join(", "))}`, "\n" + esc(cut(card.body, 3000)), "\n<i>A draft. Open Clem on your computer to send it.</i>"]), buttons: [] };
     case "announcement":
       return { html: lines([`<b>${esc(card.title)}</b>`, card.detail ? esc(cut(card.detail, 1500)) : ""]), buttons: [[open("#" + hubPath("announcements", card.id))]] };
     case "grade":
-      return { html: lines([`<b>${esc(card.title)}</b>`, card.detail ? esc(cut(card.detail, 800)) : ""]), buttons: [[open("#" + hubPath("grades"))]] };
+      return { html: lines([`<b>${esc(card.title)}</b>`, card.detail ? esc(cut(card.detail, 800)) : ""]), buttons: [[open("#" + hubPath("grades", card.subjectId))]] };
     case "deadline":
       return { html: lines([`<b>${esc(card.title)}</b>`, card.detail ? esc(cut(card.detail, 800)) : ""]), buttons: [[open("#" + hubPath("deadlines", card.id))]] };
     case "handoff":

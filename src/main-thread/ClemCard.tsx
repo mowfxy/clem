@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { readCard } from "../../core/guc/cards";
 import { Icon } from "../Icons";
+import { EmailCardView, type EmailActions } from "../guc/EmailCard";
 import { GUC_CARDS, GucCardView, type GucActions } from "../guc/GucCards";
 import { LectureCardView, OrganizerCardView, ReminderCardView, RoutineCardView, WatchCardView, type ProActions } from "../proactivity/ProCards";
 import { TelegramPairCard } from "../telegram/TelegramPair";
@@ -18,10 +19,12 @@ export type CardHandlers = {
   chatSpace?: string | null;
   /** Older organizer cards: links inside Clem, and the lecture card's buttons (src/proactivity/ProCards.tsx). */
   pro?: ProActions;
+  /** An email card's place in its message, its outcome, and where that is saved. */
+  email?: (key: string) => EmailActions;
 };
 
 /** A ```clem-card block, drawn like the other proposal cards. A body that is not a known card draws nothing. */
-export function ClemCardBlock({ body, handlers = {} }: { body: string; handlers?: CardHandlers }) {
+export function ClemCardBlock({ body, handlers = {}, blockKey = "clem-card-0" }: { body: string; handlers?: CardHandlers; blockKey?: string }) {
   const card = useMemo(() => readCard(body), [body]);
   if (!card) return null;
   if (GUC_CARDS.has(card.type)) return <GucCardView card={card as Parameters<typeof GucCardView>[0]["card"]} actions={handlers.guc} spaceId={handlers.chatSpace} />;
@@ -41,6 +44,7 @@ export function ClemCardBlock({ body, handlers = {} }: { body: string; handlers?
   if (card.type === "lecture") return <LectureCardView card={card} actions={handlers.pro} />;
   if (card.type === "watch") return <WatchCardView card={card} actions={handlers.pro} />;
   if (card.type === "routine") return <RoutineCardView card={card} actions={handlers.pro} />;
+  if (card.type === "email") return <EmailCardView card={card} actions={handlers.email?.(blockKey)} />;
   if (card.type === "telegram_pair") return <TelegramPairCard />;
   if (card.type === "vps_moved") return <VpsMovedCardView card={card} onOpen={handlers.guc ? () => handlers.guc!.openHub("/app/connectors/vps") : undefined} />;
   if (card.type === "vps_confirm") return <VpsConfirmCardView card={card} />;

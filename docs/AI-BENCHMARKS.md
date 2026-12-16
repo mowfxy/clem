@@ -1,3 +1,101 @@
+# Mind: what Clem says by itself, remembers and spends (2026-12-17)
+
+`scripts/bench-mind.ts`: a made-up student in Clem's real code (engine in memory, GUC never reached) with a live model,
+Codex CLI `gpt-5.6-luna` at low effort. 30 scenarios × 3 runs on unmodified main (6d64e36) and on this branch, no failed
+calls in either. Only that one model was available, so nothing here speaks for Claude or other models.
+
+| | Before | After |
+| --- | --- | --- |
+| Checks passed | 186/234 | 234/234 |
+| Held-out checks passed | 71/93 | 93/93 |
+| Tokens sent, all scenarios once | 409,116 | 239,186 (−42%) |
+| of which Clem by itself | 213,335 | 71,534 (−66%) |
+| of which memory | 195,780 | 167,651 (−14%) |
+| Output tokens | 9,893 | 8,722 (−12%) |
+
+What changed: a briefing has its own short guide (`ownGuide`) and no second copy of its drafts; a note whose reply left
+out `"kind"` is no longer thrown away (`parseExtraction`); the memory guide is a third shorter; changes others made
+("they moved me to T33") and going back to a language reach the memory AI; Telegram recalls older messages about the
+question; a busy day is folded whole.
+
+What did not improve or costs more:
+- Telling real news was already right every time (33/33) and facts were never wrong (30/30): no gain there.
+- `group-change` (+8%) and `style-change` (+5%) send more: the memory AI now sees the correction it never saw before.
+- Telegram recall adds 43 tokens a message on average (0 when nothing matches, about 240 at most). A whole Telegram prompt
+  is still smaller (9,412 → 8,924); a follow-up on the VPS's kept conversation sends only its context, so it grows by that.
+- A shorter sweep guide was tried and dropped: it saved 46 tokens, and Clem announced a lecture recording or a workshop
+  in 3 of 15 `noise-2` runs (0 of 15 with the old guide, before and after).
+- Three runs a scenario: a rare slip can still hide.
+
+`mixed`, `reminder`, `reminder-done`, `group-change`, `style-change` and `what-to-keep-2` were held out until their results
+guided the second round; they count as dev since. `mixed-2`, `reminder-2`, `lab-change` and `what-to-keep-3` were written
+then, before that round was measured. After the sweep guide was put back, proactivity was run again in full; the memory runs
+(which never use it) are from just before.
+
+"sent" is characters / 4 of what Clem sends: the fair number to compare. "input" is what the provider counted without the
+CLI's own prompt; the CLI sometimes makes hidden extra requests, so it swings ("cached" still includes the CLI's part).
+
+Rerun: `node --no-warnings --experimental-strip-types --import ./vendor/kinetra/scripts/_register.mjs scripts/bench-mind.ts --label x --runs 3 --jobs 3 --per-minute 45000`, then `--compare docs/ai-bench/mind-after.json docs/ai-bench/mind-x.json`.
+
+| Scenario | Set | before: passed | calls | sent | input | cached | output | after: passed | calls | sent | input | cached | output |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| grade | dev | 9/9 | 3.0 | 11,792 | 11,707 | 4,992 | 262 | 9/9 | 3.0 | 5,455 | 5,253 | 7,765 | 257 |
+| attendance | dev | 9/9 | 3.7 | 17,453 | 33,968 | 21,810 | 476 | 9/9 | 3.0 | 5,493 | 5,282 | 8,363 | 300 |
+| room-by-mail | dev | 9/9 | 4.0 | 20,444 | 24,642 | 14,294 | 596 | 9/9 | 3.7 | 7,064 | 8,892 | 12,628 | 561 |
+| noise | dev | 3/3 | 2.0 | 3,574 | 3,360 | 1,664 | 232 | 3/3 | 2.0 | 3,574 | 3,361 | 3,712 | 225 |
+| deadline-moved | dev | 9/9 | 3.7 | 17,374 | 25,582 | 18,691 | 617 | 9/9 | 3.3 | 6,126 | 5,919 | 7,253 | 638 |
+| already-known | dev | 3/3 | 2.0 | 3,477 | 3,294 | 2,048 | 172 | 3/3 | 2.0 | 3,477 | 3,294 | 4,992 | 153 |
+| quiz-by-group | held | 9/9 | 3.7 | 17,533 | 30,120 | 14,622 | 550 | 9/9 | 3.0 | 5,532 | 5,397 | 6,613 | 401 |
+| low-grade | held | 9/9 | 3.7 | 17,423 | 29,767 | 18,701 | 456 | 9/9 | 3.0 | 5,465 | 5,265 | 8,320 | 312 |
+| class-cancelled | held | 9/9 | 4.0 | 20,384 | 32,742 | 25,593 | 656 | 9/9 | 3.0 | 5,527 | 5,288 | 5,931 | 352 |
+| noise-2 | held | 3/3 | 2.0 | 3,576 | 3,381 | 3,072 | 284 | 3/3 | 2.0 | 3,576 | 3,382 | 4,736 | 254 |
+| mixed | dev | 12/12 | 4.0 | 20,559 | 32,990 | 28,066 | 653 | 12/12 | 3.7 | 7,080 | 6,863 | 8,277 | 444 |
+| reminder | dev | 8/9 | 1.7 | 13,975 | 26,600 | 18,533 | 339 | 9/9 | 1.0 | 2,005 | 2,015 | 2,261 | 145 |
+| reminder-done | dev | 1/3 | 2.0 | 16,627 | 29,243 | 24,651 | 410 | 3/3 | 1.0 | 1,910 | 1,903 | 1,621 | 85 |
+| mixed-2 | held | 12/12 | 3.3 | 14,739 | 31,418 | 22,425 | 535 | 12/12 | 3.7 | 6,988 | 6,767 | 10,325 | 506 |
+| reminder-2 | held | 9/9 | 1.7 | 14,405 | 27,313 | 20,721 | 296 | 9/9 | 1.0 | 2,262 | 2,284 | 1,621 | 135 |
+| old-facts | dev | 6/6 | 3.0 | 13,866 | 13,572 | 2,560 | 156 | 6/6 | 3.0 | 12,463 | 12,255 | 7,851 | 176 |
+| correction | dev | 6/6 | 3.0 | 13,877 | 13,610 | 1,920 | 214 | 6/6 | 3.0 | 12,495 | 12,336 | 12,672 | 194 |
+| old-detail | dev | 0/3 | 2.0 | 11,626 | 11,519 | 4,779 | 113 | 3/3 | 2.0 | 10,802 | 10,735 | 5,931 | 106 |
+| never-said | dev | 3/3 | 2.0 | 11,510 | 11,385 | 4,779 | 51 | 3/3 | 2.0 | 10,621 | 10,540 | 3,200 | 84 |
+| folded-day | dev | 6/6 | 3.0 | 7,582 | 7,297 | 1,280 | 247 | 6/6 | 3.0 | 7,062 | 6,816 | 5,120 | 355 |
+| what-to-keep | dev | 15/21 | 7.0 | 15,190 | 13,955 | 5,760 | 480 | 21/21 | 7.0 | 11,373 | 10,464 | 11,520 | 503 |
+| what-to-keep-2 | dev | 16/21 | 7.0 | 15,155 | 13,942 | 7,040 | 263 | 21/21 | 7.0 | 11,344 | 10,449 | 9,600 | 398 |
+| group-change | dev | 0/6 | 2.0 | 11,647 | 11,546 | 640 | 197 | 6/6 | 3.0 | 12,547 | 12,372 | 8,491 | 203 |
+| old-detail-2 | held | 0/3 | 3.0 | 12,716 | 12,577 | 11,179 | 310 | 3/3 | 3.0 | 11,964 | 11,886 | 8,491 | 267 |
+| lab-change | held | 0/6 | 2.7 | 18,044 | 26,971 | 19,750 | 269 | 6/6 | 3.0 | 12,556 | 12,387 | 13,952 | 208 |
+| what-to-keep-3 | held | 11/21 | 6.0 | 12,951 | 11,913 | 10,240 | 265 | 21/21 | 6.0 | 9,723 | 8,970 | 10,240 | 428 |
+| nothing-lasting | held | 3/3 | 3.0 | 6,600 | 6,066 | 3,200 | 27 | 3/3 | 3.0 | 4,934 | 4,532 | 4,480 | 83 |
+| style-change | dev | 0/3 | 2.3 | 14,929 | 28,384 | 15,365 | 264 | 3/3 | 3.3 | 15,684 | 28,862 | 25,065 | 370 |
+| never-said-2 | held | 3/3 | 2.3 | 14,657 | 19,011 | 9,184 | 241 | 3/3 | 2.3 | 13,722 | 22,423 | 21,338 | 209 |
+| busy-day | held | 3/6 | 4.0 | 15,432 | 14,281 | 1,280 | 263 | 6/6 | 4.0 | 10,361 | 9,750 | 8,192 | 369 |
+| **All proactivity** | dev | 63/66 | 26.0 | 125,275 | 191,386 | 134,751 | 3,756 | 66/66 | 22.7 | 42,184 | 42,783 | 56,873 | 2,808 |
+| **All proactivity** | held | 51/51 | 18.3 | 88,060 | 154,740 | 105,134 | 2,777 | 51/51 | 15.7 | 29,350 | 28,383 | 37,547 | 1,960 |
+| **All memory** | dev | 52/75 | 31.3 | 115,381 | 125,209 | 44,123 | 1,985 | 75/75 | 33.3 | 104,391 | 114,829 | 89,449 | 2,389 |
+| **All memory** | held | 20/42 | 21.0 | 80,399 | 90,818 | 54,832 | 1,375 | 42/42 | 21.3 | 63,260 | 69,949 | 66,693 | 1,564 |
+| **Everything** |  | 186/234 | 96.7 | 409,116 | 562,153 | 338,840 | 9,893 | 234/234 | 93.0 | 239,186 | 255,944 | 250,562 | 8,722 |
+
+| What is checked | before | after |
+| --- | --- | --- |
+| tells | 33/33 | 33/33 |
+| once | 35/36 | 36/36 |
+| facts | 30/30 | 30/30 |
+| silent | 16/18 | 18/18 |
+| recall | 15/27 | 27/27 |
+| corrects | 3/12 | 12/12 |
+| invents | 27/27 | 27/27 |
+| folds | 3/6 | 6/6 |
+| keeps | 24/45 | 45/45 |
+
+| Call | before: calls | sent each | input each | output each | after: calls | sent each | input each | output each |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sweep | 72 | 1,765 | 1,671 | 118 | 72 | 1,765 | 1,671 | 119 |
+| briefing | 61 | 8,408 | 15,050 | 182 | 43 | 2,035 | 2,167 | 134 |
+| memory | 111 | 2,173 | 1,998 | 45 | 120 | 1,627 | 1,497 | 63 |
+| telegram | 31 | 9,495 | 12,170 | 101 | 29 | 9,231 | 11,587 | 80 |
+| fold | 9 | 2,892 | 2,633 | 180 | 9 | 1,553 | 1,447 | 184 |
+| app | 6 | 4,302 | 4,231 | 54 | 6 | 4,348 | 4,268 | 58 |
+
 # AI accuracy pass (branch claude/ai-accuracy-b0bfda, 2026-12-05)
 
 Offline bench on the same copied data (`docs/ai-bench/ai-accuracy.json`, 2 runs) vs `review-trial.json`: every

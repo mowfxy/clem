@@ -130,23 +130,21 @@ try {
   record("Main thread: scroll up loads an older page", older.ms, 300, older.long);
 
   // The GUC hub: cold (chunk and data), then warm.
-  const hubCold = await time(`[...document.querySelectorAll(".sidebar .nav-item")].find((b) => b.textContent.includes("GUC")).click()`, ".guc-hub .guc-slot");
-  record("GUC hub, cold (code + schedule)", hubCold.ms, 1500, hubCold.long);
+  const hubCold = await time(`[...document.querySelectorAll(".sidebar .nav-item")].find((b) => b.textContent.includes("GUC")).click()`, ".guc-hub .go-class");
+  record("GUC hub, cold (code + overview)", hubCold.ms, 1500, hubCold.long);
   await page.locator(".nav-item", { hasText: "Clem" }).click();
   await page.locator(".chat-view.main-thread").waitFor();
-  const hubWarm = await time(`[...document.querySelectorAll(".sidebar .nav-item")].find((b) => b.textContent.includes("GUC")).click()`, ".guc-hub .guc-slot");
+  const hubWarm = await time(`[...document.querySelectorAll(".sidebar .nav-item")].find((b) => b.textContent.includes("GUC")).click()`, ".guc-hub .go-class");
   record("GUC hub, warm", hubWarm.ms, 150, hubWarm.long);
-  const tab = (label) => `[...document.querySelectorAll(".guc-tabs [role=tab]")].find((b) => b.textContent.startsWith(${JSON.stringify(label)})).click()`;
+  const tab = (label) => `[...document.querySelectorAll(".gh-side button")].find((b) => b.textContent.startsWith(${JSON.stringify(label)})).click()`;
   const ann = await time(tab("Announcements"), ".guc-panel .guc-ann");
   record("GUC hub: Announcements tab, cold", ann.ms, 600, ann.long);
-  const cms = await time(tab("CMS"), ".guc-panel .guc-courses button");
-  record("GUC hub: CMS tab, cold", cms.ms, 600, cms.long);
-  const course = await time(`[...document.querySelectorAll(".guc-courses button")].find((b) => b.textContent.includes("CSEN 701")).click()`, ".guc-panel .guc-file");
+  const course = await time(tab("CSEN 701"), ".guc-panel .guc-file");
   record("CMS: open a course of 500 files, cold", course.ms, 900, course.long);
   const files = await page.locator(".guc-panel .guc-file").count();
   if (!json) console.log(`info CMS course draws ${files} file rows of 500`);
   await time(tab("Schedule"), ".guc-panel .guc-slot");
-  const cmsWarm = await time(tab("CMS"), ".guc-panel .guc-file");
+  const cmsWarm = await time(tab("CSEN 701"), ".guc-panel .guc-file");
   record("GUC hub: back to a 500-file course, warm", cmsWarm.ms, 150, cmsWarm.long);
 
   // Settings → Proactivity.

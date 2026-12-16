@@ -196,7 +196,7 @@ function rehypeBlockKeys() {
       if (n.tagName === 'pre') {
         const code = n.children?.find((c) => c.tagName === 'code'), cls = code?.properties?.className;
         const lang = (Array.isArray(cls) ? cls : [cls]).map(String).map((c) => /^language-([\w-]+)$/.exec(c)?.[1]).find(Boolean);
-        if (lang === 'edit' || lang === 'automation' || lang === 'plan') { seen[lang] = seen[lang] ?? 0; n.properties = { ...n.properties, dataBlockKey: lang + '-' + seen[lang]++ }; }
+        if (lang === 'edit' || lang === 'automation' || lang === 'plan' || lang === 'clem-card') { seen[lang] = seen[lang] ?? 0; n.properties = { ...n.properties, dataBlockKey: lang + '-' + seen[lang]++ }; }
       }
       for (const c of n.children || []) walk(c);
     };
@@ -251,7 +251,7 @@ function MessageBodyImpl({ content, streaming = false, handlers = {} }: { conten
           // A ```memory block is saved quietly (desktop/main.ts rememberAsked): the answer says what was kept, no note is drawn.
           if (lang === 'memory') return null;
           // Cards Clem posts (core/guc/cards.ts): one that is unknown or does not match its schema draws nothing.
-          if (lang === 'clem-card') return streaming ? <Drafting>Preparing a card…</Drafting> : <ClemCardBlock body={code} handlers={handlers} />;
+          if (lang === 'clem-card') return streaming ? <Drafting>{/"type"\s*:\s*"email"/.test(code) ? 'Writing your email…' : 'Preparing a card…'}</Drafting> : <ClemCardBlock body={code} handlers={handlers} blockKey={key} />;
           if (lang === 'edit') {
             let block: EditBlock | null = null;
             try { block = parseModelJson(code); } catch { /* still streaming or malformed */ }

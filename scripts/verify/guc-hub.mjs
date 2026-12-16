@@ -14,12 +14,14 @@ import { fakeGuc, host, noWait, site } from "../../tests/guc-fake.ts";
 
 const out = process.argv[2] || process.env.CLEM_SHOTS || "test-results/guc-hub";
 await mkdir(out, { recursive: true });
+// The sample courses' dates are in November 2026, so both the engine and the page stand there: Thursday 12 November, 10:00.
+const NOW = Date.parse("2026-11-12T10:00:00+02:00");
 const LATENCY = 350, OWNER = "fixture-owner";
 const browser = await chromium.launch();
 const pdf = await handoutPdf(browser);
 const files = Object.fromEntries(["lecture-1", "lecture-3", "tutorial-3"].map((n) => ["https://cms.guc.edu.eg/Uploads/1201/64/" + n + ".pdf", new Uint8Array(pdf)]));
 const guc = fakeGuc(site(), { files });
-const engine = await Engine.open(OWNER, host(), { http: guc.http, sleep: noWait, memory: true, jobs: false });
+const engine = await Engine.open(OWNER, host(), { http: guc.http, sleep: noWait, memory: true, jobs: false, clock: () => NOW });
 await engine.connect("student.name", "secret");
 await engine.db.query("insert into subject_links (owner_id, subject_id, course_key) values ($1, 'embedded', '1201:64')", [OWNER]);
 const deadline = (await engine.deadlines())[0];
@@ -27,17 +29,17 @@ const deadline = (await engine.deadlines())[0];
 const read = {
   gucOverview: () => engine.overview(), gucCourses: () => engine.courses(), gucSchedule: (r) => engine.schedule(r.weekStart),
   gucAnnouncements: (r) => engine.announcements({ courseKey: r.courseId, cursor: r.cursor }), gucMarkRead: (r) => engine.markRead(r.ids),
-  gucMaterials: (r) => engine.materials(r.courseId), gucSearch: (r) => engine.search(r.query), gucGrades: (r) => engine.grades(r.courseId),
+  gucMaterials: (r) => engine.materials(r.courseId), gucSearch: (r) => engine.search(r.query), gucGrades: (r) => engine.grades(r.courseId), gucGradePlans: (r) => engine.gradePlans(r.courseId),
   gucDeadlines: () => engine.deadlines(), gucTerm: () => engine.term(), gucMailFolders: () => engine.mailbox.folders(), gucMailPage: (r) => engine.mailbox.page(r), gucFile: async (r) => { const { path, ...f } = await engine.file(r.materialId); return f; },
   gucStatus: () => engine.status(), gucSync: () => engine.status(),
   gucSubject: (r) => engine.subject(r.subjectId), gucLinks: () => engine.links(), gucNewCourses: () => engine.newCourses(),
 };
-const server = await createServer({ server: { host: "127.0.0.1", port: 5233, strictPort: true }, logLevel: "error" });
+const server = await createServer({ server: { host: "127.0.0.1", port: 5233, strictPort: true, fs: { strict: false } }, logLevel: "error" });
 await server.listen();
 let failed = false;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed = true; };
 const timings = [];
-const day = 864e5, now = Date.now();
+const day = 864e5, now = NOW;
 const state = {
   spaces: [
     { id: "embedded", name: "Embedded Systems", kind: "subject", description: "CSEN 701", memory: "", sources: [] },
@@ -49,7 +51,8 @@ const state = {
 try {
   for (const theme of ["dark", "light"]) {
     await engine.db.query("update guc_announcements set read_at = null where owner_id = $1", [OWNER]);
-    const context = await browser.newContext({ viewport: { width: 1360, height: 880 } });
+    const context = await browser.newContext({ viewport: { width: 1360, height: 880 }, timezoneId: "Africa/Cairo" });
+    await context.clock.setFixedTime(NOW);
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -108,12 +111,12 @@ try {
     const shot = async (name, el) => { await page.waitForTimeout(450); await (el ? page.locator(el) : page).screenshot({ path: join(out, `hub-${name}-${theme}.png`) }); };
     /** Clicks a hub tab in the page and times it to its first real row (not a skeleton). */
     const timeTab = (label, selector) => page.evaluate(({ label, selector }) => new Promise((done) => {
-      const tab = [...document.querySelectorAll(".guc-tabs [role=tab]")].find((b) => b.textContent.startsWith(label));
+      const tab = [...document.querySelectorAll(".gh-side button, .gh-seg button")].find((b) => b.textContent.startsWith(label));
       const t0 = performance.now(); tab.click();
       const tick = () => document.querySelector(".guc-panel " + selector) ? done(Math.round(performance.now() - t0)) : requestAnimationFrame(tick);
       tick();
     }), { label, selector });
-    const tabs = [["Schedule", ".guc-slot"], ["Announcements", ".guc-ann"], ["CMS", ".guc-file"], ["Grades", ".guc-grade"], ["Coming up", ".guc-deadline"]];
+    const tabs = [["Schedule", ".guc-slot"], ["Announcements", ".guc-ann"], ["CSEN 701", ".guc-file"], ["Transcript", ".gt-sem"], ["Coming up", ".guc-deadline"]];
 
     try {
       await boot("/app");
@@ -124,11 +127,14 @@ try {
       check(true, `${theme}: GUC shows in the sidebar while connected`);
       await nav.hover();
       await nav.click();
-      await page.locator(".guc-hub .guc-tabs").waitFor();
+      await page.locator(".guc-hub .gh-side").waitFor();
       check(await page.evaluate(() => location.hash) === "#/app/guc", `${theme}: one tap from the sidebar opens #/app/guc`);
       if (await page.locator(".guc-skel").count()) await shot("skeleton");
-      await page.locator(".guc-slot").first().waitFor();
-      check(await page.locator(".guc-day.is-today").count() === (new Date().getDay() === 5 ? 0 : 1), `${theme}: today is highlighted`);
+      await page.locator(".go-class").first().waitFor();
+      check(await page.locator(".guc-hub h1").textContent().then((t) => /day/.test(t)), `${theme}: GUC opens on the overview`);
+      await shot("overview");
+      await timeTab("Schedule", ".guc-slot");
+      check(await page.locator(".guc-day.is-today").count() === 1, `${theme}: today is highlighted`);
       check(await page.locator(".guc-slot").count() === 5, `${theme}: the timetable holds the 5 fixture classes`);
       await shot("schedule");
       await page.getByRole("button", { name: "Next week" }).click();
@@ -136,11 +142,14 @@ try {
       check(await page.locator(".guc-slot").count() === 5 && await page.locator(".guc-skel").count() === 0, `${theme}: another week draws at once from the timetable it has`);
       await page.getByRole("button", { name: "This week" }).click();
 
+      // Before anything marks them read.
+      await timeTab("Announcements", ".guc-ann");
+      check(await page.locator(".guc-ann.is-unread .guc-dot").count() > 0, `${theme}: unread announcements have a dot and bold text`);
+      await timeTab("Schedule", ".guc-slot");
       const cold = {};
       for (const [label, sel] of tabs.slice(1)) cold[label] = await timeTab(label, sel);
       // Announcements: unread dots, marked read on view.
       await timeTab("Announcements", ".guc-ann");
-      check(await page.locator(".guc-ann.is-unread .guc-dot").count() > 0, `${theme}: unread announcements have a dot and bold text`);
       await page.waitForFunction(() => window.requests.some((r) => r.action === "gucMarkRead"), null, { timeout: 4000 }).then(() => check(true, `${theme}: announcements in view are marked read`), () => check(false, `${theme}: announcements in view are marked read`));
       await shot("announcements");
       await page.locator(".guc-bar .pick-trigger").click();
@@ -149,8 +158,7 @@ try {
       check(true, `${theme}: announcements filter by course`);
 
       // CMS: course → week → files, hover prefetch, preview, search.
-      await timeTab("CMS", ".guc-file");
-      await page.locator(".guc-courses button", { hasText: "CSEN 701" }).click();
+      await timeTab("CSEN 701", ".guc-file");
       await page.locator(".guc-week").first().waitFor();
       check((await page.locator(".guc-week").allTextContents()).length === 2, `${theme}: files are grouped by week`);
       await page.locator(".guc-file", { hasText: "Lecture 3" }).hover();
@@ -166,21 +174,23 @@ try {
       await shot("preview");
       await page.keyboard.press("Escape");
       await page.locator(".fp-head").waitFor({ state: "detached" }).catch(() => {});
-      await page.getByLabel("Search all courses").fill("quiz");
-      await page.locator(".guc-hit").first().waitFor();
-      check(await page.locator(".guc-hit").count() >= 1, `${theme}: search finds announcements across courses`);
+      const find = page.getByRole("combobox", { name: "Find in GUC" }), found = page.getByRole("group", { name: "Files and announcements" }).getByRole("option");
+      await find.fill("quiz");
+      await found.first().waitFor();
+      check(await found.count() >= 1, `${theme}: search finds announcements across courses`);
       await shot("search");
-      await page.getByLabel("Search all courses").fill("lecture 3");
-      await page.locator(".guc-results .guc-file").first().waitFor();
-      check(await page.locator(".guc-results .guc-file").count() >= 2, `${theme}: search finds files across courses`);
-      await page.getByLabel("Search all courses").fill("");
+      await find.fill("lecture 3");
+      await found.filter({ hasText: /lecture 3/i }).first().waitFor();
+      check(await found.filter({ hasText: /lecture 3/i }).count() >= 2, `${theme}: search finds files across courses`);
+      await find.fill("");
 
-      await timeTab("Grades", ".guc-grade");
-      check(await page.locator(".guc-sem.is-latest h3", { hasText: "Spring 2026" }).count() === 1, `${theme}: the newest semester is highlighted`);
-      await shot("grades");
-      // Attendance: its own tab, each course by its name (not the portal's "Winter 2026 - CODE - Name").
+      await timeTab("Transcript", ".gt-sem");
+      check((await page.locator(".gt-sem h2").first().textContent()).startsWith("Winter 2026") && (await page.locator(".gt-sem h2").nth(1).textContent()).startsWith("Spring 2026"), `${theme}: the transcript starts with this semester, then the newest one with grades`);
+      await shot("transcript");
+      // Attendance: a subject's own, by its name (not the portal's "Winter 2026 - CODE - Name").
+      await timeTab("CSEN 701", ".guc-file");
       await timeTab("Attendance", ".guc-att-head");
-      check(await page.locator(".guc-att-head").count() >= 1, `${theme}: Attendance has its own tab`);
+      check(await page.locator(".guc-att-head").count() >= 1, `${theme}: Attendance is a view of its subject`);
       check(!(await page.locator(".guc-att-head").first().textContent()).includes(" - - "), `${theme}: attendance names read cleanly`);
       await shot("attendance");
       // Coming up: exam seats and what was read from posts, in one list grouped by when.
@@ -188,14 +198,14 @@ try {
       check(await page.locator(".guc-when").first().textContent().then((t) => /^(in |today|tomorrow|\w{3} at|\w{3} \d{1,2} \w{3}$)/i.test(t)), `${theme}: Coming up reads as relative times`);
       check(await page.locator(".guc-group-head").count() >= 1, `${theme}: Coming up is grouped by when`);
       check(await page.locator(".guc-deadline", { hasText: "Final exam" }).count() === 2, `${theme}: both exam seats show in Coming up`);
-      check(!(await page.locator(".guc-tabs [role=tab]", { hasText: /^Exams/ }).count()), `${theme}: Exams is part of Coming up`);
+      check(!(await page.locator(".gh-side button", { hasText: /^Exams/ }).count()), `${theme}: Exams is part of Coming up`);
       await shot("deadlines");
       await timeTab("Mail", ".guc-mail-row");
       check(await page.locator(".guc-mail-row", { hasText: "Welcome back" }).count() === 1, `${theme}: the Inbox shows`);
       await shot("mail");
-      await timeTab("Grades", ".guc-term");
-      check(await page.locator(".guc-term .guc-grade", { hasText: "81.5" }).count() === 1, `${theme}: this term's midterms show above the transcript`);
-      await page.locator(".guc-work summary").first().click();
+      for (const c of await engine.term().then((t) => t.midterms.filter((m) => m.grade.startsWith("81.5")).map((m) => m.code))) await timeTab(c, ".guc-panel h1, .guc-file, .scene, .guc-course-subject");
+      await timeTab("Grades", ".cg-main");
+      check(await page.locator(".cg-main tr", { hasText: "81.5%" }).count() === 1, `${theme}: the midterm shows in its subject's grades`);
       await shot("term");
 
       const warm = {};
@@ -214,7 +224,7 @@ try {
       await page.locator(".guc-subject .guc-file").first().waitFor();
       await shot("subject-linked");
       await page.locator(".guc-subject").getByRole("button", { name: "Open in CMS" }).click();
-      await page.locator(".guc-courses button.active", { hasText: "CSEN 701" }).waitFor();
+      await page.locator(".gh-course.active", { hasText: "CSEN 701" }).waitFor();
       check(await page.evaluate(() => location.hash) === "#/app/guc/cms/1201%3A64", `${theme}: a subject's CMS tab opens its course in the hub`);
       await page.locator(".side-space .history-title", { hasText: "Biology 101" }).click();
       await page.getByRole("tab", { name: "CMS" }).click();
@@ -233,14 +243,14 @@ try {
 
       // GUC refused the password: the banner offers Reconnect.
       await engine.db.query(`update guc_account set last_error = '{"kind":"auth","message":"GUC didn''t accept your username or password."}' where owner_id = $1`, [OWNER]);
-      await page.getByRole("button", { name: "Sync now" }).click();
+      await page.getByRole("button", { name: /Sync now/ }).click();
       await page.locator(".guc-banner").getByRole("button", { name: "Reconnect" }).waitFor({ timeout: 5000 }).then(() => check(true, `${theme}: a refused password shows Reconnect`), () => check(false, `${theme}: auth banner`));
       await shot("auth-error");
       await page.locator(".guc-banner").getByRole("button", { name: "Reconnect" }).click();
       await page.getByRole("heading", { name: "GUC is connected" }).waitFor({ timeout: 4000 }).then(() => check(true, `${theme}: Reconnect opens the GUC sign-in`), () => check(false, `${theme}: Reconnect opens the GUC dialog`));
       await page.keyboard.press("Escape");
       await engine.db.query("update guc_account set last_error = null where owner_id = $1", [OWNER]);
-      await page.getByRole("button", { name: "Sync now" }).click();
+      await page.getByRole("button", { name: /Sync now/ }).click();
       await page.locator(".guc-banner").waitFor({ state: "detached" });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.evaluate(() => { location.hash = "/app/guc/cms/1201%3A64"; });

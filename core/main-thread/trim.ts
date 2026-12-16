@@ -36,7 +36,7 @@ const refsOf = (m: Message) => [...(m.attachments || []), ...(m.context || []), 
 
 /** Cards that ask nothing of the person once they are old: anything else (Undo, a confirm, a watch, an upcoming reminder,
  *  a setup question, a card this build can't read) keeps its message. */
-const PASSIVE = new Set(['brief', 'digest', 'handoff', 'vps_moved', 'file_saved', 'announcement', 'grade', 'deadline', 'setup_done']);
+const PASSIVE = new Set(['brief', 'digest', 'handoff', 'vps_moved', 'file_saved', 'announcement', 'grade', 'deadline', 'setup_done', 'email']);
 function waitsOnPerson(m: Message, today: string) {
   if (m.plan && m.plan.tasks.some((t) => t.status === 'pending' || t.status === 'running')) return true;
   if (m.limit?.auto && !m.limit.done) return true;

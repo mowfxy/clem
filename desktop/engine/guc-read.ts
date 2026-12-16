@@ -1,6 +1,7 @@
 // The GUC hub's reads (docs/GUC-VPS-ENGINE.md): every query filters on owner_id, and lists that can grow are paged.
 import { comingUp, materialFile, semesterOrder, type HubMail, type HubTerm, type HubAnnouncement, type HubCourse, type HubDeadline, type HubGrade, type HubHit, type HubMaterial, type HubMaterials, type HubSchedule, type Page } from "../../core/guc/hub.ts";
 import { normCode, withCode } from "../../core/guc/codes.ts";
+import { workId } from "../../core/guc/diff.ts";
 import type { GucSlot, GucSnapshot } from "../../core/guc/types.ts";
 import type { Db } from "./db.ts";
 import { applyCorrections, applyRecordCorrections } from "../../core/guc/corrections.ts";
@@ -125,20 +126,20 @@ export async function search(db: Db, owner: string, query: string, limit = 40): 
   ];
 }
 
-/** Grade and exam-seat events from the last two weeks that the person hasn't seen in the Grades tab yet. */
-async function unseenGradeEvents(db: Db, owner: string) {
+/** Grade and exam-seat events from the last two weeks that the person hasn't seen yet. */
+async function unseenGradeEvents(db: Db, owner: string, of: { courseKey?: string; transcript?: boolean } = {}) {
   const [events, row] = await Promise.all([
-    db.query<{ event_key: string }>("select event_key from guc_events where owner_id = $1 and kind in ('new_grade', 'exam_posted') and created_at > now() - interval '14 days'", [owner]),
+    db.query<{ event_key: string }>("select event_key from guc_events where owner_id = $1 and kind in ('new_grade', 'exam_posted') and created_at > now() - interval '14 days' and ($2::text is null or course_key = $2)", [owner, of.courseKey ?? null]),
     latest(db, owner),
   ]);
   const seen = new Set(row?.seen?.gradesSeen || []);
-  return events.map((e) => e.event_key).filter((k) => !seen.has(k));
+  return events.map((e) => e.event_key).filter((k) => !seen.has(k) && (!of.transcript || k.startsWith("grade:")));
 }
-/** The person looked at their grades: every grade new until now stops showing as new. Kept in the latest snapshot's
- *  `seen`, which each sync carries forward. */
+/** The person looked at grades: the ones new until now stop showing as new; with `of`, only that course's, or only the
+ *  transcript's. Kept in the latest snapshot's `seen`, which each sync carries forward. */
 export const KEEP_GRADES_SEEN = 500;
-export async function markGradesSeen(db: Db, owner: string) {
-  const unseen = await unseenGradeEvents(db, owner);
+export async function markGradesSeen(db: Db, owner: string, of?: { courseKey?: string; transcript?: boolean }) {
+  const unseen = await unseenGradeEvents(db, owner, of);
   if (!unseen.length) return 0;
   await db.tx(async (t) => {
     const [row] = await t.query<{ id: number; seen: { gradesSeen?: string[] } | null }>("select id, seen from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
@@ -148,7 +149,7 @@ export async function markGradesSeen(db: Db, owner: string) {
   });
   return unseen.length;
 }
-/** Newest semester first; `fresh` when a grade came out in the last two weeks and hasn't been seen in the Grades tab. `courseKey` keeps one course's code. */
+/** Newest semester first; `fresh` when a grade came out in the last two weeks and hasn't been seen. `courseKey` keeps one course's code. */
 export async function grades(db: Db, owner: string, courseKey?: string): Promise<HubGrade[]> {
   const params: unknown[] = [owner];
   let where = "g.owner_id = $1";
@@ -188,7 +189,9 @@ export async function term(db: Db, owner: string): Promise<HubTerm> {
   const row = await latest(db, owner), d = row?.data || {};
   const fresh = new Set(await unseenGradeEvents(db, owner));
   const freshMid = new Set([...fresh].filter((k) => k.startsWith("mid:")).map((k) => k.split(":")[1]));
-  return { midterms: applyRecordCorrections((d.midterms || []).map((m) => ({ ...m, fresh: freshMid.has(m.id) })), await loadCorrections(db, owner), "midterm"), coursework: d.coursework || [], exams: d.exams || [], attendance: d.attendance || [], attendanceRead: !!row?.seen?.attendance };
+  // Events from before an assessment's parts were one piece of news have other ids; they just don't show as new.
+  const freshWork = new Set([...fresh].filter((k) => k.startsWith("cw:")).map((k) => k.split(":")[1]));
+  return { ...(d.gpa ? { gpa: d.gpa } : {}), midterms: applyRecordCorrections((d.midterms || []).map((m) => ({ ...m, fresh: freshMid.has(m.id) })), await loadCorrections(db, owner), "midterm"), coursework: (d.coursework || []).map((w) => ({ ...w, entries: w.entries.map((e) => (freshWork.has(workId(w.course, e.name)) ? { ...e, fresh: true } : e)) })), exams: d.exams || [], attendance: d.attendance || [], attendanceRead: !!row?.seen?.attendance };
 }
 export async function mail(db: Db, owner: string): Promise<HubMail> {
   const row = await latest(db, owner);

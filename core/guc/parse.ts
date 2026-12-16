@@ -4,7 +4,7 @@
 import * as cheerio from "cheerio";
 import { normCode, sameCode, withCode } from "./codes.ts";
 import { PERIOD_TIMES } from "./hub.ts";
-import type { GucAnnouncement, GucAttendance, GucCourse, GucCoursePage, GucCoursework, GucExam, GucGrade, GucMaterial, GucMidterm, GucSlot, GucWeek } from "./types.ts";
+import type { GucAnnouncement, GucAttendance, GucCourse, GucCoursePage, GucCoursework, GucExam, GucGpa, GucGrade, GucMaterial, GucMidterm, GucSlot, GucWeek } from "./types.ts";
 
 const P = "ContentPlaceHolderright_ContentPlaceHoldercontent_";
 export const CMS = "https://cms.guc.edu.eg";
@@ -354,6 +354,19 @@ export function parseTranscript(html: string, year?: string): GucGrade[] {
   });
   if (!grades.length && !/transcript/i.test(html)) throw new SiteChanged("the transcript");
   return grades;
+}
+
+/** The GPAs the transcript page prints: each semester's, in the row under its courses, and the overall one if it is there. */
+export function parseTranscriptGpa(html: string): GucGpa {
+  const $ = cheerio.load(html), out: GucGpa = { semesters: {} };
+  const gpa = (text: string, name: string) => { const m = new RegExp(name + String.raw`\s*gpa[^\d]{0,40}(\d(?:\.\d{1,3})?)(?![\d.])`, "i").exec(text); return m && Number(m[1]) > 0 && Number(m[1]) <= 6 ? Number(m[1]) : undefined; };
+  $("table").each((_, t) => {
+    if ($(t).find("table").length) return;
+    const rows = $(t).find("tr"), label = oneLine(rows.first().find("strong").first().text());
+    rows.each((_, r) => { const n = gpa($(r).children("td,th").toArray().map((c) => oneLine($(c).text())).join(" "), "semester"); if (n && label) out.semesters[label] = n; });
+  });
+  const all = gpa(oneLine($("body").text()), "cumulative");
+  return { ...out, ...(all ? { cumulative: all } : {}) };
 }
 
 /** The hidden fields and selects of an ASP.NET form, to post a dropdown change back. */

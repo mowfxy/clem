@@ -12,7 +12,7 @@ import { slotCourse } from "../../core/guc/match.ts";
 import { stableId } from "../../core/guc/parse.ts";
 import { parseModelJson } from "../../core/model-json.ts";
 import { sameCode } from "../../core/guc/codes.ts";
-import { ANNOUNCEMENT_VERSION, SiteChanged, attendanceOptions, courseworkOptions, formFields, nextTranscriptYear, parseAbsenceReport, parseCourseAttendance, parseCourseList, parseCoursePage, parseCoursework, parseExamSeats, parseMidterms, parseSchedule, parseTranscript, portalBounce, portalUrls, postbackForm, reportOnly, studyYear, transcriptYears, urls } from "../../core/guc/parse.ts";
+import { ANNOUNCEMENT_VERSION, SiteChanged, attendanceOptions, courseworkOptions, formFields, nextTranscriptYear, parseAbsenceReport, parseCourseAttendance, parseCourseList, parseCoursePage, parseCoursework, parseExamSeats, parseMidterms, parseSchedule, parseTranscript, parseTranscriptGpa, portalBounce, portalUrls, postbackForm, reportOnly, studyYear, transcriptYears, urls } from "../../core/guc/parse.ts";
 import { readMail } from "./guc-mail.ts";
 import { withOpened } from "./guc-read.ts";
 import { emptySnapshot, type GucCourse, type GucDeadline, type GucEvent, type GucProgress, type GucSnapshot, type GucSyncStats } from "../../core/guc/types.ts";
@@ -177,7 +177,9 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
       if (challenge) page = await client.page(challenge);
       if (page.unavailable) return undefined;
       const years = transcriptYears(page.body);
-      if (!years) { const before = sameJson(next.grades); next.grades = parseTranscript(page.body); return sameJson(next.grades) !== before; }
+      const before = sameJson([next.grades, next.gpa]);
+      const readGpa = (html: string) => { const g = parseTranscriptGpa(html), was = next.gpa; if (g.cumulative || Object.keys(g.semesters).length) next.gpa = { ...was, ...g, semesters: { ...was?.semesters, ...g.semesters } }; };
+      if (!years) { next.grades = parseTranscript(page.body); readGpa(page.body); return sameJson([next.grades, next.gpa]) !== before; }
       const pick = nextTranscriptYear(years.options, seen.transcript, now);
       if (!pick) return false;
       const { year } = pick;
@@ -190,10 +192,10 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
       if (!grades.length && Number(/20\d{2}/.exec(year.text)?.[0]) < studyYear(now)) { state.end = year.text; transcriptMore = false; }
       else transcriptMore = pick.more;
       seen.transcript = state;
-      const before = sameJson(next.grades);
+      readGpa(page.body);
       // Grades read before years were tracked (no year) are replaced as the years come in.
       next.grades = [...next.grades.filter((g) => g.year && g.year !== year.text), ...grades];
-      return sameJson(next.grades) !== before;
+      return sameJson([next.grades, next.gpa]) !== before;
     }, () => { seen.grades = true; if (!transcriptMore) readAt("transcript"); });
     if (o.mail !== false && want("mail")) {
       say("mail", 0, 1, "Checking your GUC mail…");

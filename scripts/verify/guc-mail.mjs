@@ -43,7 +43,7 @@ const links = [], read = {
   gucMailReadAll: async (r) => { await engine.mailbox.readAll(r.folder); await engine.mailSeen("inbox"); return { ok: true }; },
   gucMailPictures: (r) => Object.fromEntries(r.urls.map((u) => [u, "data:image/png;base64," + banner])), gucMailLink: (r) => { links.push(r.url); return { ok: true }; },
 };
-const server = await createServer({ server: { host: "127.0.0.1", port: PORT, strictPort: true }, logLevel: "error" });
+const server = await createServer({ server: { host: "127.0.0.1", port: PORT, strictPort: true, fs: { strict: false } }, logLevel: "error" });
 await server.listen();
 let failed = false;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed = true; };

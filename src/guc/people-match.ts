@@ -1,0 +1,29 @@
+// What the composer's "To" and the hub's find box suggest for what is typed. Pure.
+import type { HubCourse } from "../../core/guc/hub";
+import type { CoursePerson, MailPerson } from "../../core/guc/people";
+
+export const EMAIL_SHAPE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]{2,}$/;
+export type PeopleGroup = { label: string; people: (CoursePerson | MailPerson)[] };
+const flat = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+/** Every typed word starts a word of `text`; a course code matches with or without its space ("csen301"). */
+export function matches(q: string, text: string) {
+  const t = flat(text), words = t.split(/[^a-z0-9]+/).filter(Boolean), typed = flat(q).split(/[^a-z0-9]+/).filter(Boolean);
+  return typed.length > 0 && (typed.every((w) => words.some((x) => x.startsWith(w))) || (typed.join("").length > 2 && t.replace(/[^a-z0-9]/g, "").startsWith(typed.join(""))));
+}
+const order = (a: CoursePerson, b: CoursePerson) => Number(b.yours) - Number(a.yours) || a.role.localeCompare(b.role) || a.name.localeCompare(b.name);
+
+/** Nothing typed: the student's own teachers, by course. A course: everyone who teaches it, theirs first. A name: the
+ *  teachers it matches. */
+export function matchPeople(q: string, people: CoursePerson[], courses: Pick<HubCourse, "key" | "code" | "name">[]): PeopleGroup[] {
+  const keys = [...new Set(people.map((p) => p.courseKey))];
+  const label = (key: string) => { const c = courses.find((x) => x.key === key); return c ? `${c.code} ${c.name}` : people.find((p) => p.courseKey === key)!.code; };
+  const of = (key: string, keep: (p: CoursePerson) => boolean) => ({ label: label(key), people: people.filter((p) => p.courseKey === key && keep(p)).sort(order) });
+  const groups = !q.trim() ? keys.map((k) => of(k, (p) => p.yours)) : keys.map((k) => matches(q, label(k)) ? of(k, () => true) : of(k, (p) => matches(q, p.name)));
+  return groups.filter((g) => g.people.length);
+}
+/** For the find box: the teachers a name matches (each once), else the student's own in a course it names. */
+export function findPeople(q: string, people: CoursePerson[], courses: Pick<HubCourse, "key" | "code" | "name">[]): CoursePerson[] {
+  const named = people.filter((p) => matches(q, p.name)).sort(order);
+  const list = named.length ? named : matchPeople(q, people, courses).flatMap((g) => g.people as CoursePerson[]).filter((p) => p.yours);
+  return list.filter((p, i) => list.findIndex((x) => (x.id || x.name) === (p.id || p.name)) === i);
+}

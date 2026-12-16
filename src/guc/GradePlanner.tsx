@@ -1,47 +1,39 @@
-// The GUC hub's Grade planner (#/app/guc/planner/<course>): each course this term, how it is graded, every mark so far
+// A subject's grade planner, under its marks (#/app/guc/subject/<course>/grades): how it is graded, every mark so far
 // (portal marks read in), the highest total still reachable, what is secured, and what the open work needs for each
-// letter. Only portal marks are real; the person's guesses and what-ifs show as "if"s. Under each course a small box
-// talks to Clem about that course (it sets guesses and what-ifs through guc.planner), and the reset button clears the
+// letter. Only portal marks are real; the person's guesses and what-ifs show as "if"s. A small box under it
+// talks to Clem about the course (it sets guesses and what-ifs through guc.planner), and the reset button clears the
 // what-ifs (one part, or all) while keeping the guesses. The numbers come from core/guc/grade-plan.ts, worked out by the engine.
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import type { DesktopRequest } from "../../desktop/contracts";
 import { GUC_SCALE, letterOf, needMark, pct, sameAssessment, upToDatePlans, type Filled, type FilledPart, type HubPlan, type Need, type PlanResult } from "../../core/guc/grade-plan";
+import type { HubCourse } from "../../core/guc/hub";
 import { Icon } from "../Icons";
-import { EmptyState } from "../ui/Calm";
 import { gucAsk, useGuc } from "./useGuc";
 import { plannerAsk } from "./planner-ask";
 import { clearEdits, markOf, noteLine, stillTrue, turnChanges, undoEdits, whatIfNotes, type PartNote } from "./planner-changes";
 import { Problem, Skeleton } from "./GucHub";
 import type { GucActions } from "./GucCards";
 
-export function GradePlanner({ focus, onConnect, actions }: { focus?: string; onConnect: () => void; actions?: GucActions }) {
-  const plans = useGuc<HubPlan[]>({ action: "gucGradePlans" });
+export function GradePlanner({ course, onConnect, actions }: { course: HubCourse; onConnect: () => void; actions?: GucActions }) {
+  // This term's subjects share one answer, so moving between them is instant; an older one is asked for by itself.
+  const plans = useGuc<HubPlan[]>(course.active ? { action: "gucGradePlans" } : { action: "gucGradePlans", courseId: course.key });
   // Worked out again with this version's code: an answer from a worker still on the old version (while Clem updates on
   // the VPS) or a cached one from before the update can lack fields this page reads.
-  const list = useMemo(() => (plans.data ? upToDatePlans(plans.data) : undefined), [plans.data]);
-  if (!list) return plans.error ? <Problem message={plans.error} onRetry={() => void plans.reload()} onConnect={onConnect} /> : <Skeleton rows={4} tall />;
-  if (!list.length) return <EmptyState scene="checklist" line="Your courses for this term show here once GUC lists them." />;
-  // Courses Clem knows how to grade first; the ones not set up yet wait at the bottom.
-  const shown = [...list].sort((a, b) => Number(!a.plan) - Number(!b.plan));
-  const reload = () => void plans.reload();
-  return <>
-    <p className="gp-lede">The highest grade you can still reach in each course, and what you need on what's left. Only marks posted on the portal count as real; anything you tell Clem you think you got, or ask "what if" about, shows as an <i>if</i>. Ask about a course in the box under it.</p>
-    {shown.map((p) => <Course key={p.courseKey} view={p} open={focus === p.courseKey} actions={actions} onChanged={reload} />)}
-  </>;
+  const view = useMemo(() => (plans.data ? upToDatePlans(plans.data) : undefined)?.find((p) => p.courseKey === course.key), [plans.data, course.key]);
+  if (!plans.data) return plans.error ? <Problem message={plans.error} onRetry={() => void plans.reload()} onConnect={onConnect} /> : <Skeleton rows={3} tall />;
+  return view ? <Course key={view.courseKey} view={view} actions={actions} onChanged={() => void plans.reload()} /> : null;
 }
 
-function Course({ view, open, actions, onChanged }: { view: HubPlan; open: boolean; actions?: GucActions; onChanged: () => void }) {
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => { if (open) ref.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }, [open]);
+function Course({ view, actions, onChanged }: { view: HubPlan; actions?: GucActions; onChanged: () => void }) {
   const r = view.result, plan = view.plan;
   const row = (p: FilledPart, i: Filled, single: boolean) => <div key={i.id} className={`gp-row is-${i.state} ${i.whatIf !== undefined ? "is-whatif" : i.source === "typed" && i.state === "pending" ? "is-guess" : ""} ${i.counts === false ? "is-void" : ""} ${single ? "" : "is-sub"}`}>
     <span>{single ? <><b>{p.name}</b><small>{pct(p.weight)}%</small></> : i.name}</span>
     <strong title={markTitle(i, p)}>{itemMark(i)}</strong>
   </div>;
-  return <section ref={ref} className={`gp-course ${plan ? "" : "is-empty"}`} aria-label={`${view.code} ${view.name}`}>
+  return <section className={`gp-course ${plan ? "" : "is-empty"}`} aria-label={`What you can still reach in ${view.code}`}>
     <header className="gp-head">
-      <span className="gp-title"><b>{view.code}</b><span>{view.name}</span>{!plan && <small>Not set up yet. Tell Clem how it's graded in the box below.</small>}</span>
+      <span className="gp-title"><b>What you can still reach</b><small>{plan ? <>Only posted marks count. Guesses and what-ifs show as an <i>if</i>.</> : "Clem doesn't have this subject's grading yet. Say how it's graded in the box below."}</small></span>
       {r && <Headline r={r} />}
     </header>
     {r && <Range r={r} />}

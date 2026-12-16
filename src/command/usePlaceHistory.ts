@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 
 /** A place in the workspace: a page (its route) and, on the chat page, the conversation open there. */
-export type Place = { route: string; chatId: string | null; spaceId: string | null };
-const same = (a: Place, b: Place) => a.route === b.route && a.chatId === b.chatId;
+export type Place = { route: string; chatId: string | null; spaceId: string | null; /** The tab it was in (src/tabs/tabs.ts). */ tab?: string };
+const same = (a: Place, b: Place) => a.route === b.route && a.chatId === b.chatId && a.tab === b.tab;
 const LIMIT = 60;
 
 /**
@@ -30,11 +30,11 @@ export function usePlaceHistory(here: Place, go: (place: Place) => void, exists:
     if (at.current >= 0 && same(list[at.current], here)) { list[at.current] = here; return; }
     // A new chat that has just been sent its first message takes the place of the empty new-chat page.
     const last = list[at.current];
-    if (last && last.route === here.route && last.chatId === null && here.chatId) { list[at.current] = here; list.length = at.current + 1; return; }
+    if (last && last.tab === here.tab && last.route === here.route && last.chatId === null && here.chatId) { list[at.current] = here; list.length = at.current + 1; return; }
     list.splice(at.current + 1, list.length, here);
     if (list.length > LIMIT) list.splice(0, list.length - LIMIT);
     at.current = list.length - 1;
-  }, [here.route, here.chatId, here.spaceId, enabled]);
+  }, [here.route, here.chatId, here.spaceId, here.tab, enabled]);
 
   useEffect(() => {
     const step = (by: -1 | 1, tries = 0): boolean => {
