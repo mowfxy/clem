@@ -120,15 +120,18 @@ export function UserMessageTools({ content, onRetry, onEdit, at, react, bookmark
 }
 
 /** A sent message opened for editing; sending replaces it and everything after it with a fresh answer. */
-export function UserMessageEdit({ content, onCancel, onSend }: { content: string; onCancel: () => void; onSend: (text: string) => void }) {
-  const [text, setText] = useState(content);
+/** Edits not sent yet, by message: looking at another chat or tab and coming back finds the words as they were. */
+const unsentEdits = new Map<string, string>();
+export function UserMessageEdit({ id, content, onCancel: cancel, onSend: send }: { id: string; content: string; onCancel: () => void; onSend: (text: string) => void }) {
+  const [text, setText] = useState(unsentEdits.get(id) ?? content);
+  const onCancel = () => { unsentEdits.delete(id); cancel(); }, onSend = (t: string) => { unsentEdits.delete(id); send(t); };
   const field = useRef<HTMLTextAreaElement>(null);
   const fit = () => { const f = field.current; if (f) { f.style.height = 'auto'; f.style.height = Math.min(f.scrollHeight, 360) + 'px'; } };
   useEffect(() => { const f = field.current; if (!f) return; fit(); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }, []);
   const ready = !!text.trim();
   return <div className="user-edit">
     <textarea ref={field} value={text} aria-label="Edit your message" rows={1}
-      onChange={e => { setText(e.target.value); fit(); }}
+      onChange={e => { setText(e.target.value); unsentEdits.set(id, e.target.value); fit(); }}
       onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); onCancel(); } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (ready) onSend(text); } }} />
     <div className="user-edit-actions">
       <button type="button" onClick={onCancel}>Cancel</button>

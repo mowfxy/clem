@@ -10,6 +10,8 @@ export const SHORTCUTS: { group: string; items: [string, string[]][] }[] = [
     ["New temporary chat", ["Ctrl", "Shift", "N"]],
     ["New chat in a subject or project", ["Ctrl", "J"]],
     ["New chat · Visuals · Projects · Subjects · Files", ["Ctrl", "1–5"]],
+    ["New tab · Close this tab", ["Ctrl", "T / W"]],
+    ["Next tab", ["Ctrl", "Tab"]],
     ["Back · Forward", ["Alt", "← / →"]],
     ["Show or hide the sidebar", ["Ctrl", "B"]],
     ["Settings", ["Ctrl", ","]],

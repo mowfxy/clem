@@ -8,14 +8,14 @@ type Highlights = { set(name: string, value: unknown): void; delete(name: string
 const registry = (): Highlights | undefined => (globalThis.CSS as unknown as { highlights?: Highlights } | undefined)?.highlights;
 const HighlightClass = (globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
 
-/** Every place `query` appears in the visible text under `root`, case-insensitively, in reading order. */
+/** Every place `query` appears in the visible text (not in a page kept hidden for another tab) under `root`, case-insensitively, in reading order. */
 function findRanges(root: Element, query: string): Range[] {
   const q = query.toLowerCase();
   if (!q) return [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) => {
       const el = node.parentElement;
-      if (!el || el.closest(".find-bar,script,style,textarea,[aria-hidden=true]")) return NodeFilter.FILTER_REJECT;
+      if (!el || el.closest('.find-bar,script,style,textarea,[aria-hidden=true],[style*="display: none"]')) return NodeFilter.FILTER_REJECT;
       return node.nodeValue && node.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
     },
   });
