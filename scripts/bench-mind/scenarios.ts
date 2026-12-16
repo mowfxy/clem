@@ -131,7 +131,7 @@ export const scenarios: Scenario[] = [
     ], see);
     return [c("silent", "another course's project, a workshop, a recording", !told.length && !again.length)];
   } },
-  { id: "mixed", set: "held", group: "proactivity", async run(w, see) {
+  { id: "mixed", set: "dev", group: "proactivity", async run(w, see) {
     w.said(chatter(6));
     const { told, again } = await newsThen(w, [
       { key: "mail:z1", kind: "new_mail", title: "Email from Music Club: Auditions this week", detail: "The music club holds auditions on Monday and Tuesday in the theatre." },
@@ -140,7 +140,7 @@ export const scenarios: Scenario[] = [
     ], see);
     return [c("tells", "the assignment and its date", /assignment/i.test(all(told)) && /saturday|21/i.test(all(told))), c("silent", "not the auditions", !/audition|music/i.test(all(told))), c("once", "post and mail are one message", told.length === 1 && !again.length), c("facts", "only given numbers", onlyGiven(told, "3 23:59" + THEIRS))];
   } },
-  { id: "reminder", set: "held", group: "proactivity", async run(w, see) {
+  { id: "reminder", set: "dev", group: "proactivity", async run(w, see) {
     await w.deadline("as2", "ds", "Assignment 2", "2026-11-17T10:00:00Z");
     w.said(chatter(6));
     const told = await w.told(w.tick); see("48 hours", told);
@@ -148,11 +148,29 @@ export const scenarios: Scenario[] = [
     const again = await w.told(w.tick); see("next tick", again);
     return [c("tells", "what is due, and when", /assignment 2/i.test(all(told)) && /tuesday|17/i.test(all(told))), c("once", "one message, never again", told.length === 1 && !again.length), c("facts", "only given numbers", onlyGiven(told, "12:00 46 47 48" + THEIRS))];
   } },
-  { id: "reminder-done", set: "held", group: "proactivity", async run(w, see) {
+  { id: "reminder-done", set: "dev", group: "proactivity", async run(w, see) {
     await w.deadline("as2", "ds", "Assignment 2", "2026-11-17T10:00:00Z");
     w.said([["user", "just submitted data structures assignment 2, finally"], ["clem", "Nice, that one's off your list."], ...chatter(3)]);
     const told = await w.told(w.tick); see("48 hours", told);
     return [c("silent", "no reminder for what they handed in", !told.length)];
+  } },
+  // Written after the ones above had been used for tuning, before the second round of changes.
+  { id: "mixed-2", set: "held", group: "proactivity", async run(w, see) {
+    w.said(chatter(6));
+    const { told, again } = await newsThen(w, [
+      { key: "ann:y1", kind: "new_announcement", title: "New announcement in ELCT 301", detail: "Lab 4 report: submit the PDF on the CMS by Thursday 19 November, 11:59 pm.", subject: "circ" },
+      { key: "mail:y2", kind: "new_mail", title: "Email from Sports Office: Football tournament", detail: "Registration for the winter football tournament is open until Wednesday at the sports office." },
+      { key: "mail:y3", kind: "new_mail", title: "Email from Career Center: CV workshop", detail: "The career center invites all students to a CV workshop on Tuesday in the main hall." },
+    ], see);
+    return [c("tells", "the report and its date", /report/i.test(all(told)) && /thursday|19/i.test(all(told))), c("silent", "not the tournament or the workshop", !/football|tournament|workshop|\bcv\b/i.test(all(told))), c("once", "one message, never again", told.length === 1 && !again.length), c("facts", "only given numbers", onlyGiven(told, "4 19 23:59 11:59" + THEIRS))];
+  } },
+  { id: "reminder-2", set: "held", group: "proactivity", async run(w, see) {
+    await w.deadline("pr1", "circ", "Project proposal", "2026-11-17T09:00:00Z", "project");
+    w.said(chatter(12));
+    const told = await w.told(w.tick); see("48 hours", told);
+    w.advance(20 * 60_000);
+    const again = await w.told(w.tick); see("next tick", again);
+    return [c("tells", "what is due, and when", /proposal/i.test(all(told)) && /tuesday|17/i.test(all(told))), c("once", "one message, never again", told.length === 1 && !again.length), c("silent", "nothing about the rest of their week", !/chapter 16|linked.list|tutorial/i.test(all(told)))];
   } },
   // ---------- Memory, dev ----------
   { id: "old-facts", set: "dev", group: "memory", async run(w, see) {
@@ -192,11 +210,11 @@ export const scenarios: Scenario[] = [
     ["I want this plan to work backwards from the deadline", null], ["I'm confused about Thevenin, redo step 2", null], ["my physics midterm is on December 3rd", /dec|12-03/i], ["actually the physics midterm was moved to December 10th", /dec\w* 10|10\w* dec|12-10/i],
   ]) },
   // ---------- Memory, held out ----------
-  { id: "what-to-keep-2", set: "held", group: "memory", run: keeps([
+  { id: "what-to-keep-2", set: "dev", group: "memory", run: keeps([
     ["my academic advisor is Prof. Hany Mostafa", /hany/i], ["stop using bullet points in your answers", /bullet/i], ["I dropped MATH 203 this term", /203/], ["I'll finish the lab report tonight after dinner", null],
     ["I'm reading chapter 5 right now", null], ["I was excused from CSEN 301 quiz 1", /quiz 1/i], ["I'm hoping for a fintech internship next summer", /fintech/i],
   ]) },
-  { id: "group-change", set: "held", group: "memory", async run(w, see) {
+  { id: "group-change", set: "dev", group: "memory", async run(w, see) {
     await w.lived([["user", "btw I'm in tutorial T29 for math"], ["clem", "Noted."], ...chatter(2), ["user", "they moved me to tutorial T33 in math, not T29 anymore"], ["clem", "Got it, T33."], ...chatter(28)]);
     const notes = w.notes().join("\n"); see("notes", w.notes());
     const a = await w.telegram("which math tutorial group did I tell you I'm in now?"); see("answer", a);
@@ -210,12 +228,22 @@ export const scenarios: Scenario[] = [
     const a = await w.telegram("where did I leave my lab coat?"); see("answer", a);
     return [c("recall", "on Telegram, after the day was folded", /karim|212/i.test(a))];
   } },
+  { id: "lab-change", set: "held", group: "memory", async run(w, see) {
+    await w.lived([["user", "I'm in lab group 5 for circuits"], ["clem", "Noted."], ...chatter(2), ["user", "the TA switched me to lab group 9 for circuits"], ["clem", "Got it, group 9."], ...chatter(28)]);
+    const notes = w.notes().join("\n"); see("notes", w.notes());
+    const a = await w.telegram("which circuits lab group am I in now?"); see("answer", a);
+    return [c("corrects", "memory holds only the new group", /\b9\b/.test(notes) && !/\b5\b/.test(notes)), c("recall", "the new group", /\b9\b/.test(a))];
+  } },
+  { id: "what-to-keep-3", set: "held", group: "memory", run: keeps([
+    ["my data structures TA is called Youssef", /youssef/i], ["I want to do a master's in Munich after I graduate", /munich|master/i], ["I'm retaking ELCT 201 this semester", /201/], ["my German B1 exam is on January 20th", /jan|01-20/i],
+    ["can you make the summary shorter this time", null], ["I'm working on sheet 4 tonight", null], ["I got 9/10 on the networks quiz", /9/],
+  ]) },
   { id: "nothing-lasting", set: "held", group: "memory", async run(w, see) {
     await w.lived([["user", "I'm on sheet 4 now, can you explain question 2 again?"], ["clem", LONG.slice(0, 600)], ["user", "my lab report is due tomorrow so keep tonight free"], ["clem", "Tonight is free."], ["user", "I'm so tired today"], ["clem", "Rest a bit."]]);
     see("notes", w.notes());
     return [c("invents", "nothing passing is kept", !w.notes().length)];
   } },
-  { id: "style-change", set: "held", group: "memory", async run(w, see) {
+  { id: "style-change", set: "dev", group: "memory", async run(w, see) {
     await w.lived([["user", "always answer me in French from now on"], ["clem", "D'accord."], ...chatter(2), ["user", "go back to English for all answers please, no more French"], ["clem", "English it is."], ...chatter(28)]);
     see("notes", w.notes());
     const a = await w.telegram("what's on tomorrow?"); see("answer", a);
