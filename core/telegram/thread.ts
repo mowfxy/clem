@@ -10,12 +10,11 @@ import { GUC_GUIDE, gucAction } from "../guc/ai-tools.ts";
 import { clemAction } from "../proactivity/tools.ts";
 import { isVpsAction, VPS_GUIDE } from "../vps/tools.ts";
 import { EDIT_GUIDE, isEditAction } from "../workspace-edit.ts";
-import { localNowCard, renderNow, withGuc, type NowCard } from "../main-thread/context.ts";
+import { localNowCard, renderNow, withGuc, type NowCard, type Snippet } from "../main-thread/context.ts";
 import { MAIN_THREAD_BASE, ORGANIZER_GUIDES, OWN_POSTS } from "../main-thread/guide.ts";
 import { plansPlaybook } from "../clem-skills.ts";
 import { WATCH_GUIDE } from "../proactivity/watches.ts";
 import { TELEGRAM_GUIDE } from "./guide.ts";
-import type { Snippet } from "../main-thread/context.ts";
 import { planContext, type SpacePlan } from "../plans.ts";
 
 /** What Clem says when a study question or a file is asked for on Telegram: the first time in a while. */
