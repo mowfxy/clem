@@ -43,12 +43,25 @@ async function once(dir: string, model: string, effort: string, system: string, 
 
 /** The live model, with every call's usage passed to `meter`. A call that fails is tried again, later each time
  *  (the provider limits how fast one account may ask). */
-export async function codexModel(o: { model: string; effort: string }) {
+export async function codexModel(o: { model: string; effort: string; perMinute?: number }) {
   const dir = await mkdtemp(join(tmpdir(), "clem-bench-mind-"));
+  // The provider limits one account's tokens a minute: a call waits until the last minute has room for it.
+  const sent: { at: number; tokens: number }[] = [], perMinute = o.perMinute ?? 60_000, wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const paced = async (tokens: number) => {
+    for (;;) {
+      while (sent.length && sent[0].at < Date.now() - 60_000) sent.shift();
+      if (!sent.length || sent.reduce((n, x) => n + x.tokens, tokens) <= perMinute) break;
+      await wait(1000);
+    }
+    const mine = { at: Date.now(), tokens };
+    sent.push(mine);
+    return mine;
+  };
   const run = async (system: string, user: string) => {
     for (let n = 1; ; n++) {
-      try { return await once(dir, o.model, o.effort, system, user); }
-      catch (e) { if (n >= 5) throw e; await new Promise((r) => setTimeout(r, 20_000 * n)); }
+      const mine = await paced(4000 + (system.length + user.length) / 4);
+      try { const r = await once(dir, o.model, o.effort, system, user); mine.tokens = r.usage.input_tokens; return r; }
+      catch (e) { console.error(`  (${new Date().toTimeString().slice(0, 8)} refused, try ${n})`); if (n >= 6) throw e; await wait(30_000); }
     }
   };
   // What the CLI itself sends with nothing of ours: taken off the totals, as no change to Clem can move it.

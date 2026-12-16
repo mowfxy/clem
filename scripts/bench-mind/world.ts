@@ -26,6 +26,7 @@ export type Subject = keyof typeof SUBJECTS;
 export type News = { key: string; kind: string; title: string; detail: string; subject?: Subject };
 export type Turn = [who: "user" | "clem" | "own", text: string];
 
+let worlds = 0;
 export async function openWorld(ask: Ask) {
   let now = NOW, seq = 0;
   const clock = () => now, ids = Object.keys(SUBJECTS) as Subject[];
@@ -48,7 +49,10 @@ export async function openWorld(ask: Ask) {
     run: (tool) => runThreadTool({ engine, owner: OWNER, subjects: state.spaces.map((s: any) => ({ id: s.id, name: s.name, description: s.description, examDate: s.examDate })), now }, tool as never),
     learned: async (text) => learned(text), guc: () => engine.now(now), clock,
   });
-  h.speak = (own) => ownTurn(deps("briefing"), own);
+  // Worlds run side by side on the same clock, so their briefings have the same keys, and ownTurn lets one briefing
+  // at a time through per key: without its own ending, a world was silenced by another one's briefing.
+  const mine = `#${++worlds}`;
+  h.speak = (own) => ownTurn(deps("briefing"), { ...own, key: own.key + mine });
   const q = (sql: string, args: unknown[]) => engine.db.query(sql, args);
   await q("insert into guc_account (owner_id, username, last_sync) values ($1, 'student', $2)", [OWNER, new Date(now)]);
   for (const id of ids) {

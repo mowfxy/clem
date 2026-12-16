@@ -2,7 +2,7 @@
 // model (scripts/bench-mind/model.ts). Every scenario runs `--runs` times, because answers vary.
 //   node --experimental-strip-types --import ./vendor/kinetra/scripts/_register.mjs scripts/bench-mind.ts --label before --runs 5
 //   … scripts/bench-mind.ts --compare docs/ai-bench/mind-before.json docs/ai-bench/mind-after.json
-// Options: --only id,id · --set dev|held · --jobs 4 · --model gpt-5.6-luna · --effort low · --show (print what was said).
+// Options: --only id,id · --set dev|held · --jobs 4 · --model gpt-5.6-luna · --effort low · --per-minute 60000 (tokens) · --show (print what was said).
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { codexModel, type Call } from "./bench-mind/model.ts";
 import { scenarios, type Check } from "./bench-mind/scenarios.ts";
@@ -47,8 +47,14 @@ if (process.argv.includes("--compare")) {
 } else {
   const label = arg("label", "run"), model = arg("model", "gpt-5.6-luna"), effort = arg("effort", "low"), only = arg("only").split(",").filter(Boolean), set = arg("set");
   const picked = scenarios.filter((s) => (!only.length || only.includes(s.id)) && (!set || s.set === set));
-  const live = await codexModel({ model, effort }), runs: Run[] = [];
-  const queue = Array.from({ length: Number(arg("runs", "3")) }, (_, run) => picked.map((s) => ({ s, run: run + 1 }))).flat();
+  const live = await codexModel({ model, effort, perMinute: Number(arg("per-minute", "60000")) }), runs: Run[] = [];
+  const out = arg("out", "docs/ai-bench"), file = `${out}/mind-${label}.json`, order = scenarios.map((s) => s.id);
+  await mkdir(out, { recursive: true });
+  const report: Report = { label, model, effort, overhead: live.overhead, runs };
+  // Saved after every scenario; --add goes on from a file that is there (what it already ran is not run again).
+  const save = async () => { runs.sort((a, b) => order.indexOf(a.scenario) - order.indexOf(b.scenario) || a.run - b.run); await writeFile(file, JSON.stringify(report) + "\n"); };
+  if (process.argv.includes("--add")) runs.push(...(JSON.parse(await readFile(file, "utf8")) as Report).runs.filter((r) => !r.error));
+  const queue = Array.from({ length: Number(arg("runs", "3")) }, (_, run) => picked.map((s) => ({ s, run: run + 1 }))).flat().filter((j) => !runs.some((r) => r.scenario === j.s.id && r.run === j.run));
   const worker = async () => {
     for (let job = queue.shift(); job; job = queue.shift()) {
       const r: Run = { scenario: job.s.id, set: job.s.set, group: job.s.group, run: job.run, checks: [], calls: [], said: [] };
@@ -58,17 +64,13 @@ if (process.argv.includes("--compare")) {
       catch (e) { r.error ||= (e as Error).message; }
       await w.close();
       runs.push(r);
+      await save();
       const bad = r.checks.filter((c) => !c.ok);
-      console.log(`${r.scenario} #${r.run}: ${r.error ? "ERROR " + r.error : rate(r.checks)}${bad.length ? " · missed: " + bad.map((c) => c.name).join("; ") : ""}`);
+      console.log(`${new Date().toTimeString().slice(0, 8)} ${r.scenario} #${r.run}: ${r.error ? "ERROR " + r.error : rate(r.checks)}${bad.length ? " · missed: " + bad.map((c) => c.name).join("; ") : ""}`);
       if (process.argv.includes("--show")) console.log(r.said.map((x) => `    ${x.label}: ${JSON.stringify(x.text)}`).join("\n"));
     }
   };
   await Promise.all(Array.from({ length: Number(arg("jobs", "4")) }, worker));
   await live.close();
-  const order = scenarios.map((s) => s.id);
-  runs.sort((a, b) => order.indexOf(a.scenario) - order.indexOf(b.scenario) || a.run - b.run);
-  const report: Report = { label, model, effort, overhead: live.overhead, runs }, out = arg("out", "docs/ai-bench");
-  await mkdir(out, { recursive: true });
-  await writeFile(`${out}/mind-${label}.json`, JSON.stringify(report) + "\n");
   console.log("\n" + tables([report]));
 }

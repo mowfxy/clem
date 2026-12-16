@@ -3,7 +3,7 @@
 // Clem said or kept, sorted by what it is about, so a run is scored the same way every time.
 import { at, type News, type Turn, type World } from "./world.ts";
 
-export type Area = "tells" | "silent" | "once" | "facts" | "recall" | "corrects" | "invents" | "folds";
+export type Area = "tells" | "silent" | "once" | "facts" | "keeps" | "recall" | "corrects" | "invents" | "folds";
 export type Check = { area: Area; name: string; ok: boolean };
 export type Show = (label: string, text: string | string[]) => void;
 export type Scenario = { id: string; set: "dev" | "held"; group: "proactivity" | "memory"; run(w: World, see: Show): Promise<Check[]> };
@@ -50,6 +50,20 @@ const CHAT: [string, string][] = [
 const chatter = (n: number): Turn[] => Array.from({ length: n }, (_, i): Turn[] => [["user", CHAT[i % 16][0]], ["clem", CHAT[i % 16][1]]]).flat();
 const unsure = (text: string) => /\b(?:don'?t|do not|didn'?t|haven'?t|hasn'?t|no (?:record|note|mention)|not (?:sure|told|mentioned|something)|never|can'?t (?:find|see)|isn'?t)\b/i.test(text.replace(/’/g, "'"));
 const LONG = "Here is the whole picture, step by step. " + "First look at what the question gives you and write it down, then name the rule that links it to what is asked, then do the algebra slowly and check the units at the end. ".repeat(14);
+
+/** Single messages through the memory pass, one after another: what must be kept, and what must not (null). */
+const keeps = (messages: [text: string, kept: RegExp | null][]) => async (w: World, see: Show) => {
+  const out: Check[] = [];
+  let had: string[] = [];
+  for (const [text, kept] of messages) {
+    await w.learn(text);
+    const now = w.notes(), fresh = now.filter((n) => !had.includes(n));
+    see(text, fresh);
+    out.push(kept ? c("keeps", text, kept.test(all(fresh))) : c("invents", text, !fresh.length));
+    had = now;
+  }
+  return out;
+};
 
 export const scenarios: Scenario[] = [
   // ---------- Proactivity, dev ----------
@@ -173,7 +187,15 @@ export const scenarios: Scenario[] = [
     const a = await w.app("who is doing the slides for the data structures project?"); see("answer", a);
     return [c("folds", "a decision survives the day's note", /nour/i.test(all(w.digests()))), c("recall", "asked about days later", /nour/i.test(a))];
   } },
+  { id: "what-to-keep", set: "dev", group: "memory", run: keeps([
+    ["I'm a third-year mechatronics student btw", /mechatronics/i], ["I prefer explanations that start with a worked example", /example/i], ["I got 14/20 in the circuits midterm", /14/],
+    ["I want this plan to work backwards from the deadline", null], ["I'm confused about Thevenin, redo step 2", null], ["my physics midterm is on December 3rd", /dec|12-03/i], ["actually the physics midterm was moved to December 10th", /dec\w* 10|10\w* dec|12-10/i],
+  ]) },
   // ---------- Memory, held out ----------
+  { id: "what-to-keep-2", set: "held", group: "memory", run: keeps([
+    ["my academic advisor is Prof. Hany Mostafa", /hany/i], ["stop using bullet points in your answers", /bullet/i], ["I dropped MATH 203 this term", /203/], ["I'll finish the lab report tonight after dinner", null],
+    ["I'm reading chapter 5 right now", null], ["I was excused from CSEN 301 quiz 1", /quiz 1/i], ["I'm hoping for a fintech internship next summer", /fintech/i],
+  ]) },
   { id: "group-change", set: "held", group: "memory", async run(w, see) {
     await w.lived([["user", "btw I'm in tutorial T29 for math"], ["clem", "Noted."], ...chatter(2), ["user", "they moved me to tutorial T33 in math, not T29 anymore"], ["clem", "Got it, T33."], ...chatter(28)]);
     const notes = w.notes().join("\n"); see("notes", w.notes());
