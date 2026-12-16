@@ -7,6 +7,7 @@ import { TELEGRAM_GUIDE } from "../core/telegram/guide.ts";
 import { GUC_GUIDE } from "../core/guc/ai-tools.ts";
 import { briefText, ownGuide, recentTurns, telegramGuide, telegramPrompt } from "../core/telegram/thread.ts";
 import { foldPrompt, type FoldJob } from "../core/main-thread/fold.ts";
+import { extractionInstructions, mayConcernUser, parseExtraction } from "../desktop/memory.ts";
 import { ownTurn, telegramTurn, type ThreadDeps } from "../desktop/telegram-thread.ts";
 
 const times = (text: string, part: string) => text.split(part).length - 1;
@@ -75,4 +76,17 @@ test("a busy day's notes are written from the whole day, its end included", () =
   const user = foldPrompt(job)[1].content;
   assert.ok(user.length < 25_500, `${user.length} characters`);
   for (let i = 0; i < 120; i += 2) assert.ok(user.includes(`Person: message ${i} said this`), `message ${i}`);
+});
+
+test("a note the AI kept is kept, even when its reply leaves out the kind", () => {
+  const [note] = parseExtraction('{"memories":[{"topic":"Studies","note":"Mariam: circuits teaching assistant","about":"user"}]}');
+  assert.deepEqual(note, { key: "Studies", text: "Mariam: circuits teaching assistant", kind: "fact", about: "user" });
+  assert.equal(parseExtraction('{"memories":[{"topic":"Answer style","note":"no bullet points","kind":"preference","about":"user"}]}')[0].kind, "preference");
+  assert.deepEqual(parseExtraction('{"memories":[{"topic":"Studies","note":"whose is it?"}]}'), [], "about whom still has to be said: a project's note must not become the person's");
+});
+
+test("a change someone else made, and going back to a language, reach the AI; plain requests still don't", () => {
+  for (const tell of ["they moved me to tutorial T33 in math, not T29 anymore", "go back to English for all answers please, no more French"]) assert.ok(mayConcernUser(tell), tell);
+  for (const ask of ["give me a hint only", "tell me what's due", "summarize lecture 3 for me", "can you move the reading to the evening", "show the open tasks"]) assert.ok(!mayConcernUser(ask), ask);
+  assert.ok(extractionInstructions.length < 4600, "the memory guide stays short: it goes with every pass");
 });
