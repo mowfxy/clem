@@ -68,6 +68,10 @@ export function useChatScroll(chatId: string | null, messageCount: number, lastQ
   // Until this time a smooth scroll to the end is under way: its in-between positions are not the person scrolling up.
   const settling = useRef(0);
   const [away, setAway] = useState(false);
+  // Where the view was at the last scroll. While following, the end getting further away without the view having moved
+  // up is content arriving (older messages filling in as a chat opens), not the person leaving the end.
+  const lastTop = useRef(0);
+  const snap = (el: HTMLElement) => { el.scrollTop = el.scrollHeight; lastTop.current = el.scrollTop; };
   // While a reopened chat settles (pictures, visuals and code laying out), the view is held on the saved message.
   const pin = useRef<Spot | null>(null);
   const pinnedAt = useRef(0);
@@ -96,7 +100,7 @@ export function useChatScroll(chatId: string | null, messageCount: number, lastQ
       settling.current = 0;
       follow.current = true;
       setAway(false);
-      el.scrollTop = el.scrollHeight;
+      snap(el);
     };
     // The person scrolling during the glide takes over: it stops where they leave it, without a snap at the end.
     const takeOver = () => { if (done) return; finish(); settling.current = 0; el.scrollTo({ top: el.scrollTop }); };
@@ -128,8 +132,11 @@ export function useChatScroll(chatId: string | null, messageCount: number, lastQ
       if (pin.current && Math.abs(el.scrollTop - pinnedAt.current) > 2) pin.current = null;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => { const list = messages.current; if (open.current && list?.isConnected && list.querySelector("[data-message-id]")) keepSpot(open.current, spotNow(el, list)); });
+      const up = el.scrollTop < lastTop.current - 1;
+      lastTop.current = el.scrollTop;
       if (performance.now() < settling.current || pin.current) return;
       const end = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END;
+      if (!end && follow.current && !up) return;
       follow.current = end;
       setAway((was) => (was === !end ? was : !end));
     };
@@ -139,7 +146,7 @@ export function useChatScroll(chatId: string | null, messageCount: number, lastQ
     const lift = () => {
       if (!pressed.current) return;
       pressed.current = false;
-      if (follow.current && performance.now() >= settling.current) el.scrollTop = el.scrollHeight;
+      if (follow.current && performance.now() >= settling.current) snap(el);
     };
     target.addEventListener("scroll", onScroll, { passive: true });
     for (const t of ["wheel", "touchstart", "keydown"]) el.addEventListener(t, release, { passive: true });
@@ -164,7 +171,7 @@ export function useChatScroll(chatId: string | null, messageCount: number, lastQ
       const el = scrollerOf(list);
       if (!el) return;
       // During a glide to the end the glide carries on; the end it aims for is caught up with when it finishes.
-      if (performance.now() >= settling.current) el.scrollTop = el.scrollHeight;
+      if (performance.now() >= settling.current) snap(el);
     });
     observer.observe(list);
     return () => observer.disconnect();
@@ -180,7 +187,7 @@ export function useChatScroll(chatId: string | null, messageCount: number, lastQ
       pin.current = null;
       follow.current = true;
       setAway(false);
-      if (el) el.scrollTop = el.scrollHeight;
+      if (el) snap(el);
       return;
     }
     follow.current = false;

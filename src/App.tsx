@@ -41,6 +41,9 @@ import {replayTurns,notReadyNotice,CUT_OFF_NOTE} from "../core/chat-turns";
 import {essentials,applyEssentials} from "./essential-state";
 import {PageHead,EmptyState,Squiggle,Templates,type Template} from "./ui/Calm";
 import {shortWhen} from "./ui/when";
+import {MAX_TABS,activeTab,addTab,boxKey,closeTab,firstTabs,holdsBox,isFull,openElsewhere,settle,showTab,stepTab,withoutDeleted,type Place,type Tab,type Tabs} from "./tabs/tabs";
+import {TabPages} from "./tabs/TabPages";
+import {TabStrip} from "./tabs/TabStrip";
 import {FileGlyph} from "./files/FileGlyph";
 import {ChatFiles} from "./chat/ChatFiles";
 import {openWorkflow,deleteWorkflowCheckpoints} from "./workflow-state";
@@ -337,6 +340,8 @@ function Modal({
     </dialog>
   );
 }
+/** A message box is on screen (a page kept for another tab may hold a hidden one). */
+const composerShown=()=>[...document.querySelectorAll('.composer')].some(el=>el.getClientRects().length>0);
 function workspaceRoute(){const route=location.hash.slice(1)||"/";return desktop&&!route.startsWith("/app")?"/app":route;}
 /** Scrolls whichever area under a drag can still move, faster the closer the pointer is to its top or bottom edge. */
 function edgeScroll(e:DragEvent){
@@ -376,17 +381,39 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const [loadError,setLoadError]=useState("");
   const [route, setRoute] = useState(workspaceRoute());
   const [chatId, setChatId] = useState<string | null>(null);
-  const draftChatId=useRef(crypto.randomUUID());
-  useEffect(()=>{if(chatId)draftChatId.current=crypto.randomUUID();},[chatId]);
   const [spaceId, setSpaceId] = useState<string | null>(null);
+  // The next new chat is temporary: the model still reads files and memory, but the chat is never saved or remembered.
+  const [temporaryNext,setTemporaryNext]=useState(false);
+  const [spaceTab,setSpaceTab]=useState<SpaceTab>('overview');
+  const [projectSection,setProjectSection]=useState<ProjectSection>('coordinator');
+  const [search, setSearch] = useState("");
+  // The open tabs (src/tabs/tabs.ts). The values above are the tab on screen; the others remember theirs. Wherever the
+  // person goes, the tab on screen follows, or the tab that already has that chat or page open comes to the front.
+  // Worked out while drawing, so the tab left behind never loses its page for a frame.
+  const [savedTabs, setSavedTabs] = useState<Tabs>(firstTabs);
+  const settled = settle(savedTabs, { route, chatId, spaceId }, { temporary: temporaryNext, spaceTab, section: projectSection, search });
+  const tabs = ready ? withoutDeleted(settled, (id) => state.chats.some((c) => c.id === id), (id) => state.spaces.some((s) => s.id === id)) : settled;
+  const tabsRef = useRef(tabs); tabsRef.current = tabs;
+  useLayoutEffect(() => { if (tabs !== savedTabs) setSavedTabs(tabs); });
+  // The id a new chat gets when its first message is sent: each tab's new chat has its own.
+  const draftIds = useRef(new Map<string, string>());
+  const draftChatId = useRef({
+    get current() { const tab = tabsRef.current.active; let id = draftIds.current.get(tab); if (!id) draftIds.current.set(tab, id = crypto.randomUUID()); return id; },
+    set current(id: string) { draftIds.current.set(tabsRef.current.active, id); },
+  }).current;
+  useEffect(()=>{if(chatId)draftChatId.current=crypto.randomUUID();},[chatId]);
   const [draft, setDraft] = useState("");
   // The box's text as last drawn, for work that runs a frame later (the home → thread morph).
   const draftNow = useRef(draft); draftNow.current = draft;
   // Each conversation keeps its own unsent message: switching chats puts the other chat's draft back, and returning
   // brings this one back. Text set on purpose while moving (a cleared new chat, a suggested prompt) is kept as it is.
   const drafts = useRef(new Map<string, string>());
-  const draftKey = chatId || "new";
+  // A chat that has not started keeps its draft with its tab.
+  const draftKey = boxKey(activeTab(tabs));
+  const draftKeyRef = useRef(draftKey); draftKeyRef.current = draftKey;
   const shownDraft = useRef({ key: draftKey, text: draft });
+  // The draft last put back in the box: the person has not typed it now, so it gets no AI ready (below).
+  const putBack = useRef("");
   useEffect(() => {
     const before = shownDraft.current;
     if (before.key === draftKey) { drafts.current.set(draftKey, draft); shownDraft.current = { key: draftKey, text: draft }; return; }
@@ -394,6 +421,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     const restored = draft === before.text || !draft ? drafts.current.get(draftKey) ?? "" : draft;
     shownDraft.current = { key: draftKey, text: restored };
     drafts.current.set(draftKey, restored);
+    putBack.current = restored;
     if (restored !== draft) setDraft(restored);
   }, [draftKey, draft]);
   const [long, setLong] = useState(false);
@@ -416,7 +444,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // Typing a message gets the chosen AI ready (its program started, its next session opened), so the answer starts sooner.
   const warmedAt=useRef(0);
   useEffect(()=>{
-    if(!desktop||!draft.trim()||Date.now()-warmedAt.current<60_000||!models.some(m=>m.id===model&&m.connected))return;
+    if(!desktop||!draft.trim()||draft===putBack.current||Date.now()-warmedAt.current<60_000||!models.some(m=>m.id===model&&m.connected))return;
     warmedAt.current=Date.now();
     void desktop.invoke({action:"prepare",model,ahead:true}).catch(()=>{});
   },[draft,model,models]);
@@ -425,8 +453,6 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // A chat being renamed in the sidebar (from its menu, or by double-clicking its title).
   const [renamingChat,setRenamingChat]=useState<string|null>(null);
   const renameChat=(id:string,title:string)=>{const next=title.replace(/\s+/g," ").trim().slice(0,120);if(next)updateChat(id,c=>c.title===next?c:{...c,title:next,titled:true,renamed:true});setRenamingChat(null);};
-  // The next new chat is temporary: the model still reads files and memory, but the chat is never saved or remembered.
-  const [temporaryNext,setTemporaryNext]=useState(false);
   const [modal, setModal] = useState<string | null>(null);
   const [spacePreset, setSpacePreset] = useState<{ name: string; description: string } | null>(null);
   // The sidebar's highlight glides between pages instead of jumping.
@@ -446,7 +472,6 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // The page a source chip asked the viewer to open at.
   const [viewerFocus, setViewerFocus] = useState<FileFocus | null>(null);
   const renameFile = (id: string, name: string) => { patch((s) => ({ ...s, files: s.files.map((f) => (f.id === id ? { ...f, name, updated: Date.now() } : f)) })); setRenamingFile(null); };
-  const [search, setSearch] = useState("");
   // "Save from YouTube": where the videos go. A subject's or project's Files tab passes itself and the folder it shows;
   // the Files page lets the person choose.
   const [savingVideo, setSavingVideo] = useState<{ place: string | null; folderId?: string | null; choose?: boolean } | null>(null);
@@ -602,8 +627,6 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const [everything,setEverything]=useState<string|null>(null);
   const [folderView,setFolderView]=useState<{file?:OpenFolderFile;folderId?:string}|null>(null);
   const [packShare,setPackShare]=useState<{space:Space;folderId?:string}|null>(null);
-  const [spaceTab,setSpaceTab]=useState<SpaceTab>('overview');
-  const [projectSection,setProjectSection]=useState<ProjectSection>('coordinator');
   /** A subject whose review starts as soon as its page opens (a flashcard reminder was clicked). */
   const [reviewFor,setReviewFor]=useState<string|null>(null);
   /** Cards being imported from Anki or Quizlet (src/local/FlashcardImport.tsx), and the subject they go to first. */
@@ -705,6 +728,8 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     setChatId(null);
     setSpaceId(null);
     setAttachments([]);
+    setSavedTabs(firstTabs());
+    boxes.current.clear();
     const data = await api<Session>("auth/session").catch(() => defaultSession);
     await saved;
     if (version !== sessionVersion.current) return;
@@ -803,18 +828,21 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const onMainView = placeRef.current === "main";
   useEffect(() => { desktop?.setPresence?.(onMainView ? "main" : "other"); }, [onMainView]);
   const isTemporary = activeChat ? !!activeChat.temporary : temporaryNext;
-  // Leaving a temporary chat deletes it without a word; nothing was ever written to disk.
-  const lastChat = useRef<string | null>(null);
+  // Leaving a temporary chat deletes it without a word; nothing was ever written to disk. One still open in another tab
+  // has not been left.
+  const lastChats = useRef<string[]>([]);
   useEffect(() => {
-    const previous = lastChat.current;
-    lastChat.current = chatId;
-    if (!previous || previous === chatId || !stateRef.current.chats.find((c) => c.id === previous)?.temporary) return;
-    stopChat(previous);
-    void deleteWorkflowCheckpoints(ownerRef.current, stateRef.current.chats.find((c) => c.id === previous)?.messages.flatMap((m) => (m.plan ? [m.plan] : [])) || []).catch(() => {});
-    // Its sent files were never meant to outlast it either.
-    deleteChatFiles([previous]);
-    patch((s) => ({ ...s, chats: s.chats.filter((c) => c.id !== previous), visuals: s.visuals.filter((v) => v.chatId !== previous) }));
-  }, [chatId]);
+    const open = tabs.list.flatMap((t) => (t.chatId ? [t.chatId] : []));
+    const left = lastChats.current.filter((id) => !open.includes(id) && stateRef.current.chats.find((c) => c.id === id)?.temporary);
+    lastChats.current = open;
+    for (const previous of left) {
+      stopChat(previous);
+      void deleteWorkflowCheckpoints(ownerRef.current, stateRef.current.chats.find((c) => c.id === previous)?.messages.flatMap((m) => (m.plan ? [m.plan] : [])) || []).catch(() => {});
+      // Its sent files were never meant to outlast it either.
+      deleteChatFiles([previous]);
+      patch((s) => ({ ...s, chats: s.chats.filter((c) => c.id !== previous), visuals: s.visuals.filter((v) => v.chatId !== previous) }));
+    }
+  }, [tabs]);
   /** Keeps a temporary chat: from here on it is an ordinary saved chat. */
   const saveTemporaryChat = (id: string) => { updateChat(id, ({ temporary, ...c }) => c); setToast("Chat saved."); };
   const activeSpace = state.spaces.find((s) => s.id === spaceId);
@@ -1000,7 +1028,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   useEffect(()=>{
     const onPaste=(e:ClipboardEvent)=>{
       const data=e.clipboardData;
-      if(!data||!document.querySelector('.composer')||!pasteTarget(e.target))return;
+      if(!data||!composerShown()||!pasteTarget(e.target))return;
       const files=pastedFiles(data);
       if(files.length){e.preventDefault();pasteFiles.current(files);return;}
       // File Explorer's copy reaches the page with no text and (in Electron) no files: the desktop app reads the copied files.
@@ -1015,10 +1043,10 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // thread on screen (Home, Settings, the GUC pages) they go to the main thread's box.
   const dropIn=useRef<(files:File[])=>void>(()=>{});
   dropIn.current=files=>{
-    if(placeRef.current!=='home'&&document.querySelector('.composer')){pasteFiles.current(files);return;}
+    if(placeRef.current!=='home'&&composerShown()){pasteFiles.current(files);return;}
     if(mainThreadOf(stateRef.current.chats))openMain(false);else navigate('/app');
     let tries=0;
-    const land=()=>{if((placeRef.current==='main'&&document.querySelector('.composer'))||++tries>30)pasteFiles.current(files);else setTimeout(land,100);};
+    const land=()=>{if((placeRef.current==='main'&&composerShown())||++tries>30)pasteFiles.current(files);else setTimeout(land,100);};
     setTimeout(land,100);
   };
   useEffect(()=>{
@@ -1071,28 +1099,59 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     const keep=panelByChat.current.get(chatId),f=keep?stateRef.current.files.find(x=>x.id===keep):undefined;
     setPanelFile(f||null);setPanelEdit(f?canEditInPanel(f):true);setPointers([]);
   },[chatId]);
-  useEffect(()=>{if(panelChat.current)panelByChat.current.set(panelChat.current,panelFile?.id||'');},[panelFile?.id]);
+  useEffect(()=>{panelByChat.current.set(draftKey,panelFile?.id||'');},[panelFile?.id,draftKey]);
   const desktopScope=activeSpace?`${activeSpace.kind}:${activeSpace.id}`:`chat:${chatId||draftChatId.current}`;
   // Built-in workflows apply automatically; Settings → Skills lists only the ones people make.
   const skills = state.skills.filter(s=>!s.builtin);
   const bytes = state.files.reduce((n, f) => n + f.size, 0);
+  // What is on the message box besides its words stays with the chat it was added in. Moving to another chat in the same
+  // tab drops its files (dropUnsent below deletes unsent uploads), unless they were put there on purpose while moving (a
+  // file asked about in a new chat). A chat still open in another tab keeps its whole box, and gets it back.
+  const box = { attachments, driveRefs, mentions, pointers, long };
+  const boxes = useRef(new Map<string, typeof box>());
+  const shownBox = useRef({ key: draftKey, tab: tabs.active, box });
+  // The main thread opened from Home's box: what was on the box comes along.
+  const carrying = useRef(false);
   useEffect(() => {
-    const gone = pendingRef.current.filter((f) => !attachments.includes(f.id));
+    const before = shownBox.current, carried = carrying.current;
+    shownBox.current = { key: draftKey, tab: tabs.active, box };
+    // Kept until its files are back on the box, so dropUnsent never takes them for left behind.
+    if (before.key === draftKey) { boxes.current.delete(draftKey); return; }
+    carrying.current = false;
+    // What a message waiting to be sent took from the box goes with it.
+    const sending = queued?.box;
+    if (carried) boxes.current.delete(before.key);
+    else if (holdsBox(tabs, before.key)) boxes.current.set(before.key, sending ? { ...before.box, attachments: before.box.attachments.filter((x) => !sending.attachments.includes(x)), driveRefs: before.box.driveRefs.filter((x) => !sending.drive.some((y) => y.id === x.id)), mentions: [] } : before.box);
+    const kept = boxes.current.get(draftKey);
+    /** What was put on the box while moving, after what was kept for this chat. */
+    const now = <T,>(was: T[], value: T[], back: T[] = [], same: (a: T, b: T) => boolean = (a, b) => a === b) => {
+      const put = value === was && !carried ? [] : value;
+      return [...back, ...put.filter((x) => !back.some((y) => same(x, y)))];
+    };
+    const byId = (a: { id: string }, b: { id: string }) => a.id === b.id;
+    const here = (id: string) => stateRef.current.files.some((f) => f.id === id) || pendingRef.current.some((f) => f.id === id);
+    if (attachments.length || kept?.attachments.length) setAttachments(now(before.box.attachments, attachments, kept?.attachments.filter(here)));
+    if (driveRefs.length || kept?.driveRefs.length) setDriveRefs(now(before.box.driveRefs, driveRefs, kept?.driveRefs, byId));
+    if (before.tab === tabs.active) return;
+    if (mentions.length || kept?.mentions.length) setMentions(now(before.box.mentions, mentions, kept?.mentions, byId));
+    if (pointers.length || kept?.pointers.length) setPointers(now(before.box.pointers, pointers, kept?.pointers, byId));
+    if (long === before.box.long) setLong(!!kept?.long);
+  }, [draftKey, attachments, driveRefs, mentions, pointers, long]);
+  /** Uploads on no box any more, and in no message waiting to be sent, are deleted. */
+  const dropUnsent = () => {
+    const wanted = new Set([...attachments, ...[...boxes.current.values()].flatMap((b) => b.attachments), ...(queued?.box?.attachments || []), ...(queued?.carry?.attachments || [])]);
+    const gone = pendingRef.current.filter((f) => !wanted.has(f.id));
     if (!gone.length) return;
     setPending((p) => p.filter((f) => !gone.includes(f)));
     for (const f of gone) void deleteBlob(f.id, f.owner).catch(() => {});
-  }, [attachments]);
-  // Files on the box stay with the chat they were added in: moving to another chat drops them (the effect above deletes
-  // unsent uploads), unless they were put there on purpose while moving (a file asked about in a new chat), or a
-  // message waits to be sent with them.
-  const shownFiles = useRef({ key: draftKey, attachments, driveRefs });
+  };
+  // A closed tab takes what it kept with it: a chat's own words stay with the chat.
   useEffect(() => {
-    const before = shownFiles.current;
-    shownFiles.current = { key: draftKey, attachments, driveRefs };
-    if (before.key === draftKey || queued) return;
-    if (attachments.length && attachments === before.attachments) setAttachments([]);
-    if (driveRefs.length && driveRefs === before.driveRefs) setDriveRefs([]);
-  }, [draftKey, attachments, driveRefs]);
+    for (const key of boxes.current.keys()) if (!holdsBox(tabs, key)) boxes.current.delete(key);
+    const open = new Set(tabs.list.map((t) => t.id));
+    for (const id of draftIds.current.keys()) if (!open.has(id)) { draftIds.current.delete(id); drafts.current.delete("new:" + id); panelByChat.current.delete("new:" + id); scrolls.current.delete(id); }
+  }, [tabs]);
+  useEffect(dropUnsent, [attachments, tabs]);
   // Attachments a closed app left unsent are removed once the workspace is open.
   useEffect(() => {
     if (!ready) return;
@@ -1128,9 +1187,10 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     const main = mainThreadOf(stateRef.current.chats);
     if (!main) return;
     if (carry) {
-      drafts.current.set(main.id, draftNow.current); drafts.current.set("new", "");
-      // New arrays, so the box's files are not taken for files left behind in another chat (see shownFiles).
-      setAttachments((a) => [...a]); setDriveRefs((r) => [...r]);
+      // Words already waiting in the thread's own box stay, ahead of what Home's box brings.
+      drafts.current.set(main.id, [drafts.current.get(main.id), draftNow.current].filter((t) => t?.trim()).join("\n")); drafts.current.set(draftKeyRef.current, "");
+      // The box's files and mentions come along rather than staying with Home (see carrying).
+      carrying.current = true;
       carriedChat.current = main.id; panelByChat.current.set(main.id, panelFile?.id || "");
     }
     setTemporaryNext(false); setChatId(main.id); setSpaceId(null); navigate("/app");
@@ -1138,6 +1198,45 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   }
   /** Home ⇄ main thread: the box morphs between them (src/main-thread/morph.ts); anywhere else it is a plain swap. */
   function goMain(carry = false) { if (placeRef.current === "home") morph("in", () => openMain(carry)); else openMain(carry); }
+  // ---------- Tabs (src/tabs/tabs.ts) ----------
+  /** Shows a tab where it was left, or at `at` (Back and Forward). Nothing is sent and no AI is asked. */
+  function switchTab(id: string, at?: Place) {
+    const tab = tabsRef.current.list.find((t) => t.id === id);
+    if (!tab || (id === tabsRef.current.active && !at)) return;
+    setSavedTabs((t) => showTab(t, id));
+    showPlace({ ...tab, ...at });
+  }
+  /** Puts a tab's place on screen. A new chat gets its own file back; a chat's comes back with the chat. */
+  function showPlace(tab: Tab) {
+    setTemporaryNext(tab.temporary); setSpaceTab(tab.spaceTab as SpaceTab); setProjectSection(tab.section as ProjectSection);
+    if (!tab.chatId) { const keep = panelByChat.current.get(boxKey(tab)), f = keep ? stateRef.current.files.find((x) => x.id === keep) : undefined; setPanelFile(f || null); setPanelFocus(null); setPanelEdit(f ? canEditInPanel(f) : true); }
+    setChatId(tab.chatId); setSpaceId(tab.spaceId); navigate(tab.route); setSearch(tab.search);
+  }
+  const TABS_FULL = `${MAX_TABS} tabs are open. Close one to open another.`;
+  function newTab() {
+    if (isFull(tabsRef.current)) { setToast(TABS_FULL); return; }
+    setSavedTabs((t) => addTab(t)); newChat();
+  }
+  /** A chat or page in a tab of its own, or in the one that has it already. */
+  function openInTab(place: Place) {
+    const there = openElsewhere(tabsRef.current, place);
+    if (there) { switchTab(there.id); return; }
+    if (isFull(tabsRef.current)) { setToast(TABS_FULL); return; }
+    setSavedTabs((t) => addTab(t)); newChat();
+    setChatId(place.chatId); setSpaceId(place.spaceId); navigate(place.route);
+  }
+  /** Closes a tab. An answer still being written carries on and lands in its chat. */
+  function shutTab(id: string) {
+    const next = closeTab(tabsRef.current, id);
+    if (next === tabsRef.current) return;
+    setSavedTabs(next);
+    if (next.active !== tabsRef.current.active) showPlace(activeTab(next));
+  }
+  /** A sidebar page: the tab that has it open, or else this one. */
+  function goPage(page: string) {
+    const there = openElsewhere(tabsRef.current, { route: "/app/" + page, chatId: null });
+    if (there) switchTab(there.id); else navigate("/app/" + page);
+  }
   function goHome() { if (placeRef.current === "main") morph("out", () => newChat()); else newChat(); }
   // ---------- Hand-off (core/main-thread/handoff.ts; docs/MAIN-THREAD.md) ----------
   // Work the AI passes on runs in the background, in a subject's or project's thread: an existing one it chose (same
@@ -1485,7 +1584,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     const main = mainThreadOf(stateRef.current.chats);
     if (!activeChat && !spaceId && !temporaryNext && main) {
       openMain(false);
-      drafts.current.set(main.id, ""); if (override === undefined) setDraft("");
+      if (override === undefined) setDraft("");
       setQueued({ prompt, chat: main.id, carry: { attachments: carry?.attachments ?? attachments, drive: carry?.drive ?? driveRefs }, turn: { ...turn, mentions: mentionIds } });
       return;
     }
@@ -1556,7 +1655,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       setChatId(id);
       // The message has gone, so the box it was typed in keeps no draft of it. A message sent for the person (a retry, a
       // queued prompt) leaves what they are writing alone; a resent or continued one leaves the box's files too.
-      if (override === undefined) { setDraft(""); drafts.current.delete(chatId || "new"); }
+      if (override === undefined) { setDraft(""); drafts.current.delete(draftKey); }
       if (!carry || turn) { setAttachments([]); setDriveRefs([]); setAttach(false); setPointers([]); }
       if (override === undefined || turn) setMentions([]);
     }
@@ -2693,10 +2792,19 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     return undefined;
   }
   /** Resolves with the files kept, the ones already there included. `quiet`: a file already kept is no news. */
+  /** Puts files on a tab's message box: on screen, or kept for when its tab is shown. A closed tab's go to the one on screen. */
+  function attachTo(tab: string, ids: string[]) {
+    const there = tab === tabsRef.current.active ? undefined : tabsRef.current.list.find((t) => t.id === tab), key = there && boxKey(there);
+    if (!key || key === draftKeyRef.current) { setAttachments((a) => [...a, ...ids.filter((id) => !a.includes(id))]); return; }
+    const kept = boxes.current.get(key) ?? { attachments: [], driveRefs: [], mentions: [], pointers: [], long: false };
+    boxes.current.set(key, { ...kept, attachments: [...new Set([...kept.attachments, ...ids])] });
+  }
   function upload(files: FileList | File[] | null, attachNow = false, target?: { spaceId: string; folderId: string | null; quiet?: boolean }): Promise<StoredFile[]> {
     if (!files) return Promise.resolve([]);
     const owner=ownerRef.current;
     const toBox = !target && (route === "/app" || attachNow);
+    // They land on the box they were added to, also when the person has moved to another tab meanwhile.
+    const tab = tabsRef.current.active;
     // Files sent in a chat go to the normal Files tab, even in a subject or project: they join its files only when the
     // message asks for that (see send), and otherwise are deleted with the chat.
     const destination = target ? target.spaceId : toBox ? null : spaceId;
@@ -2742,7 +2850,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       if (added.length && owner===ownerRef.current) {
         if (toBox) {
           setPending((p) => [...added.map((f) => ({ ...f, owner })), ...p]);
-          setAttachments((a) => [...a, ...added.map((f) => f.id)]);
+          attachTo(tab, added.map((f) => f.id));
         } else patch((s) => ({ ...s, files: [...added, ...s.files],spaces:s.spaces.map(x=>x.id===destination?{...x,sources:[...x.sources,...added.map(f=>f.id)]}:x) }));
         // Saving is silent: the files appear where they were added, including whole folders.
         // Then the AI reads each first page and gives a better name where it can, one file at a time, in the background.
@@ -2775,7 +2883,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         })();
       }
       if (reused.length && owner===ownerRef.current && toBox)
-        setAttachments((a) => [...a, ...reused.map((f) => f.id).filter((id) => !a.includes(id))]);
+        attachTo(tab, reused.map((f) => f.id));
       // Outside the chat box a file that is already kept there is not stored twice; say so rather than do nothing.
       else if (reused.length && owner===ownerRef.current && !added.length && !target?.quiet)
         setToast(reused.length === 1 ? `${reused[0].name} is already in your files.` : `These ${reused.length} files are already in your files.`);
@@ -2940,7 +3048,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   /** Opens the conversation a linked folder belongs to, so its files are in reach of the model. */
   function goToScope(scope:string){
     const [kind,id]=scope.split(':');
-    if(kind==='chat'){const chat=stateRef.current.chats.find(c=>c.id===id);if(chat){setChatId(chat.id);setSpaceId(chat.spaceId);navigate('/app');}else{newChat();draftChatId.current=id as ReturnType<typeof crypto.randomUUID>;}}
+    if(kind==='chat'){const chat=stateRef.current.chats.find(c=>c.id===id);if(chat){setChatId(chat.id);setSpaceId(chat.spaceId);navigate('/app');}else{newChat();draftChatId.current=id;}}
     else newChat(id);
   }
   function askAboutFolderFile(file:OpenFolderFile,instruction:string){
@@ -3122,7 +3230,11 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     return()=>{window.removeEventListener('dragenter',enter);window.removeEventListener('dragleave',leave);window.removeEventListener('drop',drop);window.removeEventListener('dragend',end);};
   },[]);
   /** A project or subject opens as its own page. */
-  function openSpace(id:string,tab:SpaceTab='overview'){if(id!==spaceRoute)setProjectSection('coordinator');setSpaceId(id);setChatId(null);setSpaceTab(tab);navigate('/app/space/'+id);}
+  function openSpace(id:string,to?:SpaceTab){
+    // Already open in another tab: that tab, as it was left, unless a section was asked for.
+    const there=to?undefined:openElsewhere(tabsRef.current,{route:'/app/space/'+id,chatId:null});if(there){switchTab(there.id);return;}
+    const tab=to??'overview';
+    if(id!==spaceRoute)setProjectSection('coordinator');setSpaceId(id);setChatId(null);setSpaceTab(tab);navigate('/app/space/'+id);}
   const spaceRoute=route.match(/^\/app\/space\/([\w-]+)$/)?.[1];
   // The GUC hub (#/app/guc/<tab>/<id>): in the sidebar only while GUC is connected; its routes are deep links.
   const hubRoute=parseHubRoute(route);
@@ -3136,7 +3248,17 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   const pageSpace=spaceRoute?state.spaces.find(x=>x.id===spaceRoute):undefined;
   useEffect(() => { if (pageSpace?.kind === "project") void projects.loadMemory(pageSpace.id); }, [pageSpace?.id]);
   // The window's title names where the person is (shown in the taskbar and when switching windows).
-  const placeName=route==="/app"?(activeChat?activeChat.title||"Conversation":temporaryNext?"Temporary chat":spaceId?"New chat":"Home"):pageSpace?pageSpace.name:hubRoute?"GUC":nav.find(([icon])=>route===`/app/${icon}`)?.[1];
+  const nameOf=(at:Pick<Tab,"route"|"chatId"|"spaceId"|"temporary">)=>{
+    if(at.route==="/app"){const chat=state.chats.find(c=>c.id===at.chatId);return chat?chat.title||"Conversation":at.temporary?"Temporary chat":at.spaceId?"New chat":"Home";}
+    const space=/^\/app\/space\/([\w-]+)$/.exec(at.route)?.[1];
+    return space?state.spaces.find(x=>x.id===space)?.name:parseHubRoute(at.route)?"GUC":nav.find(([icon])=>at.route===`/app/${icon}`)?.[1];
+  };
+  const placeName=nameOf({route,chatId,spaceId,temporary:temporaryNext});
+  const shownTabs=tabs.list.map(t=>{
+    const chat=t.route==="/app"?state.chats.find(c=>c.id===t.chatId):undefined,space=/^\/app\/space\/([\w-]+)$/.exec(t.route)?.[1],at=space?state.spaces.find(x=>x.id===space):undefined;
+    const icon=chat?"chat":t.route==="/app"?(t.temporary?"temp":t.spaceId?"chat":"home"):at?(at.kind==="project"?"projects":"subjects"):parseHubRoute(t.route)?"guc":t.route.slice(5);
+    return {id:t.id,name:nameOf(t)||"Page",mark:chat?.kind==="main"?<Logo size={14}/>:<Icon name={icon} size={14}/>,working:!!chat&&chat.id in runs,unseen:!!chat&&t.id!==tabs.active&&unseen.has(chat.id)};
+  });
   useEffect(()=>{if(route.startsWith("/app"))document.title=placeName?`${placeName} · Clem`:"Clem";},[route,placeName]);
   useEffect(()=>{if(spaceRoute&&spaceRoute!==spaceId){setSpaceId(spaceRoute);setChatId(null);}},[spaceRoute]);
   function spaceActions(space:Space):import('./space/SpacePage').SpaceActions{
@@ -3273,6 +3395,9 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       else if(key==='f'&&e.shiftKey){e.preventDefault();setPalette(false);setSettingsOpen(false);setEverything(q=>q===null?'':null);}
       else if(key==='f'){if(document.querySelector('dialog[open]'))return;e.preventDefault();setFinding(n=>n+1);}
       else if(key==='n'){e.preventDefault();setSettingsOpen(false);setPalette(false);newChat(e.shiftKey?null:spaceKeyRef.current);if(e.shiftKey)setTemporaryNext(true);}
+      else if(key==='t'&&!e.shiftKey){e.preventDefault();setSettingsOpen(false);setPalette(false);newTab();}
+      else if(key==='w'&&!e.shiftKey){e.preventDefault();if(!document.querySelector('dialog[open]'))shutTab(tabsRef.current.active);}
+      else if(key==='tab'){e.preventDefault();if(!document.querySelector('dialog[open]'))switchTab(stepTab(tabsRef.current,e.shiftKey?-1:1));}
       else if(key===','){e.preventDefault();openSettings();}
       else if(key==='j'&&!e.shiftKey){e.preventDefault();setSettingsOpen(false);setPalette(true);}
       else if(key==='/'){e.preventDefault();setPalette(false);setShortcuts(open=>!open);}
@@ -3283,7 +3408,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       else if(!e.shiftKey&&/^[1-6]$/.test(key)){
         e.preventDefault();e.stopImmediatePropagation();setPalette(false);setSettingsOpen(false);
         const [page]=nav[Number(key)-1];
-        if(page==='home')goHome();else if(page==='main')goMain(false);else navigate(`/app/${page}`);
+        if(page==='home')goHome();else if(page==='main')goMain(false);else goPage(page);
       }
     };
     window.addEventListener('keydown',onKey);
@@ -3298,6 +3423,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     {id:'home',group:'Actions',label:'Home',hint:'Ctrl 1',icon:'home',run:()=>goHome()},
     {id:'main-thread',group:'Actions',label:'Clem, your main thread',hint:'Ctrl 2',icon:'chat',keywords:'organizer main thread talk',run:()=>goMain(false)},
     {id:'temporary-chat',group:'Actions',label:'New temporary chat',hint:'Ctrl Shift N',icon:'temp',keywords:'private incognito not saved',run:()=>{newChat();setTemporaryNext(true);}},
+    {id:'new-tab',group:'Actions',label:'New tab',hint:'Ctrl T',icon:'plus',keywords:'open tabs',run:()=>newTab()},
+    {id:'close-tab',group:'Actions',label:'Close this tab',hint:'Ctrl W',icon:'close',keywords:'tabs',run:()=>shutTab(tabsRef.current.active)},
     {id:'shortcuts',group:'Actions',label:'Keyboard shortcuts',hint:'Ctrl /',icon:'cmd-explain',keywords:'keys hotkeys help',run:()=>setShortcuts(true)},
     {id:'long-task',group:'Actions',label:'Start a long task',icon:'long',keywords:'plan workflow steps',run:()=>{newChat();setLong(true);}},
     {id:'new-project',group:'Actions',label:'New project',icon:'projects',run:()=>setModal('project-create')},
@@ -3305,13 +3432,16 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     {id:'search-everything',group:'Actions',label:'Search everything',hint:'Ctrl Shift F',icon:'research',keywords:'find files folders cards conversations chats',run:()=>setEverything('')},
     ...(desktop?[{id:'browse-folders',group:'Actions',label:'Browse folders on this PC',icon:'projects',keywords:'files local linked read change',run:()=>setFolderView({})}]:[]),
     {id:'open-pack',group:'Actions',label:'Open a study pack',icon:'import',keywords:'import share clempack flashcards',run:()=>archiveUploader.current?.click()},
-    ...nav.filter(([icon])=>icon!=='home'&&icon!=='main').map(([icon,label])=>({id:'go-'+icon,group:'Go to',label,icon,run:()=>navigate(`/app/${icon}`)})),
+    ...nav.filter(([icon])=>icon!=='home'&&icon!=='main').map(([icon,label])=>({id:'go-'+icon,group:'Go to',label,icon,run:()=>goPage(icon)})),
     ...["Profile","General","Security","Models","Memory","Skills","Automations","Proactivity","Connectors","Linked folders","Telegram","Usage","Data & privacy","Help & support"].map(tab=>({id:'settings-'+tab,group:'Settings',label:tab,hint:'Settings',icon:tab==='Help & support'?'chat':'settings',keywords:'settings preferences',run:()=>openSettings(tab)})),
     ...state.spaces.map(space=>({id:'space-'+space.id,group:space.kind==='project'?'Projects':'Subjects',label:space.name,icon:space.kind==='project'?'projects':'subjects',keywords:space.description,run:()=>newChat(space.id)})),
     ...[...spaceChats].sort((a,b)=>b.updated-a.updated).map(chat=>({id:'chat-'+chat.id,group:'Recent conversations',label:chat.title,icon:'chat',keywords:chat.messages.slice(0,6).map(m=>m.content.slice(0,300)).join(' '),run:()=>{setChatId(chat.id);setSpaceId(chat.spaceId);navigate('/app');}})),
   ];
   // Back and forward through the places visited (Alt+←/→, the mouse's back and forward buttons).
-  usePlaceHistory({ route, chatId: route === "/app" ? chatId : null, spaceId }, (place) => {
+  usePlaceHistory({ route, chatId: route === "/app" ? chatId : null, spaceId, tab: tabs.active }, (place) => {
+    // Back in the tab it was in, while that tab is open.
+    const { tab, ...at } = place;
+    if (tab && tab !== tabsRef.current.active && tabsRef.current.list.some((t) => t.id === tab)) { switchTab(tab, at); return; }
     if (place.route === "/app") { setChatId(place.chatId); setSpaceId(place.spaceId); }
     if (workspaceRoute() !== place.route) navigate(place.route);
   }, (id) => stateRef.current.chats.some((c) => c.id === id), ready && route.startsWith("/app"), workspaceRoute);
@@ -3322,6 +3452,33 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   const openChatFiles = route === "/app" && activeChat?.messages.some((m) => m.role === "assistant") ? sourceFiles(activeChat) : [];
   for (let i = (activeChat?.messages.length ?? 0) - 1; i >= 0 && !lastQuestion; i--) if (activeChat!.messages[i].role === "user") lastQuestion = activeChat!.messages[i].id;
   const chatScroll = useChatScroll(route === "/app" ? activeChat?.id ?? null : null, activeChat?.messages.length ?? 0, lastQuestion);
+  // Each tab's page comes back where it was scrolled to (a chat's own place is kept by useChatScroll), and a new one
+  // starts at its top. Find and the quote chip belong to the page they were opened on.
+  const scrolls = useRef(new Map<string, number>());
+  const showsChat = route === "/app" && !!activeChat;
+  const scrollKept = useRef(!showsChat); scrollKept.current = !showsChat;
+  const pageScroller = () => { const w = document.querySelector<HTMLElement>(".workspace"); return w && /(auto|scroll)/.test(getComputedStyle(w).overflowY) ? w : document.scrollingElement as HTMLElement | null; };
+  useEffect(() => {
+    const on = (e: Event) => { const el = pageScroller(); if (el && scrollKept.current && (e.target === el || (e.target === document && el === document.scrollingElement))) scrolls.current.set(tabsRef.current.active, el.scrollTop); };
+    addEventListener("scroll", on, { capture: true, passive: true });
+    return () => removeEventListener("scroll", on, true);
+  }, []);
+  const scrolledTab = useRef(tabs.active);
+  useLayoutEffect(() => {
+    if (scrolledTab.current === tabs.active) return;
+    scrolledTab.current = tabs.active;
+    setFinding(0); setReplyPick(null);
+    const el = pageScroller(), want = scrolls.current.get(tabs.active) ?? 0;
+    if (showsChat || !el) return;
+    el.scrollTop = want;
+    // A page that is still filling in gets there as it grows, unless the person takes over.
+    let frame = 0, tries = 0;
+    const stop = () => { cancelAnimationFrame(frame); for (const t of ["wheel", "pointerdown", "keydown"]) removeEventListener(t, stop, true); };
+    const again = () => { if (Math.abs(el.scrollTop - want) < 2 || ++tries > 60) { stop(); return; } el.scrollTop = want; frame = requestAnimationFrame(again); };
+    for (const t of ["wheel", "pointerdown", "keydown"]) addEventListener(t, stop, { capture: true, passive: true });
+    again();
+    return stop;
+  }, [tabs.active]);
   // A chat opens with only its latest messages, so it shows at once; the older ones fill in above it right after the
   // first paint, in a transition that a quick switch to another chat interrupts.
   const [wholeChat, setWholeChat] = useState<string | null>(null);
@@ -3353,7 +3510,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       {waiting && mark}
       {m.carried && <details className="carried-note"><summary><Icon name="chat" size={13} />{carriedLabel(m.carried)}</summary><p>{m.carried}</p></details>}
       {m.via === "telegram" && <span className="via-note"><Icon name="send" size={13} />From Telegram</span>}
-      {m.role === "user" && editingMessage === m.id ? <UserMessageEdit content={m.content} onCancel={() => setEditingMessage(null)} onSend={(text) => resend(chat.id, m.id, text)} /> : <div className="message-text">
+      {m.role === "user" && editingMessage === m.id ? <UserMessageEdit id={m.id} content={m.content} onCancel={() => setEditingMessage(null)} onSend={(text) => resend(chat.id, m.id, text)} /> : <div className="message-text">
         {m.content ? (
           m.role === "assistant" ? (
             <>{m.brought && <button type="button" className="brought-from" onClick={() => { const c = stateRef.current.chats.find((x) => x.id === m.brought!.chat); if (c) { setChatId(c.id); setSpaceId(c.spaceId); navigate("/app"); } else setToast(`That chat in ${m.brought!.name} was deleted.`); }}><Icon name={stateRef.current.spaces.find((x) => x.id === m.brought!.space)?.kind === "project" ? "projects" : "subjects"} size={13} />From {stateRef.current.spaces.find((x) => x.id === m.brought!.space)?.name || m.brought.name}<Icon name="arrow" size={12} /></button>}{m.compact && <p className="compact-note"><Icon name="cmd-compact" size={14} />Clem continues from this brief</p>}<MessageBody content={streaming ? withoutReact(m.content) : m.content} streaming={streaming} handlers={bodyHandlers(chat, m)} /></>
@@ -3550,7 +3707,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                   key={icon}
                   className={`nav-item ${here ? "active" : ""} ${icon === "main" && mainChat && (mainChat.id in runs) ? "is-working" : ""}`}
                   aria-current={here ? "page" : undefined}
-                  onClick={() => icon === "home" ? goHome() : icon === "main" ? goMain(false) : navigate(`/app/${icon}`)}
+                  onClick={() => icon === "home" ? goHome() : icon === "main" ? goMain(false) : goPage(icon)}
+                  onAuxClick={(e) => { if (e.button !== 1) return; e.preventDefault(); if (icon === "home") newTab(); else if (icon !== "main") openInTab({ route: `/app/${icon}`, chatId: null, spaceId: null }); else if (mainChat) openInTab({ route: "/app", chatId: mainChat.id, spaceId: null }); }}
                   onPointerEnter={icon === "guc" ? () => { void loadHub(); gucPrefetch({ action: "gucOverview" }, 30_000); } : undefined}
                 >
                   {icon === "main" ? <span className="nav-mark"><Logo size={17} /></span> : <Icon name={icon} />}
@@ -3565,19 +3723,21 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
               row={(c) => (
                 <div className={`history-row ${c.id === chatId && route === "/app" ? "chosen" : ""} ${c.id in runs ? "is-working" : ""} ${unseen.has(c.id) ? "is-unseen" : ""}`} key={c.id}>{renamingChat === c.id ? <form className="history-rename" onSubmit={(e) => { e.preventDefault(); renameChat(c.id, String(new FormData(e.currentTarget).get("title") || "")); }}><input name="title" aria-label={`New name for ${c.title}`} defaultValue={c.title} maxLength={120} autoFocus onFocus={(e) => e.currentTarget.select()} onBlur={(e) => { if (e.currentTarget.dataset.cancelled !== "1") renameChat(c.id, e.currentTarget.value); }} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.currentTarget.dataset.cancelled = "1"; setRenamingChat(null); } }} /></form> : <><button
                     className={`history-item ${c.id === chatId && route === "/app" ? "chosen" : ""}`}
-                    onClick={() => {
+                    onClick={(e) => {
+                      if (e.ctrlKey || e.metaKey) { openInTab({ route: "/app", chatId: c.id, spaceId: c.spaceId }); return; }
                       setChatId(c.id);
                       setSpaceId(c.spaceId);
                       navigate("/app");
                       setSidebar(false);
                     }}
+                    onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); openInTab({ route: "/app", chatId: c.id, spaceId: c.spaceId }); } }}
                     onDoubleClick={() => setRenamingChat(c.id)}
                     aria-current={c.id === chatId && route === "/app" ? "page" : undefined}
                   >
                     {(() => { const space = c.spaceId ? state.spaces.find((x) => x.id === c.spaceId) : undefined; return space ? <SpaceMark space={space} /> : null; })()}
                     <span className="history-title">{c.title}</span>
                     {c.id in runs ? <span className="history-live" role="status" aria-label="Clem is working on this chat" aria-description={runs[c.id] || "Working…"}><i /><i /><i /></span> : unseen.has(c.id) ? <ReplyMark landed={unseen.get(c.id)!} /> : null}
-                  </button><ChatMenu title={c.title} pinned={!!c.pinned} disabled={c.id in runs} onPin={()=>patch(s=>({...s,chats:s.chats.map(chat=>chat.id===c.id?{...chat,pinned:!chat.pinned}:chat)}))} onRename={()=>setRenamingChat(c.id)} onDelete={()=>setDeleteChatId(c.id)} onExport={()=>void downloadMade(new Blob([c.messages.map(m=>`${m.role === "user" ? state.name : "Clem"}\n\n${m.content}`).join("\n\n---\n\n")],{type:"text/markdown"}),`${c.title.replace(/[<>:"/\\|?*]/g,"-").slice(0,40)}.md`).catch(()=>setToast("Conversation export failed. Try again."))}/></>}</div>
+                  </button><ChatMenu onOpenTab={()=>openInTab({route:"/app",chatId:c.id,spaceId:c.spaceId})} title={c.title} pinned={!!c.pinned} disabled={c.id in runs} onPin={()=>patch(s=>({...s,chats:s.chats.map(chat=>chat.id===c.id?{...chat,pinned:!chat.pinned}:chat)}))} onRename={()=>setRenamingChat(c.id)} onDelete={()=>setDeleteChatId(c.id)} onExport={()=>void downloadMade(new Blob([c.messages.map(m=>`${m.role === "user" ? state.name : "Clem"}\n\n${m.content}`).join("\n\n---\n\n")],{type:"text/markdown"}),`${c.title.replace(/[<>:"/\\|?*]/g,"-").slice(0,40)}.md`).catch(()=>setToast("Conversation export failed. Try again."))}/></>}</div>
               )} />
 
             {settingsOpen&&<SettingsWindow tab={settingsTab} onTab={setSettingsTab} onClose={()=>setSettingsOpen(false)} unread={signals.unread} me={{name:state.name,email:session.user?.email,avatar:state.avatar}}>
@@ -3678,14 +3838,12 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
             {finding > 0 && <FindBar scope=".workspace" focusKey={finding} onClose={() => setFinding(0)} />}
             {offline&&<div className="offline-banner" role="status"><Icon name="offline" size={15} className="offline-mark"/>Offline · reading only. Sending returns when you reconnect.</div>}
             <header className="workspace-top">
-              {/* Where you are, in one line: the chat's name and the subject or project it belongs to (on the desktop this row is the title bar). */}
-              <span className="top-where">
-                {route === "/app" ? (<>
-                  <span className="top-title">{activeChat ? activeChat.title || "Conversation" : temporaryNext ? "Temporary chat" : spaceId ? "New chat" : "Home"}</span>
-                  {activeSpace && <button className="breadcrumb top-space" title={`Open ${activeSpace.name}`} onClick={() => openSpace(activeSpace.id)}>{activeSpace.name}</button>}
-                  {activeChat?.archived && <span className="breadcrumb top-space">Earlier chat</span>}
-                </>) : pageSpace ? <span className="top-title">{pageSpace.name}</span> : null}
-              </span>
+              {/* The open tabs by name, then the subject or project the chat on screen belongs to (on the desktop this row is the title bar). */}
+              <TabStrip tabs={shownTabs} active={tabs.active} onShow={(id) => { if (id !== tabs.active) switchTab(id); }} onClose={shutTab} onNew={newTab} />
+              {route === "/app" && (activeSpace || activeChat?.archived) && <span className="top-where">
+                {activeSpace && <button className="breadcrumb top-space" title={`Open ${activeSpace.name}`} onClick={() => openSpace(activeSpace.id)}>{activeSpace.name}</button>}
+                {activeChat?.archived && <span className="breadcrumb top-space">Earlier chat</span>}
+              </span>}
               {route === "/app" && activeChat && !isMain && activeChat.messages.length > 0 && <ChatFiles chat={activeChat} files={state.files}
                 onOpen={(f) => setViewer(f)}
                 onDownload={(f) => void getBlob(f.id).then((blob) => blob ? download(blob, f.name) : setToast("This file is no longer available on this device."), (e) => setToast(cleanError(e) || "This file could not be downloaded. Try again."))} />}
@@ -3701,6 +3859,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
               ) : null)}
             </header>
             {route === "/app" && dropping && createPortal(<div className="drop-overlay" aria-hidden="true"><div className="drop-card"><Icon name="attach" size={26} /><strong>Drop to attach</strong><span>The files join your next message.</span></div></div>, document.body)}
+            <TabPages ids={tabs.list.map((t) => t.id)} active={tabs.active} chat={route === "/app"}>
             <PageBoundary resetKey={`${route}|${chatId ?? ""}|${spaceId ?? ""}`} onLeave={() => newChat()}>
             {route === "/app" ? (
               <div className="chat-split">
@@ -3906,6 +4065,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
               </div>
             )}
             </PageBoundary>
+            </TabPages>
           </main>
         </div>
       )}
