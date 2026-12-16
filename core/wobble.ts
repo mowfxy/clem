@@ -119,3 +119,95 @@ export function loadingArrow(seconds: number): string {
 
 /** Pen width in box units for a mark shown `size` px wide: about 2 px at chat size, a little bolder when small. */
 export const penWidth = (size: number) => Math.min(11, (1.4 + size * .03) / size * 100);
+
+/** The long task's pen (src/PlanThread.tsx), in pixels around (0,0). A step being worked on is a short line winding into a
+ *  coil and loosening again as it turns; when the step is done the same line flicks straight into a tick. `drawn` is how
+ *  much of the line is on the page yet, `tick` how far it has turned into the tick (both 0 to 1). */
+export function stepLine(seconds: number, drawn = 1, tick = 0): string {
+  const n = 44, wind = .5 - .5 * Math.cos(seconds * TAU / 2.6), e = snap(tick);
+  const rounds = .92 + .9 * wind, bend = 1 - .4 * wind, length = 52 + (17.5 - 52) * snap(tick * 1.7);
+  // The coil's turn is counted within one round of the tick's heading, so it never spins extra rounds on its way there.
+  const spin = (seconds * 2.1) % TAU, from = spin > Math.PI ? spin - TAU : spin;
+  let x = 0, y = 0;
+  const pts: P[] = [[0, 0]];
+  for (let i = 0; i < n; i++) {
+    const s = (i + .5) / n, coil = from + TAU * rounds * s ** bend + .12 * Math.sin(TAU * 2 * s - seconds * 5);
+    const flick = -.05 - .9 * Math.tanh((s - .33) / .05), h = coil + (flick - coil) * e;
+    x += Math.cos(h) * length / n;
+    y += Math.sin(h) * length / n;
+    pts.push([x, y]);
+  }
+  const mid = (k: 0 | 1) => { const v = pts.map((p) => p[k]); return (Math.min(...v) + Math.max(...v)) / 2; };
+  const cx = mid(0), cy = mid(1);
+  return path(pts.slice(0, Math.max(2, Math.ceil(clamp(drawn) * n) + 1)).map(([a, b]): P => [a - cx, b - cy]));
+}
+
+/** A step still to come: a small ring drawn by hand, a little different for each step. */
+export function stepRing(index: number): string {
+  const n = 30, pts: P[] = [];
+  for (let i = 0; i <= n; i++) {
+    const a = TAU * 1.03 * i / n - 1.9 + index, r = 7 + .45 * Math.sin(a * 2 + index * 2.1) + .5 * i / n;
+    pts.push([r * Math.cos(a), r * Math.sin(a)]);
+  }
+  return path(pts);
+}
+
+/** The pen running down from one step to the next: `length` pixels, `drawn` of it on the page. */
+export function threadLine(length: number, drawn: number, index: number): string {
+  const n = Math.max(6, Math.ceil(length / 3)), end = clamp(drawn), pts: P[] = [];
+  for (let i = 0; i <= n; i++) {
+    const s = i / n * end;
+    pts.push([1.3 * Math.sin(Math.PI * s) * Math.sin(s * length * .21 + index * 2.4), s * length]);
+  }
+  return path(pts);
+}
+
+/** The Long task icon (box, line, box) as the single stroke it can be drawn in: runs of [heading, heading at the end, length]. */
+const Q = TAU / 4;
+const longIcon: [number, number, number][] = [];
+const boxRuns = (h: number, first: number, last: number) => {
+  longIcon.push([h, h, first]);
+  for (let k = 1; k <= 4; k++) longIcon.push([h + (k - 1) * Q, h + k * Q, Math.PI], [h + k * Q, h + k * Q, k < 4 ? 5 : last]);
+};
+boxRuns(Q, 2.5, 2.5);
+longIcon.push([TAU, TAU, 6], [TAU, TAU + Q, TAU], [TAU + Q, TAU + Q, 6.5]);
+boxRuns(TAU, 3, 2);
+const ICON_LENGTH = longIcon.reduce((t, r) => t + r[2], 0);
+function iconHeading(s: number) {
+  let at = s * ICON_LENGTH;
+  for (const [a, b, length] of longIcon) {
+    if (at <= length) return a + (b - a) * at / length;
+    at -= length;
+  }
+  return TAU * 2;
+}
+
+/** The same stroke from its other end: the lower box first, so the icon rolls to the right with its line under it. */
+const rollHeading = (s: number) => iconHeading(1 - s) - TAU * 2 + Math.PI;
+/** The roll's own turn, evened out over the icon's corners so it never snaps round. */
+const rollTurn = (s: number) => {
+  let sum = 0;
+  for (let k = -6; k <= 6; k++) sum += rollHeading(clamp(s + k * .014));
+  return sum / 13;
+};
+
+/** The Long task button being pressed, in the icon's 32-unit box: the icon tips over and rolls along the button's words,
+ *  `reach` units from `left`, laying its one line down under them, then rolls home and is the icon again. `progress` 0
+ *  and 1 are both the icon. `tip` is how far right the line has been laid. */
+export function pressLine(progress: number, left: number, reach: number): { d: string; tip: number } {
+  const n = 150, p = clamp(progress), ease = (x: number) => { const c = clamp(x); return c * c * (3 - 2 * c); };
+  const there = (a: number, b: number) => ease(p / a) * (1 - ease((p - (1 - b)) / b));
+  const tipped = there(.2, .24), out = ease((p - .06) / .42) * (1 - ease((p - .54) / .4)), laid = out * 1.1 - .05;
+  const length = ICON_LENGTH + (reach - ICON_LENGTH) * out, turn = Math.PI + (rollTurn(clamp(laid)) - Math.PI) * tipped;
+  let x = 23 + (left - 23) * tipped, y = 19 + (31 - 19) * tipped ** 3, tip = x;
+  const pts: P[] = [[x, y]];
+  for (let i = 0; i < n; i++) {
+    const s = (i + .5) / n, rolled = out > 0 ? ease((s - laid) / .05 + .5) : 1;
+    const ripple = .3 * Math.sin(TAU * 4 * s - p * TAU * 2) * out, h = (rollHeading(s) - turn + Math.PI * (1 - tipped)) * rolled + ripple * (1 - rolled);
+    x += Math.cos(h) * length / n;
+    y += Math.sin(h) * length / n;
+    if (s <= laid) tip = x;
+    pts.push([x, y]);
+  }
+  return { d: path(pts), tip };
+}
