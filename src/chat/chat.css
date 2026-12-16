@@ -203,23 +203,20 @@ html body .messages .message-text .md :not(pre)>code[data-selected][data-selecte
 .plan-card-head{display:flex;align-items:center;gap:10px;padding:15px 18px 6px;color:#cfcec7}
 .plan-card-head strong{font-weight:400;font-size:15px;color:var(--c-ink)}
 .plan-count{font-size:13px;color:var(--c-muted);font-variant-numeric:tabular-nums}
-.plan-progress{margin-left:auto;width:120px;height:4px;border-radius:9px;background:#2d2d2a;overflow:hidden}
-.plan-progress i{display:block;height:100%;border-radius:inherit;background:var(--c-ink);transition:width .6s var(--c-ease)}
-.plan-card.reviewing .plan-progress{display:none}
-.plan-card .plan-steps{list-style:none;margin:0;padding:6px 8px 8px;display:grid;gap:0}
+.plan-card .plan-steps{position:relative;list-style:none;margin:0;padding:6px 8px 8px;display:grid;gap:0}
 .plan-card .plan-steps>li.plan-step{display:block;position:relative;margin:0;border-radius:10px;transition:background .15s}
 .plan-step:hover,.plan-step.open{background:#ffffff05}
 .plan-step-row{display:flex;align-items:center;gap:13px;min-height:42px;padding:5px 8px 5px 10px;cursor:pointer}
 .plan-step-row h3{flex:1 1 auto;min-width:0;margin:0;font:400 15px/1.35 var(--sans);color:var(--c-ink);transition:color .3s,opacity .3s}
 .plan-step.pending .plan-step-row h3{color:#8d8c86}
 .plan-card.reviewing .plan-step.pending .plan-step-row h3{color:var(--c-ink)}
-.plan-check{position:relative;flex:none;width:19px;height:19px;border-radius:50%;border:1.6px solid #4a4a45;transition:background .3s,border-color .3s,box-shadow .3s}
-.plan-step.complete .plan-check{background:var(--c-ink);border-color:var(--c-ink);box-shadow:inset 0 0 0 3.5px #1a1a18}
-.plan-step.running .plan-check{border-color:var(--c-ink);animation:plan-pulse 1.6s ease-in-out infinite}
-.plan-step.running .plan-check::after{content:'';position:absolute;inset:4px;border-radius:50%;background:var(--c-ink);animation:plan-breathe 1.6s ease-in-out infinite}
-.plan-step.failed .plan-check{border-color:var(--c-coral)}
-@keyframes plan-pulse{0%,100%{box-shadow:0 0 0 0 #f0efeb00}50%{box-shadow:0 0 0 5px #f0efeb14}}
-@keyframes plan-breathe{0%,100%{transform:scale(.55);opacity:.6}50%{transform:scale(1);opacity:1}}
+/* The marks are one pen line drawn over the list (src/PlanThread.tsx); each step only keeps the space for its own. */
+.plan-check{flex:none;width:20px;height:20px}
+.plan-thread{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.plan-thread path{fill:none;stroke:var(--c-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.plan-thread .ring{stroke:#5b5a54;stroke-width:1.6;transition:opacity .2s}
+.plan-thread .thread{stroke:#77766f;stroke-width:1.6}
+.plan-thread .failed .mark{stroke:var(--c-coral)}
 .plan-step-model{font-size:13px;color:var(--c-faint);white-space:nowrap}
 .plan-step.running .plan-step-model{color:var(--c-soft)}
 .plan-expand{flex:none;width:26px;height:26px;padding:0;border-radius:7px;border:0;background:none;color:var(--c-faint);opacity:0;transition:opacity .15s,transform .2s}
@@ -242,8 +239,8 @@ html body .messages .message-text .md :not(pre)>code[data-selected][data-selecte
 @media(max-width:760px){.plan-edit{position:static;opacity:1;margin-left:4px}.plan-card .plan-steps>li.plan-step{display:flex;flex-wrap:wrap}.plan-step-row{flex:1}.plan-step-detail{width:100%}.checks li{grid-template-columns:18px 1fr auto}.checks li code{display:none}}
 
 
-@media(prefers-reduced-motion:reduce){.visual-drafting,.drafting-dot,.review-live,.plan-step.running .plan-check,.plan-step.running .plan-check::after{animation:none}.plan-card,.review-panel,.verify-panel,.review-menu{animation:none}}
-html[data-quiet=true] .visual-drafting,html[data-quiet=true] .drafting-dot,html[data-quiet=true] .review-live,html[data-quiet=true] .plan-step.running .plan-check,html[data-quiet=true] .plan-step.running .plan-check::after{animation:none}
+@media(prefers-reduced-motion:reduce){.visual-drafting,.drafting-dot,.review-live{animation:none}.plan-card,.review-panel,.verify-panel,.review-menu{animation:none}}
+html[data-quiet=true] .visual-drafting,html[data-quiet=true] .drafting-dot,html[data-quiet=true] .review-live{animation:none}
 /* Source check folds to one line */
 .verify-panel.folded{padding-bottom:10px}
 .verify-panel.folded header{margin-bottom:0}

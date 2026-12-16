@@ -96,7 +96,7 @@ try {
       await page.locator(".st-dialog").waitFor();
       await page.locator(".st-nav button", { hasText: "Proactivity" }).click();
       await page.locator(".st-card-wrap", { hasText: "What Clem did today" }).waitFor({ timeout: 4000 });
-      for (const gone of ["What Clem tells you about", "How Clem keeps you posted", "Clem’s routines", "When you study"]) check(await page.locator(".st-card-title").filter({ hasText: new RegExp("^" + gone + "$") }).count() === 0, `${theme}: no "${gone}" settings (Clem asks in chat)`);
+      for (const gone of ["What Clem tells you about", "How Clem keeps you posted", "Clem’s routines", "Routines", "Upcoming reminders", "Watching and muted", "When you study"]) check(await page.locator(".st-card-title").filter({ hasText: new RegExp("^" + gone + "$") }).count() === 0, `${theme}: no "${gone}" settings (Clem asks in chat)`);
       check(await page.getByRole("radiogroup").count() === 0 && await page.locator(".st-dialog input[type=time]").count() === 0, `${theme}: nothing left to set by hand`);
       const prefs = await o.tool({ action: "clem.prefs", level: "balanced" });
       check(prefs.ok && (await o.settings()).level === "balanced", `${theme}: how much Clem speaks is changed by telling it`);

@@ -1,7 +1,7 @@
 // Reminders and study time against the real App and a real in-memory engine, in dark and light: reminders ringing in
 // the main thread as plain messages ("Reminder: …", no Cancel button: cancelling is said in words, clem.unremind),
 // study sessions planned around another plan item and applied to the plan (facts for the AI, no card), the morning
-// brief as one plain message, upcoming reminders in Settings → Proactivity, and no calendar connector in Settings →
+// brief as one plain message, no reminders list in Settings → Proactivity, and no calendar connector in Settings →
 // Connectors. Nothing calls a model.
 // Usage: node scripts/verify/study-reminders.mjs [out-dir]   (screenshots are cal-*.png)
 import { chromium } from "@playwright/test";
@@ -90,12 +90,9 @@ try {
       const nav = page.locator(".st-nav button", { hasText: "Proactivity" });
       check(await nav.locator(".icon-bell").count() === 1, `${theme}: Proactivity has its own icon in the Settings sidebar`);
       await nav.click();
-      const upcoming = page.locator(".st-card-wrap", { hasText: "Upcoming reminders" });
-      await upcoming.waitFor({ timeout: 4000 });
-      check(await upcoming.getByRole("button", { name: "Cancel" }).count() === 1, `${theme}: the person's own reminder is listed with Cancel`);
-      for (const gone of ["When you study", "Google Calendar"]) check(await page.locator(".st-card-title").filter({ hasText: new RegExp("^" + gone + "$") }).count() === 0, `${theme}: no "${gone}" card in Proactivity`);
+      await page.locator(".st-card-wrap", { hasText: "What Clem did today" }).waitFor({ timeout: 4000 });
+      for (const gone of ["Upcoming reminders", "Routines", "Watching and muted", "When you study", "Google Calendar"]) check(await page.locator(".st-card-title").filter({ hasText: new RegExp("^" + gone + "$") }).count() === 0, `${theme}: no "${gone}" card in Proactivity`);
       check(await page.locator(".st-dialog select").count() === 0, `${theme}: no native dropdowns in Proactivity`);
-      await upcoming.scrollIntoViewIfNeeded();
       await page.waitForTimeout(500);
       await page.locator(".st-dialog").screenshot({ path: `${out}/cal-settings-${theme}.png` });
       // Connectors has Google Drive and no calendar.

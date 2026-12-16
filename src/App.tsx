@@ -101,6 +101,7 @@ import {editSubject} from './guc/subject';
 import {useGuc,gucPrefetch,gucCache,gucKey,gucAsk} from './guc/useGuc';
 import {parseHubRoute,type HubOverview,type HubHit} from '../core/guc/hub';
 import {visibleConnectors} from '../core/connectors';
+import {WebhookKeys} from './settings/WebhookKeys';
 import {DriveAccess} from './drive/DriveAccess';
 import {DriveIcon} from './drive/DriveIcon';
 import {refreshDrive,driveSources,driveFolder,driveList as driveListText,uploadToDrive,updateInDrive,renameInDrive,trashInDrive,driveBytes,driveError,isGoogleFormat,type DriveItem,type DriveSyncState} from './drive/drive';
@@ -189,6 +190,7 @@ import type { Session } from "./Cloud";
 import { Landing } from "./site/Landing";
 import { Marketing } from "./site/Marketing";
 import { PlanEditor } from "./PlanEditor";
+import { LongToggle } from "./LongToggle";
 import { ChatMenu } from "./ChatMenu";
 import { MessageBody, type BodyHandlers } from "./chat/MessageBody";
 import { LimitNotice, resumeTime } from "./chat/LimitNotice";
@@ -2551,7 +2553,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   /** Saves the workspace as it is now, then deletes the bytes of files that just left it. */
   function saveThenDelete(files: StoredFile[], owner: string) {
     const next = stateRef.current, persistence = saveQueue.current.then(() => saveState(next, owner)); saveQueue.current = persistence.catch(() => {});
-    void persistence.then(() => Promise.allSettled(files.flatMap((f) => [...(f.remote ? [api("files/" + f.id, "DELETE")] : []), deleteBlob(f.id, owner), deleteBlob("spec-" + f.id, owner), ...(f.versions || []).flatMap((v) => [deleteBlob(v.blob, owner), deleteBlob("spec-" + v.blob, owner)])]))).catch(() => {});
+    // A few files at a time: hundreds of requests at once would hold up everything else the window asks for.
+    void persistence.then(async () => { for (let i = 0; i < files.length; i += 4) await Promise.allSettled(files.slice(i, i + 4).flatMap((f) => [...(f.remote ? [api("files/" + f.id, "DELETE")] : []), deleteBlob(f.id, owner), deleteBlob("spec-" + f.id, owner), ...(f.versions || []).flatMap((v) => [deleteBlob(v.blob, owner), deleteBlob("spec-" + v.blob, owner)])])); }).catch(() => {});
   }
   /** Settings → Data & privacy: empties the main thread (core/main-thread/clear.ts). Memory, routines, plans, reminders,
    *  subjects and their chats stay. */
@@ -2894,6 +2897,22 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     patch(s=>({...s,files:s.files.filter(f=>f.id!==file.id),spaces:s.spaces.map(x=>({...x,sources:x.sources.filter(id=>id!==file.id)}))}));
     setAttachments(a=>a.filter(x=>x!==file.id));
     if(panelFile?.id===file.id)setPanelFile(null);
+    return true;
+  }
+  /** The Files page's Select and Clear all: asks once, then the files leave the workspace before their bytes go. Only
+   *  files kept in Clem are here; CMS files (the engine's own) and copies in Google Drive are not touched. */
+  async function deleteStoredFiles(files:StoredFile[],all=false){
+    if(!files.length)return false;
+    const n=files.length,what=n===1?'1 file':`${n} files`;
+    if(!await confirmDialog({title:all?`Clear all files (${n})?`:`Delete ${what}?`,message:`${all?'Every file here is removed from Clem, including your own uploads and files Clem made':'They are removed from Clem'}, with earlier versions. Chats that used them stay, but can’t open them any more. Files on your CMS and copies in Google Drive stay where they are. This can’t be undone.`,confirm:all?'Clear all':'Delete',danger:true}))return false;
+    // An answer may be reading or writing one of them.
+    if(Object.keys(runsRef.current).length){setToast('Clem is answering. Try again when it finishes.');return false;}
+    const asked=new Set(files.map(f=>f.id)),gone=stateRef.current.files.filter(f=>asked.has(f.id)),ids=new Set(gone.map(f=>f.id)),owner=ownerRef.current;
+    patch(s=>({...s,files:s.files.filter(f=>!ids.has(f.id)),spaces:s.spaces.map(x=>({...x,sources:x.sources.filter(id=>!ids.has(id))}))}));
+    setAttachments(a=>a.filter(x=>!ids.has(x)));
+    if(panelFile&&ids.has(panelFile.id))setPanelFile(null);
+    saveThenDelete(gone,owner);
+    setToast(all?'All files cleared.':`${what} deleted.`);
     return true;
   }
   /** Deleting chats deletes the files that came with them (core/chat-files.ts), so they stop taking up space. Run before
@@ -3461,18 +3480,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
             )}
           </div>
           {/* Long tasks run in subject and project chats; the main thread hands work off instead. */}
-          {!inMain && <button
-            type="button"
-            className={`mode-button long-toggle ${long ? "selected" : ""}`}
-            aria-pressed={long}
-            aria-label="Long task"
-            aria-description="Long task: Clem drafts a step-by-step plan you can edit, then runs each step and keeps the results."
-            onClick={() => setLong(!long)}
-          >
-            <Icon name="long" size={16} />
-            <span className="long-label">Long task</span>
-            <span className="long-state" aria-hidden="true" />
-          </button>}
+          {!inMain && <LongToggle on={long} onToggle={() => setLong(!long)} />}
         </div>
         <div className="composer-tools">
           {/* The main thread runs on Clem's organizer model, chosen only in Settings → Proactivity. */}
@@ -3600,10 +3608,10 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                     ) : settingsTab === "Models" ? (
                       <ModelsSettings key={accountRevision} locked={anyRunning} liveData={accountData} models={models} onConnect={()=>setModal("connect-model")} onRefresh={refreshModels}/>
                     ) : settingsTab === "Connectors" ? (
-                      <SettingsCard>
+                      <><SettingsCard>
                         <SettingRow lead={<span className="connector-tile"><DriveLogo size={22}/></span>} title="Google Drive" description="Only what you choose. Read live, never copied."><button className="secondary" onClick={()=>setModal("drive-access")}>Manage</button></SettingRow>
                         {visibleConnectors().map(c=>c.id==="guc"?<GucRow key={c.id+(modal==="guc"?"-open":"")} onManage={()=>setModal("guc")}/>:c.id==="vps"&&desktop?<VpsRow key={c.id+(modal==="vps"?"-open":"")} onManage={()=>setModal("vps")}/>:null)}
-                      </SettingsCard>
+                      </SettingsCard><WebhookKeys/></>
                     ) : settingsTab === "Telegram" ? (
                       desktop ? <TelegramSettings onPairInChat={()=>void pairInChat()} onProactivity={()=>setSettingsTab("Proactivity")}/> : <SettingsCard><p className="muted">Available in the desktop app.</p></SettingsCard>
                     ) : settingsTab === "Linked folders" ? (
@@ -3886,6 +3894,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                   onRename:(f,name)=>renameFile(f.id,name),
                   onDownload:async f=>{try{const blob=await getBlob(f.id);if(blob)download(blob,f.name);else setToast("This file is no longer available on this device.");}catch(e){setToast(cleanError(e)||"This file could not be downloaded. Try again.");}},
                   onDelete:f=>void deleteStoredFile(f).then(done=>{if(done)setToast("File deleted.");}),
+                  onDeleteMany:deleteStoredFiles,
                   onAsk:askAboutFile,
                 }}/>
             ) : (

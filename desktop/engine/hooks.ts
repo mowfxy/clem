@@ -18,7 +18,7 @@ export function serveHooks(o: { port: number; host: string; target: () => Promis
       const url = new URL(req.url || "/", "http://x");
       const m = /^\/hook\/(rt[\w-]{4,40})\/?$/.exec(url.pathname);
       if (!m || req.method !== "POST") return send(404, { error: "Not found" });
-      if (url.searchParams.has("key")) return send(400, { error: "Send the key in an X-Clem-Key header, not in the URL. If this link was shared with its key, make a new key in Clem (Settings → Proactivity → Routines)." });
+      if (url.searchParams.has("key")) return send(400, { error: "Send the key in an X-Clem-Key header, not in the URL. If this link was shared with its key, make a new key in Clem (Settings → Connectors → Webhooks)." });
       if (o.requireHttps && !loopback(req.socket.remoteAddress) && String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase() !== "https")
         return send(403, { error: "Use this webhook over HTTPS." });
       const who = req.socket.remoteAddress || "?", now = Date.now(), hits = (recent.get(who) || []).filter((t) => now - t < 60_000);

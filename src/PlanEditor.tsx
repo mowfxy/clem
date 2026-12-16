@@ -3,6 +3,7 @@ import type { Model, Plan, Subtask } from "../core/types";
 import { validatePlan } from "../core/orchestration";
 import { Icon } from "./Icons";
 import { ModelSelector } from "./ModelSelector";
+import { PlanThread } from "./PlanThread";
 
 /** A Long Task as one quiet card: steps tick off in place, details open on demand. */
 export function PlanEditor({
@@ -40,17 +41,15 @@ export function PlanEditor({
   const active = running && plan.approved;
   const reviewing = !plan.approved && !plan.tasks.some((t) => t.status === "complete");
   const finished = done === plan.tasks.length;
-  const progress = plan.tasks.length ? (done + (plan.tasks.some((t) => t.status === "running") ? 0.5 : 0)) / plan.tasks.length : 0;
   const modelName = (id: string) => models.find((m) => m.id === id)?.name || id.replace(/^claude:/, "Claude ").replace(/^grok:/, "").replace(/^antigravity:/, "");
   return (
     <section className={`plan-card ${reviewing ? "reviewing" : ""} ${active ? "active" : ""} ${finished ? "finished" : ""}`} aria-label="Long task">
       <header className="plan-card-head">
         <Icon name="long" size={17} />
         <strong>Task</strong>
-        <span className="plan-count">{reviewing ? `${plan.tasks.length} steps` : `${done} of ${plan.tasks.length}`}</span>
-        <span className="plan-progress" role="progressbar" aria-label="Task progress" aria-valuemin={0} aria-valuemax={plan.tasks.length} aria-valuenow={done}>
-          <i style={{ width: `${Math.round(progress * 100)}%` }} />
-        </span>
+        {reviewing ? <span className="plan-count">{plan.tasks.length} steps</span> : (
+          <span className="plan-count" role="progressbar" aria-label="Task progress" aria-valuemin={0} aria-valuemax={plan.tasks.length} aria-valuenow={done}>{done} of {plan.tasks.length}</span>
+        )}
       </header>
       <ol className="plan-steps">
         {plan.tasks.map((t, i) => {
@@ -58,7 +57,7 @@ export function PlanEditor({
           return (
             <li key={t.id} className={`plan-step ${t.status} ${expanded ? "open" : ""}`}>
               <div className="plan-step-row" onClick={(e) => { if (!(e.target as HTMLElement).closest(".model-selector,button")) setOpen(expanded ? null : t.id); }}>
-                <span className="plan-check" aria-label={t.status === "complete" ? "Done" : t.status === "running" ? "Working" : t.status === "failed" ? "Stopped" : "Waiting"} />
+                <span className="plan-check" role="img" aria-label={t.status === "complete" ? "Done" : t.status === "running" ? "Working" : t.status === "failed" ? "Stopped" : "Waiting"} />
                 <h3>{t.title}</h3>
                 {reviewing ? (
                   <ModelSelector
@@ -98,6 +97,7 @@ export function PlanEditor({
             </li>
           );
         })}
+        <PlanThread tasks={plan.tasks} active={active} />
       </ol>
       {error && <p className="plan-error" role="alert">{error}</p>}
       {(reviewing || active || !finished || !plan.approved) && (

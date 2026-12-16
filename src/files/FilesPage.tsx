@@ -39,6 +39,8 @@ export type FilesPageActions = {
   onRename: (file: StoredFile, name: string) => void;
   onDownload: (file: StoredFile) => void;
   onDelete: (file: StoredFile) => void;
+  /** Deletes several files after asking once (`all`: every file, the Clear all button); true when they went. */
+  onDeleteMany: (files: StoredFile[], all?: boolean) => Promise<boolean>;
   /** Starts a chat with the file attached, in its subject or project. */
   onAsk: (file: StoredFile) => void;
 };
@@ -86,6 +88,15 @@ export function FilesPage({ files, spaces, folders, actions }: { files: StoredFi
   let room = limit;
   const drawn = groups.map((g) => { const files = g.files.slice(0, Math.max(0, room)); room -= g.files.length; return { label: g.label, total: g.files.length, files }; });
 
+  // Select mode: pressing a file ticks it. Only files the filters show count, so nothing out of sight is deleted.
+  const [selecting, setSelecting] = useState(false), [picked, setPicked] = useState<Set<string>>(new Set());
+  const chosen = selecting ? shown.filter((f) => picked.has(f.id)) : [], allChosen = shown.length > 0 && chosen.length === shown.length;
+  const stopSelecting = () => { setSelecting(false); setPicked(new Set()); };
+  const pick = (f: StoredFile) => setPicked((p) => { const next = new Set(p); if (!next.delete(f.id)) next.add(f.id); return next; });
+  const open = (f: StoredFile) => selecting ? pick(f) : actions.onOpen(f);
+  const removeMany = async (list: StoredFile[], all?: boolean) => { if (await actions.onDeleteMany(list, all)) stopSelecting(); };
+  const tick = (f: StoredFile) => selecting && <input type="checkbox" className="fx-tick" aria-label={`Select ${shownName(f)}`} checked={picked.has(f.id)} onChange={() => pick(f)} />;
+
   const rename = (f: StoredFile, name: string) => { setRenaming(null); actions.onRename(f, f.video && !/\.md$/i.test(name) ? name + ".md" : name); };
   const meta = (f: StoredFile) => <>
     <span className="fx-place">{spaceName(f)}</span>
@@ -104,11 +115,11 @@ export function FilesPage({ files, spaces, folders, actions }: { files: StoredFi
   </div>;
   const name = (f: StoredFile) => renaming === f.id
     ? <RenameField name={shownName(f)} onSave={(n) => rename(f, n)} onCancel={() => setRenaming(null)} />
-    : <button className="fx-name" onClick={() => actions.onOpen(f)} title={shownName(f)}>{shownName(f)}</button>;
+    : <button className="fx-name" onClick={() => open(f)} title={shownName(f)}>{shownName(f)}</button>;
 
   return <div className="page lib files-page">
     <PageHead title="Files" line="Everything you’ve added, kept on this PC.">
-      <button className="lib-btn" onClick={actions.onSaveVideo}><YouTubeLogo size={16} />Save from YouTube</button>
+      <button className="lib-btn fx-youtube" aria-label="Save from YouTube" title="Save from YouTube" onClick={actions.onSaveVideo}><YouTubeLogo size={18} /></button>
       <button className="lib-btn strong" onClick={actions.onUpload}><Icon name="plus" size={16} />Upload</button>
     </PageHead>
     {files.length > 0 && <StorageSummary files={files} />}
@@ -125,7 +136,17 @@ export function FilesPage({ files, spaces, folders, actions }: { files: StoredFi
           <button type="button" className="icon-button" aria-label="List" aria-pressed={view === "list"} onClick={() => setView("list")}><Icon name="list" size={17} /></button>
           <button type="button" className="icon-button" aria-label="Cards" aria-pressed={view === "grid"} onClick={() => setView("grid")}><Icon name="grid" size={17} /></button>
         </span>
+        <span className="fx-views" role="group" aria-label="Manage files">
+          <button type="button" className="icon-button" aria-label="Select files" title="Select files" aria-pressed={selecting} onClick={() => { if (selecting) stopSelecting(); else { setRenaming(null); setSelecting(true); } }}><Icon name="select" size={17} /></button>
+          <button type="button" className="icon-button" aria-label="Clear all files" title="Clear all files" onClick={() => void removeMany(files, true)}><Icon name="trash" size={17} /></button>
+        </span>
       </div>
+      {selecting && <div className="fx-picked" role="toolbar" aria-label="Selected files">
+        <strong role="status">{chosen.length} selected</strong>
+        <button type="button" className="lib-btn" disabled={!shown.length} onClick={() => setPicked(allChosen ? new Set() : new Set(shown.map((f) => f.id)))}>{allChosen ? "Select none" : "Select all"}</button>
+        <button type="button" className="lib-btn" disabled={!chosen.length} onClick={() => void removeMany(chosen)}><Icon name="trash" size={15} />Delete</button>
+        <button type="button" className="lib-btn" onClick={stopSelecting}>Cancel</button>
+      </div>}
       {counts.size > 1 && <div className="files-kinds" role="group" aria-label="Show">
         <button type="button" aria-pressed={shownKind === "all"} onClick={() => setKind("all")}>All<small>{files.length}</small></button>
         {kinds.filter((k) => counts.has(k.id)).map((k) => <button type="button" key={k.id} aria-pressed={shownKind === k.id} onClick={() => setKind(k.id)}>{k.id === "video" && <YouTubeLogo size={13} />}{k.label}<small>{counts.get(k.id)}</small></button>)}
@@ -134,23 +155,23 @@ export function FilesPage({ files, spaces, folders, actions }: { files: StoredFi
       {drawn.filter((g) => g.files.length).map((g) => <section key={g.label || "all"} className="fx-group" aria-label={g.label || "Files"}>
         {g.label && <h2 className="fx-group-title">{g.label}<span>{g.total}</span></h2>}
         {view === "list" ? <div className="fx-list">
-          {g.files.map((f) => <div className={`fx-row${f.video ? " is-video" : ""}`} key={f.id}>
-            <button className="fx-lead" tabIndex={-1} aria-hidden="true" onClick={() => actions.onOpen(f)}>{f.video ? <VideoThumb id={f.video.id} duration={durationLabel(f.video.durationSec)} /> : <FileGlyph file={f} size={32} />}</button>
+          {g.files.map((f) => <div className={`fx-row${f.video ? " is-video" : ""}${selecting && picked.has(f.id) ? " picked" : ""}`} key={f.id}>
+            {tick(f)}<button className="fx-lead" tabIndex={-1} aria-hidden="true" onClick={() => open(f)}>{f.video ? <VideoThumb id={f.video.id} duration={durationLabel(f.video.durationSec)} /> : <FileGlyph file={f} size={32} />}</button>
             <div className="fx-main">{name(f)}<small className="fx-meta">{meta(f)}</small></div>
-            {tools(f)}
+            {!selecting && tools(f)}
           </div>)}
         </div> : <div className="fx-grid">
-          {g.files.map((f) => <article className={`fx-card${f.video ? " is-video" : ""}`} key={f.id}>
-            <button className="fx-cover" onClick={() => actions.onOpen(f)} aria-label={`Open ${shownName(f)}`}>{f.video ? <VideoThumb id={f.video.id} duration={durationLabel(f.video.durationSec)} /> : <FileGlyph file={f} size={46} />}</button>
+          {g.files.map((f) => <article className={`fx-card${f.video ? " is-video" : ""}${selecting && picked.has(f.id) ? " picked" : ""}`} key={f.id}>
+            {tick(f)}<button className="fx-cover" onClick={() => open(f)} aria-label={`${selecting ? "Select" : "Open"} ${shownName(f)}`}>{f.video ? <VideoThumb id={f.video.id} duration={durationLabel(f.video.durationSec)} /> : <FileGlyph file={f} size={46} />}</button>
             <div className="fx-main">{name(f)}<small className="fx-meta">{meta(f)}</small></div>
-            {tools(f)}
+            {!selecting && tools(f)}
           </article>)}
         </div>}
       </section>)}
       {more && <div ref={end} className="fx-more" aria-hidden="true" />}
     </>}
     {!files.length && <EmptyState scene="folder" line="No files yet. Upload a file, or save a YouTube video to ask Clem about.">
-      <button className="lib-btn" onClick={actions.onSaveVideo}><YouTubeLogo size={16} />Save from YouTube</button>
+      <button className="lib-btn fx-youtube" aria-label="Save from YouTube" title="Save from YouTube" onClick={actions.onSaveVideo}><YouTubeLogo size={18} /></button>
       <button className="lib-btn strong" onClick={actions.onUpload}><Icon name="plus" size={16} />Upload files</button>
     </EmptyState>}
   </div>;
