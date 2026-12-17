@@ -94,6 +94,23 @@ test("only the portal locks a mark in: a typed mark is a guess (an if) until the
   assert.equal(computePlan(p, posted({ "Quiz 1": "9 / 10", "Quiz 2": "10 / 10", "Final exam": "50 / 100" })).final, 10 * 0.9 + 10 + 40);
 });
 
+test("a posted mark wins over what was said before it: a what-if, a quiz thought missed; a bonus adds points, not full marks", () => {
+  let p = plan([{ name: "Quizzes", weight: 40, count: 2 }, { name: "Final exam", weight: 60 }]);
+  p = changeItem(p, "", "Quiz 1", { whatIf: 1 }, "you") as GradePlan;
+  p = changeItem(p, "", "Quiz 2", { status: "missed" }, "you") as GradePlan;
+  let r = computePlan(p, posted({ "Quiz 1": "4 / 10", "Quiz 2": "7 / 10" }));
+  near(r.secured, 22, 1e-9);
+  assert.equal(r.withIfs, undefined, "no if is left");
+  assert.equal(r.parts[0].items[0].whatIf, undefined);
+  near(computePlan(p, posted({ "Quiz 1": "4 / 10", "Quiz 2": "7 / 10" }), true).withIfs!.min, 34, 1e-9);
+  assert.equal(computePlan(p, posted({})).parts[0].items[1].state, "missed", "still missed while nothing is posted");
+  p = plan([{ name: "Discussion", weight: 100 }]);
+  const work = { ...posted({ Discussion: "66 / 70" }) };
+  work.work!.entries[0].elements.push({ name: "bonus", grade: "2 / 3.5", professor: "" });
+  r = computePlan(p, work);
+  near(r.final!, (68 / 70) * 100, 1e-6);
+});
+
 test("best 4 of 6 with five full marks: the sixth can't count, and needs are only on what can", () => {
   // MATH 301 as the person has it: quizzes best 2 of 3 (9/10, 11/15, missed), assignments best 4 of 6 (five 2/2),
   // midterm 51.4/100, final 45%.

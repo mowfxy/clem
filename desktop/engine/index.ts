@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import { gucNow, type FileText, type GucNow } from "../../core/guc/ai-tools.ts";
 import { CMS_BUDGET, CMS_FILES, best, bestParts, clipText, score, termsOf } from "../../core/guc/source-check.ts";
 import { cairo, materialFile, type HubFile, type HubOverview } from "../../core/guc/hub.ts";
-import { cmsVodId, urls } from "../../core/guc/parse.ts";
+import { TRANSCRIPT_VERSION, cmsVodId, urls } from "../../core/guc/parse.ts";
 import { AUTH_RETRY_MS, PASSWORD_RECHECK_MS, PASSWORD_SAID } from "../../core/guc/password.ts";
 import { active, cronLines } from "../../core/guc/schedule-rules.ts";
 import { ALL_SUBJECTS, type InboxItem, type SettingsPatch, type SubjectView } from "../../core/guc/settings.ts";
@@ -340,6 +340,8 @@ export class Engine {
     this.busySince = this.clock();
     const prev = await previousSnapshot(this.db, this.owner), now = this.clock();
     const parts = dueParts(prev.seen.lastRead, now, Number(cairo(now).time.slice(0, 2)));
+    // This version reads more of the transcript than the one that read it last: now, not when its turn comes.
+    if (!parts.includes("transcript") && prev.seen.grades && prev.seen.transcript?.read?.v !== TRANSCRIPT_VERSION) parts.push("transcript");
     if (!parts.length) return null;
     const job: Promise<GucStatus> = this.run(undefined, false, undefined, undefined, undefined, parts).finally(() => { if (this.running === job) this.running = undefined; });
     this.running = job;

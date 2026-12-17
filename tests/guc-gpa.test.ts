@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clearGrades, gpaWithIfs, readExpected, readGpaBlock, standingOf } from "../core/guc/gpa.ts";
+import { clearGrades, cumulativeGpa, gpaHours, gpaText, gpaWithIfs, semesterGpa, semesterText, readExpected, readGpaBlock, standingOf } from "../core/guc/gpa.ts";
 import { buildPlan, computePlan, changeItem, type GradePlan, type HubPlan } from "../core/guc/grade-plan.ts";
 import { EMAIL_GUIDE, GUC_GUIDE } from "../core/guc/ai-tools.ts";
 import { gpaMessages, plannerReply } from "../src/guc/planner-ask.ts";
@@ -27,11 +27,38 @@ test("a grade the person says wins over the planner and needs no plan", () => {
 });
 
 test("the GPA with ifs adds only courses with a grade and hours to what is on the transcript", () => {
-  const past = [{ numeric: 2, hours: 10 }, { numeric: null, hours: 5 }], a = standingOf({ grade: "A", hours: 10 }, undefined);
+  const past = [{ name: "Maths", numeric: 2, hours: 10 }, { name: "Physics", numeric: null, hours: 5 }], a = standingOf({ grade: "A", hours: 10 }, undefined);
   assert.deepEqual(gpaWithIfs(past, [a, standingOf({ grade: "F" }, undefined), standingOf({ hours: 4 }, undefined)]), { average: 1.5, hours: 20, courses: 1 });
-  assert.equal(gpaWithIfs(past, [a], 3)!.average, 2, "the portal's own GPA is used when it prints one");
+  assert.equal(gpaWithIfs(past, [a], 3)!.average, 2, "the portal's own GPA stands for the past when the rows don't give it");
   assert.equal(gpaWithIfs([], [a])!.average, 1, "a first semester");
   assert.equal(gpaWithIfs(past, []), undefined);
+});
+
+const row = (name: string, semester: string, hours: number, numeric: number, letter = "") => ({ name, semester, hours, numeric, letter });
+test("a GPA is worked out the way GUC does: half hours for English, 2n for German level n, two decimals", () => {
+  assert.deepEqual([gpaHours({ name: "English for Academic Purposes (A1)", hours: 4 }), gpaHours({ name: "Scientific Methods (A1)", hours: 2 }), gpaHours({ name: "Basic German 1", hours: 4 }), gpaHours({ name: "Basic German III", hours: null }), gpaHours({ name: "Maths", hours: 8 }), gpaHours({ name: "Maths", hours: null })], [2, 1, 2, 6, 8, null]);
+  const winter = [row("Maths", "Winter 2025", 8, 1), row("English for Academic Purposes (A1)", "Winter 2025", 4, 3), row("Basic German 1", "Winter 2025", 4, 2)];
+  const s = semesterGpa(winter)!;
+  assert.equal(s.hours, 12); assert.equal(s.average, 1.5);
+  // A semester's GPA is cut, the cumulative one rounded.
+  assert.deepEqual([1.5078, 2.3, 0.7, 1.13].map(semesterText), ["1.50", "2.30", "0.70", "1.13"]);
+  assert.deepEqual([1.5078, 2.3, 0.7, 1.504].map(gpaText), ["1.51", "2.30", "0.70", "1.50"]);
+});
+
+test("the cumulative GPA: the latest German, an F replaced once passed, same name with other hours kept, FX left out", () => {
+  const rows = [row("Basic German 1", "Winter 2025", 4, 3), row("Maths", "Winter 2025", 8, 5, "F"), row("Chemistry", "Winter 2025", 4, 2), row("Physics", "Winter 2025", 5, 5, "FX"),
+    row("Basic German 2", "Spring 2026", 4, 1), row("Maths", "Summer 2026 Round 1", 8, 3), row("Chemistry", "Summer 2026 Round 1", 2, 1)];
+  const a = cumulativeGpa(rows)!;
+  assert.equal(a.hours, 4 + 4 + 8 + 2); assert.ok(Math.abs(a.average - (4 + 8 + 24 + 2) / 18) < 1e-9); assert.equal(a.exact, true);
+  // The portal's number decides when it fits counting every German level.
+  const every = (4 + 8 + 24 + 2 + 6) / 20, b = cumulativeGpa(rows, every)!;
+  assert.equal(b.hours, 20); assert.equal(b.exact, true);
+  assert.equal(cumulativeGpa(rows, 4)!.exact, false);
+  // German 3 expected: it counts 6 hours without being told, and replaces German 2.
+  const g = gpaWithIfs(rows, [{ ...standingOf({ grade: "A" }, undefined), name: "Basic German 3" }])!;
+  assert.equal(g.hours, 14 + 6); assert.ok(Math.abs(g.average - (8 + 24 + 2 + 6) / 20) < 1e-9);
+  // An F that is only an if replaces nothing but itself counts.
+  assert.equal(gpaWithIfs(rows, [{ ...standingOf({ grade: "F", hours: 6 }, undefined), name: "Circuits" }])!.hours, 24);
 });
 
 test("Clem's block sets, follows, clears, and skips what isn't a course of this term", () => {
