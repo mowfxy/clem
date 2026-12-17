@@ -1,11 +1,11 @@
 // One subject in the GUC hub: its files, announcements, what is coming up, grades, attendance, and who teaches it.
 import { useMemo } from "react";
-import { coursePath, PERIOD_TIMES, weekStart, type CourseView, type HubCourse, type HubGrade, type HubSchedule, type HubTerm } from "../../core/guc/hub";
+import { coursePath, PERIOD_TIMES, weekStart, type CourseView, type HubCourse, type HubSchedule, type HubTerm } from "../../core/guc/hub";
 import { sameCode } from "../../core/guc/codes";
 import type { CoursePerson } from "../../core/guc/people";
 import type { Space, StoredFile } from "../../core/types";
 import { Icon } from "../Icons";
-import { teaches, usePeople } from "./Compose";
+import { teaches, usePeople } from "./ToField";
 import { CourseGrades, freshMarks } from "./CourseGrades";
 import { compose } from "./draft";
 import type { GucActions } from "./GucCards";
@@ -15,11 +15,11 @@ import { useGuc } from "./useGuc";
 const VIEWS: [CourseView, string][] = [["files", "Files"], ["announcements", "Announcements"], ["upcoming", "Coming up"], ["grades", "Grades"], ["attendance", "Attendance"], ["people", "Teachers"]];
 
 export function CoursePage({ course, view, material, go, onOpenFile, onConnect, onToast, actions, subjects }: { course: HubCourse; view: CourseView; material?: string; go: (path: string) => void; onOpenFile: (file: StoredFile) => void; onConnect: () => void; onToast: (message: string) => void; actions?: GucActions; subjects: Space[] }) {
-  const term = useGuc<HubTerm>({ action: "gucTerm" }).data, finals = useGuc<HubGrade[]>({ action: "gucGrades" }).data;
+  const term = useGuc<HubTerm>({ action: "gucTerm" }).data;
   const warning = (term?.attendance || []).find((a) => sameCode(a.code || a.course, course.code))?.warning || 0;
   return <div className="gc">
     <div className="gc-bar">
-      <Segments label={course.code} value={view} options={VIEWS.map(([id, label]) => ({ value: id, label, count: id === "announcements" ? course.unread : id === "grades" ? freshMarks(course, term, finals) : 0, warn: id === "attendance" ? warning : 0 }))} onChange={(v) => go(coursePath(course.key, v))} />
+      <Segments label={course.code} value={view} options={VIEWS.map(([id, label]) => ({ value: id, label, count: id === "announcements" ? course.unread : id === "grades" ? freshMarks(course, term) : 0, warn: id === "attendance" ? warning : 0 }))} onChange={(v) => go(coursePath(course.key, v))} />
       {(view === "files" || course.subjectId) && <div className="guc-course-subject"><CourseSubject course={course} subjects={subjects} actions={actions} onToast={onToast} /></div>}
     </div>
     <div key={course.key + view} className="gc-view">

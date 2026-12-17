@@ -1,15 +1,17 @@
-// An email Clem wrote in a conversation: who it goes to, the subject and the whole text, with Send. Nothing is sent by the
-// card being there; only the person's press sends it, once. Edit opens the same email in the composer.
-import { useEffect, useState, useSyncExternalStore } from "react";
+// An email Clem wrote in a conversation, in a box the person edits in place (who it goes to, the subject, the text) and
+// sends. What they change is saved with the message. Nothing is sent by the card being there; only their press on Send
+// sends it, once.
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { EmailCard } from "../../core/guc/cards";
 import type { CoursePerson, MailPerson } from "../../core/guc/people";
 import type { EditOutcome } from "../../core/types";
 import { Icon } from "../Icons";
-import { editDraft, useDraft, type Draft } from "./draft";
+import type { Recipient } from "./draft";
 import { addressOf, findTo, givenAddress, type Found } from "./mail-to";
 import { gucAsk } from "./useGuc";
 import "./guc.css";
 
+const ToField = lazy(() => import("./ToField").then((m) => ({ default: m.ToField })));
 export type EmailActions = { /** The message and block this card is, so it has one state wherever it is drawn. */ id: string; outcome?: EditOutcome; /** Saves what became of it with the message, and what it now says when that changed. */ mark: (outcome: EditOutcome | undefined, card?: EmailCard) => void; toast: (message: string) => void };
 const clean = (e: unknown) => String((e as Error)?.message || e || "").replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "");
 const UNSURE = "Clem closed before GUC answered. Look in your Sent folder before you send it again.";
@@ -25,47 +27,80 @@ const lookup = (text: string) => { const k = text.trim().toLowerCase(), had = lo
 const start = (said: string): To => { const person = givenAddress(said); return { said, state: person ? "found" : "finding", person, choices: [] }; };
 const written = (p: { name: string; email?: string }) => (!p.email || p.name === p.email ? p.email || p.name : `${p.name} <${p.email}>`);
 
+/** The "To" line's chip for someone; its key is how the card names them. */
+const chip = (t: To): Recipient => (t.person && t.state === "found" ? { key: t.said, name: t.person.name, email: t.person.email } : { key: t.said, name: t.said, missing: t.state !== "finding" });
+
 type To = { said: string; state: "finding" | "found" | "choose" | "none"; person?: MailPerson; choices: (CoursePerson | MailPerson)[] };
 export function EmailCardView({ card, actions }: { card: EmailCard; actions?: EmailActions }) {
-  const id = actions?.id || "", editing = useDraft().card === id && !!id, busy = useSending(id), out = actions?.outcome, sent = out?.status === "applied";
+  const id = actions?.id || "", busy = useSending(id), out = actions?.outcome, sent = out?.status === "applied", editable = !!actions && !sent;
   const [to, setTo] = useState<To[]>(() => card.to.map(start)), [problem, setProblem] = useState("");
   const put = (said: string, change: Partial<To>) => setTo((all) => all.map((t) => (t.said === said ? { ...t, ...change } : t)));
   const names = card.to.join("\n");
   useEffect(() => {
     if (sent) return;
     let gone = false;
-    setTo(card.to.map(start));
+    setTo((had) => card.to.map((said) => had.find((t) => t.said === said && t.state === "found") || start(said)));
     for (const said of card.to) if (!givenAddress(said)) lookup(said).then((f) => { if (!gone) put(said, f.person ? { state: "found", person: f.person } : { state: f.choices.length ? "choose" : "none", choices: f.choices }); }, (e) => { if (!gone) { put(said, { state: "none" }); setProblem(clean(e)); } });
     return () => { gone = true; };
   }, [names, sent]);
+
+  // What is being typed, until the card it is saved to says the same.
+  const [typed, setTyped] = useState<{ subject: string; body: string } | null>(null), text = typed || card;
+  const latest = useRef({ card, actions, typed, sent }); latest.current = { card, actions, typed, sent };
+  /** Saves the email as it now reads with its message; one with no text yet waits (a card always has some). */
+  const save = (change: Partial<EmailCard> = {}) => {
+    const now = latest.current, next: EmailCard = { ...now.card, ...(now.typed || {}), ...change };
+    next.subject = next.subject.trim(); next.body = next.body.trim() || now.card.body;
+    if (!now.actions || now.sent || sending.has(now.actions.id) || JSON.stringify(next) === JSON.stringify(now.card)) return;
+    now.actions.mark(undefined, next);
+  };
+  useEffect(() => { if (!typed) return; const t = setTimeout(save, 600); return () => clearTimeout(t); }, [typed]);
+  useEffect(() => () => save(), []);
+  const write = (change: Partial<{ subject: string; body: string }>) => setTyped({ subject: text.subject, body: text.body, ...change });
+
+  const remember = (said: string, find: Promise<MailPerson | null>) => lookups.set(said.trim().toLowerCase(), find.then((person) => ({ ...(person ? { person } : {}), choices: [] })));
+  const add = (p: CoursePerson | MailPerson) => {
+    const said = "email" in p ? written(p) : p.name;
+    if (to.some((t) => t.said === said || ("email" in p && t.person?.email.toLowerCase() === p.email.toLowerCase()))) return;
+    if (!("email" in p)) remember(said, addressOf(p, gucAsk));
+    setProblem(""); save({ to: [...card.to, said] });
+  };
   const pick = (said: string, p: CoursePerson | MailPerson) => {
     put(said, { state: "finding" });
-    addressOf(p, gucAsk).then((found) => { if (found) lookups.set(said.trim().toLowerCase(), Promise.resolve({ person: found, choices: [] })); put(said, found ? { state: "found", person: found } : { state: "none" }); }, () => put(said, { state: "none" }));
+    addressOf(p, gucAsk).then((found) => { if (found) remember(said, Promise.resolve(found)); put(said, found ? { state: "found", person: found } : { state: "none" }); }, () => put(said, { state: "none" }));
   };
-  const people = to.flatMap((t) => (t.person && t.state === "found" ? [t.person] : [])), ready = !!actions && to.length > 0 && people.length === to.length && !!card.body.trim() && !busy && !editing;
-  const now = (p: { name: string; email?: string }[], d: { subject: string; body: string }): EmailCard => ({ type: "email", to: p.map(written), subject: d.subject.trim(), body: d.body.trim() });
-  const done = (list: { name: string; email?: string }[], d: { subject: string; body: string }) => { actions!.mark({ status: "applied" }, now(list, d)); actions!.toast(list.length === 1 ? `Sent to ${list[0].name}.` : `Sent to ${list.length} people.`); };
+  const people = to.flatMap((t) => (t.person && t.state === "found" ? [t.person] : [])), ready = !!actions && to.length > 0 && people.length === to.length && !!text.body.trim() && !busy;
   const send = async () => {
     if (!ready || sending.has(id)) return;
+    const email: EmailCard = { type: "email", to: people.map(written), subject: text.subject.trim(), body: text.body.trim() };
     set(id, true); setProblem("");
     // Saved before it goes, so a card whose answer never came back doesn't look unsent after a restart.
-    actions!.mark({ status: "failed", error: UNSURE });
-    try { await gucAsk({ action: "gucMailSend", id: crypto.randomUUID(), to: people.map((p) => p.email), subject: card.subject.trim(), body: card.body }); done(people, card); }
-    catch (e) { actions!.mark({ status: "failed", error: clean(e) || "This wasn't sent. Try again." }); }
+    actions!.mark({ status: "failed", error: UNSURE }, email);
+    try {
+      await gucAsk({ action: "gucMailSend", id: crypto.randomUUID(), to: people.map((p) => p.email), subject: email.subject, body: email.body });
+      actions!.mark({ status: "applied" }, email); actions!.toast(people.length === 1 ? `Sent to ${people[0].name}.` : `Sent to ${people.length} people.`);
+    } catch (e) { actions!.mark({ status: "failed", error: clean(e) || "This wasn't sent. Try again." }); }
     finally { set(id, false); }
   };
-  const edit = () => editDraft(id, { to: to.map((t) => t.person && t.state === "found" ? { key: t.person.email.toLowerCase(), name: t.person.name, email: t.person.email } : { key: t.said, name: t.said, missing: true }), subject: card.subject, body: card.body }, { keep: (d: Draft) => actions!.mark(undefined, now(d.to, d)), sent: (d: Draft) => done(d.to, d) });
-  const error = busy || sent ? "" : out?.status === "failed" ? out.error : problem;
-  return <div className="edit-proposal clem-card email-card" aria-busy={busy || undefined} aria-label={`Email: ${card.subject || "no subject"}`} role="group">
+  const asking = to.filter((t) => t.state === "choose"), none = to.find((t) => t.state === "none");
+  const error = busy || sent ? "" : out?.status === "failed" ? out.error : problem || (none ? `GUC lists no address for ${none.said}. Remove them, or type their address.` : "");
+  if (!editable) return <div className="edit-proposal clem-card email-card" aria-label={`Email: ${card.subject || "no subject"}`} role="group">
     <header><Icon name={sent ? "check" : "mail"} size={16} /><div><strong>{sent ? "Email sent" : "Email draft"}</strong></div></header>
     <dl>
-      <dt>To</dt><dd>{to.length ? to.map((t) => <div key={t.said} className={"email-to is-" + t.state}>
-        <span><b>{t.person && t.state === "found" ? t.person.name : t.said}</b>{t.state === "found" ? t.person!.email !== t.person!.name && <small>{t.person!.email}</small> : <small>{t.state === "finding" ? "finding address…" : t.state === "choose" ? "who do you mean?" : "no address found. Add it in Edit"}</small>}</span>
-        {t.state === "choose" && <span className="email-pick">{t.choices.map((p, i) => <button key={i} type="button" onClick={() => pick(t.said, p)} title={"email" in p ? p.email : undefined}>{p.name}</button>)}</span>}
-      </div>) : <small>No one yet. Add someone in Edit</small>}</dd>
+      <dt>To</dt><dd>{card.to.map((said) => { const p = givenAddress(said); return <span key={said}><b>{p?.name || said}</b>{p && p.name !== p.email && <small>{p.email}</small>}</span>; })}</dd>
       <dt>Subject</dt><dd>{card.subject || <small>None</small>}</dd>
     </dl>
     <p className="email-body">{card.body}</p>
-    {!sent && actions && <footer>{error && <p className="email-error" role="alert">{error}</p>}<button type="button" disabled={busy || editing} onClick={edit}>Edit</button><button type="button" className="primary" disabled={!ready} onClick={() => void send()}><Icon name="send" size={14} />{busy ? "Sending…" : "Send"}</button></footer>}
+  </div>;
+  return <div className="edit-proposal clem-card email-card is-open" aria-busy={busy || undefined} aria-label={`Email: ${text.subject || "no subject"}`} role="group">
+    <fieldset disabled={busy}>
+      <Suspense fallback={<div className="email-row"><span>To</span><b>{to.map((t) => chip(t).name).join(", ")}</b></div>}>
+        <ToField to={to.map(chip)} onAdd={add} onChange={(left) => { setProblem(""); save({ to: left.map((r) => r.key) }); }} autoFocus={false} />
+      </Suspense>
+      {asking.map((t) => <div key={t.said} className="email-pick"><span>Which {t.said}?</span>{t.choices.map((p, i) => <button key={i} type="button" onClick={() => pick(t.said, p)} title={"email" in p ? p.email : undefined}>{p.name}</button>)}</div>)}
+      <label className="email-row"><span>Subject</span><input value={text.subject} maxLength={255} onChange={(e) => write({ subject: e.target.value })} onBlur={() => save()} /></label>
+      <textarea className="email-text" aria-label="Message" value={text.body} maxLength={20000} onChange={(e) => write({ body: e.target.value })} onBlur={() => save()} />
+    </fieldset>
+    <footer>{error && <p className="email-error" role="alert">{error}</p>}<button type="button" className="primary" disabled={!ready} onClick={() => void send()}><Icon name="send" size={14} />{busy ? "Sending…" : "Send"}</button></footer>
   </div>;
 }

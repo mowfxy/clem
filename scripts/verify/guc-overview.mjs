@@ -29,6 +29,16 @@ if (snapshot) {
 }
 // Staff as the composer gets them when the portal's list can't be read: the names on the marks. Addresses are made up.
 const people = async () => { const [cs, week, term] = [await engine.courses(), await engine.schedule(weekStart(Date.now())), await engine.term()]; return engine.people.teaching({ courses: cs.filter((c) => c.active).map(({ key, code }) => ({ key, code })), slots: week.slots, coursework: term.coursework }); };
+// This term's plans: a mark or two each, so the transcript's box has something to follow. Invented, on this copy only.
+const term = (await engine.courses()).filter((c) => c.active);
+for (const [i, c] of term.slice(0, 3).entries()) {
+  await engine.saveGradePlan(c.key, { parts: [{ name: "Quizzes", weight: 20, count: 2 }, { name: "Midterm", weight: 30 }, { name: "Final exam", weight: 50 }] }, "clem");
+  await engine.editGradeItem(c.key, "", "Quiz 1", { whatIf: [0.8, 0.9, 0.7][i] }, "clem"); await engine.editGradeItem(c.key, "", "Midterm", { whatIf: [0.78, 0.86, 0.74][i] }, "clem");
+}
+// What the "AI" answers in the transcript's box: follow the planner, with hours for every subject; then one changed freely.
+const gpaBlock = (courses) => "\n\n```gpa\n" + JSON.stringify({ courses }) + "\n```";
+const gpaSync = "Synced the three subjects in your planner. The hours come from the same courses last year; tell me if one is off." + gpaBlock(Object.fromEntries(term.slice(0, 3).map((c, i) => [c.code, { grade: "planner", hours: [4, 5, 6][i] }])));
+const gpaChange = `Set ${term[3].code} to an A-. I don't know its credit hours; how many is it?` + gpaBlock({ [term[3].code]: { grade: "A-" } });
 const sent = []; let failNext = false;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const read = {
@@ -63,13 +73,15 @@ async function open(theme, size) {
   page.on("pageerror", (e) => page.errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource|net::ERR|\[vite\]|WebSocket/.test(m.text())) page.errors.push(m.text().slice(0, 300)); });
   await page.exposeFunction("__guc", async (json) => { const r = JSON.parse(json); try { return JSON.stringify({ ok: (await read[r.action]?.(r)) ?? null }); } catch (e) { return JSON.stringify({ error: e.message }); } });
-  await page.addInitScript(({ theme }) => {
+  await page.addInitScript(({ theme, gpaSync, gpaChange }) => {
+    const chat = new Set(); window.chats = [];
     try { localStorage.setItem("clem-theme", theme); } catch {}
-    window.clemDesktop = { onAuth: () => () => {}, onChat: () => () => {}, onGuc: () => () => {},
-      invoke: async (r) => { if (r.action.startsWith("guc")) { const a = JSON.parse(await window.__guc(JSON.stringify(r))); if (a.error) throw Error(a.error); return a.ok; } return r.action === "folders" ? [] : r.action === "memoryList" ? { enabled: true, records: [] } : r.action === "essentialSync" ? { skills: r.skills, notes: r.notes } : r.action === "providerAccounts" ? { accounts: [], active: null, autoSwitch: false } : {}; } };
-  }, { theme });
+    window.clemDesktop = { onAuth: () => () => {}, onChat: (fn) => { chat.add(fn); return () => chat.delete(fn); }, onGuc: () => () => {},
+      invoke: async (r) => { if (r.action.startsWith("guc")) { const a = JSON.parse(await window.__guc(JSON.stringify(r))); if (a.error) throw Error(a.error); return a.ok; } if (r.action === "chat") { window.chats.push(r); const text = /sync from/i.test(r.messages.at(-1).content) ? gpaSync : gpaChange; setTimeout(() => { for (const fn of chat) { fn({ id: r.id, type: "delta", text }); fn({ id: r.id, type: "done" }); } }, 400); return {}; }
+        return r.action === "folders" ? [] : r.action === "memoryList" ? { enabled: true, records: [] } : r.action === "essentialSync" ? { skills: r.skills, notes: r.notes } : r.action === "providerAccounts" ? { accounts: [], active: null, autoSwitch: false } : {}; } };
+  }, { theme, gpaSync, gpaChange });
   await page.route("**/fixture", (r) => r.fulfill({ contentType: "text/html", body: '<!doctype html><div class="desktop-titlebar"></div><div class="desktop-content"><div id="root"></div></div>' + ["type", "style", "revamp", "production", "popups", "desktop/desktop"].map((f) => `<link rel="stylesheet" href="/src/${f}.css">`).join("") }));
-  await page.route("**/api/**", (r) => { const path = new URL(r.request().url()).pathname; return path.includes("/api/local/") ? r.fallback() : r.fulfill({ json: path.endsWith("auth/session") ? { user: { id: OWNER, email: "sam@example.com" }, auth: true } : path.endsWith("models") ? [] : {} }); });
+  await page.route("**/api/**", (r) => { const path = new URL(r.request().url()).pathname; return path.includes("/api/local/") ? r.fallback() : r.fulfill({ json: path.endsWith("auth/session") ? { user: { id: OWNER, email: "sam@example.com" }, auth: true } : path.endsWith("models") ? [{ id: "claude:test", name: "Test", provider: "claude", connected: true }] : {} }); });
   await mockLocalStorage(page);
   await page.goto(`http://127.0.0.1:${PORT}/fixture`);
   await page.evaluate(async ({ owner, subjects, chats }) => {
@@ -113,13 +125,31 @@ try {
     // Each part of a subject's grades is there, and the transcript has letters for past semesters and this one's subjects.
     for (const c of (await engine.courses()).filter((c) => c.active)) {
       await go(page, `/app/guc/subject/${encodeURIComponent(c.key)}/grades`);
-      check(await page.locator(".cg-main tr").count() === 2 && await page.getByRole("region", { name: "Coursework" }).count() === 1 && await page.locator(".gp-course").count() === 1 && !(await overflow(page)), `${n}: ${c.code} has its midterm, final, coursework and planner`);
+      check(await page.locator(".cg-main tr").count() === 1 && !(await page.getByText("Final grade", { exact: true }).count()) && await page.getByRole("region", { name: "Coursework" }).count() === 1 && await page.locator(".gp-course").count() === 1 && !(await overflow(page)), `${n}: ${c.code} has its midterm, coursework and planner, and no final grade (that's on the transcript)`);
       await shot("grades-" + c.code.replace(" ", ""));
     }
     await go(page, "/app/guc/transcript");
     const letters = await page.locator(".gt-sem td.is-mark").allTextContents(), finals = (await engine.grades()).filter((g) => g.letter);
     check(letters.length === finals.length && letters.every((l) => /^[A-F][+-]?$/.test(l)), `${n}: every final grade shows its letter (${letters.length})`);
     check(await page.locator(".gt-sem td.is-open").count() > 0, `${n}: this semester's subjects wait on the transcript`);
+    // The box: follow the planner, then change anything; the real GPA stays as it is beside it.
+    const real = await page.locator(".gt-total:not(.is-if) strong").innerText(), box = page.getByRole("textbox", { name: "Ask Clem about this term's GPA" });
+    check(await page.locator(".gt-total.is-if").count() === 0 && await box.count() === 1, `${n}: nothing is assumed until the person says so`); await shot("gpa-before");
+    await box.fill("Sync from my grade planner"); await box.press("Enter"); await page.locator(".gt-total.is-if").waitFor();
+    check(await page.locator(".gt-sem td.is-if").count() === 3 && await page.locator(".gt-total:not(.is-if) strong").innerText() === real, `${n}: synced subjects show their if, the real GPA stays`); await page.waitForTimeout(400); await shot("gpa-synced");
+    check(/highest possible/.test(await page.evaluate(() => JSON.stringify(window.chats.at(-1).messages))) && !/```/.test(await page.locator(".gs").innerText()), `${n}: Clem gets the planner's numbers, and its block isn't shown`);
+    await box.fill("I'll get an A- in " + term[3].code); await box.press("Enter"); await page.locator(".gs-note").waitFor(); await page.waitForTimeout(300); await shot("gpa-changed");
+    check(await page.locator(".gt-sem td.is-if").count() === 4 && !(await overflow(page)), `${n}: any subject can be given any grade; one without hours is named, not counted`);
+    await go(page, "/app/guc/schedule"); await go(page, "/app/guc/transcript");
+    check(await page.locator(".gt-sem td.is-if").count() === 4, `${n}: the grades are kept`);
+    await page.getByRole("button", { name: "Clear the grades you expect" }).click();
+    check(await page.locator(".gt-total.is-if").count() === 0 && await page.locator(".gt-total:not(.is-if) strong").innerText() === real, `${n}: the reset clears them`);
+    // The side stays exactly where it is while the page scrolls.
+    await go(page, "/app/guc/announcements"); await page.setViewportSize({ width: 1440, height: 480 }); await page.waitForTimeout(400);
+    const place = () => page.locator(".gh-side").evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, inside: r.bottom <= innerHeight }; }), at0 = await place();
+    const tops = await page.evaluate(async () => { let e = document.querySelector(".gh"); while (e && !(/(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 100)) e = e.parentElement; const out = []; for (const y of [5, 15, 30, 60, 100]) { e.scrollTop = y; await new Promise(requestAnimationFrame); out.push([e.scrollTop, document.querySelector(".gh-side").getBoundingClientRect().top]); } return out; });
+    check(tops.at(-1)[0] === 100 && tops.every(([, y]) => Math.abs(y - at0.top) < 0.6) && at0.inside, `${n}: the side doesn't move when the page scrolls, and fits a short window ${JSON.stringify(tops)}`); await shot("side-scrolled");
+    await page.setViewportSize({ width: 1440, height: 900 }); await go(page, "/app/guc/transcript");
     // Find
     await page.getByRole("combobox", { name: "Find in GUC" }).fill("trans"); await page.waitForTimeout(600); await shot("find");
     await page.keyboard.press("Enter");
@@ -158,20 +188,23 @@ try {
     // An email Clem drafted in the main thread: read there, its address found, sent by the press on Send and only then.
     await go(page, "/app"); await page.locator(".sidebar").getByRole("button", { name: "Clem", exact: true }).first().click().catch(() => {});
     const card = page.locator(".email-card").last();
-    await card.waitFor({ timeout: 8000 }); await card.locator(".is-found").first().waitFor();
+    await card.waitFor({ timeout: 8000 }); await card.locator(".gm-chip small", { hasText: "@example.com" }).first().waitFor();
     await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(500); await shot("thread-draft");
     check(sent.length === 0 && /@example\.com/.test(await card.innerText()), `${n}: the draft shows who it goes to and sends nothing by itself`);
     const unsure = page.locator(".email-card").first();
     check(await unsure.getByRole("button", { name: "Send" }).isDisabled(), `${n}: an email with no address can't be sent`);
-    await card.getByRole("button", { name: "Edit" }).click();
-    await page.locator(".gm-body").fill("Hello,\n\nCould we meet on Sunday instead?\n\nSam"); await page.waitForTimeout(400); await shot("thread-edit");
-    check(await card.getByRole("button", { name: "Send" }).isDisabled(), `${n}: the card can't send its old text while it is being edited`);
-    await page.getByRole("button", { name: "Close and keep the changes" }).click();
-    check(/Could we meet on Sunday instead/.test(await card.innerText()) && !/another/.test(await card.locator(".email-body").innerText()), `${n}: the card shows the email as it was changed`);
+    // Changed in its own box: the text, the subject, someone added and taken out again.
+    const text = card.getByRole("textbox", { name: "Message" }), subject = card.getByRole("textbox", { name: "Subject" }), who = card.getByRole("combobox");
+    await text.fill("Hello,\n\nCould we meet on Sunday instead?\n\nSam"); await subject.fill("Meeting on Sunday");
+    await who.fill("nour@example.com"); await page.waitForTimeout(500); await shot("thread-to"); await who.press("Enter");
+    await card.locator(".gm-chip").nth(1).waitFor(); check(await card.locator(".gm-chip").count() === 2 && /Sunday instead/.test(await text.inputValue()), `${n}: someone can be added without losing the text`);
+    await card.getByRole("button", { name: "Remove nour@example.com" }).click(); await page.waitForTimeout(900); await shot("thread-edit");
+    check(await card.locator(".gm-chip").count() === 1 && await subject.inputValue() === "Meeting on Sunday", `${n}: and taken out again`);
+    check(await page.evaluate(async () => { const s = await import("/src/store.ts"); for (let i = 0; i < 20; i++) { if (JSON.stringify(await s.loadState()).includes("Sunday instead")) return true; await new Promise((r) => setTimeout(r, 250)); } return false; }), `${n}: what was typed is kept with the message`);
     failNext = true; await card.getByRole("button", { name: "Send" }).click(); await card.locator(".email-error").waitFor();
     check(sent.length === 0, `${n}: a send that fails says so and can be tried again`); await shot("thread-failed"); const left = (await card.boundingBox()).x;
     await card.getByRole("button", { name: "Send" }).dblclick(); await page.locator(".email-card", { hasText: "Email sent" }).waitFor();
-    check(sent.length === 1 && sent[0].to[0].endsWith("@example.com") && /Sunday instead/.test(sent[0].body), `${n}: Send in the thread sends what the card shows, once`); await page.waitForTimeout(900); await shot("thread-sent");
+    check(sent.length === 1 && sent[0].to[0].endsWith("@example.com") && /Sunday instead/.test(sent[0].body) && sent[0].subject === "Meeting on Sunday", `${n}: Send in the thread sends what the card shows, once`); await page.waitForTimeout(900); await shot("thread-sent");
     check(Math.abs((await card.boundingBox()).x - left) < 2, `${n}: a double press on Send opens nothing else`);
     check(await page.evaluate(async () => { const s = await import("/src/store.ts"); for (let i = 0; i < 20; i++) { const x = await s.loadState(); if (JSON.stringify(x).includes('"status":"applied"')) return true; await new Promise((r) => setTimeout(r, 250)); } return false; }), `${n}: sent is kept with the message`);
     sent.length = 0;
