@@ -132,6 +132,16 @@ export function totalWith(parts: FilledPart[], open: (i: Filled) => number, ifs 
   return weight ? (sum / weight) * 100 : 0;
 }
 
+/** Where a course is heading: posted marks, guesses and what-ifs as they are, and the rest like the work so far (its own
+ *  part's average, else the whole course's). Never the highest possible. Undefined with nothing to go by. */
+export function headingFor(r: PlanResult): { total: number; open: boolean } | undefined {
+  const known = r.parts.map((p) => ({ p, share: partShare({ ...p, items: p.items.filter((i) => !isFree(i)) }, () => 0, true) })).filter((x): x is { p: PlanResult["parts"][number]; share: number } => x.share !== null && x.p.weight > 0);
+  const weight = known.reduce((n, x) => n + x.p.weight, 0);
+  if (!weight) return undefined;
+  const all = known.reduce((n, x) => n + x.share * x.p.weight, 0) / weight, of = new Map<Filled, number>(known.flatMap((x) => x.p.items.map((i) => [i, x.share] as const)));
+  return { total: totalWith(r.parts, (i) => of.get(i) ?? all, true), open: r.open.length > 0 };
+}
+
 export type Need = { letter: Letter; min: number; points: number; /** Share of full marks the open work needs (0–1); "secured" or "out of reach" instead. */ need: number | "secured" | "out of reach" };
 export type PlanResult = {
   parts: (FilledPart & { /** The part's share so far, from marked items only (null: none yet). */ sofar: number | null })[];

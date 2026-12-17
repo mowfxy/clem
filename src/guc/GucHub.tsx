@@ -104,7 +104,7 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
   const term = useGuc<HubTerm>(connected ? { action: "gucTerm" } : null).data, finals = useGuc<HubGrade[]>(connected ? { action: "gucGrades" } : null).data;
   const warningOf = (c: HubCourse) => (term?.attendance || []).find((a) => sameCode(a.code || a.course, c.code))?.warning || 0;
   // A link without a subject opens the one it is most likely about: the worst warning, the newest mark, else the last one.
-  const likely = () => (route.tab === "attendance" ? [...list].sort((a, b) => warningOf(b) - warningOf(a)).find(warningOf) : route.tab === "grades" ? list.find((c) => freshMarks(c, term, finals)) : undefined)
+  const likely = () => (route.tab === "attendance" ? [...list].sort((a, b) => warningOf(b) - warningOf(a)).find(warningOf) : route.tab === "grades" ? list.find((c) => freshMarks(c, term)) : undefined)
     || list.find((c) => c.key === lastCourse) || list.find((c) => c.materials) || list[0];
   const course = at && (at.key ? findCourse(courses.data || [], at.key) : likely());
   useEffect(() => { if (course) lastCourse = course.key; }, [course?.key]);
@@ -131,13 +131,14 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
   const warm = (c: HubCourse) => gucPrefetch({ action: "gucMaterials", courseId: c.key });
   /** What a subject has for the person: an attendance warning, else news (announcements or marks not seen yet). */
   const dot = (c: HubCourse) => {
-    const w = warningOf(c), marks = freshMarks(c, term, finals), news = [c.unread && `${c.unread} unread`, marks && `${marks} new mark${marks === 1 ? "" : "s"}`].filter(Boolean).join(", ");
+    const w = warningOf(c), marks = freshMarks(c, term), news = [c.unread && `${c.unread} unread`, marks && `${marks} new mark${marks === 1 ? "" : "s"}`].filter(Boolean).join(", ");
     return <>{news && <span className="guc-dot" role="img" aria-label={news} title={news} />}{w > 0 && <span className="guc-count is-warn" role="img" aria-label={w >= 3 ? "Last attendance warning" : `Attendance warning ${w}`} title={w >= 3 ? "Last attendance warning" : `Attendance warning ${w}`}>{w >= 3 ? "!" : w}</span>}</>;
   };
 
   return <div className="page lib guc-hub gh">
     <nav className="gh-side" aria-label="GUC">
       <HubFind pages={PAGES} courses={list} go={go} onOpenFile={onOpenFile} />
+      <div className="gh-nav">
       {PAGES.map((p) => <button key={p.tab} type="button" className={here === p.tab ? "active" : ""} aria-current={here === p.tab ? "page" : undefined} onClick={() => go(hubPath(p.tab))} onPointerEnter={() => prefetchTab(p.tab)} onFocus={() => prefetchTab(p.tab)}>
         <Icon name={p.icon} size={17} /><span>{p.label}</span>{badge(p.tab)}
       </button>)}
@@ -145,6 +146,7 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
       {list.map((c) => <button key={c.key} type="button" className={`gh-course${course?.key === c.key ? " active" : ""}`} aria-current={course?.key === c.key ? "page" : undefined} title={c.name} onClick={() => toCourse(c.key)} onPointerEnter={() => warm(c)} onFocus={() => warm(c)}>
         <span><b>{c.code || c.name}</b><small>{c.name}</small></span>{dot(c)}
       </button>)}
+      </div>
     </nav>
     <div className="gh-main">
       <header className="gh-head">
@@ -168,7 +170,7 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
           : here === "overview" ? <Overview go={go} onConnect={onConnect} />
           : here === "schedule" ? <Schedule week={route.id} go={go} onConnect={onConnect} />
           : here === "announcements" ? <Announcements focus={route.id} onConnect={onConnect} />
-          : here === "transcript" ? <Transcript onConnect={onConnect} onCourse={(key) => go(coursePath(key, "grades"))} />
+          : here === "transcript" ? <Transcript onConnect={onConnect} onCourse={(key) => go(coursePath(key, "grades"))} actions={actions} />
           : here === "mail" ? <Mail onConnect={onConnect} onOpenFile={onOpenFile} onToast={onToast} />
           : <Deadlines focus={route.tab === "deadlines" ? route.id : undefined} onConnect={onConnect} />}
       </PanelGuard></section>

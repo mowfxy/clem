@@ -133,10 +133,10 @@ async function unseenGradeEvents(db: Db, owner: string, of: { courseKey?: string
     latest(db, owner),
   ]);
   const seen = new Set(row?.seen?.gradesSeen || []);
-  return events.map((e) => e.event_key).filter((k) => !seen.has(k) && (!of.transcript || k.startsWith("grade:")));
+  return events.map((e) => e.event_key).filter((k) => !seen.has(k) && (of.transcript ? k.startsWith("grade:") : !of.courseKey || !k.startsWith("grade:")));
 }
-/** The person looked at grades: the ones new until now stop showing as new; with `of`, only that course's, or only the
- *  transcript's. Kept in the latest snapshot's `seen`, which each sync carries forward. */
+/** The person looked at grades: the ones new until now stop showing as new; with `of`, only that course's marks, or only the
+ *  transcript's final grades (a course's page doesn't show those). Kept in the latest snapshot's `seen`, which each sync carries forward. */
 export const KEEP_GRADES_SEEN = 500;
 export async function markGradesSeen(db: Db, owner: string, of?: { courseKey?: string; transcript?: boolean }) {
   const unseen = await unseenGradeEvents(db, owner, of);

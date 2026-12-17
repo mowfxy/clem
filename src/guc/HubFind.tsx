@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { coursePath, hubPath, weekLabel, type HubCourse, type HubHit, type HubTab } from "../../core/guc/hub";
 import type { StoredFile } from "../../core/types";
 import { Icon } from "../Icons";
-import { teaches, usePeople } from "./Compose";
+import { teaches, usePeople } from "./ToField";
 import { compose } from "./draft";
 import { findPeople, matches } from "./people-match";
 import { useGuc } from "./useGuc";
