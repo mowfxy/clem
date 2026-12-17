@@ -299,3 +299,18 @@ test("a sync that hangs doesn't stop GUC being read: after STUCK_MS the next pul
     assert.ok(logs.some((l) => /a sync has been running for \d+ min/.test(l)), logs.join("\n"));
   } finally { await engine.close(); }
 });
+
+test("after an update that reads more of the transcript, the next pulse reads the years already read again", async () => {
+  const guc = fakeGuc(site()), engine = await Engine.open("owner-reread", host(), { http: guc.http, sleep: noWait, memory: true, jobs: false, clock: FIXED });
+  try {
+    await engine.connect("student.name", "secret");
+    await engine.sync(); await engine.sync();
+    const had = (await engine.term()).gpa;
+    assert.ok(had, "the GPAs were read");
+    await engine.db.query(`update guc_snapshots set data = data - 'gpa', seen = seen #- '{transcript,read}'`);
+    for (let i = 0; i < 4; i++) await engine.pulse();
+    assert.deepEqual((await engine.term()).gpa, had);
+    guc.log.length = 0; await engine.pulse();
+    assert.ok(!guc.log.some((r) => r.url === urls.transcript), "then back to its own pace");
+  } finally { await engine.close(); }
+});

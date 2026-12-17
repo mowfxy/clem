@@ -316,7 +316,8 @@ async function planner(ctx: GucToolContext, a: Record<string, any>, course?: Res
     }
     try { await e.editGradeItem(course.courseKey, a.part || "", a.item, change, "clem"); }
     catch (err) { return { error: (err as Error).message } as { error: string }; }
-    did += ` Updated ${a.item} in ${course.code}.`;
+    const now = (await e.gradePlans(course.courseKey))[0]?.result?.parts.flatMap((p) => p.items).find((i) => i.id === a.item || sameAssessment(i.name, a.item));
+    did += typeof a.whatIf === "number" && now?.state === "graded" ? ` ${a.item} is already marked on the portal, so the real mark counts and this what-if changes nothing: use "suppose" to compare it.` : ` Updated ${a.item} in ${course.code}.`;
   }
   if (course && a.clearWhatIfs) {
     const n = await e.clearWhatIfs(course.courseKey, "clem");
@@ -343,7 +344,10 @@ async function planner(ctx: GucToolContext, a: Record<string, any>, course?: Res
       const next = changeItem(plan, "", name, { whatIf: x }, "clem");
       if ("error" in next) unknown.push(name); else plan = next;
     }
-    const r = computePlan(plan, portalFor(v.code, term));
+    // What-ifs saved on marks that are out since are no part of the scenario; only what was asked stands in for a real mark.
+    const asked = new Set(Object.keys(a.suppose));
+    const scenario = { ...plan, parts: plan.parts.map((p, pi) => ({ ...p, items: p.items.map((i, k) => { const posted = v.result!.parts[pi]?.items[k]?.state === "graded"; if (!posted || i.whatIf === undefined || [...asked].some((n) => i.id === n || sameAssessment(i.name, n))) return i; const { whatIf: _w, ...rest } = i; return rest; }) })) };
+    const r = computePlan(scenario, portalFor(v.code, term), true);
     return `Supposing ${Object.entries(a.suppose).map(([k, x]) => `${k} = ${typeof x === "number" ? x + "%" : x}`).join(", ")} (not saved):\n` + planText(plan, r, link("grades", v.courseKey)) + (unknown.length ? `\nNot in the plan (left out): ${unknown.join(", ")}.` : "");
   });
   return (did ? did.trim() + " Tell the person what changed in a sentence.\n" : "") + out.join("\n\n");

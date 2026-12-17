@@ -53,8 +53,13 @@ test("the AI reads a subject's final grade by name, what isn't out, and the GPA 
   assert.match(one, /Mathematics III: B\+ \(1\.7\)/);
   assert.doesNotMatch(one, /Maths|GPA/);
   const all = gradesText([row("Mathematics III"), row("Maths", "Winter 2025", "A-")], undefined, term, hub);
-  assert.match(all, /Not out yet: PHYSP 301, PHYST 301, CPS 402\nGPA worked out from these grades: 1\.70 over 16 hours/);
+  assert.match(all, /Not out yet: PHYSP 301, PHYST 301, CPS 402\nGPA worked out from these grades: 1\.70 over 16 counted hours/);
   assert.match(gradesText([row("Maths")], undefined, { ...term, gpa: { semesters: {}, cumulative: 2.14 } }, hub), /GPA on the transcript: 2\.14$/);
+});
+
+test("the overall GPA is read from its own field, whatever the label says", () => {
+  assert.deepEqual(parseTranscriptGpa(`<span>CGPA</span><span id="ContentPlaceHolderright_ContentPlaceHoldercontent_cmGpaLbl"> 1.5078 </span>`), { semesters: {}, cumulative: 1.5078 });
+  assert.deepEqual(parseTranscriptGpa(`<span id="x_cmGpaLbl">0.00</span>`), { semesters: {} }, "a year without grades prints none");
 });
 
 test("the GPA is read only where the page prints one", () => {

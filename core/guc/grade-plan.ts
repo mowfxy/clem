@@ -82,18 +82,22 @@ const MIDTERM = /mid[\s-]?term/i;
 export type Filled = PlanItem & { state: ItemStatus; source?: "portal" | "typed"; counts?: boolean };
 export type FilledPart = Omit<PlanPart, "items"> & { items: Filled[] };
 export function fillItem(item: PlanItem, portal: { work?: GucCoursework; midterm?: GucMidterm; isMidterm: boolean }): Filled {
-  if (item.status === "missed" || item.status === "excused") return { ...item, state: item.status };
+  if (item.status === "excused") return { ...item, state: "excused" };
   const want = item.portal || item.name;
   const entry = portal.work?.entries.find((e) => sameAssessment(e.name, want)) || portal.work?.entries.find((e) => e.elements.length === 1 && sameAssessment(e.elements[0].name, want));
-  const marks = (entry?.elements || []).map((x) => readMark(x.grade)).filter((m): m is NonNullable<typeof m> => !!m);
+  // A bonus adds its points and no full marks ("66 / 70" with a bonus of 2 / 3.5 is 68 / 70); it isn't waited for.
+  const elements = entry?.elements || [], extra = elements.filter((x) => /\bbonus\b/i.test(x.name)), main = elements.filter((x) => !extra.includes(x));
+  const marks = (main.length ? main : elements).map((x) => readMark(x.grade)).filter((m): m is NonNullable<typeof m> => !!m);
+  const bonus = main.length ? extra.reduce((n, x) => n + (readMark(x.grade)?.score ?? 0), 0) : 0;
   const portalOutOf = marks.reduce((n, m) => n + (m.outOf || 0), 0) || undefined;
   if (portal.midterm && (portal.isMidterm || MIDTERM.test(want))) {
     const m = readMark(portal.midterm.grade);
     if (m?.score !== undefined) return { ...item, score: m.score, outOf: m.outOf, state: "graded", source: "portal" };
   }
   if (entry && portalOutOf) {
-    if (marks.length && marks.every((m) => m.score !== undefined)) return { ...item, score: marks.reduce((n, m) => n + m.score!, 0), outOf: portalOutOf, state: "graded", source: "portal" };
+    if (marks.length && marks.every((m) => m.score !== undefined)) return { ...item, score: marks.reduce((n, m) => n + m.score!, bonus), outOf: portalOutOf, state: "graded", source: "portal" };
   }
+  if (item.status === "missed") return { ...item, state: "missed" };
   // Not posted: a typed mark is a guess, with the portal's full marks ("/ 10") when it has none of its own.
   const outOf = item.outOf ?? portalOutOf;
   return { ...item, ...(outOf ? { outOf } : {}), state: "pending", ...(item.score !== undefined ? { source: "typed" as const } : {}) };
@@ -165,11 +169,14 @@ export type PlanResult = {
   unlinked: string[];
 };
 
-/** Everything the planner shows for one course. `portal`: this course's coursework and midterm from the portal. */
-export function computePlan(plan: Pick<GradePlan, "parts">, portal: { work?: GucCoursework; midterm?: GucMidterm } = {}): PlanResult {
+/** A what-if was for a mark that wasn't out: once the portal posts it, the real mark is the one that counts. */
+const real = (i: Filled): Filled => { if (i.state !== "graded" || i.whatIf === undefined) return i; const { whatIf: _w, ...rest } = i; return rest; };
+/** Everything the planner shows for one course. `portal`: this course's coursework and midterm from the portal.
+ *  `suppose`: working out a scenario, where a what-if stands in for a posted mark too. */
+export function computePlan(plan: Pick<GradePlan, "parts">, portal: { work?: GucCoursework; midterm?: GucMidterm } = {}, suppose = false): PlanResult {
   const filled = plan.parts.map((p) => {
     const isMid = MIDTERM.test(p.name) && p.items.length === 1;
-    return { ...p, items: p.items.map((i) => fillItem(i, { ...portal, isMidterm: isMid })) };
+    return { ...p, items: p.items.map((i) => { const f = fillItem(i, { ...portal, isMidterm: isMid }); return suppose ? f : real(f); }) };
   });
   return resultOf(filled, unlinkedMarks(plan, portal));
 }
@@ -219,7 +226,7 @@ export function upToDate(view: HubPlan): HubPlan {
   try {
     const parts = r.parts as FilledPart[] | undefined;
     if (!Array.isArray(parts) || !parts.length || parts.some((p) => !p || typeof p.weight !== "number" || !Array.isArray(p.items) || !p.items.length || p.items.some((i) => !i || typeof i.state !== "string"))) throw Error("unreadable");
-    const clean: FilledPart[] = parts.map(({ sofar: _sofar, ...p }: FilledPart & { sofar?: unknown }) => ({ ...p, items: p.items.map(({ counts: _counts, ...i }) => i) }));
+    const clean: FilledPart[] = parts.map(({ sofar: _sofar, ...p }: FilledPart & { sofar?: unknown }) => ({ ...p, items: p.items.map(({ counts: _counts, ...i }) => real(i)) }));
     return { ...view, result: resultOf(clean, Array.isArray(r.unlinked) ? r.unlinked.filter((x) => typeof x === "string") : []) };
   } catch {
     try { return { ...view, result: view.plan ? computePlan(view.plan) : null }; } catch { return { ...view, result: null }; }

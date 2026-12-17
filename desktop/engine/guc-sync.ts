@@ -12,7 +12,7 @@ import { slotCourse } from "../../core/guc/match.ts";
 import { stableId } from "../../core/guc/parse.ts";
 import { parseModelJson } from "../../core/model-json.ts";
 import { sameCode } from "../../core/guc/codes.ts";
-import { ANNOUNCEMENT_VERSION, SiteChanged, attendanceOptions, courseworkOptions, formFields, nextTranscriptYear, parseAbsenceReport, parseCourseAttendance, parseCourseList, parseCoursePage, parseCoursework, parseExamSeats, parseMidterms, parseSchedule, parseTranscript, parseTranscriptGpa, portalBounce, portalUrls, postbackForm, reportOnly, studyYear, transcriptYears, urls } from "../../core/guc/parse.ts";
+import { ANNOUNCEMENT_VERSION, TRANSCRIPT_VERSION, SiteChanged, attendanceOptions, courseworkOptions, formFields, nextTranscriptYear, parseAbsenceReport, parseCourseAttendance, parseCourseList, parseCoursePage, parseCoursework, parseExamSeats, parseMidterms, parseSchedule, parseTranscript, parseTranscriptGpa, portalBounce, portalUrls, postbackForm, reportOnly, studyYear, transcriptYears, urls } from "../../core/guc/parse.ts";
 import { readMail } from "./guc-mail.ts";
 import { withOpened } from "./guc-read.ts";
 import { emptySnapshot, type GucCourse, type GucDeadline, type GucEvent, type GucProgress, type GucSnapshot, type GucSyncStats } from "../../core/guc/types.ts";
@@ -178,25 +178,30 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
       if (page.unavailable) return undefined;
       const years = transcriptYears(page.body);
       const before = sameJson([next.grades, next.gpa]);
-      const readGpa = (html: string) => { const g = parseTranscriptGpa(html), was = next.gpa; if (g.cumulative || Object.keys(g.semesters).length) next.gpa = { ...was, ...g, semesters: { ...was?.semesters, ...g.semesters } }; };
+      // `newest`: no later year has grades; an older year's page never replaces the cumulative GPA.
+      const readGpa = (html: string, newest = true) => {
+        const { cumulative, semesters } = parseTranscriptGpa(html), was = next.gpa, all = (newest ? cumulative : undefined) ?? was?.cumulative;
+        if (all || Object.keys(semesters).length) next.gpa = { semesters: { ...was?.semesters, ...semesters }, ...(all ? { cumulative: all } : {}) };
+      };
       if (!years) { next.grades = parseTranscript(page.body); readGpa(page.body); return sameJson([next.grades, next.gpa]) !== before; }
-      const pick = nextTranscriptYear(years.options, seen.transcript, now);
+      const readYears = seen.transcript?.read?.v === TRANSCRIPT_VERSION ? seen.transcript.read.years : [];
+      const pick = nextTranscriptYear(years.options, { at: Object.fromEntries(Object.entries(seen.transcript?.at || {}).filter(([y]) => readYears.includes(y))), end: seen.transcript?.end }, now);
       if (!pick) return false;
       const { year } = pick;
       if (year.text !== years.options.find((o) => o.selected)?.text) page = await client.page(page.url, {}, { method: "POST", form: { ...formFields(page.body), [years.field]: year.value, __EVENTTARGET: years.field, __EVENTARGUMENT: "" } });
       if (page.unavailable) return undefined;
       const grades = parseTranscript(page.body, year.text);
-      const state: NonNullable<Seen["transcript"]> = { at: { ...seen.transcript?.at, [year.text]: Date.now() }, ...(seen.transcript?.end ? { end: seen.transcript.end } : {}) };
+      const state: NonNullable<Seen["transcript"]> = { at: { ...seen.transcript?.at, [year.text]: Date.now() }, read: { v: TRANSCRIPT_VERSION, years: [...new Set([...readYears, year.text])] }, ...(seen.transcript?.end ? { end: seen.transcript.end } : {}) };
       // A past year with no grades is before the student started (GUC still shows it empty semester tables): no older
       // year is read.
       if (!grades.length && Number(/20\d{2}/.exec(year.text)?.[0]) < studyYear(now)) { state.end = year.text; transcriptMore = false; }
       else transcriptMore = pick.more;
       seen.transcript = state;
-      readGpa(page.body);
+      readGpa(page.body, !next.grades.some((g) => (g.year || "") > year.text));
       // Grades read before years were tracked (no year) are replaced as the years come in.
       next.grades = [...next.grades.filter((g) => g.year && g.year !== year.text), ...grades];
       return sameJson([next.grades, next.gpa]) !== before;
-    }, () => { seen.grades = true; if (!transcriptMore) readAt("transcript"); });
+    }, () => { seen.grades = true; if (seen.transcript?.read?.v !== TRANSCRIPT_VERSION) seen.transcript = { at: {}, ...seen.transcript, read: { v: TRANSCRIPT_VERSION, years: [] } }; if (!transcriptMore) readAt("transcript"); });
     if (o.mail !== false && want("mail")) {
       say("mail", 0, 1, "Checking your GUC mail…");
       // Mail is its own server: anything but no connection there (even a refused sign-in) is skipped, not a reason to

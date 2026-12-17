@@ -348,7 +348,7 @@ export function parseTranscript(html: string, year?: string): GucGrade[] {
       const title = cells[name] || "";
       const courseCode = normCode(code >= 0 ? cells[code] || "" : title) || (code >= 0 ? cells[code] || "" : "");
       if (!title) return;
-      const n = Number.parseFloat(cells[numeric] ?? ""), h = Number.parseInt(cells[hours] ?? "");
+      const n = Number.parseFloat((cells[numeric] ?? "").replace(",", ".")), h = Number.parseFloat((cells[hours] ?? "").replace(",", "."));
       grades.push({ id: stableId(label + "|" + (courseCode || title)), semester: label, code: courseCode, name: title, hours: Number.isFinite(h) ? h : null, numeric: Number.isFinite(n) ? n : null, letter: letter >= 0 ? cells[letter] || "" : "", ...(year ? { year } : {}) });
     });
   });
@@ -359,13 +359,15 @@ export function parseTranscript(html: string, year?: string): GucGrade[] {
 /** The GPAs the transcript page prints: each semester's, in the row under its courses, and the overall one if it is there. */
 export function parseTranscriptGpa(html: string): GucGpa {
   const $ = cheerio.load(html), out: GucGpa = { semesters: {} };
-  const gpa = (text: string, name: string) => { const m = new RegExp(name + String.raw`\s*gpa[^\d]{0,40}(\d(?:\.\d{1,3})?)(?![\d.])`, "i").exec(text); return m && Number(m[1]) > 0 && Number(m[1]) <= 6 ? Number(m[1]) : undefined; };
+  const valid = (n: number) => (n > 0 && n <= 6 ? n : undefined);
+  const gpa = (text: string, name: string) => valid(Number(new RegExp(name + String.raw`\s*gpa[^\d]{0,40}(\d(?:\.\d+)?)(?![\d.])`, "i").exec(text)?.[1]));
   $("table").each((_, t) => {
     if ($(t).find("table").length) return;
     const rows = $(t).find("tr"), label = oneLine(rows.first().find("strong").first().text());
     rows.each((_, r) => { const n = gpa($(r).children("td,th").toArray().map((c) => oneLine($(c).text())).join(" "), "semester"); if (n && label) out.semesters[label] = n; });
   });
-  const all = gpa(oneLine($("body").text()), "cumulative");
+  // The overall one has its own field (…_cmGpaLbl), whatever the words around it; the words are the fallback.
+  const all = valid(Number(/\d(?:\.\d+)?(?![\d.])/.exec(oneLine($("[id*=cmGpaLbl]").first().text()).replace(",", "."))?.[0])) ?? gpa(oneLine($("body").text()), "cumm?ulative");
   return { ...out, ...(all ? { cumulative: all } : {}) };
 }
 
@@ -376,6 +378,9 @@ export function formFields(html: string) {
   $("select").each((_, el) => { const n = $(el).attr("name"); if (n) fields[n] = $(el).find("option[selected]").attr("value") ?? $(el).find("option").first().attr("value") ?? ""; });
   return fields;
 }
+
+/** How the transcript is read; raised when it reads something new, so the years already read are read again. */
+export const TRANSCRIPT_VERSION = 2;
 
 /** The transcript's study-year dropdown: its field name and the newest year's option. */
 export function transcriptYears(html: string) {

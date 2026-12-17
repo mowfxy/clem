@@ -33,7 +33,8 @@ export function turnChanges(before: GradePlan | null | undefined, after: HubPlan
     const filled = after.result!.parts.find((x) => x.id === p.id);
     const items = p.items.flatMap((i) => {
       const old = was.get(`${p.id}/${i.id}`), now = stateOf(i), f = filled?.items.find((x) => x.id === i.id);
-      return old && f && !same(old, now) ? [{ id: i.id, name: i.name, mark: markOf(f), was: old, now }] : [];
+      // A mark the portal has posted stays as it is, whatever was set on it.
+      return old && f && f.state !== "graded" && !same(old, now) ? [{ id: i.id, name: i.name, mark: markOf(f), was: old, now }] : [];
     });
     return items.length ? [{ part: p.id, name: p.name, items }] : [];
   });

@@ -197,13 +197,13 @@ try {
       await course.locator(".gp-ask:not(.busy)").waitFor({ timeout: 8000 });
       await page.waitForFunction(() => document.querySelectorAll(".gp-course .gp-note").length === 2, null, { timeout: 5000 }).catch(() => {});
       const notes = await course.locator(".gp-notes .gp-note").allInnerTexts();
-      check(notes.length === 2 && /^Quizzes\s+Quiz 3 if 100%$/.test(notes[0]) && /^Assignments\s+Assignment 1\b[\s\S]*Assignment 2\b[\s\S]*if /.test(notes[1]), `${theme}: one note per part, items sharing a mark: ${notes.map((x) => x.replace(/\s+/g, " ")).join(" | ")}`);
+      check(notes.length === 2 && /^Quizzes\s+Quiz 3 if 100%$/.test(notes[0]) && /^Assignments\s+Assignment 2\b[\s\S]*if /.test(notes[1]), `${theme}: one note per part, and none for a mark already posted: ${notes.map((x) => x.replace(/\s+/g, " ")).join(" | ")}`);
       check(!/need|A\+|96/.test(notes.join(" ")), `${theme}: the notes don't repeat the grades`);
-      await page.waitForFunction(() => document.querySelectorAll(".gp-row.is-whatif").length === 4, null, { timeout: 5000 }).catch(() => {});
+      await page.waitForFunction(() => document.querySelectorAll(".gp-row.is-whatif").length === 3, null, { timeout: 5000 }).catch(() => {});
       await course.screenshot({ path: join(out, `planner-notes-${theme}.png`) });
       await course.locator(".gp-note", { hasText: "Quizzes" }).locator("button").click();
-      await page.waitForFunction(() => document.querySelectorAll(".gp-row.is-whatif").length === 3, null, { timeout: 5000 }).catch(() => {});
-      check(await page.locator(".gp-row.is-whatif").count() === 3 && !/if/.test(await course.locator(".gp-row", { hasText: "Quiz 3" }).innerText()), `${theme}: × on Quizzes takes back Quiz 3 only`);
+      await page.waitForFunction(() => document.querySelectorAll(".gp-row.is-whatif").length === 2, null, { timeout: 5000 }).catch(() => {});
+      check(await page.locator(".gp-row.is-whatif").count() === 2 && !/if/.test(await course.locator(".gp-row", { hasText: "Quiz 3" }).innerText()), `${theme}: × on Quizzes takes back Quiz 3 only`);
       check((await course.locator(".gp-notes .gp-note").allInnerTexts()).length === 1, `${theme}: and its note goes, the other stays`);
       // The reset's pop-up: what-ifs by part; × on a row clears that part, and its note under the box goes with it.
       await course.locator(".gp-reset").click();
