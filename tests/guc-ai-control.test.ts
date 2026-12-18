@@ -83,3 +83,19 @@ test("a correction that named the item with its course code shows the name alone
   assert.equal(out.title, "Quiz 2");
   assert.equal(out.place, "Hall H17");
 });
+
+test("an item the person added, or one whose date they moved, is done once it is over, not left under Today", () => {
+  const at = Date.parse("2026-12-12T10:00:00Z");
+  const lab: GucDeadline = { id: "you-lab3", courseKey: "20:70", title: "Lab Test 3", due: "2026-12-03T11:45:00.000Z", source: "you", kind: "lab", timeKnown: true, place: "D3.301" };
+  const add: Correction = { id: "fix4", kind: "add", at: 1, label: "", itemId: lab.id, fingerprint: fingerprint(lab), courseKey: "20:70", patch: { item: lab } };
+  const [added] = applyCorrections<GucDeadline & { done?: boolean }>([], [add], { now: at, hub: true });
+  assert.equal(added.done, true, "added and over: done");
+  assert.deepEqual(applyCorrections([], [add], { now: Date.parse("2026-12-18T10:00:00Z"), hub: true }), [], "14 days after: removed");
+  const quiz: GucDeadline & { done?: boolean; removeAt?: string } = { id: "q5", courseKey: "20:70", title: "Quiz 5", due: "2026-12-10T08:00:00.000Z", source: "announcement", kind: "quiz", timeKnown: true, done: true, removeAt: "2026-12-24T10:00:00.000Z" };
+  const moved: Correction = { id: "fix5", kind: "edit", at: 2, label: "", itemId: "q5", fingerprint: fingerprint(quiz), courseKey: "20:70", patch: { due: "2026-12-21T08:00:00.000Z" } };
+  const [later] = applyCorrections([quiz], [moved], { now: at, hub: true });
+  assert.ok(!later.done && !later.removeAt, "moved to a later day: upcoming again");
+  const back: Correction = { ...moved, id: "fix6", patch: { due: "2026-12-01T08:00:00.000Z" } };
+  const [early] = applyCorrections([{ ...quiz, done: undefined, removeAt: undefined }], [back], { now: at, hub: true });
+  assert.equal(early.done, true, "moved into the past: done");
+});
