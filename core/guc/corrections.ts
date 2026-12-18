@@ -56,7 +56,7 @@ export function applyCorrections<T extends Item>(list: T[], corrections: Correct
   const read = new Set(list.filter((d) => !yours(d)).map((d) => fingerprint(d)));
   const out: T[] = [];
   for (const item of [...list.filter((d) => !yours(d) || !read.has(fingerprint(d))), ...added]) {
-    let d: T = item, hidden = false;
+    let d: T = item, hidden = false, doneByYou = false;
     for (const c of live) {
       if (!matches(c, d)) continue;
       if (c.kind === "hide") hidden = true;
@@ -65,7 +65,14 @@ export function applyCorrections<T extends Item>(list: T[], corrections: Correct
         d = { ...d, ...(p.title ? { title: nameOnly(p.title) } : {}), ...(p.due ? { due: p.due, timeKnown: p.timeKnown !== false } : {}), ...(p.place !== undefined ? { place: p.place || undefined } : {}) };
         if (p.due) { delete d.either; delete d.ends; }
       } else if (c.kind === "note" && !d.note?.startsWith(`Your note: ${noteOf(c)}`)) d = { ...d, note: `Your note: ${noteOf(c)}${d.note ? ` (read: "${d.note.slice(0, 160)}")` : ""}`.slice(0, 400) };
-      else if (c.kind === "done" && o.hub) d = { ...d, done: true, removeAt: new Date(Math.max(endsAt(d), c.at) + DONE_DAYS * 864e5).toISOString() };
+      else if (c.kind === "done" && o.hub) { doneByYou = true; d = { ...d, done: true, removeAt: new Date(Math.max(endsAt(d), c.at) + DONE_DAYS * 864e5).toISOString() }; }
+    }
+    // Done goes by when it is over, as it stands after the person's own changes: an item they added, or one whose date
+    // they moved, is over at its own time (else a past one would sit under Today).
+    if (o.hub && !doneByYou) {
+      const end = endsAt(d);
+      if (end <= o.now) d = { ...d, done: true, removeAt: new Date(end + DONE_DAYS * 864e5).toISOString() };
+      else if (d.done) { d = { ...d }; delete d.done; delete d.removeAt; }
     }
     if (hidden || (!d.id.startsWith("exam-") && !itemAllowed(d, rules))) continue;
     if (o.hub && d.done && d.removeAt && Date.parse(d.removeAt) <= o.now) continue;
