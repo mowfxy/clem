@@ -88,7 +88,7 @@ test("an item the person added, or one whose date they moved, is done once it is
   const at = Date.parse("2026-12-12T10:00:00Z");
   const lab: GucDeadline = { id: "you-lab3", courseKey: "20:70", title: "Lab Test 3", due: "2026-12-03T11:45:00.000Z", source: "you", kind: "lab", timeKnown: true, place: "D3.301" };
   const add: Correction = { id: "fix4", kind: "add", at: 1, label: "", itemId: lab.id, fingerprint: fingerprint(lab), courseKey: "20:70", patch: { item: lab } };
-  const [added] = applyCorrections([], [add], { now: at, hub: true });
+  const [added] = applyCorrections<GucDeadline & { done?: boolean }>([], [add], { now: at, hub: true });
   assert.equal(added.done, true, "added and over: done");
   assert.deepEqual(applyCorrections([], [add], { now: Date.parse("2026-12-18T10:00:00Z"), hub: true }), [], "14 days after: removed");
   const quiz: GucDeadline & { done?: boolean; removeAt?: string } = { id: "q5", courseKey: "20:70", title: "Quiz 5", due: "2026-12-10T08:00:00.000Z", source: "announcement", kind: "quiz", timeKnown: true, done: true, removeAt: "2026-12-24T10:00:00.000Z" };
