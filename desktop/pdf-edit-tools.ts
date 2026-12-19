@@ -44,13 +44,17 @@ export function colour(value: unknown, fallback: [number, number, number]): [num
 /** Pages a request names, 1-based, in the order named: 3, [1, 4], "1-3,7", "5-" (to the end), "last", "all". */
 export function pageList(value: unknown, count: number, fallback?: "all"): number[] {
   if (value === undefined || value === null || value === "") {
-    if (fallback === "all") return Array.from({ length: count }, (_, i) => i + 1);
-    throw Error("Say which pages: a number, a list, or ranges such as \"1-3,7\".");
+    if (fallback === "all") value = "all";
+    else throw Error("Say which pages: a number, a list, or ranges such as \"1-3,7\".");
   }
   const out: number[] = [];
-  const add = (n: number) => { if (!Number.isInteger(n) || n < 1 || n > count) throw Error(`There is no page ${n}: the document has ${count} page${count === 1 ? "" : "s"} at this point.`); out.push(n); };
+  const add = (n: number) => {
+    if (!Number.isInteger(n) || n < 1 || n > count) throw Error(`There is no page ${n}: the document has ${count} page${count === 1 ? "" : "s"} at this point.`);
+    if (out.length >= MAX_PAGES) throw Error(`That is more than ${MAX_PAGES} pages.`);
+    out.push(n);
+  };
   if (typeof value === "number") add(value);
-  else if (Array.isArray(value)) value.forEach((v) => add(Number(v)));
+  else if (Array.isArray(value)) value.forEach((v) => add(typeof v === "number" || typeof v === "string" ? Number(v) : NaN));
   else for (const part of String(value).toLowerCase().split(",").map((s) => s.trim()).filter(Boolean)) {
     if (part === "all") for (let p = 1; p <= count; p++) add(p);
     else if (part === "last") add(count);
@@ -64,7 +68,7 @@ export function pageList(value: unknown, count: number, fallback?: "all"): numbe
       else throw Error(`"${part}" is not a page or a range.`);
     }
   }
-  if (out.length > MAX_PAGES) throw Error(`That is more than ${MAX_PAGES} pages.`);
+  if (!out.length) throw Error("Say which pages to edit. The selection is empty.");
   return out;
 }
 
@@ -308,6 +312,8 @@ export async function editPdf(spec: any, helpers: EditHelpers): Promise<EditResu
       else { doc.addPage(all[n - 1]); used.add(n); }
     }
   };
+  // A page may be copied twice, but overlapping ranges should only mark or turn it once.
+  const targets = (pages: unknown) => [...new Set(pageList(pages, doc.getPageCount(), "all"))];
   for (const [index, raw] of ops.entries()) {
     const op = raw && typeof raw === "object" ? { ...raw } : {};
     const count = doc.getPageCount();
@@ -324,6 +330,9 @@ export async function editPdf(spec: any, helpers: EditHelpers): Promise<EditResu
           const gone = new Set(pageList(op.pages, count));
           if (gone.size >= count) throw Error("That would delete every page.");
           for (let k = count; k >= 1; k--) if (gone.has(k)) doc.removePage(k - 1);
+          // pdf-lib 1.17 updates the count on removal but only invalidates its page list on insertion.
+          // Refresh once per batch so previews and later edits use the surviving pages.
+          (doc as any).pageCache.invalidate();
           done.push(`deleted ${gone.size} page${gone.size === 1 ? "" : "s"}`);
           break;
         }
@@ -337,7 +346,7 @@ export async function editPdf(spec: any, helpers: EditHelpers): Promise<EditResu
         case "rotate": {
           const turn = Number(op.degrees ?? 90);
           if (![90, 180, 270, -90, -180, -270].includes(turn)) throw Error('"degrees" must be 90, 180, 270 or -90.');
-          const pages = pageList(op.pages, count, "all");
+          const pages = targets(op.pages);
           for (const n of pages) { const p = doc.getPage(n - 1); p.setRotation(degrees((((p.getRotation().angle + turn) % 360) + 360) % 360)); touched.add(p); }
           done.push(`turned ${pages.length} page${pages.length === 1 ? "" : "s"} ${turn}°`);
           break;
@@ -426,7 +435,7 @@ export async function editPdf(spec: any, helpers: EditHelpers): Promise<EditResu
           else if (op.bbox) regions = [{ page: Number(op.page), box: boxOf(op.bbox) }];
           else if (typeof op.find === "string" && op.find.trim()) {
             // Exactly the found words across: padding would take the comma or letter that touches them.
-            const pages = op.pages !== undefined ? pageList(op.pages, count, "all") : [Number(op.page)];
+            const pages = op.pages !== undefined ? targets(op.pages) : [Number(op.page)];
             regions = [];
             for (const n of pages) {
               page(n);
@@ -435,6 +444,7 @@ export async function editPdf(spec: any, helpers: EditHelpers): Promise<EditResu
             if (!regions.length) throw Error(`“${op.find.slice(0, 60)}” is not printed on ${pages.length === 1 ? "page " + pages[0] : "those pages"}. Quote it exactly as printed (one line at a time), or give "bbox".`);
             op.regions = regions.map((r) => ({ page: r.page, box: r.box.map((v) => Math.round(v * 100) / 100) }));
           } else throw Error('Give "bbox" (with "page") or "find" (the text to remove, with "page" or "pages").');
+          if (!regions.length) throw Error("Give at least one region to redact.");
           for (const r of regions) page(r.page);
           const fill = colour(op.color, COLOURS.black);
           const removed = await removedText(regions, op.find);
@@ -500,7 +510,7 @@ export async function editPdf(spec: any, helpers: EditHelpers): Promise<EditResu
           if (!text) throw Error('"text": the stamp, for example "DRAFT" or "CONFIDENTIAL".');
           const f = await font(StandardFonts.HelveticaBold);
           encodable(f, text);
-          const pages = pageList(op.pages, count, "all");
+          const pages = targets(op.pages);
           const ink = rgb(...colour(op.color, [0.78, 0.16, 0.16])), opacity = Math.min(1, Math.max(0.05, Number(op.opacity) || 0.18));
           for (const n of pages) {
             const p = doc.getPage(n - 1), view = shown(p);
@@ -516,7 +526,7 @@ export async function editPdf(spec: any, helpers: EditHelpers): Promise<EditResu
           break;
         }
         case "pageNumbers": {
-          const pages = pageList(op.pages, count, "all");
+          const pages = targets(op.pages);
           const f = await font(op.font === "serif" ? StandardFonts.TimesRoman : StandardFonts.Helvetica);
           const format = typeof op.format === "string" && op.format.includes("{n}") ? op.format.slice(0, 60) : "{n}";
           const size = Math.min(24, Math.max(6, Number(op.size) || 9)), start = Number.isInteger(Number(op.start)) ? Number(op.start) : 1;
@@ -538,6 +548,7 @@ export async function editPdf(spec: any, helpers: EditHelpers): Promise<EditResu
         }
         case "fill": {
           if (!op.fields || typeof op.fields !== "object" || Array.isArray(op.fields)) throw Error('"fields": {"field name": value, …} (text, true/false for a checkbox, or the option to pick).');
+          if (!Object.keys(op.fields).length) throw Error("Give at least one field to fill.");
           const form = doc.getForm(), all = form.getFields(), names = all.map((f) => f.getName());
           const unknown = Object.keys(op.fields).filter((k) => !names.includes(k));
           if (unknown.length) throw Error(`No field named ${unknown.map((u) => `"${u}"`).join(", ")}. ${names.length ? `The fields are: ${names.slice(0, 60).map((n) => `"${n}"`).join(", ")}.` : "This PDF has no form fields."}`);
@@ -545,7 +556,7 @@ export async function editPdf(spec: any, helpers: EditHelpers): Promise<EditResu
           for (const [name, value] of Object.entries(op.fields)) {
             const field = form.getField(name);
             if (field instanceof PDFTextField) { const text = String(value ?? ""); encodable(helv, text); field.setText(text); }
-            else if (field instanceof PDFCheckBox) value === true || value === "true" || value === "yes" ? field.check() : field.uncheck();
+            else if (field instanceof PDFCheckBox) booleanValue(value, name) ? field.check() : field.uncheck();
             else if (field instanceof PDFRadioGroup || field instanceof PDFDropdown || field instanceof PDFOptionList) {
               const options = field.getOptions(), pick = String(value);
               if (!options.includes(pick)) throw Error(`"${name}" takes one of: ${options.map((o) => `"${o}"`).join(", ")}.`);
@@ -554,6 +565,7 @@ export async function editPdf(spec: any, helpers: EditHelpers): Promise<EditResu
             for (const w of field.acroField.getWidgets()) { const ref = w.P(); const host = doc.getPages().find((p) => p.ref === ref); if (host) touched.add(host); }
           }
           form.updateFieldAppearances(helv);
+          op.flatten = op.flatten === undefined ? false : booleanValue(op.flatten, "flatten");
           if (op.flatten) form.flatten();
           done.push(`filled ${Object.keys(op.fields).length} field${Object.keys(op.fields).length === 1 ? "" : "s"}${op.flatten ? " and flattened the form" : ""}`);
           break;
@@ -570,10 +582,17 @@ export async function editPdf(spec: any, helpers: EditHelpers): Promise<EditResu
   // Nothing removed may stay in the file: objects no page or catalogue points to any more are dropped before saving.
   // Placed pages and fonts are written into the document only when it is saved: that happens first, or the sweep would
   // take away the parts they are made from.
-  if (resolved.ops.some((o: any) => o.op === "redact" || o.op === "replace")) { await (doc as any).flush(); collectGarbage(doc); }
+  if (resolved.ops.some((o: any) => ["redact", "replace", "delete", "pages"].includes(o.op))) { await (doc as any).flush(); collectGarbage(doc); }
   const pages = doc.getPages();
   const bytes = await doc.save();
   return { bytes, spec: resolved, changed: pages.flatMap((p, i) => (touched.has(p) ? [i + 1] : [])), pages: pages.length, done };
+}
+
+function booleanValue(value: unknown, name: string): boolean {
+  const flag = typeof value === "string" ? value.trim().toLowerCase() : value;
+  if (flag === true || flag === "true" || flag === "yes") return true;
+  if (flag === false || flag === "false" || flag === "no") return false;
+  throw Error(`"${name}" must be true or false.`);
 }
 
 /** A PDF pdf-lib can change. A protected one is refused rather than saved broken. */
