@@ -70,6 +70,25 @@ test("pageList reads pages, lists, ranges, open ranges, last and all, and refuse
   assert.throws(() => colour("blurple", [0, 0, 0]), /not a colour/);
 });
 
+test("deleting a page immediately updates the targets and preview of subsequent edits", async () => {
+  const h = helpers({ "three.pdf": await numbered(3) });
+  const r = await editPdf({ file: "three.pdf", ops: [
+    { op: "delete", pages: 1 },
+    { op: "rotate", pages: "1,1", degrees: 90 },
+  ] }, h);
+  assert.deepEqual((await read(r.bytes)).map(p => [p.text, p.rotate]), [["Page 2", 90], ["Page 3", 0]]);
+  assert.equal(r.pages, 2);
+  const saved = await PDFDocument.load(r.bytes);
+  const leaves = saved.context.enumerateIndirectObjects().filter(([, obj]) => obj instanceof PDFDict && obj.get(PDFName.of("Type")) === PDFName.of("Page"));
+  assert.equal(leaves.length, 2, "the deleted page is not stored as an orphan object");
+  assert.deepEqual(r.changed, [1]);
+});
+
+test("an empty page selection cannot silently succeed", () => {
+  for (const value of [[], " , ", [true]]) assert.throws(() => pageList(value, 3));
+  assert.throws(() => pageList(undefined, 5001, "all"), /5000/);
+});
+
 test("pages are merged, deleted, reordered, taken and turned, each edit on the document the one before left; the original is untouched", async () => {
   const original = await numbered(5), other = await numbered(2, [300, 300]);
   const before = createHash("sha256").update(original).digest("hex");
@@ -187,6 +206,10 @@ test("form fields are filled (text, checkbox, choice), unknown names are answere
   assert.deepEqual(filled.getDropdown("level").getSelected(), ["Advanced"]);
   await assert.rejects(editPdf({ file: "form.pdf", ops: [{ op: "fill", fields: { nmae: "x" } }] }, h), /No field named "nmae"\. The fields are: "name", "agree", "level"/);
   await assert.rejects(editPdf({ file: "form.pdf", ops: [{ op: "fill", fields: { level: "Expert" } }] }, h), /"level" takes one of: "Beginner", "Advanced"/);
+  const checkbox = (agree: unknown) => editPdf({ file: "form.pdf", ops: [{ op: "fill", fields: { agree }, flatten: "false" }] }, h);
+  const interactive = await PDFDocument.load((await checkbox("YES")).bytes);
+  assert.ok(interactive.getForm().getCheckBox("agree").isChecked());
+  await assert.rejects(checkbox("maybe"), /true or false/);
   const flat = await editPdf({ file: "form.pdf", ops: [{ op: "fill", fields: { name: "Amira Hassan" }, flatten: true }] }, h);
   assert.equal((await PDFDocument.load(flat.bytes)).getForm().getFields().length, 0);
   assert.match((await read(flat.bytes))[0].text, /Amira Hassan/);

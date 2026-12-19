@@ -834,32 +834,56 @@ export function unwritten(spec: Pick<DocumentSpec, "plan" | "sections">, { stubs
   });
 }
 
-/** Each ```visual block becomes a marker line, and the visual itself a printed figure (Kinetra clem.visual). */
-const VISUAL_MARK = /^\u0000visual(\d+)\u0000$/;
+// Keep each fenced example together so its headings, citations and nested chat syntax stay literal.
+function answerLines(markdown: string) {
+  const input = markdown.trim().split(/\r?\n/);
+  const lines: (string | { visual: Record<string, unknown> })[] = [];
+  for (let i = 0; i < input.length; i++) {
+    const open = /^\s*(`{3,}|~{3,})\s*(.*)$/.exec(input[i]);
+    if (!open) {
+      lines.push(input[i].replace(/\[\[([^\]|,]+)(?:,\s*p\.\s*(\d+))?\]\]/g, (_, file, page) => `(${file.trim()}${page ? ", p. " + page : ""})`));
+      continue;
+    }
+    const start = i, marker = open[1], language = open[2].trim();
+    while (++i < input.length) {
+      const end = input[i].trim();
+      if (end.startsWith(marker) && !end.replaceAll(marker[0], "")) break;
+    }
+    if (marker === "```" && /^(visual|check|edit|automation)$/.test(language)) {
+      if (language === "visual") {
+        const block = visualBlocks("```visual\n" + input.slice(start + 1, i).join("\n"))[0];
+        if (block) lines.push({ visual: block.spec });
+      }
+    } else lines.push(input.slice(start, i + 1).join("\n"));
+  }
+  return lines;
+}
+
 /** A Markdown answer as a document: the first heading is the title and "##" headings start sections.
  *  Every ```visual is printed as a numbered figure where it stood; the other interactive blocks (check, edit,
  *  automation) are left out of the printed copy. */
 export function markdownDocument(markdown: string, fallbackTitle = "Document"): DocumentSpec {
-  const visuals = visualBlocks(markdown);
-  let marked = markdown;
-  for (let i = visuals.length - 1; i >= 0; i--) marked = marked.slice(0, visuals[i].start) + `\n\u0000visual${i}\u0000\n` + marked.slice(visuals[i].end);
-  const text = marked.replace(/```(?:visual|check|edit|automation)[\s\S]*?(?:```|$)/g, "").replace(/\[\[([^\]|,]+)(?:,\s*p\.\s*(\d+))?\]\]/g, (_, file, page) => `(${file.trim()}${page ? ", p. " + page : ""})`).trim();
-  const lines = text.split("\n");
+  const lines = answerLines(markdown);
   let title = fallbackTitle;
-  const first = lines.findIndex((l) => l.trim());
-  if (first >= 0 && /^#\s+/.test(lines[first])) { title = lines[first].replace(/^#\s+/, "").trim(); lines.splice(first, 1); }
-  else if (first >= 0 && !VISUAL_MARK.test(lines[first]) && lines[first].trim().length <= 90 && /^\*\*[^*]+\*\*$|^[^.!?]+$/.test(lines[first].trim()) && lines.length > 3) { title = lines[first].replace(/\*\*/g, "").replace(/^#+\s*/, "").trim(); lines.splice(first, 1); }
+  const first = lines.findIndex(l => typeof l !== "string" || l.trim());
+  const lead = lines[first];
+  if (typeof lead === "string") {
+    const structured = /^\s*(?:`{3,}|~{3,}|[-+*]\s|>|\$\$|---|___)|\|/.test(lead);
+    if (/^#\s+/.test(lead)) {
+      title = lead.replace(/^#\s+/, "").trim();
+      lines.splice(first, 1);
+    } else if (!structured && lead.trim().length <= 90 && /^\*\*[^*]+\*\*$|^[^.!?]+$/.test(lead.trim()) && lines.length > 3) {
+      title = lead.replace(/\*\*/g, "").replace(/^#+\s*/, "").trim();
+      lines.splice(first, 1);
+    }
+  }
   const sections: Section[] = [];
   let current: Section = {};
-  let fence = false;
   for (const line of lines) {
-    // "## " inside a fenced code block is code, not a section.
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    const heading = fence ? null : /^##\s+(.+)$/.exec(line);
-    const visual = fence ? null : VISUAL_MARK.exec(line);
-    if (visual) {
+    const heading = typeof line === "string" && /^##\s+(.+)$/.exec(line);
+    if (typeof line !== "string") {
       // A section holds one figure, after its text: the text that follows the visual continues in an unheaded section.
-      const spec = visuals[Number(visual[1])].spec;
+      const spec = line.visual;
       sections.push({ ...current, figure: { module: "clem", fn: "visual", args: [spec] }, caption: visualCaption(spec) || undefined });
       current = {};
     } else if (heading) { if (current.heading || current.text?.trim()) sections.push(current); current = { heading: heading[1].trim(), text: "" }; }
@@ -867,10 +891,17 @@ export function markdownDocument(markdown: string, fallbackTitle = "Document"): 
   }
   if (current.heading || current.text?.trim()) sections.push(current);
   // A document holds at most MAX_SECTIONS sections: a longer answer keeps every part, with neighbouring "##" parts sharing one section.
-  const per = Math.ceil(sections.length / MAX_SECTIONS), merged: Section[] = [];
-  for (let i = 0; i < sections.length; i += per) {
-    const group = sections.slice(i, i + per);
-    merged.push({ ...group[0], text: [group[0].text, ...group.slice(1).map((s) => (s.heading ? "## " + s.heading + "\n\n" : "") + (s.text || ""))].join("\n\n") });
+  // A figure always ends its group. Reserve room for each one and any text following the last.
+  const boundaries = sections.filter(s => s.figure).length + (sections.at(-1)?.figure ? 0 : 1);
+  if (boundaries > MAX_SECTIONS) throw Error("Too many figures for one document. Split the answer into two documents.");
+  const per = sections.length <= MAX_SECTIONS ? 1 : Math.ceil(sections.length / (MAX_SECTIONS - boundaries + 1));
+  const merged: Section[] = [];
+  for (let i = 0; i < sections.length;) {
+    const start = i++;
+    while (i < sections.length && i - start < per && !sections[i - 1].figure) i++;
+    const group = sections.slice(start, i), last = group[group.length - 1];
+    const text = [group[0].text, ...group.slice(1).map(s => (s.heading ? "## " + s.heading + "\n\n" : "") + (s.text || ""))].join("\n\n");
+    merged.push({ ...group[0], ...(last.figure && { figure: last.figure, caption: last.caption }), text });
   }
-  return { title: title.slice(0, 160), kind: "document", sections: merged.length ? merged.map((s) => ({ ...s, text: s.text?.trim() })) : [{ text: text || " " }] };
+  return { title: title.slice(0, 160), kind: "document", sections: merged.length ? merged.map((s) => ({ ...s, text: s.text?.trim() })) : [{ text: " " }] };
 }

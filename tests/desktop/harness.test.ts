@@ -516,6 +516,20 @@ test("any answer can become a document: title from the first heading, sections f
   assert.ok(!JSON.stringify(doc).includes("```visual"));
 });
 
+test("answer export preserves leading Markdown structures and literal code examples", async () => {
+  const { markdownDocument } = await import("../../desktop/pdf-document.ts");
+  const code = "````md\n```check\n## example [[literal]]\n```\n````";
+  const doc = markdownDocument(code + "\n\n## Real\n\nResult", "Chat");
+  assert.equal(doc.title, "Chat");
+  assert.equal(doc.sections[0].text, code);
+  assert.equal(doc.sections[1].heading, "Real");
+  for (const first of ["| Name | Value |", "- First", "> Quote", "$$", "~~~js"]) {
+    const answer = markdownDocument(first + "\nsecond\nthird\nfourth", "Chat");
+    assert.equal(answer.title, "Chat");
+    assert.ok(answer.sections[0].text?.startsWith(first));
+  }
+});
+
 test("built-in skills: specific triggers win and every skill is well formed", async () => {
   const { builtinSkills, relevantSkills, documentGuidance } = await import("../../core/skills.ts");
   assert.equal(relevantSkills("Write a lab report on the pendulum experiment")[0].id, "lab-report");
@@ -535,6 +549,10 @@ test("a long answer with thousands of parts exports with every part kept", async
   assert.equal(doc.sections.length, 400, "each ## part stays its own section");
   const huge = markdownDocument("# Huge\n\n" + Array.from({ length: MAX_SECTIONS + 500 }, (_, i) => `## P${i}\n\nx`).join("\n"), "Chat");
   assert.ok(huge.sections.length <= MAX_SECTIONS && huge.sections.some((s) => s.text?.includes(`## P${MAX_SECTIONS + 499}`)));
+  const illustrated = markdownDocument("# Large\n" + Array.from({ length: MAX_SECTIONS }, (_, i) => `## P${i}\ntext`).join("\n") + '\n```visual\n{"kind":"chart"}\n```\nAfter.');
+  assert.ok(illustrated.sections.length <= MAX_SECTIONS);
+  assert.ok(illustrated.sections.at(-2)?.figure);
+  assert.equal(illustrated.sections.at(-1)?.text, "After.");
   assert.deepEqual(markdownDocument("# T\n\n```md\n## not a heading\n```\n\n## Real", "C").sections.map((s) => s.heading), [undefined, "Real"], "## inside code is code");
   for (const i of [0, 200, 399]) assert.ok(doc.sections.some((s) => s.heading === `Part ${i}` || s.text?.includes(`## Part ${i}\n`)));
   assert.ok(JSON.stringify(doc).length > 300000);
