@@ -50,7 +50,6 @@ const read = {
   gucStatus: () => engine.status(), gucSync: async () => { await wait(400); return engine.status(); }, gucSubject: (r) => engine.subject(r.subjectId), gucLinks: () => [], gucNewCourses: () => [],
   gucPeople: people, gucDirectory: async (r) => { await wait(300); return /nour/i.test(r.query) ? [{ name: "Nour Example", email: "nour.example@example.com", title: "Teaching Assistant" }] : []; },
   gucAddress: async (r) => { await wait(500); return { name: r.name, email: r.name.toLowerCase().replace(/[^a-z ]/g, "").trim().split(" ").slice(0, 2).join(".") + "@example.com" }; },
-  gucMailDraft: async (r) => { await wait(700); return { subject: "Joining another tutorial this week", body: `Dear ${r.to[0] || "all"},\n\nI can't make my own tutorial this week. Could I join one of your other groups instead?\n\nBest regards,\nSam` }; },
   gucMailSend: async (r) => { await wait(300); if (failNext) { failNext = false; throw Error("GUC didn't confirm that this was sent. Look in your Sent folder before you send it again."); } sent.push(r); return { ok: true }; },
   gucMarkRead: () => ({}), gucMarkAllRead: () => ({}), gucGradesSeen: () => ({}),
 };
@@ -165,10 +164,9 @@ try {
     check(await page.locator(".gm-chip small, .gm-chip b").filter({ hasText: "@example.com" }).count() > 0, `${n}: someone picked gets their address`);
     const send = page.getByRole("button", { name: "Send", exact: true });
     check(await send.isDisabled(), `${n}: an empty email can't be sent`);
-    await page.getByRole("button", { name: "Write it for me" }).click();
-    await page.getByRole("textbox", { name: "What should the email say?" }).fill("ask if I can join another tutorial this week"); await page.waitForTimeout(300); await shot("compose-ask");
-    await page.getByRole("button", { name: "Write", exact: true }).click();
-    await page.waitForFunction(() => document.querySelector(".gm-body")?.value.includes("Best regards")); await page.waitForTimeout(400); await shot("compose-written");
+    check(await page.locator(".gm .gm-ask, .gm .icon-spark").count() === 0, "Manual composer has no AI shortcut");
+    await page.locator(".gm-body").fill("Could I join another tutorial this week?\n\nBest regards,\nSam");
+    await shot("compose-written");
     check(sent.length === 0, `${n}: writing it sends nothing`);
     await go(page, "/app/guc/schedule");
     check((await page.locator(".gm-body").inputValue()).includes("Best regards"), `${n}: the email stays while moving around`);

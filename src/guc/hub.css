@@ -164,9 +164,6 @@ html:root body .gm-chip button{flex:none;display:grid;place-items:center;width:2
 html:root body .gm-chip button:hover{background:color-mix(in srgb,var(--ink) 12%,transparent);color:var(--ink)}
 html:root body .gm textarea,html:root body .gm textarea:focus{display:block;width:100%;margin:0;border:0;outline:0;resize:none;background:none;box-shadow:none;color:var(--ink);font:400 var(--text)/1.55 var(--sans)}
 html:root body .gm .gm-body{flex:0 1 auto;min-height:min(250px,34vh);max-height:calc(100vh - 380px);padding:13px 18px 12px;overflow-y:auto;scrollbar-width:thin}
-.gm .gm-body.is-writing{opacity:.45;transition:opacity .2s}
-.gm-ask{flex:none;display:flex;align-items:flex-end;gap:8px;margin:0 12px 4px;padding:8px 8px 8px 13px;border-radius:13px;background:color-mix(in srgb,var(--sky) 13%,transparent);animation:go-rise .3s cubic-bezier(.16,1,.3,1) backwards}
-html:root body .gm .gm-ask textarea{min-height:40px;max-height:110px;padding:0;font-size:var(--text-s);line-height:20px;field-sizing:content}
 .gm-error{margin:4px 18px 0;font-size:12.5px;line-height:1.45;color:var(--ember)}
 .gm-foot{flex:none;display:flex;align-items:center;gap:6px;padding:8px 12px 12px}
 .gm-foot>span{flex:1}
@@ -203,8 +200,8 @@ html:root body .gm-icon.is-on{background:color-mix(in srgb,var(--sky) 22%,transp
   .gt-total{flex-direction:column;align-items:flex-start;gap:10px}
   .gt-sem .is-num{width:56px}
 }
-@media(prefers-reduced-motion:reduce){.gm,.gm-ask,.go-clock,.go-track li>*,.gh-sync .drawn-icon{animation:none!important;transition:none}}
-html[data-quiet=true] :is(.gm,.gm-ask,.go-clock,.go-track li>*){animation:none}
+@media(prefers-reduced-motion:reduce){.gm,.go-clock,.go-track li>*,.gh-sync .drawn-icon{animation:none!important;transition:none}}
+html[data-quiet=true] :is(.gm,.go-clock,.go-track li>*){animation:none}
 
 /* ---------- A subject's grades (src/guc/CourseGrades.tsx) ---------- */
 .cg{display:grid;gap:22px;max-width:860px}

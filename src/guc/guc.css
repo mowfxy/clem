@@ -478,9 +478,19 @@ html:root body .email-pick button:hover{background:color-mix(in srgb,var(--ink) 
 .email-card footer button:disabled{opacity:.45;cursor:default}
 
 .mail-files{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 16px;max-height:108px;overflow:auto;flex:none}
-.mail-files.sources{padding:0}
+html:root body .email-card footer .mail-add{margin-right:auto;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:9px;color:var(--muted);background:transparent}
+html:root body .email-card footer .mail-add:hover{background:var(--menu-hover);color:var(--ink)}
+html:root body .email-card footer .mail-add .drawn-icon{width:19px;height:19px}
+html:root body .chat-options.mail-add-menu{position:fixed;inset:auto;margin:0;min-width:180px}
 .mail-files button{display:inline-flex;align-items:center;gap:6px;max-width:100%;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:9px;padding:6px 9px;background:transparent;color:inherit;font:500 13px/1.3 var(--sans);cursor:pointer}
-.mail-files button:hover,.mail-files button[aria-pressed=true]{background:color-mix(in srgb,currentColor 12%,transparent)}
+.mail-files button:hover:not(:disabled){background:color-mix(in srgb,currentColor 12%,transparent)}
 .mail-files button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mail-files small{opacity:.72;white-space:nowrap}
 .gm .gm-fields{overflow-y:auto}
+
+.mail-files>div{max-width:100%;min-width:0}
+.mail-chip{display:flex;align-items:center;gap:4px;max-width:100%;border-radius:9px;border:1px solid color-mix(in srgb,currentColor 16%,transparent)}
+.mail-files .mail-chip button{border:none;min-width:0}
+.mail-files .mail-chip button:last-child{flex:none}
+.mail-chip small{max-width:48%;overflow:hidden;text-overflow:ellipsis}
+html:root body .mail-files .mail-chip input{min-width:0;width:180px;height:30px;margin:0;padding:0 7px;font:500 13px/1.3 var(--sans)}

@@ -78,8 +78,10 @@ test("the box sends the page's numbers with the message", () => {
   assert.equal(m.at(-1)!.content, "sync from my grade planner"); assert.match(m[1].content, /GPA so far: 1\.80/);
 });
 
-test("the email box is in every conversation's standing instructions, not behind a word", () => {
+test("only the main thread is instructed and equipped to draft GUC email", () => {
   assert.ok(GUC_GUIDE.includes(EMAIL_GUIDE));
   const app = readFileSync("src/App.tsx", "utf8").replace(/\r\n/g, "\n"), first = app.slice(app.indexOf("content: `You are Clem, an environment for thoughtful"));
-  assert.match(first.slice(0, 2500), /\$\{desktop&&gucConnected\?EMAIL_GUIDE/);
+  assert.match(first.slice(0, 2500), /\$\{desktop&&gucConnected\?\(chat.kind==="main"\?EMAIL_GUIDE/);
+  assert.match(app, /email:desktop&&chat.kind==="main"\?key=>/);
+  assert.doesNotMatch(readFileSync("src/guc/Compose.tsx", "utf8"), /gucMailDraft|Write it for me/);
 });
