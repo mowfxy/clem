@@ -3,7 +3,7 @@
 // address. The spark writes the email from what the person says; only their press of Send sends it.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { MailAttachments } from "./MailAttachments";
+import { MailAttachments, MailFiles } from "./MailAttachments";
 import { Icon } from "../Icons";
 import { addRecipient, closeDraft, discardDraft, hasText, sendDraft, setDraft, useDraft } from "./draft";
 import { ToField } from "./ToField";
@@ -14,6 +14,7 @@ import "./hub.css";
 const clean = (e: unknown) => String((e as Error)?.message || e || "").replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "");
 export function Compose({ onToast }: { onToast: (message: string) => void }) {
   const d = useDraft(), [ask, setAsk] = useState(""), [asking, setAsking] = useState(false), [writing, setWriting] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [before, setBefore] = useState<{ subject: string; body: string } | null>(null);
   const body = useRef<HTMLTextAreaElement>(null), askBox = useRef<HTMLTextAreaElement>(null), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -22,7 +23,8 @@ export function Compose({ onToast }: { onToast: (message: string) => void }) {
   useEffect(() => { if (asking) askBox.current?.focus(); }, [asking]);
   if (!d.open) return null;
   const finding = d.to.some((r) => !r.email && !r.missing), missing = d.to.find((r) => r.missing);
-  const ready = d.to.length > 0 && !finding && !missing && !!d.body.trim() && !d.sending && !writing;
+  const ready = d.to.length > 0 && !finding && !missing && !!d.body.trim() && !d.sending && !writing && !adding;
+  const selection = { files: d.attachments, loading: adding, change: (attachments: typeof d.attachments) => setDraft({ attachments, error: "" }) };
   const write = async () => {
     if (writing || ask.trim().length < 2) return;
     const was = { subject: d.subject, body: d.body }, id = d.id;
@@ -44,7 +46,7 @@ export function Compose({ onToast }: { onToast: (message: string) => void }) {
       <ToField to={d.to} onAdd={addRecipient} onChange={(to) => setDraft({ to, error: "" })} />
       <label className="gm-row"><span>Subject</span><input value={d.subject} maxLength={255} onChange={(e) => setDraft({ subject: e.target.value })} /></label>
       <textarea ref={body} className={"gm-body" + (writing ? " is-writing" : "")} aria-label="Message" placeholder="Write your email" value={d.body} maxLength={20000} readOnly={writing} onChange={(e) => { setDraft({ body: e.target.value }); setBefore(null); }} />
-      <MailAttachments key={d.id} files={d.attachments} change={attachments => setDraft({ attachments, error: "" })} />
+      <MailFiles {...selection} />
       {asking && <div className="gm-ask">
         <textarea ref={askBox} rows={2} aria-label="What should the email say?" placeholder={d.body.trim() ? "What should change?" : "What should it say? Like: ask if I can join another tutorial this week"} value={ask} maxLength={4000} readOnly={writing} onChange={(e) => setAsk(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void write(); } }} />
         <button type="button" className="gm-btn" disabled={writing || ask.trim().length < 2} onClick={() => void write()}>{writing ? "Writing…" : "Write"}</button>
@@ -53,6 +55,7 @@ export function Compose({ onToast }: { onToast: (message: string) => void }) {
     {(d.error || missing) && <p className="gm-error" role="alert">{d.error || `GUC lists no address for ${missing!.name}. Remove them, or type their address.`}</p>}
     <footer className="gm-foot">
       <button type="button" className="gm-btn strong" disabled={!ready} onClick={() => void sendDraft(onToast)}><Icon name="send" size={15} />{d.sending ? "Sending…" : "Send"}</button>
+      <MailAttachments key={d.id} {...selection} disabled={d.sending} setLoading={setAdding} onError={error => setDraft({ error })} />
       <button type="button" className={"gm-icon" + (asking ? " is-on" : "")} aria-label="Write it for me" title="Write it for me" aria-expanded={asking} disabled={d.sending || writing} onClick={() => setAsking(!asking)}><Icon name="spark" size={17} /></button>
       {before && <button type="button" className="gm-btn quiet" onClick={() => { setDraft(before); setBefore(null); }}><Icon name="undo" size={14} />Put mine back</button>}
       <span />

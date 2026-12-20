@@ -5,7 +5,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } fro
 import type { EmailCard } from "../../core/guc/cards";
 import type { CoursePerson, MailPerson } from "../../core/guc/people";
 import type { EditOutcome } from "../../core/types";
-import { MailAttachments } from "./MailAttachments";
+import { MailAttachments, MailFiles } from "./MailAttachments";
 import { Icon } from "../Icons";
 import type { Recipient } from "./draft";
 import { addressOf, findTo, givenAddress, type Found } from "./mail-to";
@@ -34,6 +34,7 @@ const chip = (t: To): Recipient => (t.person && t.state === "found" ? { key: t.s
 type To = { said: string; state: "finding" | "found" | "choose" | "none"; person?: MailPerson; choices: (CoursePerson | MailPerson)[] };
 export function EmailCardView({ card, actions }: { card: EmailCard; actions?: EmailActions }) {
   const id = actions?.id || "", busy = useSending(id), out = actions?.outcome, sent = out?.status === "applied", editable = !!actions && !sent;
+  const [adding, setAdding] = useState(false);
   const [attachments, setAttachments] = useState<import("../../core/guc/mail-files").MailAttachment[]>([]);
   const [to, setTo] = useState<To[]>(() => card.to.map(start)), [problem, setProblem] = useState("");
   const put = (said: string, change: Partial<To>) => setTo((all) => all.map((t) => (t.said === said ? { ...t, ...change } : t)));
@@ -71,7 +72,7 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
     put(said, { state: "finding" });
     addressOf(p, gucAsk).then((found) => { if (found) remember(said, Promise.resolve(found)); put(said, found ? { state: "found", person: found } : { state: "none" }); }, () => put(said, { state: "none" }));
   };
-  const people = to.flatMap((t) => (t.person && t.state === "found" ? [t.person] : [])), ready = !!actions && to.length > 0 && people.length === to.length && !!text.body.trim() && !busy;
+  const people = to.flatMap((t) => (t.person && t.state === "found" ? [t.person] : [])), ready = !!actions && to.length > 0 && people.length === to.length && !!text.body.trim() && !busy && !adding;
   const send = async () => {
     if (!ready || sending.has(id)) return;
     const email: EmailCard = { type: "email", to: people.map(written), subject: text.subject.trim(), body: text.body.trim() };
@@ -102,8 +103,12 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
       {asking.map((t) => <div key={t.said} className="email-pick"><span>Which {t.said}?</span>{t.choices.map((p, i) => <button key={i} type="button" onClick={() => pick(t.said, p)} title={"email" in p ? p.email : undefined}>{p.name}</button>)}</div>)}
       <label className="email-row"><span>Subject</span><input value={text.subject} maxLength={255} onChange={(e) => write({ subject: e.target.value })} onBlur={() => save()} /></label>
       <textarea className="email-text" aria-label="Message" value={text.body} maxLength={20000} onChange={(e) => write({ body: e.target.value })} onBlur={() => save()} />
-      <MailAttachments files={attachments} change={setAttachments} />
+      <MailFiles files={attachments} change={setAttachments} loading={adding} />
     </fieldset>
-    <footer>{error && <p className="email-error" role="alert">{error}</p>}<button type="button" className="primary" disabled={!ready} onClick={() => void send()}><Icon name="send" size={14} />{busy ? "Sending…" : "Send"}</button></footer>
+    <footer>
+      <MailAttachments files={attachments} change={setAttachments} disabled={busy} loading={adding} setLoading={setAdding} onError={setProblem} />
+      {error && <p className="email-error" role="alert">{error}</p>}
+      <button type="button" className="primary" disabled={!ready} onClick={() => void send()}><Icon name="send" size={14} />{busy ? "Sending…" : "Send"}</button>
+    </footer>
   </div>;
 }
