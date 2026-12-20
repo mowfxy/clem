@@ -1,6 +1,7 @@
 // The email being written in the GUC hub: one at a time, in this file's memory only, so it stays while the person looks
 // around the hub or the rest of Clem and is gone when Clem closes. It goes out only from `sendDraft`, which only the
 // composer's Send button calls. An email in a conversation is edited in its own card (EmailCard.tsx).
+import type { MailAttachment } from "../../core/guc/mail-files";
 import { useSyncExternalStore } from "react";
 import type { CoursePerson } from "../../core/guc/people";
 import type { MailPerson } from "../../core/guc/people";
@@ -9,9 +10,9 @@ import { gucAsk } from "./useGuc";
 
 /** Someone the email goes to. `email` missing: being looked up, or not found (`missing`). */
 export type Recipient = { key: string; name: string; email?: string; missing?: boolean; /** What they teach the student. */ about?: string };
-export type Draft = { owner: string; open: boolean; id: string; to: Recipient[]; subject: string; body: string; sending: boolean; error: string };
+export type Draft = { attachments: MailAttachment[]; owner: string; open: boolean; id: string; to: Recipient[]; subject: string; body: string; sending: boolean; error: string };
 const clean = (e: unknown) => String((e as Error)?.message || e || "").replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "");
-const fresh = (): Draft => ({ owner: storageNamespace(), open: false, id: crypto.randomUUID(), to: [], subject: "", body: "", sending: false, error: "" });
+const fresh = (): Draft => ({ attachments: [], owner: storageNamespace(), open: false, id: crypto.randomUUID(), to: [], subject: "", body: "", sending: false, error: "" });
 
 let draft: Draft | undefined;
 const listeners = new Set<() => void>();
@@ -19,7 +20,7 @@ const listeners = new Set<() => void>();
 const read = () => { if (!draft || draft.owner !== storageNamespace()) draft = fresh(); return draft; };
 export function setDraft(change: Partial<Draft>) { draft = { ...read(), ...change }; for (const fn of listeners) fn(); }
 export const useDraft = () => useSyncExternalStore((fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; }, read);
-export const hasText = (d: Draft) => !!(d.to.length || d.subject.trim() || d.body.trim());
+export const hasText = (d: Draft) => !!(d.attachments.length || d.to.length || d.subject.trim() || d.body.trim());
 export const discardDraft = () => { draft = fresh(); for (const fn of listeners) fn(); };
 
 export const asRecipient = (p: CoursePerson | MailPerson): Recipient => "email" in p
@@ -49,7 +50,7 @@ export async function sendDraft(done: (message: string) => void) {
   if (d.sending) return;
   setDraft({ sending: true, error: "" });
   try {
-    await gucAsk({ action: "gucMailSend", id: d.id, to: d.to.map((r) => r.email!), subject: d.subject.trim(), body: d.body });
+    await gucAsk({ action: "gucMailSend", id: d.id, attachments: d.attachments, to: d.to.map((r) => r.email!), subject: d.subject.trim(), body: d.body });
     discardDraft();
     done(d.to.length === 1 ? `Sent to ${d.to[0].name}.` : `Sent to ${d.to.length} people.`);
   } catch (e) {

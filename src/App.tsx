@@ -115,6 +115,7 @@ import {resolveSpace,newPlan,undoUpdate,canUndo,toggleTask,planContext,planBlock
 import type {PlanDraftView,PlanActions} from './space/PlanView';
 import type {PlanCardInfo} from './chat/PlanProposal';
 import {boundedConversation,compressReply,SOURCE_PREFIX} from '../core/chat-context';
+import {MailLibrary} from "./guc/MailAttachments";
 import {SavedFilePicker} from './files/SavedFilePicker';
 import {CmsFilePicker} from './guc/CmsFilePicker';
 import {Toast,isProblem} from './Toast';
@@ -3683,7 +3684,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   const isLanding = isLogin || isMarketing || route === "/" || route === "/privacy" || route === "/terms";
   if(!ready&&!isLanding)return <main className="workspace-loading" role="status"><Logo size={48} opening/><p>{loadError||"Opening your workspace…"}</p>{loadError&&<button onClick={()=>void refreshSession()}>Try again</button>}</main>;
   return (
-    <>
+    <MailLibrary.Provider value={{ files: state.files, spaceId, Modal }}>
       {isLogin ? <Login onClose={()=>{location.hash="/"}}/> : isMarketing ? <Marketing route={route}/> : isLanding ? (
         route === "/" ? (
           <Landing />
@@ -4405,7 +4406,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         onEditInChat={remoteFile(viewer.id) ? undefined : (f) => { setViewer(null); newChat(f.spaceId); openInPanel(f); }}
         onMention={viewer.id.startsWith("guc_") && !cmsAdding ? (f, blob) => { setViewer(null); void attachCms({ id: f.id.slice(4), name: f.name, type: f.type }, blob); } : undefined} />}
       <Toast message={toast} onDismiss={() => setToast("")} />
-    </>
+    </MailLibrary.Provider>
   );
 }
 

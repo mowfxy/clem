@@ -154,6 +154,29 @@ test("grading: one request reads every linked course, and says where it found no
   } finally { await t.close(); }
 });
 
+test("desktop CMS reads return the resolved PDF pages for rendering and keep text aligned with images", async () => {
+  const t = await open();
+  try {
+    const calls: unknown[] = [];
+    const pdf = (value: unknown) => { calls.push(value); };
+    const text = await t.run({ action: "guc.read", file: "Lecture 3", subject: "Embedded", from: 2 }, { pdf });
+    assert.match(String(text), /Timers and watchdogs/);
+    assert.deepEqual(calls, [{ id: "900301", name: "Lecture 3.pdf", pages: [2, 3] }]);
+    await t.engine.file("900301");
+    assert.equal(t.binaries(), 1);
+    await t.run({ action: "guc.read", file: "deck1" }, { pdf });
+    assert.equal(calls.length, 1);
+    const scan = { name: "scan.pdf", unit: "page" as const, parts: Array(11).fill("") };
+    assert.equal(fileTextPage(scan, 1, undefined, 8).next, 9);
+    assert.equal(fileTextPage(scan, 9, undefined, 8).next, undefined);
+    await t.run({ action: "guc.read", file: "900301" }, { pdf, remote: async (_, ctx) => {
+      assert.equal(ctx.visual, true);
+      return { text: "scanned", pdf: { id: "900301", name: "scan.pdf", pages: [1] } };
+    } });
+    assert.equal(calls.length, 2);
+  } finally { await t.close(); }
+});
+
 test("read_file: an unsaved file is read from CMS into memory only, cached, and the cache expires", async () => {
   let clock = 1_000;
   const t = await open({ text: { ttl: 60_000, perf: { now: () => clock } } });

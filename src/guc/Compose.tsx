@@ -3,6 +3,7 @@
 // address. The spark writes the email from what the person says; only their press of Send sends it.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { MailAttachments } from "./MailAttachments";
 import { Icon } from "../Icons";
 import { addRecipient, closeDraft, discardDraft, hasText, sendDraft, setDraft, useDraft } from "./draft";
 import { ToField } from "./ToField";
@@ -43,6 +44,7 @@ export function Compose({ onToast }: { onToast: (message: string) => void }) {
       <ToField to={d.to} onAdd={addRecipient} onChange={(to) => setDraft({ to, error: "" })} />
       <label className="gm-row"><span>Subject</span><input value={d.subject} maxLength={255} onChange={(e) => setDraft({ subject: e.target.value })} /></label>
       <textarea ref={body} className={"gm-body" + (writing ? " is-writing" : "")} aria-label="Message" placeholder="Write your email" value={d.body} maxLength={20000} readOnly={writing} onChange={(e) => { setDraft({ body: e.target.value }); setBefore(null); }} />
+      <MailAttachments key={d.id} files={d.attachments} change={attachments => setDraft({ attachments, error: "" })} />
       {asking && <div className="gm-ask">
         <textarea ref={askBox} rows={2} aria-label="What should the email say?" placeholder={d.body.trim() ? "What should change?" : "What should it say? Like: ask if I can join another tutorial this week"} value={ask} maxLength={4000} readOnly={writing} onChange={(e) => setAsk(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void write(); } }} />
         <button type="button" className="gm-btn" disabled={writing || ask.trim().length < 2} onClick={() => void write()}>{writing ? "Writing…" : "Write"}</button>

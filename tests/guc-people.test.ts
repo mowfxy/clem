@@ -81,6 +81,18 @@ test("one press sends one email, with a copy in Sent", async () => {
   assert.match(c.log[0].body!, /SendAndSaveCopy.*sentitems.*Quiz &lt;1&gt; &amp; 2.*A &lt; B &amp; C<\/t:Body>/s);
 });
 
+test("user-selected attachments are escaped and retain their binary content in one Exchange request", async () => {
+  const c = client(() => env("CreateItem", "NoError"));
+  const file = { name: "A & B.pdf", type: "application/pdf", data: new Uint8Array([0, 255, 123]) };
+  await new Outbox(c.run).send("files", { ...draft, attachments: [file, { ...file, name: "other.bin", type: "" }] });
+  assert.equal(c.log.length, 1);
+  const xml = c.log[0].body!;
+  assert.match(xml, /<\/t:Body><t:Attachments>.*A &amp; B.pdf.*application\/pdf.*<t:Content>AP97<\/t:Content>.*other.bin.*application\/octet-stream.*<\/t:Attachments><t:ToRecipients>/s);
+  assert.throws(() => sendRequest({ ...draft, attachments: [{ ...file, name: "../secret" }] }), /file name/);
+  assert.throws(() => sendRequest({ ...draft, attachments: Array(11).fill(file) }), /10 files/);
+  assert.throws(() => sendRequest({ ...draft, attachments: [file, { ...file, data: new Uint8Array(10_000_000) }] }), /10 MB/);
+});
+
 test("a lost answer is never sent again, and says to look in Sent", async () => {
   const c = client(() => Object.assign(Error("reset"), { code: "ECONNRESET" })), out = new Outbox(c.run);
   await assert.rejects(out.send("a", draft), /Look in your Sent folder/);

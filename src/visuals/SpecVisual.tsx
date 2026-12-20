@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { lazy, Suspense, useLayoutEffect, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import 'katex/contrib/mhchem';
@@ -11,7 +12,7 @@ import { CanvasPen, SvgPen, C, H, W, useInk, darkInk } from './pen';
 import { defaultValues, type CompiledVisual } from '../../core/visual-spec';
 import { paintSvg, recordCanvas, videoFormat } from './record';
 import { figurePng, panelPng } from './png-export';
-import { ExpandButton, FigureViewer, type FigureSource } from './FigureViewer';
+import { ExpandButton, FigureViewer } from './FigureViewer';
 import './visuals.css';
 
 const Spec3D = lazy(() => import('./Spec3D'));
@@ -101,12 +102,7 @@ export default function SpecVisual({ visual, compact = false, initial, headerAct
   useEffect(() => { if (!moving || !playing) setReadouts(visual.readouts(values, local())); }, [values]);
 
   const svg = () => { if (figure) return figureSvg(values, local(), step); const pen = new SvgPen(ink); pen.keyed = true; visual.draw(pen, values, local(), step); return pen.toString(spec.title); };
-  /** What the expanded view shows: the drawing as it is now (and, while it plays, each new frame); a 3D model as a still. */
   const nowSvg = () => { if (figure) return figureSvg(valuesRef.current, local(), stepRef.current); const pen = new SvgPen(ink); pen.keyed = true; visual.draw(pen, valuesRef.current, local(), stepRef.current); return pen.toString(spec.title); };
-  const expandedSource = async (): Promise<FigureSource> => {
-    if (use3d && view3d.current) { const b = await view3d.current.capture(); if (!b) throw Error('The 3D view could not be captured.'); return { src: URL.createObjectURL(b), revoke: true }; }
-    return { svg: nowSvg() };
-  };
   // An export that fails says so beside the buttons instead of doing nothing.
   const exportFailed = (e: unknown) => setNote(`That export did not finish${(e as Error)?.message ? ': ' + (e as Error).message : ''}. Try again.`);
   const png = () => {
@@ -136,10 +132,15 @@ export default function SpecVisual({ visual, compact = false, initial, headerAct
   const hasSide = params.length > 0 || readouts.length > 0;
   const kindLabel = useMemo(() => spec.subject || (spec.kind === 'chart' ? 'Chart' : spec.kind === 'diagram' ? 'Diagram' : spec.kind === '3d' ? '3D model' : spec.kind === 'figure' ? 'Figure' : params.length ? 'Interactive graph' : 'Graph'), [spec]);
 
-  return <section className={`visual-engine v2 spec-visual ${compact ? 'compact' : ''} ${hasSide ? '' : 'no-side'}`} aria-label={`Interactive visual: ${spec.title}`}>
+  const large = expanded && use3d;
+  const panel = <section className={`visual-engine v2 spec-visual ${compact && !large ? 'compact' : ''} ${hasSide ? '' : 'no-side'}`} aria-label={`Interactive visual: ${spec.title}`}>
     <header className="visual-heading">
       <div className="visual-title"><span className="visual-subject">{kindLabel}</span><strong>{spec.title}</strong></div>
       <div className="visual-transport">
+        {large && <>
+          <button type="button" className="visual-icon" aria-label="Zoom out" title="Zoom out (-)" onClick={() => view3d.current?.zoomBy(0.8)}><Icon name="zoom-out" size={18} /></button>
+          <button type="button" className="visual-icon" aria-label="Zoom in" title="Zoom in (+)" onClick={() => view3d.current?.zoomBy(1.25)}><Icon name="zoom-in" size={18} /></button>
+        </>}
         {use3d && <button className="visual-icon" aria-label="Reset view" aria-description="Reset view" onClick={() => view3d.current?.resetView()}><Icon name="cube" size={16} /></button>}
         {moving && <>
           <button className="visual-icon" aria-label={playing ? 'Pause' : 'Play'} aria-description={playing ? 'Pause' : 'Play'} onClick={() => setPlaying(!playing)}>{playing ? <Icon name="pause" size={16} /> : <Icon name="playhead" size={16} />}</button>
@@ -155,14 +156,17 @@ export default function SpecVisual({ visual, compact = false, initial, headerAct
             {canFilm && <button role="menuitem" onClick={() => void video()} disabled={recording}>{recording ? 'Recording…' : 'Video'} <span>{videoFormat()?.ext.toUpperCase()}</span></button>}
           </div>}
         </div>}
-        {headerAction}
+        {large ? <>
+          {compact && <button type="button" className="visual-icon" aria-label="Download PNG" onClick={png}><Icon name="download" size={18} /></button>}
+          <button type="button" className="visual-icon model-close" aria-label="Close" title="Close (Esc)" onClick={() => setExpanded(false)}><Icon name="close" size={18} /></button>
+        </> : headerAction}
       </div>
     </header>
     <div className="visual-stage figure-expandable" ref={stage}>
-      {use3d && visual.scene3d ? <Suspense fallback={<div className="visual-canvas-fallback">Building the 3D scene…</div>}><Spec3D scene={visual.scene3d} light={ink !== darkInk} clock={clock} handle={view3d} label={visual.describe()} onError={() => setFlat(true)} /><span className="visual-hint-3d">Drag to orbit · scroll to zoom</span></Suspense>
+      {use3d && visual.scene3d ? <Suspense fallback={<div className="visual-canvas-fallback">Building the 3D scene…</div>}><Spec3D scene={visual.scene3d} light={ink !== darkInk} clock={clock} handle={view3d} label={visual.describe()} onError={() => setFlat(true)} /><span className="visual-hint-3d">Drag to orbit · scroll to zoom · right-drag to pan</span></Suspense>
         : figure ? <div ref={figHost} className="visual-figure" role="img" aria-label={visual.describe()} />
         : <canvas ref={canvas} className="visual-canvas" role="img" aria-label={visual.describe()} />}
-      <ExpandButton onClick={() => setExpanded(true)} />
+      {!large && <ExpandButton onClick={() => setExpanded(true)} />}
       {key.length > 0 && <div className={`visual-key ${keyOpen ? 'open' : ''}`}>
         <button type="button" className="visual-key-toggle" aria-expanded={keyOpen} aria-label={keyOpen ? 'Hide key' : 'Show key'} onClick={() => setKeyOpen(!keyOpen)}>
           <span className="visual-key-dots" aria-hidden="true">{[...new Set(key.filter(k => k.mark !== 'note').map(k => k.color))].slice(0, 4).map(c => <i key={c} style={{ background: ink(c) }} />)}</span>
@@ -187,9 +191,56 @@ export default function SpecVisual({ visual, compact = false, initial, headerAct
     </div>}
     {(spec.equation || spec.caption) && <footer className="visual-caption">{spec.equation && <Equation source={spec.equation} />}{spec.caption && <span>{spec.caption}</span>}</footer>}
     {!compact && (note || recording) && <div className="visual-exports visual-status"><span className="visual-note" role="status">{recording ? 'Recording the video…' : note}</span></div>}
-    {expanded && <FigureViewer title={spec.title} kind={kindLabel} caption={spec.caption} paper={!!figure || ink !== darkInk} live={moving && playing && !use3d} source={expandedSource} onClose={() => setExpanded(false)}
+    {expanded && !use3d && <FigureViewer title={spec.title} kind={kindLabel} caption={spec.caption} paper={!!figure || ink !== darkInk} live={moving && playing} source={() => ({ svg: nowSvg() })} onClose={() => setExpanded(false)}
       actions={<button type="button" className="fv-icon" aria-label="Download PNG" title="Download PNG" onClick={png}><Icon name="download" size={18} /></button>} />}
   </section>;
+  return use3d ? <ModelFrame open={large} title={spec.title} handle={view3d} close={() => setExpanded(false)}>{panel}</ModelFrame> : panel;
+}
+
+// Move one portal host between the message and the modal. The WebGL context, camera, clock and controls stay mounted.
+function ModelFrame({ open, title, handle, close, children }: {
+  open: boolean; title: string; handle: { current: Scene3DHandle | null }; close: () => void; children: ReactNode;
+}) {
+  const [host] = useState(() => document.createElement('div'));
+  const restoreFocus = useRef(false);
+  const slot = useRef<HTMLDivElement>(null), dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const inline = slot.current!, modal = dialog.current;
+    if (!modal) {
+      if (host.parentElement !== inline) inline.append(host);
+      if (restoreFocus.current) host.querySelector<HTMLElement>('.figure-expand')?.focus({ preventScroll: true });
+      restoreFocus.current = false;
+      return;
+    }
+    inline.style.height = inline.offsetHeight + 'px';
+    modal.append(host);
+    const key = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
+      if (e.key === '+' || e.key === '=') handle.current?.zoomBy(1.25);
+      else if (e.key === '-' || e.key === '_') handle.current?.zoomBy(0.8);
+      else if (e.key === '0') handle.current?.resetView();
+      else return;
+      e.preventDefault();
+    };
+    modal.addEventListener('keydown', key);
+    modal.showModal();
+    modal.querySelector<HTMLElement>('.model-close')?.focus({ preventScroll: true });
+    return () => {
+      modal.removeEventListener('keydown', key);
+      modal.close();
+      inline.append(host);
+      inline.style.height = '';
+      restoreFocus.current = true;
+    };
+  }, [open, host, handle]);
+  return <>
+    <div className="model-slot" ref={slot} />
+    {createPortal(children, host)}
+    {open && createPortal(<dialog ref={dialog} className="figure-viewer model-viewer" aria-label={title}
+      onCancel={e => { e.preventDefault(); close(); }}
+      onClick={e => { if (e.target === dialog.current) close(); }}
+      />, document.body)}
+  </>;
 }
 
 /** Static SVG of a spec, for thumbnails. */

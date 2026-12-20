@@ -1,3 +1,4 @@
+import { attachmentProblem, MAX_MAIL_FILES } from "../core/guc/mail-files.ts";
 import {syncSchemas} from "../core/sync.ts";
 import { z } from "zod";
 import { settingsPatch } from "../core/guc/settings.ts";
@@ -94,7 +95,8 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("gucDirectory"), query: z.string().trim().min(2).max(100) }),
   z.object({ action: z.literal("gucAddress"), id: z.string().regex(/^\d{0,12}$/), name: z.string().trim().min(2).max(200) }),
   z.object({ action: z.literal("gucMailDraft"), ask: z.string().trim().min(2).max(4000), to: z.array(z.string().max(200)).max(20), subject: z.string().max(255), body: z.string().max(20000), about: z.string().max(600).optional() }),
-  z.object({ action: z.literal("gucMailSend"), id: z.string().uuid(), to: z.array(z.string().trim().email().max(320)).min(1).max(20), cc: z.array(z.string().trim().email().max(320)).max(20).optional(), subject: z.string().max(255), body: z.string().min(1).max(20000) }),
+  z.object({ action: z.literal("gucMailSend"), id: z.string().uuid(), to: z.array(z.string().trim().email().max(320)).min(1).max(20), cc: z.array(z.string().trim().email().max(320)).max(20).optional(), subject: z.string().max(255), body: z.string().min(1).max(20000),
+    attachments: z.array(z.object({ name: z.string().max(255), type: z.string().max(200), data: z.instanceof(Uint8Array) })).max(MAX_MAIL_FILES).refine(files => !attachmentProblem(files)).optional() }),
   /** The pictures a message keeps on other sites, when the person asks to see them. */
   z.object({ action: z.literal("gucMailPictures"), urls: z.array(z.string().url().max(4000)).min(1).max(60) }),
   z.object({ action: z.literal("gucMailLink"), url: z.string().min(1).max(8000) }),

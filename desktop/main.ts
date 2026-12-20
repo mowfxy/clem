@@ -89,7 +89,7 @@ import { mailDraftPrompt, parseMailDraft } from "../core/guc/mail-draft";
 import { mailPictures } from "./mail-pictures";
 import { isVpsAction } from '../core/vps/tools';
 import { likelyNext, chatFiles } from '../core/vps/prefetch';
-import { runGucTool, runTelegramTool, type GucToolContext } from './engine/ai-tools';
+import { runGucTool, runTelegramTool, type CmsPdf, type GucToolContext } from './engine/ai-tools';
 import { heldAsk, runThreadTool, sendFileTool, type ThreadToolCtx } from './engine/thread-tools';
 import type { VpsAsk } from '../core/vps/ask';
 import { ANSWER_MS } from './engine/telegram';
@@ -2076,7 +2076,7 @@ void app.whenReady().then(async () => {
       }
       if (request.action === "gucDirectory") return engine.people.search(request.query);
       if (request.action === "gucAddress") return engine.people.address({ id: request.id, name: request.name });
-      if (request.action === "gucMailSend") return engine.outbox.send(request.id, { to: request.to, cc: request.cc, subject: request.subject, body: request.body });
+      if (request.action === "gucMailSend") return engine.outbox.send(request.id, { attachments: request.attachments, to: request.to, cc: request.cc, subject: request.subject, body: request.body });
       if (request.action === "gucMailDraft") {
         const [last, setup] = await Promise.all([vault.read<{ model?: string }>(lastModelKey(user.id), {}), vault.read("setup-" + user.id, setupDefault)]);
         const { action: _a, ...ask } = request;
@@ -3119,7 +3119,18 @@ void app.whenReady().then(async () => {
           const spaces = ((await disk.readState(user.id).catch(() => null))?.spaces || []) as { id: string; name: string; kind?: string; description?: string; examDate?: string }[];
           const engine = await engineFor(user.id).catch((e: Error) => e);
           if (engine instanceof Error) return { error: engineError(engine) };
-          return runGucTool({ engine, owner: user.id, subjects: spaces.filter((s) => s.kind === "subject"), scope: request.scope?.startsWith("subject:") ? spaceOf : undefined, changed: () => gucProgress({ phase: "done", done: 1, total: 1, label: "Up to date" }), remote: gucRemote(user.id) }, tool);
+          let pdf: CmsPdf | undefined;
+          const text = await runGucTool({ pdf: value => { pdf = value; }, engine, owner: user.id, subjects: spaces.filter((s) => s.kind === "subject"), scope: request.scope?.startsWith("subject:") ? spaceOf : undefined, changed: () => gucProgress({ phase: "done", done: 1, total: 1, label: "Up to date" }), remote: gucRemote(user.id) }, tool);
+          if (!pdf || typeof text !== "string") return text;
+          try {
+            const file = await engine.file(pdf.id);
+            const drawn = await renderPages(new Uint8Array(await readDiskFile(file.path)), pdf.pages, pdf.name);
+            if (!drawn.length) throw Error("No pages rendered");
+            const images = drawn.map(p => ({ name: p.name, data: Buffer.from(p.image).toString("base64") }));
+            return { text, pictures: images.map(p => p.name), attachPictures: await savePictures(images) };
+          } catch {
+            return text + "\n[Page images could not be loaded. Only extracted text is available. Do not infer unseen details.]";
+          }
         }
         // A file named by its path in the working folder ("Subjects/Physics/Week 1/notes.pdf") is that Clem file, whichever
         // subject or project it is in: the window opens it by its id. Any other path is the file of that name.
