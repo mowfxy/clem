@@ -12,7 +12,7 @@ import type { Vars } from '../../core/expr';
 
 /** What the surrounding visual tells the 3D view each frame. `dirty` is set whenever values, time or step change. */
 export type Clock = { values: Vars; t: number; step?: number; dirty: boolean };
-export type Scene3DHandle = { capture(): Promise<Blob | null>; resetView(): void; record(seconds: number, turntable: boolean): Promise<{ blob: Blob; ext: string }> };
+export type Scene3DHandle = { capture(): Promise<Blob | null>; resetView(): void; zoomBy(factor: number): void; record(seconds: number, turntable: boolean): Promise<{ blob: Blob; ext: string }> };
 
 const BG = '#161615', PAPER_BG = '#f4f1ea';
 const ramp = ['#3d4f9a', '#8197e2', '#b49ddb', '#d87968', '#d9b36c'].map(c => new THREE.Color(c));
@@ -249,6 +249,13 @@ export default function Spec3D({ scene, clock, handle, onError, label, light = f
     raf = requestAnimationFrame(tick);
 
     handle.current = {
+      zoomBy: factor => {
+        const offset = camera.position.clone().sub(controls.target);
+        offset.setLength(THREE.MathUtils.clamp(offset.length() / factor, camera.near * 2, camera.far * 0.9));
+        camera.position.copy(controls.target).add(offset);
+        controls.update();
+        needs = true;
+      },
       resetView: () => { resetView(); needs = true; },
       // The PNG is the WebGL frame with every label painted on, so exports read like the live view.
       capture: () => new Promise(resolve => {

@@ -104,3 +104,16 @@
 .v2 .visual-figure{background:#fffdf8;display:grid;place-items:center}
 .v2 .visual-figure svg{display:block;width:100%;height:auto;max-height:640px}
 .v2 .visual-exports .visual-note{align-self:center;color:var(--v-faint)}
+
+/* The enlarged model uses the same live stage, sliders and timeline as the card. */
+.model-slot{display:flow-root;min-width:0}
+.model-viewer>div{height:100%;min-height:0}
+.model-viewer .visual-engine.v2.spec-visual{height:100%;margin:0;display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;animation:none}
+.model-viewer .spec-visual>*{flex:none}
+.model-viewer .spec-visual>.visual-stage{flex:1 0 210px}
+.model-viewer .visual-stage .visual-3d{position:absolute;inset:0;height:100%;aspect-ratio:auto}
+.model-viewer .visual-heading{flex-wrap:wrap}
+.model-viewer .visual-title{flex:1 1 180px}
+.model-viewer .visual-title strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.model-viewer .visual-transport{margin-left:auto;flex-wrap:wrap}
+.model-viewer .visual-body{max-height:30vh;overflow:auto}

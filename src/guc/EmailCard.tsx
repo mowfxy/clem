@@ -5,6 +5,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } fro
 import type { EmailCard } from "../../core/guc/cards";
 import type { CoursePerson, MailPerson } from "../../core/guc/people";
 import type { EditOutcome } from "../../core/types";
+import { MailAttachments } from "./MailAttachments";
 import { Icon } from "../Icons";
 import type { Recipient } from "./draft";
 import { addressOf, findTo, givenAddress, type Found } from "./mail-to";
@@ -33,6 +34,7 @@ const chip = (t: To): Recipient => (t.person && t.state === "found" ? { key: t.s
 type To = { said: string; state: "finding" | "found" | "choose" | "none"; person?: MailPerson; choices: (CoursePerson | MailPerson)[] };
 export function EmailCardView({ card, actions }: { card: EmailCard; actions?: EmailActions }) {
   const id = actions?.id || "", busy = useSending(id), out = actions?.outcome, sent = out?.status === "applied", editable = !!actions && !sent;
+  const [attachments, setAttachments] = useState<import("../../core/guc/mail-files").MailAttachment[]>([]);
   const [to, setTo] = useState<To[]>(() => card.to.map(start)), [problem, setProblem] = useState("");
   const put = (said: string, change: Partial<To>) => setTo((all) => all.map((t) => (t.said === said ? { ...t, ...change } : t)));
   const names = card.to.join("\n");
@@ -77,8 +79,8 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
     // Saved before it goes, so a card whose answer never came back doesn't look unsent after a restart.
     actions!.mark({ status: "failed", error: UNSURE }, email);
     try {
-      await gucAsk({ action: "gucMailSend", id: crypto.randomUUID(), to: people.map((p) => p.email), subject: email.subject, body: email.body });
-      actions!.mark({ status: "applied" }, email); actions!.toast(people.length === 1 ? `Sent to ${people[0].name}.` : `Sent to ${people.length} people.`);
+      await gucAsk({ action: "gucMailSend", id: crypto.randomUUID(), attachments, to: people.map((p) => p.email), subject: email.subject, body: email.body });
+      setAttachments([]); actions!.mark({ status: "applied" }, email); actions!.toast(people.length === 1 ? `Sent to ${people[0].name}.` : `Sent to ${people.length} people.`);
     } catch (e) { actions!.mark({ status: "failed", error: clean(e) || "This wasn't sent. Try again." }); }
     finally { set(id, false); }
   };
@@ -100,6 +102,7 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
       {asking.map((t) => <div key={t.said} className="email-pick"><span>Which {t.said}?</span>{t.choices.map((p, i) => <button key={i} type="button" onClick={() => pick(t.said, p)} title={"email" in p ? p.email : undefined}>{p.name}</button>)}</div>)}
       <label className="email-row"><span>Subject</span><input value={text.subject} maxLength={255} onChange={(e) => write({ subject: e.target.value })} onBlur={() => save()} /></label>
       <textarea className="email-text" aria-label="Message" value={text.body} maxLength={20000} onChange={(e) => write({ body: e.target.value })} onBlur={() => save()} />
+      <MailAttachments files={attachments} change={setAttachments} />
     </fieldset>
     <footer>{error && <p className="email-error" role="alert">{error}</p>}<button type="button" className="primary" disabled={!ready} onClick={() => void send()}><Icon name="send" size={14} />{busy ? "Sending…" : "Send"}</button></footer>
   </div>;

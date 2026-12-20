@@ -17,7 +17,10 @@ import { asGucError, GucError } from "./errors.ts";
 import type { Engine } from "./index.ts";
 import { changeItem, computePlan, planText, portalFor, readMark, sameAssessment, unlinkedMarks, type GradePlan, type ItemChange } from "../../core/guc/grade-plan.ts";
 
+export type CmsPdf = { id: string; name: string; pages: number[] };
 export type GucToolContext = {
+  /** Only desktop chats can render page images. Keep the resolved id separate from untrusted document text. */
+  pdf?: (pdf: CmsPdf) => void;
   engine: Engine;
   /** The signed-in owner the request is for: must be the engine's. */
   owner: string;
@@ -30,7 +33,7 @@ export type GucToolContext = {
   changed?: () => void;
   /** The VPS worker, while it runs Clem's jobs: its database is the one the hub shows, so every guc.* request (reads,
    *  corrections, re-reads) runs there. A worker too old for it says "Not allowed" and the request runs here. */
-  remote?: (request: Record<string, unknown>, ctx: { subjects: ToolSubject[]; scope?: string; now?: number }) => Promise<string | { error: string }>;
+  remote?: (request: Record<string, unknown>, ctx: { subjects: ToolSubject[]; scope?: string; now?: number; visual?: boolean }) => Promise<string | { error: string } | { text: string; pdf: CmsPdf }>;
   /** false: a stale copy is never read from GUC first (the VPS's fallback here, where the VPS is the one that reads GUC). */
   refresh?: false;
 };
@@ -58,8 +61,12 @@ export async function runGucTool(ctx: GucToolContext, request: Record<string, un
   if (ctx.remote && action) {
     const read = READS.has(action);
     try {
-      const out = await within(ctx.remote(request, { subjects: ctx.subjects, scope: ctx.scope, now: ctx.now }), read ? GUC_TOOL_LIMITS.remoteRead : GUC_TOOL_LIMITS.tool + 30_000);
+      const out = await within(ctx.remote(request, { subjects: ctx.subjects, scope: ctx.scope, now: ctx.now, ...(ctx.pdf && action === "guc.read" ? { visual: true } : {}) }), read ? GUC_TOOL_LIMITS.remoteRead : GUC_TOOL_LIMITS.tool + 30_000);
       ctx.changed?.();
+      if (typeof out === "object" && "pdf" in out) {
+        ctx.pdf?.(out.pdf);
+        return out.text;
+      }
       return out;
     } catch (e) {
       const said = String((e as Error)?.message || "no answer");
@@ -251,9 +258,17 @@ async function readFile(ctx: GucToolContext, file: string, from: number | undefi
   const id = await findMaterial(ctx.engine, file, course);
   if (!id) return { error: `No CMS file "${file}". List a subject's files with {"action":"guc.materials","subject":…} or search with guc.search.` };
   if (typeof id === "object") return id;
-  const [m] = await ctx.engine.db.query<{ course_key: string; week: string }>("select course_key, week from guc_materials where owner_id = $1 and material_id = $2", [ctx.engine.owner, id]);
+  const [m] = await ctx.engine.db.query<{ course_key: string; week: string; url: string }>("select course_key, week, url from guc_materials where owner_id = $1 and material_id = $2", [ctx.engine.owner, id]);
+  // Share the viewer's temporary copy with text extraction, even for a PDF read from CMS for the first time.
+  if (ctx.pdf && /\.pdf(?:[?#]|$)/i.test(m.url)) await ctx.engine.file(id).catch(() => undefined);
   const t = await ctx.engine.fileText(id);
-  const page = fileTextPage(t, from);
+  const visual = ctx.pdf && t.unit === "page";
+  const page = fileTextPage(t, from, undefined, visual ? 8 : Infinity);
+  if (visual && page.total) {
+    const start = Math.min(from || 1, page.total);
+    const end = page.next || page.total + 1;
+    ctx.pdf!({ id, name: t.name, pages: Array.from({ length: end - start }, (_, i) => start + i) });
+  }
   const head = `${t.name} · ${m.week} · ${t.stored ? "saved" : "read from CMS (not saved)"} · ${page.total} ${t.unit}${page.total === 1 ? "" : "s"} ${link("cms", m.course_key, id)}`;
   const tail = page.next ? `\n\n[Continues at ${t.unit} ${page.next} of ${page.total}: {"action":"guc.read","file":"${id}","from":${page.next}}]` : "";
   return `${head}\n${page.text}${tail}`;

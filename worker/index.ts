@@ -29,7 +29,7 @@ import { serveHooks } from "../desktop/engine/hooks.ts";
 import { MAIN_MEMORY, WORKER_PROTOCOL } from "../core/vps/types.ts";
 import { StudyReminders } from "../desktop/study-reminders.ts";
 import { agyCommand } from "../desktop/engine/vps/antigravity.ts";
-import { runGucTool } from "../desktop/engine/ai-tools.ts";
+import { runGucTool, type CmsPdf } from "../desktop/engine/ai-tools.ts";
 import type { ToolSubject } from "../core/guc/ai-tools.ts";
 
 /** The endpoint and behaviour this bundle has (core/vps/types.ts WORKER_PROTOCOL): a desktop expecting another refreshes it. */
@@ -243,8 +243,10 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
         // The PC's AI asking for GUC (guc.*) while this worker runs Clem's jobs: run here, on the database the hub reads.
         if (path === "worker.gucTool") {
           const request = (args[0] && typeof args[0] === "object" ? args[0] : {}) as Record<string, unknown>;
-          const ctx = (args[1] && typeof args[1] === "object" ? args[1] : {}) as { subjects?: ToolSubject[]; scope?: string; now?: number };
-          return runGucTool({ engine: engine!, owner: config.owner, subjects: Array.isArray(ctx.subjects) ? ctx.subjects : [], scope: typeof ctx.scope === "string" ? ctx.scope : undefined, now: typeof ctx.now === "number" ? ctx.now : undefined, changed: () => {} }, request);
+          const ctx = (args[1] && typeof args[1] === "object" ? args[1] : {}) as { subjects?: ToolSubject[]; scope?: string; now?: number; visual?: boolean };
+          let pdf: CmsPdf | undefined;
+          const text = await runGucTool({ pdf: ctx.visual ? value => { pdf = value; } : undefined, engine: engine!, owner: config.owner, subjects: Array.isArray(ctx.subjects) ? ctx.subjects : [], scope: typeof ctx.scope === "string" ? ctx.scope : undefined, now: typeof ctx.now === "number" ? ctx.now : undefined, changed: () => {} }, request);
+          return pdf && typeof text === "string" ? { text, pdf } : text;
         }
         // vps.cleanup from the PC's AI: the copies of CMS files here cleared (older than N days when given).
         if (path === "worker.cleanup") { const days = (args[0] as { olderThanDays?: unknown } | undefined)?.olderThanDays; return clearedNote(await cleanup(typeof days === "number" && Number.isFinite(days) && days >= 0 ? { olderThanDays: days } : {})); }
