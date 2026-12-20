@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { EWS_URL } from "../core/guc/ews.ts";
-import { mailDraftPrompt, parseMailDraft } from "../core/guc/mail-draft.ts";
+import { mailName } from "../core/guc/mail-files.ts";
 import { draftProblem, parseDirectory, sendRequest } from "../core/guc/outbox.ts";
 import { coursePeople, parseStaffSlots, profileUrl, STAFF_URL, staffCourses, staffForm } from "../core/guc/people.ts";
 import { samePerson } from "../core/guc/names.ts";
@@ -73,6 +73,14 @@ test("an address is the portal's or the one sure match in the directory, never a
 });
 
 const draft = { to: ["ta@guc.edu.eg"], subject: "Quiz <1> & 2", body: "Hello\n\nA < B & C\u0001" };
+test("outgoing filenames keep the file type and cannot be paths", () => {
+  assert.equal(mailName("report.pdf", "Assignment 3"), "Assignment 3.pdf");
+  assert.equal(mailName("report.pdf", "Review.final.pdf"), "Review.final.pdf");
+  assert.equal(mailName("report.pdf", "../file.pdf"), null);
+  assert.equal(mailName("report.pdf", "file.exe"), null);
+  assert.equal(mailName("report.pdf", "file\u202egpj.pdf"), null);
+});
+
 test("one press sends one email, with a copy in Sent", async () => {
   const c = client(() => env("CreateItem", "NoError")), out = new Outbox(c.run);
   await Promise.all([out.send("a", draft), out.send("a", draft)]);
@@ -114,12 +122,6 @@ test("nothing the AI can call sends an email", () => {
   const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   for (const p of ["core/guc/ai-tools.ts", "desktop/engine/ai-tools.ts", "desktop/engine/thread-tools.ts", "core/vps/tools.ts", "desktop/engine/vps/rpc.ts", "desktop/kinetra-runtime.ts"])
     assert.doesNotMatch(read(p), /outbox|gucMailSend|CreateItem/i, p);
-});
-
-test("a written draft is read back, and prose instead of one is refused", () => {
-  assert.deepEqual(parseMailDraft('```json\n{"subject":"Quiz 2","body":"Dear Nader,\\n\\nHi"}\n```'), { subject: "Quiz 2", body: "Dear Nader,\n\nHi" });
-  assert.equal(parseMailDraft("Sure, here you go"), null);
-  assert.ok(mailDraftPrompt({ ask: "ask for my mark", to: ["Nader"], subject: "", body: "" }).length < 2200);
 });
 
 test("the To field: a course brings its teachers, the student's own first; a name brings that person", () => {

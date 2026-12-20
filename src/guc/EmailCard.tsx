@@ -2,10 +2,12 @@
 // sends. What they change is saved with the message. Nothing is sent by the card being there; only their press on Send
 // sends it, once.
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { MailAttachment } from "../../core/guc/mail-files";
 import type { EmailCard } from "../../core/guc/cards";
 import type { CoursePerson, MailPerson } from "../../core/guc/people";
 import type { EditOutcome } from "../../core/types";
-import { MailAttachments, MailFiles } from "./MailAttachments";
+import { useEmailFiles } from "./useEmailFiles";
+import { MailAttachments, MailFiles, MailFileChip } from "./MailAttachments";
 import { Icon } from "../Icons";
 import type { Recipient } from "./draft";
 import { addressOf, findTo, givenAddress, type Found } from "./mail-to";
@@ -35,7 +37,10 @@ type To = { said: string; state: "finding" | "found" | "choose" | "none"; person
 export function EmailCardView({ card, actions }: { card: EmailCard; actions?: EmailActions }) {
   const id = actions?.id || "", busy = useSending(id), out = actions?.outcome, sent = out?.status === "applied", editable = !!actions && !sent;
   const [adding, setAdding] = useState(false);
-  const [attachments, setAttachments] = useState<import("../../core/guc/mail-files").MailAttachment[]>([]);
+  const [attachments, setAttachments] = useState<MailAttachment[]>([]);
+  const refs = editable ? card.attachments || [] : [];
+  const linked = useEmailFiles(refs);
+  const allFiles = [...linked.files, ...attachments];
   const [to, setTo] = useState<To[]>(() => card.to.map(start)), [problem, setProblem] = useState("");
   const put = (said: string, change: Partial<To>) => setTo((all) => all.map((t) => (t.said === said ? { ...t, ...change } : t)));
   const names = card.to.join("\n");
@@ -72,15 +77,15 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
     put(said, { state: "finding" });
     addressOf(p, gucAsk).then((found) => { if (found) remember(said, Promise.resolve(found)); put(said, found ? { state: "found", person: found } : { state: "none" }); }, () => put(said, { state: "none" }));
   };
-  const people = to.flatMap((t) => (t.person && t.state === "found" ? [t.person] : [])), ready = !!actions && to.length > 0 && people.length === to.length && !!text.body.trim() && !busy && !adding;
+  const people = to.flatMap((t) => (t.person && t.state === "found" ? [t.person] : [])), ready = !!actions && to.length > 0 && people.length === to.length && !!text.body.trim() && !busy && !adding && linked.ready;
   const send = async () => {
     if (!ready || sending.has(id)) return;
-    const email: EmailCard = { type: "email", to: people.map(written), subject: text.subject.trim(), body: text.body.trim() };
+    const email: EmailCard = { ...card, attachments: refs.map((r,i) => ({ ...r, name: linked.files[i].name })), to: people.map(written), subject: text.subject.trim(), body: text.body.trim() };
     set(id, true); setProblem("");
     // Saved before it goes, so a card whose answer never came back doesn't look unsent after a restart.
     actions!.mark({ status: "failed", error: UNSURE }, email);
     try {
-      await gucAsk({ action: "gucMailSend", id: crypto.randomUUID(), attachments, to: people.map((p) => p.email), subject: email.subject, body: email.body });
+      await gucAsk({ action: "gucMailSend", id: crypto.randomUUID(), attachments: allFiles, to: people.map((p) => p.email), subject: email.subject, body: email.body });
       setAttachments([]); actions!.mark({ status: "applied" }, email); actions!.toast(people.length === 1 ? `Sent to ${people[0].name}.` : `Sent to ${people.length} people.`);
     } catch (e) { actions!.mark({ status: "failed", error: clean(e) || "This wasn't sent. Try again." }); }
     finally { set(id, false); }
@@ -92,6 +97,7 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
     <dl>
       <dt>To</dt><dd>{card.to.map((said) => { const p = givenAddress(said); return <span key={said}><b>{p?.name || said}</b>{p && p.name !== p.email && <small>{p.email}</small>}</span>; })}</dd>
       <dt>Subject</dt><dd>{card.subject || <small>None</small>}</dd>
+    {sent && !!card.attachments?.length && <><dt>Files</dt><dd>{card.attachments.map(f => f.name || f.id).join(", ")}</dd></>}
     </dl>
     <p className="email-body">{card.body}</p>
   </div>;
@@ -103,10 +109,28 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
       {asking.map((t) => <div key={t.said} className="email-pick"><span>Which {t.said}?</span>{t.choices.map((p, i) => <button key={i} type="button" onClick={() => pick(t.said, p)} title={"email" in p ? p.email : undefined}>{p.name}</button>)}</div>)}
       <label className="email-row"><span>Subject</span><input value={text.subject} maxLength={255} onChange={(e) => write({ subject: e.target.value })} onBlur={() => save()} /></label>
       <textarea className="email-text" aria-label="Message" value={text.body} maxLength={20000} onChange={(e) => write({ body: e.target.value })} onBlur={() => save()} />
+      {refs.length > 0 && <div className="mail-files" aria-label="Draft attachments">
+        {refs.map((ref, i) => {
+          const result = linked.results[i], file = result && "file" in result ? result.file : null;
+          const source = ref.source === "cms" ? "GUC CMS" : "Saved file";
+          const remove = () => save({ attachments: refs.filter((_, index) => i !== index) });
+          const rename = (name: string) => save({ attachments: refs.map((r, index) => i === index ? { ...r, name } : r) });
+          if (file) return <div key={ref.source + ref.id}>
+            <MailFileChip file={file} source={source} disabled={adding} remove={remove} rename={rename} />
+            {"invalid" in result && result.invalid && <button type="button" onClick={() => rename(file.name)}>Invalid name. Use original</button>}
+          </div>;
+          const label = source + " " + ref.id;
+          return <button type="button" key={i} disabled={adding} title={"Remove " + label} aria-label={"Remove " + label} onClick={remove}>
+            <span>{label}</span><small>{result && "error" in result ? result.error : "Loading…"}</small>
+            <Icon name="close" size={13} />
+          </button>;
+        })}
+        {linked.results.some(r => "error" in r) && <button type="button" onClick={linked.retry}>Retry</button>}
+      </div>}
       <MailFiles files={attachments} change={setAttachments} loading={adding} />
     </fieldset>
     <footer>
-      <MailAttachments files={attachments} change={setAttachments} disabled={busy} loading={adding} setLoading={setAdding} onError={setProblem} />
+      <MailAttachments files={allFiles} change={files => { setAttachments(files.slice(linked.files.length)); setProblem(""); }} disabled={busy || !linked.ready} loading={adding} setLoading={setAdding} onError={setProblem} />
       {error && <p className="email-error" role="alert">{error}</p>}
       <button type="button" className="primary" disabled={!ready} onClick={() => void send()}><Icon name="send" size={14} />{busy ? "Sending…" : "Send"}</button>
     </footer>

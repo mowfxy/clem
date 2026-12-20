@@ -86,6 +86,17 @@ test("an email card is read as the AI writes it, line breaks and all, and is rem
   assert.match(GUC_GUIDE, /never say it was sent/);
 });
 
+test("main thread drafts remember only attachment references and outgoing names", () => {
+  const attachments = [{ source: "saved", id: "notes", name: "Review.pdf" }, { source: "cms", id: "900301" }];
+  const draft = { type: "email", to: [], subject: "Files", body: "Attached.", attachments };
+  const card = readCard(JSON.stringify(draft));
+  assert.deepEqual(card, draft);
+  assert.match(turnText(cardBlock(card!)), /Review.pdf.*900301/);
+  for (const bad of [{ source: "cms", id: "../local" }, { source: "saved", id: "notes", data: "bytes" }, { source: "url", id: "test" }])
+    assert.equal(readCard(JSON.stringify({ ...draft, attachments: [bad] })), null);
+  assert.match(GUC_GUIDE, /savedOnly/);
+});
+
 test("an email changed in the composer is changed in its own card and nowhere else", () => {
   const a = { type: "email" as const, to: ["A"], subject: "one", body: "first" }, b = { ...a, subject: "two", body: "Costs $& and $1" };
   const content = `Two drafts.\n\n${cardBlock(a)}\n\nAnd:\n\n${cardBlock(a)}\n\nDone.`, next = replaceCard(content, 1, b);

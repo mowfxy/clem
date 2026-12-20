@@ -1,3 +1,4 @@
+import { MAX_MAIL_FILES } from './mail-files.ts';
 import { mendJsonStrings } from '../model-json.ts';
 import { z } from 'zod';
 import { aiSaveRules } from './rules.ts';
@@ -84,7 +85,14 @@ export const gucPasswordCard = z.object({ type: z.literal('guc_password') });
 
 /** An email Clem wrote for the person, shown whole with Send (src/guc/EmailCard.tsx): only their press sends it. `to`: names
  *  as Clem knows them, "CSEN 301 TA", or addresses it was given. */
-export const emailCard = z.object({ type: z.literal('email'), to: z.union([z.string(), z.array(z.string())]).transform((t) => [...new Set([t].flat().flatMap((x) => x.split(/[;\n]/)).map((x) => x.trim().slice(0, 200)).filter(Boolean))].slice(0, 20)), subject: z.string().default('').transform((s) => s.trim().slice(0, 255)), body: z.string().trim().min(1).max(20_000) });
+const emailFile = z.object({
+  source: z.enum(['saved', 'cms']),
+  name: z.string().trim().min(1).max(255).optional(),
+  id: z.string().regex(/^[\w-]{1,100}$/),
+}).strict();
+export const emailCard = z.object({ type: z.literal('email'),
+  attachments: z.array(emailFile).max(MAX_MAIL_FILES).optional(),
+  to: z.union([z.string(), z.array(z.string())]).transform((t) => [...new Set([t].flat().flatMap((x) => x.split(/[;\n]/)).map((x) => x.trim().slice(0, 200)).filter(Boolean))].slice(0, 20)), subject: z.string().default('').transform((s) => s.trim().slice(0, 255)), body: z.string().trim().min(1).max(20_000) });
 export type EmailCard = z.infer<typeof emailCard>;
 
 /** An older version's "Move everything to my VPS" (up) or back (down) finished; older posts still render it. */

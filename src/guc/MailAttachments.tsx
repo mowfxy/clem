@@ -1,6 +1,6 @@
 import { createContext, useContext, useId, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { StoredFile } from "../../core/types";
-import { attachmentProblem, MAX_MAIL_BYTES, MAX_MAIL_FILES, type MailAttachment } from "../../core/guc/mail-files";
+import { attachmentProblem, mailName, MAX_MAIL_BYTES, MAX_MAIL_FILES, type MailAttachment } from "../../core/guc/mail-files";
 import { Icon } from "../Icons";
 import { getBlob, sizeLabel, storageNamespace } from "../store";
 import { SavedFilePicker } from "../files/SavedFilePicker";
@@ -13,12 +13,40 @@ export const MailLibrary = createContext<{ files: StoredFile[]; spaceId: string 
 type Source = { name: string; id?: string; file?: File };
 type Selection = { files: MailAttachment[]; change: (files: MailAttachment[]) => void; loading: boolean };
 
+export function MailFileChip({ file, source, disabled, rename, remove }: {
+  file: MailAttachment; source?: string; disabled: boolean; rename: (name: string) => void; remove: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const original = file.originalName || file.name;
+  return <div className="mail-chip">
+    {editing ? <input autoFocus aria-label={"Rename " + file.name} defaultValue={file.name} maxLength={255}
+      onFocus={e => e.target.setSelectionRange(0, file.name.lastIndexOf(".") > 0 ? file.name.lastIndexOf(".") : file.name.length)}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.key === "Escape") { e.preventDefault(); e.currentTarget.value = file.name; setEditing(false); }
+        if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+      }}
+      onChange={e => e.target.setCustomValidity(mailName(original, e.target.value) ? "" : "Use a valid filename and keep the original extension.")}
+      onBlur={e => {
+        const name = mailName(original, e.target.value);
+        if (name === null) { e.target.value = file.name; e.target.reportValidity(); setEditing(false); return; }
+        setEditing(false);
+        if (name !== file.name) rename(name);
+      }} /> :
+      <button type="button" disabled={disabled} title={"Rename " + file.name} aria-label={"Rename " + file.name} onClick={() => setEditing(true)}>
+        <span>{file.name}</span><Icon name="rename" size={13} />
+      </button>}
+    <small title={original}>{[source, original !== file.name ? original : "", sizeLabel(file.data.length)].filter(Boolean).join(" / ")}</small>
+    <button type="button" disabled={disabled} title="Remove" aria-label={"Remove " + file.name} onClick={remove}><Icon name="close" size={13} /></button>
+  </div>;
+}
+
 export function MailFiles({ files, change, loading }: Selection) {
   if (!files.length && !loading) return null;
   return <div className="mail-files">
-    {files.map((f, i) => <button type="button" key={i} disabled={loading} aria-label={"Remove " + f.name} title={f.name} onClick={() => change(files.filter((_, n) => i !== n))}>
-      <span>{f.name}</span><small>{sizeLabel(f.data.length)}</small><Icon name="close" size={13} />
-    </button>)}
+    {files.map((file, i) => <MailFileChip key={i} file={file} disabled={loading}
+      rename={name => change(files.map((f, n) => i === n ? { ...f, originalName: f.originalName || f.name, name } : f))}
+      remove={() => change(files.filter((_, n) => i !== n))} />)}
     {loading && <small role="status">Adding files…</small>}
   </div>;
 }

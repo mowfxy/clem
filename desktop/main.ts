@@ -85,7 +85,6 @@ import { VpsManager } from './engine/vps/manager';
 import type { LocalBlobs, StorageRouter } from './engine/vps/router';
 import { RPC_METHODS } from './engine/vps/rpc';
 import { mailLink } from "../core/guc/mailbox";
-import { mailDraftPrompt, parseMailDraft } from "../core/guc/mail-draft";
 import { mailPictures } from "./mail-pictures";
 import { isVpsAction } from '../core/vps/tools';
 import { likelyNext, chatFiles } from '../core/vps/prefetch';
@@ -2077,13 +2076,6 @@ void app.whenReady().then(async () => {
       if (request.action === "gucDirectory") return engine.people.search(request.query);
       if (request.action === "gucAddress") return engine.people.address({ id: request.id, name: request.name });
       if (request.action === "gucMailSend") return engine.outbox.send(request.id, { attachments: request.attachments, to: request.to, cc: request.cc, subject: request.subject, body: request.body });
-      if (request.action === "gucMailDraft") {
-        const [last, setup] = await Promise.all([vault.read<{ model?: string }>(lastModelKey(user.id), {}), vault.read("setup-" + user.id, setupDefault)]);
-        const { action: _a, ...ask } = request;
-        const draft = parseMailDraft(await quickAsk(user.id, last.model, mailDraftPrompt({ ...ask, me: setup.displayName || undefined })));
-        if (!draft) throw Error("Clem couldn't write it this time. Try again, or say it another way.");
-        return draft;
-      }
       if (request.action === "gucMailPictures") return mailPictures(request.urls);
       if (request.action === "gucMailLink") { const to = mailLink(request.url); if (!to) throw Error("Clem opens only web and email links from a message."); await shell.openExternal(to); return { ok: true }; }
       if (request.action === "gucNow") return (await engine.status()).connected ? engine.now() : null;
@@ -3163,7 +3155,7 @@ void app.whenReady().then(async () => {
         if (tool?.action === "find" || tool?.action === "attach") {
           // The person's files anywhere in Clem and in their Google Drive, found and attached by the window (src/files/finder.ts).
           try {
-            const { data, files } = await windowTask(tool.action, { query: tool.query, file: tool.file ?? tool.id, ...(work ? { driveOnly: true } : {}) });
+            const { data, files } = await windowTask(tool.action, { query: tool.query, file: tool.file ?? tool.id, ...(tool.action === "find" && tool.savedOnly === true ? { savedOnly: true } : work ? { driveOnly: true } : {}) });
             if (tool.action !== "attach" || !files[0]) return data;
             // Its whole text joins this answer's files, so read and search work on it; look and crop open it in the window.
             if (!library.some((f) => f.name === data.attached)) library.push({ name: data.attached, text: new TextDecoder().decode(files[0]), kind: "file" });

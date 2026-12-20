@@ -1,5 +1,17 @@
-export type MailAttachment = { name: string; type: string; data: Uint8Array<ArrayBuffer> };
+export type MailAttachment = { originalName?: string; name: string; type: string; data: Uint8Array<ArrayBuffer> };
 export const MAX_MAIL_FILES = 10, MAX_MAIL_BYTES = 10_000_000;
+/** The outgoing copy can have a different name, never a different file type. */
+export function mailName(original: string, proposed?: string) {
+  const name = proposed?.trim();
+  if (!name || name === original) return original;
+  if (/[\\/:*?"<>|\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(name) || /[. ]$/.test(name)) return null;
+  const ext = (s: string) => /^.+(\.[^.]+)$/.exec(s)?.[1] || "";
+  const suffix = ext(original), given = ext(name);
+  if (given && given.toLowerCase() !== suffix.toLowerCase()) return null;
+  const out = given ? name : name + suffix;
+  return out.length <= 255 ? out : null;
+}
+
 export function attachmentProblem(files: MailAttachment[]) {
   if (files.length > MAX_MAIL_FILES) return "Attach up to 10 files.";
   if (files.some(f => !f.name.trim() || f.name.length > 255 || /[\\/\x00-\x1f]/.test(f.name))) return "Choose a shorter file name without slashes or control characters.";

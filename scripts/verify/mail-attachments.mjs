@@ -6,7 +6,7 @@ import { build } from "esbuild";
 const bundle = await build({
   stdin: { contents: `
     import {createRoot} from "react-dom/client";
-    import {useEffect, useRef} from "react";
+    import {useEffect, useRef, useState} from "react";
     import "./src/style.css";
     import "./src/chat/chat.css";
     import "./src/conversation.css";
@@ -14,17 +14,25 @@ const bundle = await build({
     import {MailLibrary} from "./src/guc/MailAttachments";
     import {Compose} from "./src/guc/Compose";
     import {EmailCardView} from "./src/guc/EmailCard";
+    import {findTask} from "./src/files/finder";
+    window.findSaved = () => findTask({files:()=>[{id:"notes",name:"Notes.pdf"}],spaces:()=>[]},"find",{savedOnly:true,query:"Notes"});
     import {compose} from "./src/guc/draft";
     function Modal({title, children, onClose}) {
       const ref = useRef(null);
       useEffect(() => ref.current.showModal(), []);
       return <dialog ref={ref} onCancel={onClose}>{title}{children}</dialog>;
     }
+    function Draft() {
+      const [card, setCard] = useState({type:"email",subject:"Quiz",body:"Hi",to:["sam@example.com"]});
+      window.draft = setCard;
+      return <EmailCardView card={card} actions={{id:"draft",mark:(_,next)=>{if(next)setCard(next)},toast:()=>{}}}/>;
+    }
+    window.sent = [];
     compose();
     createRoot(document.querySelector("main")).render(
       <MailLibrary.Provider value={{ files:[{id:"notes",name:"Notes.pdf",size:5}], spaceId:null, Modal }}>
         <Compose onToast={()=>{}}/>
-        <EmailCardView card={{type:"email",subject:"Quiz",body:"Hi",to:[]}} actions={{id:"draft",mark:()=>{},toast:()=>{}}}/>
+        <Draft/>
       </MailLibrary.Provider>);
   `, resolveDir: process.cwd(), loader: "tsx" },
   bundle: true, write: false, format: "esm", jsx: "automatic", outfile: "mail.js",
@@ -35,7 +43,11 @@ const bundle = await build({
       export const downloadMade=()=>{},storageNamespace=()=>"test",sizeLabel=n=>n+" B",getBlob=async id=>new Blob([id]);
     `}));
     b.onLoad({filter:/useGuc$/, namespace:"mock"}, () => ({contents:`
-      export const gucAsk=async()=>[], gucPrefetch=()=>{}, useGuc=q=>({data:q?.action==="gucCourses"?
+      export const gucAsk=async r=>{
+        if(r.action==="gucFile" && r.materialId==="cms1") return {name:"Circuit.pdf",size:8,type:"application/pdf"};
+        if(r.action==="gucMailSend") window.sent.push(r.attachments.map(f=>[f.name,new TextDecoder().decode(f.data)]));
+        return [];
+      }, gucPrefetch=()=>{}, useGuc=q=>({data:q?.action==="gucCourses"?
         [{key:"course",active:true,materials:1}]:q?.action==="gucMaterials"?
         {weeks:[{week:"Week 1",items:[{name:"Circuit.pdf",id:"cms1"}]}]}:undefined});
     `}));
@@ -73,4 +85,23 @@ try {
     }
     console.log(editor, "passed menu, Escape, upload, saved files, CMS and removal");
   }
+  assert.equal(await page.evaluate(async () => (await window.findSaved()).data.results[0].id), "notes");
+  assert.equal(await page.locator(".gm .icon-spark").count(), 0);
+  await page.evaluate(() => window.draft(c => ({...c,attachments:[
+    {source:"saved",id:"notes",name:"Revision.pdf"}, {source:"cms",id:"cms1"}, {source:"saved",id:"missing"}
+  ]})));
+  const card = page.locator(".email-card"), send = card.getByRole("button",{name:"Send",exact:true});
+  await card.getByLabel("Rename Revision.pdf").waitFor();
+  assert.ok(await send.isDisabled());
+  await card.getByLabel("Remove Saved file missing").click();
+  await card.getByLabel("Rename Circuit.pdf").click();
+  const edit = card.getByRole("textbox",{name:"Rename Circuit.pdf"});
+  await edit.fill("Assignment 3.pdf");
+  await edit.press("Enter");
+  await card.getByLabel("Rename Assignment 3.pdf").waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.sent), []);
+  await send.click();
+  await page.waitForFunction(()=>window.sent.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.sent), [[["Revision.pdf","notes"],["Assignment 3.pdf","guc_cms1"]]]);
+  console.log("Passed draft references, missing file block, rename and explicit Send");
 } finally { await browser.close(); }

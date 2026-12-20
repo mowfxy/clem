@@ -35,6 +35,14 @@ const where = (finder: Finder, file: StoredFile) => {
 const pagesOf = (text: string) => [...text.matchAll(/\n\[[^\n]*?, page (\d+)\]\n/g)].reduce((n, m) => Math.max(n, Number(m[1])), 0);
 
 export async function findTask(finder: Finder, op: string, args: any): Promise<{ data?: unknown; files?: Uint8Array[] }> {
+  // Email drafts need stable saved-file IDs even when the CLI normally searches only Drive.
+  if (op === "find" && args?.savedOnly === true) {
+    const query = String(args.query || "").trim().slice(0, 300);
+    if (!query) return { data: { error: "Give words from the saved file name." } };
+    const docs = finder.files().map(f => ({ id: f.id, kind: "file" as const, title: f.name, text: "", meta: where(finder, f), updated: f.updated || f.created }));
+    const results = searchDocs(docs, query, 20).map(({ doc }) => ({ id: doc.id, file: doc.title, where: doc.meta }));
+    return { data: { query, results } };
+  }
   if (op === "find") return { data: await find(finder, String(args?.query || "").slice(0, 300), !!args?.driveOnly) };
   if (op === "attach") return attach(finder, String(args?.file || "").slice(0, 400));
   throw Error(`Unknown task "${op}".`);
