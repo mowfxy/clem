@@ -1,16 +1,35 @@
 # Production status
 
-## Current release: Clem 0.3.88 for Windows
+## Current release: Clem 0.3.89 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.3.88**, released 20 December 2026 (commit `ec62793`) |
+| Version | **0.3.89**, released 21 December 2026 (commit `c30a4e4`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.3.88.exe`, 247.6 MB, SHA-256 `6d1ac4ee5098dd900ea7cbc74984055dd9cd136c9e44b4f3ef713686d7d21dbc` |
+| Installer | `Clem-Setup-0.3.89.exe`, 247.6 MB, SHA-256 `0246d36920360253703c1ac42949901b0481ca78842ce85920e6eb0402610ce0` |
 | Signing | Clem signs the update feed. The installer has no Windows publisher signature and SmartScreen may warn. |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
+
+**Changes in 0.3.89**
+
+- Circuit diagrams support adjustable resistors and marked terminals along a rail. A specified resistance sets the load for analysis.
+- Clem asks the model to trace both rails of a reference circuit and preserve branch order and printed labels. The renderer checks label clearance and tries more space before moving a branch.
+
+**Release checks**
+
+PR #238 passed the Linux and Windows checks. All 1,069 Kinetra diagram, circuit and toolkit tests passed locally. The desktop worker reproduced both ladder fixtures, and Chromium pixel checks found no label overlaps in either rendering. The packaged updater rejected mismatched and unsigned downloads and accepted the signed test feed. All three GitHub asset hashes matched the local files. The circuit tests used structured inputs. Live model transcription and installation over an existing copy were not tested.
+
+**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
+
+**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
+
+**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
+
+## History
+
+### 20 December 2026, version 0.3.88
 
 **Changes in 0.3.88**
 
@@ -21,14 +40,6 @@ Update this section in the same pull request as each release (see [MAINTAINING.m
 **Release checks**
 
 PR #236 passed the Linux and Windows checks. Chromium exercised the two editors, attachment selection, a missing file, outgoing names and a simulated send. The packaged updater rejected mismatched and unsigned downloads and accepted the signed test feed. The three uploaded files matched local hashes. Live GUC email delivery, a live model session and installation over an existing copy were not exercised.
-
-**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
-
-**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
-
-**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
-
-## History
 
 ### 20 December 2026, version 0.3.87
 
