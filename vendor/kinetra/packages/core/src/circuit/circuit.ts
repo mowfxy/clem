@@ -127,7 +127,7 @@ export function validateCircuit(c: Circuit): void {
 
 export interface NetlistElement {
   id?: string;
-  /** resistor, capacitor, inductor, voltage-source, current-source, dependent-voltage-source, dependent-current-source, ac-source, battery, switch, diode, led, lamp, ammeter, voltmeter, wire (and their aliases). */
+  /** resistor, variable-resistor, capacitor, inductor, voltage-source, current-source, dependent-voltage-source, dependent-current-source, ac-source, battery, switch, diode, led, lamp, ammeter, voltmeter, wire (and their aliases). */
   kind: string;
   /** Node names. Voltage sources and batteries have + at `to`; current sources and diodes point from `from` to `to`. */
   from: string;
@@ -227,7 +227,7 @@ export function normalizeNetlist(spec: Netlist): NormalNetlist {
     if (e.from === e.to) throw new Error(`Circuit: element ${i + 1} (${name}) connects node "${e.from}" to itself`);
     if (e.value !== undefined && (typeof e.value !== "number" || !Number.isFinite(e.value))) throw new Error(`Circuit: element ${i + 1} value must be a number`);
     let kind: SymbolKind;
-    try { kind = symbolKind(e.kind); } catch (err) { throw new Error(`Circuit: element ${i + 1}: ${(err as Error).message}`); }
+    try { kind = symbolKind(e.kind); if (kind === "variable-resistor") kind = "resistor"; } catch (err) { throw new Error(`Circuit: element ${i + 1}: ${(err as Error).message}`); }
     const where = `element ${i + 1} (${name})`;
     const si = e.value === undefined || kind.startsWith("dependent") ? undefined : siValue(e.value, e.unit, kind, where);
     for (const field of ["current", "voltage"] as const) {

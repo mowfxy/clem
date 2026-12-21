@@ -131,6 +131,7 @@ export function routeGrid(els: GridElement[], layout: GridLayout, slantCost = 0,
   const reach = (p: Pt, q: Pt) => len(p, q) * (slanted(p, q) ? 1.6 : 1);
   const nearest = (ps: Pt[], t: Pt) => ps.reduce((a, b) => (reach(b, t) < reach(a, t) - 0.5 ? b : a));
 
+  const hasOffsets = els.some(e => e.at);
   const options = (el: GridElement): Option[] => {
     const out: Option[] = [], half = SIZE[el.kind].half * scale;
     const add = (pts: Pt[], cost: number, ts = [0.5, 0.36, 0.64]) => {
@@ -176,7 +177,9 @@ export function routeGrid(els: GridElement[], layout: GridLayout, slantCost = 0,
         add([p, { x: q.x, y: p.y }, q], base + 60);
         add([p, { x: p.x, y: q.y }, q], base + 60);
       } else {
-        add([p, q], base);
+        // An offset parallel leg can occupy half of a series branch's span.
+        // Try centering in the remaining half before bending the whole rail.
+        add([p, q], base, hasOffsets ? [0.5, 0.36, 0.64, 0.25, 0.75] : undefined);
         // Beside the straight run: parallel elements, and runs that another node or symbol blocks.
         const v = Math.abs(p.x - q.x) < 0.5;
         for (const [j, off] of [56, -56, 84, -84, 112, -112].entries())

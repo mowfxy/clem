@@ -64,7 +64,7 @@ export interface Schematic {
 
 /** Pin offsets in world units for components placed without explicit pins. */
 const WORLD_PIN: Record<ComponentKind, number> = {
-  resistor: 0.3, capacitor: 0.15, inductor: 0.36, "voltage-source": 0.18, "current-source": 0.18, "ac-source": 0.18,
+  resistor: 0.3, "variable-resistor": 0.3, capacitor: 0.15, inductor: 0.36, "voltage-source": 0.18, "current-source": 0.18, "ac-source": 0.18,
   "dependent-voltage-source": 0.19, "dependent-current-source": 0.19, battery: 0.15, switch: 0.2, diode: 0.12, led: 0.12,
   lamp: 0.18, ammeter: 0.18, voltmeter: 0.18, wire: 0.3, ground: 0,
 };
@@ -122,6 +122,14 @@ function tidy(segments: Seg[]) {
     out.push({ a: { ...s.a }, b: { ...s.b } });
   }
   return out;
+}
+
+function labelsClear({ labels, bodies, segments }: CircuitLayout) {
+  const gap = CLEAR - 0.01;
+  return labels.every(({ box }, i) =>
+    segments.every(s => boxSegDistance(box, s) >= gap) &&
+    bodies.every(b => !near(box, b, gap)) &&
+    labels.slice(0, i).every(l => !near(box, l.box, gap)));
 }
 
 /** Writes the finished figure: wires, symbols, dots, then labels; the frame grows to hold anything placed outside it. */
@@ -242,7 +250,7 @@ function decorate(drawn: Drawn[], scene: Scene, labels: { box: Box; lines: strin
 
 export interface CircuitElement {
   id?: string;
-  /** resistor, capacitor, inductor, voltage-source, current-source, dependent-voltage-source, dependent-current-source, ac-source, battery, switch, diode, led, lamp, ammeter, voltmeter, wire. */
+  /** resistor, variable-resistor, capacitor, inductor, voltage-source, current-source, dependent-voltage-source, dependent-current-source, ac-source, battery, switch, diode, led, lamp, ammeter, voltmeter, wire. */
   kind: string;
   /** Node names. Voltage sources and batteries have + at `to`; current sources and diodes point from `from` to `to`. */
   from: string;
@@ -275,8 +283,8 @@ export interface CircuitSpec {
    * drawn as a wire through them (a ground rail). Every node is needed; elements run straight between their nodes.
    */
   layout?: Record<string, [number, number] | [number, number][]>;
-  /** A dot at every node ("all"), or only where three or more branches meet (default). */
-  dots?: "junctions" | "all";
+  /** A dot at every node ("all"), at junctions plus interior rail points ("taps"), or only at junctions (default). */
+  dots?: "junctions" | "all" | "taps";
   /** Names printed beside the nodes: true for every node, or the label for each node listed. */
   nodeLabels?: boolean | Record<string, string>;
   /** False leaves out the earth symbol, for figures that do not mark a ground. */
@@ -390,6 +398,8 @@ function drawGrid(spec: CircuitSpec, els: (CircuitElement & { kind: SymbolKind; 
   const wires = tidy(segments);
   const dots = junctions(wires);
   if (spec.dots === "all") addDots(dots, grid.nodes);
+  // Mark intermediate test terminals without marking the corners of the loop.
+  if (spec.dots === "taps") addDots(dots, new Map([...grid.nodes].map(([n, ps]) => [n, ps.slice(1, -1)])));
   let extraSvg = "";
   if (earth) {
     const crowd = (p: Pt) => { const b = { x: p.x - 13, y: p.y + 5, w: 26, h: 19 }; return wires.filter((s) => boxSegDistance(b, s) < 3).length + bodies.filter((o) => near(b, o, 4)).length; };
@@ -431,11 +441,20 @@ export function layoutCircuit(spec: CircuitSpec): CircuitLayout {
   if (spec.layout) {
     const layout = readLayout(spec.layout, names);
     const placed = gridEls.map((e, i) => ({ ...e, via: readPoints(els[i].via, `element ${i + 1} via`), at: readPoints(els[i].at && [els[i].at], `element ${i + 1} at`)?.[0] }));
-    let grid = routeGrid(placed, layout);
-    // A crowded arrangement is drawn larger; corners that still touch something are given up before the arrangement is.
-    for (const [list, roomier] of [[placed, 1.4], [placed, 1.9], [gridEls, 1], [gridEls, 1.6]] as const) if (grid.problem) grid = routeGrid(list, layout, 0, roomier);
-    if (grid.problem) grid = autoGrid(gridEls, names, ground) ?? grid;
-    if (!grid.problem) return drawGrid(spec, els, grid, ground, earth);
+    // The router checks conductors and bodies. Only the finished drawing knows
+    // whether there is enough space for text between parallel legs. Enlarge the
+    // same arrangement first, before relaxing any explicit corners.
+    for (const list of [placed, gridEls]) {
+      for (const factor of [1, 1.25, 1.4, 1.6, 1.9, 2.5, 3, 4]) {
+        const grid = routeGrid(list, layout, 0, factor);
+        if (grid.problem) continue;
+        const drawing = drawGrid(spec, els, grid, ground, earth);
+        if (labelsClear(drawing)) return drawing;
+      }
+      if (!placed.some(e => e.via || e.at)) break;
+    }
+    const grid = autoGrid(gridEls, names, ground);
+    if (grid && !grid.problem) return drawGrid(spec, els, grid, ground, earth);
   }
   let order: string[];
   if (spec.order) {

@@ -147,9 +147,9 @@ export function junctions(segments: Seg[], extra: Pt[] = []): Pt[] {
 // --- Symbols -----------------------------------------------------------------
 
 export type SymbolKind =
-  | "resistor" | "capacitor" | "inductor" | "voltage-source" | "current-source" | "dependent-voltage-source" | "dependent-current-source"
+  | "resistor" | "variable-resistor" | "capacitor" | "inductor" | "voltage-source" | "current-source" | "dependent-voltage-source" | "dependent-current-source"
   | "ac-source" | "battery" | "switch" | "diode" | "led" | "lamp" | "ammeter" | "voltmeter" | "wire";
-export const SYMBOLS: SymbolKind[] = ["resistor", "capacitor", "inductor", "voltage-source", "current-source", "dependent-voltage-source", "dependent-current-source", "ac-source", "battery", "switch", "diode", "led", "lamp", "ammeter", "voltmeter", "wire"];
+export const SYMBOLS: SymbolKind[] = ["resistor", "variable-resistor", "capacitor", "inductor", "voltage-source", "current-source", "dependent-voltage-source", "dependent-current-source", "ac-source", "battery", "switch", "diode", "led", "lamp", "ammeter", "voltmeter", "wire"];
 const ALIASES: Record<string, SymbolKind> = {
   r: "resistor", res: "resistor", c: "capacitor", cap: "capacitor", l: "inductor", coil: "inductor",
   v: "voltage-source", vs: "voltage-source", "dc-source": "voltage-source", "voltage source": "voltage-source", source: "voltage-source",
@@ -166,7 +166,7 @@ export function symbolKind(kind: string): SymbolKind {
 }
 /** Half the symbol's length along its axis (where its leads attach) and half its thickness across it. */
 export const SIZE: Record<SymbolKind, { half: number; thick: number }> = {
-  resistor: { half: 24, thick: 8 }, capacitor: { half: 5, thick: 15 }, inductor: { half: 24, thick: 8 },
+  "variable-resistor": { half: 24, thick: 19 }, resistor: { half: 24, thick: 8 }, capacitor: { half: 5, thick: 15 }, inductor: { half: 24, thick: 8 },
   "voltage-source": { half: 17, thick: 17 }, "current-source": { half: 17, thick: 17 }, "ac-source": { half: 17, thick: 17 },
   "dependent-voltage-source": { half: 19, thick: 19 }, "dependent-current-source": { half: 19, thick: 19 },
   battery: { half: 5, thick: 15 }, switch: { half: 17, thick: 14 }, diode: { half: 10, thick: 11 }, led: { half: 10, thick: 18 },
@@ -194,7 +194,16 @@ export function drawSymbol(kind: SymbolKind, c: Pt, e: Pt, scale = 1, opts: { cl
   const { half, thick } = SIZE[kind];
   let svg = "";
   switch (kind) {
-    case "resistor": svg = poly([[-24, 0], [-20, -7], [-12, 7], [-4, -7], [4, 7], [12, -7], [20, 7], [24, 0]]); break;
+    case "variable-resistor":
+    case "resistor": svg = poly([[-24, 0], [-20, -7], [-12, 7], [-4, -7], [4, 7], [12, -7], [20, 7], [24, 0]]);
+      if (kind === "variable-resistor") {
+        // Rotate the diagonal with the axis, keeping the arrow pointing up and right.
+        const sign = Math.sign(Math.abs(e.x) >= Math.abs(e.y) ? e.x : -e.y);
+        const cross = Math.sign(Math.abs(e.x) >= Math.abs(e.y) ? e.x : e.y);
+        svg += poly([[-17 * sign, 17 * cross], [16 * sign, -16 * cross]]) +
+          poly([[18 * sign, -18 * cross], [9 * sign, -14 * cross], [14 * sign, -9 * cross]], true, INK);
+      }
+      break;
     case "capacitor": svg = poly([[-5, -14], [-5, 14]]) + poly([[5, -14], [5, 14]]); break;
     case "inductor": {
       const pts: [number, number][] = [];
