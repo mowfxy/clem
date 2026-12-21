@@ -609,19 +609,30 @@ export class VpsManager {
   /** CMS files the worker couldn't keep past the limit, fetched by this PC (through the worker, from the CMS) and kept in
    *  its own Files: the PC keeps everything. */
   private fetching?: Promise<void>;
+  /** Files that could not be fetched, and when each is tried again: 5 minutes, then twice as long each time, up to six
+   *  hours. Every heartbeat used to ask for all of them again, each a whole download that failed the same way. */
+  private fetchLater = new Map<string, { tries: number; at: number }>();
   private fetchWaiting(c: WorkerClient) {
     return (this.fetching ||= (async () => {
       const w = await c.call<{ items: { item: string; name: string }[]; cms?: { item: string; name: string }[] }>("worker.waiting");
       const engine = await this.d.engine(), store = new DeviceStore(this.d.files), done: { item: string; path: string; sha256: string; size: number }[] = [];
-      for (const it of (w.cms || w.items.filter((i) => i.item.startsWith("cms:"))).slice(0, 25)) {
+      const wanted = w.cms || w.items.filter((i) => i.item.startsWith("cms:")), still = new Set(wanted.map((i) => i.item));
+      for (const item of this.fetchLater.keys()) if (!still.has(item)) this.fetchLater.delete(item);
+      for (const it of wanted.filter((i) => (this.fetchLater.get(i.item)?.at ?? 0) <= Date.now()).slice(0, 25)) {
         const id = it.item.replace(/^(cms|pc):/, "");
         try {
-          const f = await c.call<{ data: string; name: string; type: string }>("fileBytes", [id]);
-          const bytes = new Uint8Array(Buffer.from(f.data, "base64")), hash = sha256(bytes), ext = /\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1]?.toLowerCase() || "";
+          const f = await c.file(id), bytes = f.bytes, hash = sha256(bytes), ext = /\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1]?.toLowerCase() || "";
           const path = await store.put(hash, ext, bytes);
           await engine.db.query("insert into file_objects (owner_id, file_id, location, path, sha256, size, material_id, name, mime, saved_at) values ($1, $2, 'device', $3, $4, $5, $6, $7, $8, now()) on conflict (owner_id, file_id) do update set location = 'device', path = excluded.path, sha256 = excluded.sha256, size = excluded.size", [this.owner, "guc:" + id, path, hash, bytes.length, id, f.name, f.type]);
           done.push({ item: it.item, path, sha256: hash, size: bytes.length });
-        } catch (e) { this.log("[vps] waiting: " + (e as Error).message); }
+          this.fetchLater.delete(it.item);
+        } catch (e) {
+          const tries = (this.fetchLater.get(it.item)?.tries ?? 0) + 1;
+          this.fetchLater.set(it.item, { tries, at: Date.now() + Math.min(6 * 3600_000, 5 * 60_000 * 2 ** (tries - 1)) });
+          this.log("[vps] waiting: " + (e as Error).message);
+          // The connection went: the rest would only fail the same way.
+          if ((e as { unreachable?: boolean }).unreachable) break;
+        }
       }
       if (done.length) await c.call("worker.waitingDone", [done]);
     })().finally(() => { this.fetching = undefined; }));

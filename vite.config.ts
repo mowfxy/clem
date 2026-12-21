@@ -25,6 +25,11 @@ function pyodide(): Plugin {
   };
 }
 
+// Not watched: other checkouts (.claude/worktrees alone can hold hundreds of thousands of files, which froze the dev
+// server's start for half a minute) and build output. By full path, so a checkout that itself sits in .claude still is.
+const here = process.cwd().replaceAll('\\', '/');
+const ignored = ['.claude', '.work', '.deploy', '.runtime', 'Installer', 'artifacts', 'desktop-dist', 'desktop-package', 'dist', 'release', 'test-results', 'worker-dist'].map((d) => `${here}/${d}/**`);
+
 // build.manifest: dist/.vite/manifest.json lists every chunk and what imports it, which the performance budget reads
 // (scripts/check-performance-budget.mjs). The desktop package leaves it out (scripts/build-desktop.mjs).
-export default defineConfig({ base:'./', plugins: [react(), pyodide()], css: { postcss: { plugins: [lightTheme(), glassTheme()] } }, worker: { format: 'es' }, server: { proxy: { '/api': process.env.CLEM_API_ORIGIN || 'http://127.0.0.1:8787' } }, build: { manifest: true, rollupOptions: { output: { manualChunks: { three: ['three'] } } } } });
+export default defineConfig({ base:'./', plugins: [react(), pyodide()], css: { postcss: { plugins: [lightTheme(), glassTheme()] } }, worker: { format: 'es' }, server: { watch: { ignored }, proxy: { '/api': process.env.CLEM_API_ORIGIN || 'http://127.0.0.1:8787' } }, build: { manifest: true, rollupOptions: { output: { manualChunks: { three: ['three'] } } } } });

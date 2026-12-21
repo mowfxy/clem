@@ -4,7 +4,8 @@
 // reverse, after a reconnect too, exactly once; freed room counts at once. Where a file is kept is the person's word.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyPull } from "../core/workspace/ops.ts";
 import { sha256 } from "../desktop/engine/storage.ts";
@@ -30,7 +31,8 @@ test("the VPS full: told once, plainly, nothing asked; the PC fetches the CMS fi
     await p.worker.waiting.clear(["pc:m0"]);
     // A CMS file the worker couldn't keep at the limit: told once, however many follow.
     const pdf = new TextEncoder().encode("%PDF-1.4 lecture 5");
-    (p.worker.engine as any).fileBytes = async (id: string) => ({ id, name: "Lecture 5.pdf", type: "application/pdf", size: pdf.length, stored: false, data: Buffer.from(pdf).toString("base64") });
+    const lecture = join(await mkdtemp(join(tmpdir(), "clem-cms-")), "Lecture 5.pdf"); await writeFile(lecture, pdf);
+    (p.worker.engine as any).file = async (id: string) => ({ id, name: "Lecture 5.pdf", type: "application/pdf", size: pdf.length, stored: false, path: lecture });
     await p.worker.waiting.add("cms:m5", "Lecture 5.pdf", pdf.length, "A CMS file wasn't kept on your VPS because it's at Clem's storage limit.");
     await p.worker.waiting.add("cms:m6", "Lecture 6.pdf", pdf.length, "A CMS file wasn't kept on your VPS because it's at Clem's storage limit.");
     await new Promise((r) => setTimeout(r, 300));
@@ -48,6 +50,8 @@ test("the VPS full: told once, plainly, nothing asked; the PC fetches the CMS fi
     const [row] = await p.db.query<{ path: string; sha256: string }>("select path, sha256 from file_objects where file_id = 'guc:m5' and location = 'device'");
     assert.ok(row, "the PC keeps the CMS file");
     assert.equal(sha256(new Uint8Array(await readFile(row.path))), sha256(pdf));
+    // The worker is told once every file is in, a moment after the first one is.
+    for (let i = 0; i < 100 && (await p.worker.waiting.items()).some((i) => i.item === "cms:m5"); i++) await new Promise((r) => setTimeout(r, 50));
     assert.ok(!(await p.worker.waiting.items()).some((i) => i.item === "cms:m5"), "it waits no more");
   } finally { await p.stop(); }
 });

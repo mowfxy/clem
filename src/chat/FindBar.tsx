@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { letGo } from "./useChatScroll";
 import { Icon } from "../Icons";
 
 /** Matches are painted with the CSS Custom Highlight API, so the page's own elements are never rewritten. */
@@ -80,6 +81,7 @@ export function FindBar({ scope, focusKey = 0, onClose }: { scope: string; focus
     const range = current >= 0 ? ranges[current] : null;
     if (!range || (shown.current && shown.current.startContainer === range.startContainer && shown.current.startOffset === range.startOffset)) return;
     shown.current = range;
+    letGo();
     range.startContainer.parentElement?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [ranges, current]);
 
