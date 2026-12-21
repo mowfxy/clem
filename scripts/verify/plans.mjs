@@ -186,7 +186,7 @@ try {
     check(await page.locator(".notice-card.kind-reminder").count() === 0, "the same plan is not reminded twice in a day");
   }
 
-  // 9. A subject with no plan. (A project's page has no Plan tab: src/space/ProjectPage.tsx.)
+  // 9. A subject with no plan.
   await page.evaluate(() => { location.hash = "/app/space/geo"; });
   await page.getByRole("tab", { name: "Plan" }).click();
   await page.locator(".pl-empty").waitFor({ timeout: 5000 });
