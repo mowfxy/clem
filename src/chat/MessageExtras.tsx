@@ -1,5 +1,5 @@
 import { parseModelJson } from '../../core/model-json';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Model, Review, Verification } from '../../core/types';
 import type { Citation } from '../../core/citations';
 import { Icon } from '../Icons';
@@ -46,7 +46,7 @@ export function MessageTools({ content, models, model, onReview, onVerify, canVe
       <p>Ask another model to review this answer</p>
       {reviewers.slice(0, 6).map((m, i) => <button key={m.id} role="menuitem" onClick={() => { setMenu(false); onReview?.(m.id); }}><span>{m.name}</span>{i === 0 && <small>{m.provider !== models.find(x => x.id === model)?.provider ? 'Different provider' : m.id !== model ? 'Different model' : 'Fresh context'}</small>}</button>)}
     </div>}
-    <MessageTime at={at} />
+    {!!at && <MessageTime at={at} today={new Date().toDateString()} />}
   </div>;
 }
 
@@ -98,19 +98,23 @@ export function parseClaims(raw: string) {
 }
 
 /** When a message was sent or an answer finished: the time today, else the day and time; the full date on hover. */
-export function MessageTime({ at }: { at?: number }) {
-  if (!at) return null;
-  const when = new Date(at), today = new Date().toDateString() === when.toDateString();
-  const time = when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const day = when.toLocaleDateString([], { month: 'short', day: 'numeric', ...(when.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
-  return <time className="message-time" dateTime={when.toISOString()} title={when.toLocaleString([], { dateStyle: 'full', timeStyle: 'short' })}>{today ? time : `${day}, ${time}`}</time>;
-}
+// Made once: toLocaleString builds a new formatter on every call, which for each message of a long chat on each key
+// press was a tenth of the time typing took.
+const clockFormat = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+const dayFormat = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+const datedFormat = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric', year: 'numeric' });
+const fullFormat = new Intl.DateTimeFormat([], { dateStyle: 'full', timeStyle: 'short' });
+export const MessageTime = memo(function MessageTime({ at, today }: { at: number; today: string }) {
+  const when = new Date(at), time = clockFormat.format(when);
+  const day = (today.endsWith(' ' + when.getFullYear()) ? dayFormat : datedFormat).format(when);
+  return <time className="message-time" dateTime={when.toISOString()} title={fullFormat.format(when)}>{when.toDateString() === today ? time : `${day}, ${time}`}</time>;
+});
 
 /** Copy, retry and edit under a message the person sent. Retry and Edit answer it again, interrupting a running answer. */
 export function UserMessageTools({ content, onRetry, onEdit, at, react, bookmarked, onBookmark }: { content: string; onRetry: () => void; onEdit: () => void; at?: number; react?: ReactNode; bookmarked?: boolean; onBookmark?: () => void }) {
   const [copied, setCopied] = useState(false);
   return <div className="message-tools user-tools">
-    <MessageTime at={at} />
+    {!!at && <MessageTime at={at} today={new Date().toDateString()} />}
     <button type="button" aria-label={copied ? 'Copied' : 'Copy message'} aria-description="Copy" onClick={() => void copyText(content).then(ok => { if (!ok) return; setCopied(true); setTimeout(() => setCopied(false), 1400); })}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
     <button type="button" aria-label="Retry" aria-description="Answer this again" onClick={onRetry}><Icon name="refresh" size={16} /></button>
     <button type="button" aria-label="Edit" aria-description="Edit and send again" onClick={onEdit}><Icon name="rename" size={16} /></button>

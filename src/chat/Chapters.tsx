@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Chapter } from "../../core/chat-title";
+import { letGo } from "./useChatScroll";
 import "./chapters.css";
 
 const quiet = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.quiet === "true";
@@ -56,6 +57,7 @@ export function Chapters({ chapters }: { chapters: Chapter[] }) {
   if (chapters.length < 2) return null;
   const at = Math.min(current, chapters.length - 1);
   const go = (c: Chapter) => {
+    letGo();
     anchor(c.id)?.scrollIntoView({ behavior: quiet() ? "auto" : "smooth", block: "start" });
     setOpen(false);
   };

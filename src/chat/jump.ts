@@ -2,6 +2,8 @@
 // the bookmarks in the chat's top-right corner. The message scrolls into view and glows for a moment; a quote's own
 // words are also marked, when they can be found in the rendered answer.
 
+import { letGo } from "./useChatScroll";
+
 const quiet = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.quiet === "true";
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 const messageEl = (id: string) => document.querySelector<HTMLElement>(`.messages [data-message-id="${CSS.escape(id)}"]`);
@@ -54,6 +56,7 @@ export function jumpTo(el: HTMLElement | null, text?: string): boolean {
   const range = text && body ? rangeOf(body, text) : null;
   // A quote scrolls to its own words (the answer may be long); anything else to the message's start.
   const target = range?.startContainer.parentElement;
+  letGo();
   (target || el).scrollIntoView({ behavior: quiet() ? "auto" : "smooth", block: target ? "center" : "start" });
   if (range && highlights && Highlight) highlights.set("clem-quote", new Highlight(range));
   clearTimeout(clearing);

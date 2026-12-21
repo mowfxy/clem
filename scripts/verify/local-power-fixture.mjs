@@ -91,8 +91,8 @@ export const handoutEdits = { summary: "Moved the due date to Monday and made qu
 
 
 /** Starts Vite, installs the fake desktop bridge and opens the workspace. Returns helpers. */
-export async function openFixture(browser, { port = 5198, viewport = { width: 1440, height: 900 }, replies = [editReply], recordVideo, models = fixtureModels, initScripts = [], deviceScaleFactor = 1, extraChats = [], extraSpaces = [], extraState = {}, guc, unfold = true } = {}) {
-  const server = await createServer({ server: { host: "127.0.0.1", port, strictPort: true }, logLevel: "error" });
+export async function openFixture(browser, { port = Number(process.env.CLEM_CHECK_PORT) || 5198, viewport = { width: 1440, height: 900 }, replies = [editReply], recordVideo, models = fixtureModels, initScripts = [], deviceScaleFactor = 1, extraChats = [], extraSpaces = [], extraState = {}, guc, unfold = true } = {}) {
+  const server = await createServer({ server: { host: "127.0.0.1", port, strictPort: true }, logLevel: "error", optimizeDeps: { entries: ["src/main.tsx"] } });
   await server.listen();
   const print = await specPrinter(browser);
   const [worksheet, handout] = [await print(worksheetSpec), await handoutPdf(browser)];

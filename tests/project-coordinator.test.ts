@@ -253,6 +253,10 @@ test("what to forget is the AI's decision; with files in play the person's words
   assert.equal(await turn("the date moved, we pick a new one next week"), 0, "no set words needed");
   assert.equal(await turn("summarise this", true), 1, "a file can't ask for it");
   assert.equal(await turn("forget the launch date", true), 0);
+  // A file marked Source is read on every turn, so it counts the same.
+  const h = harness(note()), msg = say(h, "summarise this");
+  await coordinatorTurn({ ...space, sources: ["f1"] }, runs, msg, h.io, async () => "Got it.\n[[forget: Launch is Dec 3]]", new AbortController().signal);
+  assert.equal(h.memory().length, 1, "a source file can't ask for it either");
 });
 
 test("one thread can be stopped alone; the coordinator answers from the rest", async () => {

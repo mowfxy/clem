@@ -1,17 +1,18 @@
 // Real documents for fixtures: Clem's own document template (desktop/pdf-document.ts) printed by
 // Chromium, which is how the desktop app prints them, plus a plain "teacher's handout" PDF.
 import { build } from "esbuild";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 let template;
 async function documentHtml() {
   if (template) return template;
-  const out = resolve(".work/fixture/document-html.mjs");
+  const out = resolve(`.work/fixture/document-html-${process.pid}.mjs`);
   await mkdir(resolve(".work/fixture"), { recursive: true });
   await build({ stdin: { contents: "export {documentHtml} from './desktop/pdf-document.ts';", resolveDir: process.cwd(), loader: "ts" }, outfile: out, bundle: true, platform: "node", format: "esm", external: ["electron"], logLevel: "error", banner: { js: "import {createRequire} from 'node:module';const require=createRequire(import.meta.url);" } });
   template = (await import(pathToFileURL(out).href + "?v=" + Date.now())).documentHtml;
+  await rm(out, { force: true });
   return template;
 }
 

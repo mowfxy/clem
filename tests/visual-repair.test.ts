@@ -15,8 +15,13 @@ test('a diagram with shapes and text outside the schema is mended, not refused',
 });
 
 test('a visual missing what it needs is still refused with a reason', () => {
-  assert.throws(() => compileVisual({ kind: 'diagram', nodes: [] }), /title/);
+  assert.throws(() => compileVisual({ kind: 'diagram', nodes: [] }), /at least one node/);
   assert.throws(() => compileVisual({ kind: 'blob', title: 'x' }), /kind/);
+});
+
+test('a picture that only lacks a name is drawn under its kind, not thrown away', () => {
+  assert.equal(compileVisual({ kind: 'diagram', nodes: ['A', 'B'], edges: [['A', 'B']] }).spec.title, 'Diagram');
+  assert.equal(compileVisual({ kind: 'diagram', title: 'Cell cycle', nodes: ['A'] }).spec.title, 'Cell cycle');
 });
 
 test('the original description is left untouched', () => {

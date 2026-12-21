@@ -2,7 +2,10 @@
 // listens on 127.0.0.1 only; the desktop reaches it through the SSH tunnel (VpsLink.tunnel), never a public port, and
 // every request carries the RPC token (sent to the worker sealed, at install).
 import { timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { pipeline } from "node:stream/promises";
 import type { Lease } from "../../../core/vps/lease.ts";
 import type { WsBatch, WsCursor } from "../../../core/workspace/ops.ts";
 
@@ -33,7 +36,12 @@ export type WorkerHandlers = {
   notices(): unknown[];
   /** The worker's workspace changes a desktop at `cursor` hasn't saved yet (core/workspace/ops.ts); null before any push. */
   ops?(cursor: WsCursor | null): Promise<WsBatch | null>;
+  /** A CMS file kept or fetched here: sent as it is on disk. */
+  file?(id: string): Promise<{ path: string; id: string; name: string; type: string; size: number; stored: boolean }>;
 };
+/** A file the worker sent: what fileBytes said, with its bytes. */
+export type WorkerFile = { id: string; name: string; type: string; size: number; stored: boolean; bytes: Uint8Array };
+const FILE_HEADER = "x-clem-file";
 
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
@@ -46,6 +54,12 @@ export function serveWorker(o: { token: string; port: number; host?: string; han
       for await (const c of req) { size += (c as Buffer).length; if (size > 30_000_000) return send(413, { error: "Too large" }); chunks.push(c as Buffer); }
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
       const url = new URL(req.url || "/", "http://x");
+      if (url.pathname === "/file" && req.method === "GET" && o.handlers.file) {
+        const { path, ...about } = await o.handlers.file(url.searchParams.get("id") || "");
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-length": (await stat(path)).size, [FILE_HEADER]: encodeURIComponent(JSON.stringify(about)) });
+        // The PC stopping half-way is its own business; the reply is already under way, so there is nothing more to say.
+        return void await pipeline(createReadStream(path), res).catch(() => { res.destroy(); });
+      }
       if (url.pathname === "/health" && req.method === "GET") return send(200, await o.handlers.health());
       if (url.pathname === "/rpc" && req.method === "POST") return send(200, { result: (await o.handlers.call(String(body.path), Array.isArray(body.args) ? body.args : [])) ?? null });
       if (url.pathname === "/workspace" && req.method === "PUT") { await o.handlers.workspace(body); return send(200, { ok: true }); }
@@ -78,11 +92,24 @@ export class WorkerClient {
       const name = (e as Error)?.name;
       throw Object.assign(Error(name === "TimeoutError" || name === "AbortError" ? "Clem's worker on your VPS didn't answer in time." : "Clem's worker on your VPS isn't answering."), { unreachable: true });
     }
-    const json = await r.json().catch(() => ({})) as { error?: string };
+    // A reply cut off on the way (the tunnel dropped, the time ran out) is no answer, not an empty one.
+    const json = await r.json().catch(() => { if (r.ok) throw Object.assign(Error("Clem's worker on your VPS didn't answer in time."), { unreachable: true }); return {}; }) as { error?: string };
     if (!r.ok) throw Error(json.error || "Clem's worker on your VPS didn't answer.");
     return json as T;
   }
   async call<T = unknown>(path: string, args: unknown[] = []) { return (await this.req<{ result: T }>("/rpc", { method: "POST", body: { path, args: JSON.parse(JSON.stringify(args, (_k, v) => (typeof v === "function" ? undefined : v))) }, timeout: 180_000 })).result; }
+  /** A CMS file's bytes, as they are: base64 in JSON took nearly three times its size in memory at both ends, and a file
+   *  over about 400 MB could not be sent at all. A worker not refreshed yet answers the old way. */
+  async file(id: string): Promise<WorkerFile> {
+    const cut = () => Object.assign(Error("Clem's worker on your VPS didn't answer in time."), { unreachable: true });
+    const r = await this.fetcher(this.base + "/file?id=" + encodeURIComponent(id), { headers: { authorization: "Bearer " + this.token }, signal: AbortSignal.timeout(600_000) })
+      .catch((e) => { throw ["TimeoutError", "AbortError"].includes(e?.name) ? cut() : Object.assign(Error("Clem's worker on your VPS isn't answering."), { unreachable: true }); });
+    const about = r.headers.get(FILE_HEADER);
+    if (r.ok && about) return { ...JSON.parse(decodeURIComponent(about)), bytes: new Uint8Array(await r.arrayBuffer().catch(() => { throw cut(); })) };
+    if (r.status !== 404) throw Error((await r.json().catch(() => ({})) as { error?: string }).error || "Clem's worker on your VPS didn't answer.");
+    const { data, ...f } = await this.call<Omit<WorkerFile, "bytes"> & { data: string }>("fileBytes", [id]);
+    return { ...f, bytes: new Uint8Array(Buffer.from(data, "base64")) };
+  }
   health() { return this.req<Record<string, unknown>>("/health", { timeout: 10_000 }); }
   lease() { return this.req<{ lease: Lease; run: boolean }>("/lease", { method: "POST", body: {}, timeout: 10_000 }); }
   pushWorkspace(snapshot: unknown) { return this.req("/workspace", { method: "PUT", body: snapshot }); }

@@ -276,3 +276,13 @@ test('a linked folder listing answers from what it has and is read again beside 
   assert.equal(lists,2);
   assert.notEqual(await drive.tree('rootFolder123'),first);
 });
+
+test('a folder that cannot be read because Drive is not connected is asked about once, and connecting is noticed at once',async()=>{
+  const opts={connected:false},{drive,calls}=fakeGoogle(opts);
+  const asked=()=>calls.filter(c=>c.url.endsWith('/api/drive/token')).length;
+  for(let i=0;i<4;i++)await assert.rejects(drive.tree('folder1234567'),(e:any)=>e.code==='not_connected');
+  assert.equal(asked(),1,'the service is not asked again on every message');
+  opts.connected=true;
+  assert.equal((await drive.state(true)).connected,true);
+  await assert.rejects(drive.tree('folder1234567').then(()=>{throw Object.assign(Error('listed'),{code:'listed'});}),(e:any)=>e.code!=='not_connected');
+});

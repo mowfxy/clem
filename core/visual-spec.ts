@@ -175,6 +175,7 @@ const kindSynonyms: Record<string, VisualSpec['kind']> = {
   surface: '3d', molecule: '3d', scene: '3d', '3-d': '3d', three: '3d',
   illustration: 'figure', apparatus: 'figure', physics: 'figure', drawing: 'figure',
 };
+const kindTitles: Record<VisualSpec['kind'], string> = { plot: 'Graph', diagram: 'Diagram', chart: 'Chart', '3d': '3D model', figure: 'Figure' };
 /** First of `keys` that holds something, moved to `to` when `to` is empty. */
 function alias(o: Obj, to: string, keys: string[]) { if (o[to] !== undefined) return; for (const k of keys) if (o[k] !== undefined) { o[to] = o[k]; delete o[k]; return; } }
 /** "pos":[x,y,z] (or position, center, at, coords, xyz) spread into x, y and z. */
@@ -193,6 +194,9 @@ function normalize(spec: Obj) {
     spec.kind = spec.nodes ? 'diagram' : spec.chart || spec.series ? 'chart' : spec.objects ? '3d' : spec.items ? 'figure' : spec.layers ? 'plot' : spec.kind;
   alias(spec, 'title', ['name', 'heading', 'label']);
   if (spec.title === undefined && typeof (spec.caption ?? spec.subject) === 'string') spec.title = spec.caption ?? spec.subject;
+  // A complete picture with no name is still drawn, under its kind's: a missing title used to throw the whole figure away
+  // and send the AI's answer back to be written again.
+  if ((spec.title === undefined || spec.title === null || spec.title === '') && Object.hasOwn(kindTitles, String(spec.kind))) spec.title = kindTitles[spec.kind as VisualSpec['kind']];
   if (Array.isArray(spec.nodes)) spec.nodes = spec.nodes.map((n, i) => {
     const node: Obj = typeof n === 'string' || typeof n === 'number' ? { label: String(n) } : isObj(n) ? n : {};
     alias(node, 'label', ['name', 'text', 'title']);
