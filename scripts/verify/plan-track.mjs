@@ -4,6 +4,7 @@
 import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
 import { openFixture } from "./local-power-fixture.mjs";
+import { openMainThread } from "./fixture-chat.mjs";
 
 const out = process.argv[2] || "test-results/plan-track";
 await mkdir(out, { recursive: true });
@@ -38,9 +39,12 @@ const overlaps = () => page.evaluate(() => {
   return hits;
 });
 for (const [i, ask] of [["1", "Plan EC"], ["2", "Plan crowded"]]) {
+  await openMainThread(page);
   await send(ask);
   await page.locator(".pl-proposal").last().waitFor({ timeout: 15000 }); await page.waitForTimeout(600);
-  await page.getByRole("button", { name: /Save plan|Replace plan/ }).last().click();
+  // The first is saved at once (the main thread, a subject with no plan); one over a plan they have waits for the person.
+  if (i === "2") await page.getByRole("button", { name: "Replace plan" }).last().click();
+  await page.locator(".pl-proposal.applied").last().getByText(/^Plan saved/).waitFor({ timeout: 15000 });
   await page.waitForTimeout(400);
   await page.evaluate(() => { location.hash = "/app/subjects"; }); await page.waitForTimeout(500);
   await page.locator(".lib-card").first().click(); await page.waitForTimeout(400);

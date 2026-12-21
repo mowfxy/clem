@@ -2,6 +2,7 @@
 // scripted reply (hundreds of deltas) causes only a handful of workspace writes, and the last write holds the whole reply.
 import { chromium } from "playwright";
 import { openFixture } from "./local-power-fixture.mjs";
+import { openMainThread } from "./fixture-chat.mjs";
 
 const reply = "Osmosis moves water across a membrane toward the side with more solute. ".repeat(80).trim();
 const browser = await chromium.launch();
@@ -12,6 +13,7 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
 try {
   let writes = 0, last = null;
   page.on("request", (r) => { if (r.method() === "PUT" && r.url().endsWith("/api/local/state")) { writes++; last = r.postDataJSON(); } });
+  await openMainThread(page);
   await page.getByLabel("Your message").fill("Explain osmosis at length.");
   await page.getByLabel("Your message").press("Enter");
   const deltas = Math.ceil(reply.length / 24);

@@ -1,6 +1,6 @@
-// The plan editor, per-step reasoning, the chat menu (pin, delete) and the model picker, in a project chat: the sidebar
-// lists subjects and projects only, so the chats here live in "Local research" (open in the sidebar) and a new chat
-// starts from its "New chat in" button.
+// The plan editor, per-step reasoning, the chat menu (pin, delete) and the model picker, in a subject's chat: the
+// sidebar lists subjects and projects only, so the chats here live in "Local research" (open in the sidebar) and a new
+// chat starts from its "New chat in" button. (A project's opens its coordinator instead: src/space/ProjectPage.tsx.)
 import {mockLocalStorage} from './fixture-local-storage.mjs';
 import { idleEngine } from "./fixture-engine.mjs";
 import { chromium } from "@playwright/test";
@@ -18,7 +18,8 @@ try {
     requests = [];
   await page.addInitScript(idleEngine);
   await page.addInitScript(() => {
-    try { localStorage.setItem("clem-sidebar-open", JSON.stringify(["space-test"])); } catch {}
+    // The colours below are the dark theme's; light has its own.
+    try { localStorage.setItem("clem-theme", "dark"); localStorage.setItem("clem-sidebar-open", JSON.stringify(["space-test"])); } catch {}
     const listeners = new Set();
     window.requests = [];
     window.clemDesktop = {
@@ -144,7 +145,7 @@ try {
       spaces: [
         {
           id: "space-test",
-          kind: "project",
+          kind: "subject",
           name: "Local research",
           description: "",
           memory: "",
@@ -214,14 +215,15 @@ try {
   await page
     .getByRole("button", { name: "Delete conversation", exact: true })
     .click();
-  await page.getByRole("button",{name:"Research plan",exact:true}).waitFor({state:"detached"});
+  // Gone from the sidebar, and its tab in the top bar closes with it.
+  await page.waitForFunction(()=>![...document.querySelectorAll('.history-item,.tab-open')].some(b=>b.textContent.includes('Research plan')));
   assert.equal(
     await page
       .getByRole("button", { name: "Research plan", exact: true })
       .count(),
     0,
   );
-  const newChat = async () => { await page.getByRole("button", { name: "New chat in Local research", exact: true }).first().click(); await page.locator(".chat-composer .composer").waitFor(); };
+  const newChat = async () => { await page.getByRole("button", { name: "New chat in Local research", exact: true }).first().click(); await page.locator(".chat-view:not(.has-messages) .composer").waitFor(); };
   await newChat();
   await page.getByRole("button", { name: "Choose model", exact: true }).click();
   await page.screenshot({ path: "artifacts/model-picker.png", fullPage: true });
@@ -230,9 +232,9 @@ try {
   await page.getByRole('button',{name:'Thinking level',exact:true}).click();
   const efforts=page.getByRole('slider',{name:'Reasoning effort'});
   await efforts.focus();
-  // No spinning logo; the petals drift on transform and opacity only, and a new level speeds them up where they are.
+  // No spinning logo; the wave of dots rolls on transform and opacity only, and a new level speeds it up where it is.
   assert.equal(await page.locator('.effort-mark').count(),0);
-  const drift=()=>page.evaluate(()=>{const a=document.querySelector('.effort-lane').getAnimations()[0];return {time:a.currentTime,rate:a.playbackRate,props:[...new Set(a.effect.getKeyframes().flatMap(k=>Object.keys(k)))]};});
+  const drift=()=>page.evaluate(()=>{const a=document.querySelector('.effort-bit').getAnimations().find(x=>x.animationName==='effort-wave');return {time:a.currentTime,rate:a.playbackRate,props:[...new Set(a.effect.getKeyframes().flatMap(k=>Object.keys(k)))]};});
   await page.waitForTimeout(700);
   const before=await drift();
   assert.deepEqual(before.props.filter(k=>!['offset','easing','composite','computedOffset','transform','opacity'].includes(k)),[]);
@@ -240,8 +242,8 @@ try {
   assert.equal(await efforts.getAttribute('aria-valuetext'),'Ultra');
   await page.waitForTimeout(100);
   const after=await drift();
-  assert.ok(after.rate>before.rate,'a higher level drifts faster');
-  assert.ok(after.time>before.time,'the drift continues instead of restarting');
+  assert.ok(after.rate>before.rate,'a higher level rolls faster');
+  assert.ok(after.time>before.time,'the wave continues instead of restarting');
   await page.waitForTimeout(600);
   await page.screenshot({path:'artifacts/reasoning-picker.png'});
   // The reset button was removed (preview.52): the lowest level is one key away on the slider.

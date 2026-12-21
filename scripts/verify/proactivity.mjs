@@ -32,8 +32,11 @@ try {
     h.workspace = async () => workspace;
     h.notify = (n) => pushes.push(n);
     const SAID = { morning: "Two things slipped from yesterday, so they get your first free hours today. Nothing else is due.", event: "Today's Circuits lab is cancelled, so you have that slot back." };
-    h.complete = async (r) => (r.user.includes("the morning plan") ? JSON.stringify({ message: SAID.morning }) : JSON.stringify({ message: "Ignored after a change.", levels: [{ i: 0, level: "urgent", why: "Today", say: SAID.event }, { i: 1, level: "digest", why: "Routine" }, { i: 2, level: "digest", why: "Routine" }] }));
+    // What the rules would change in the plan is only proposed; the model takes both (core/proactivity/sweep.ts).
+    h.complete = async (r) => (r.user.includes("the morning plan") ? JSON.stringify({ message: SAID.morning, take: [0, 1] }) : JSON.stringify({ message: "Ignored after a change.", levels: [{ i: 0, level: "urgent", why: "Today", say: SAID.event }, { i: 1, level: "digest", why: "Routine" }, { i: 2, level: "digest", why: "Routine" }] }));
     const engine = await Engine.open(OWNER, h, { memory: true, jobs: false, clock: () => clock.t });
+    // The main thread's AI writes what Clem says (EngineHost.speak); this one says each draft as it is (tests/guc-fake.ts).
+    h.speaker = engine.organizer;
     const o = engine.organizer;
     await engine.db.query("insert into guc_courses (owner_id, course_key, course_id, season_id, season, code, name, active) values ($1, '1201:64', 1201, 64, 'Winter 2026', 'ELCT 201', 'Circuits', true)", [OWNER]);
     await engine.db.query("insert into subject_links (owner_id, subject_id, course_key) values ($1, 'circ', '1201:64')", [OWNER]);

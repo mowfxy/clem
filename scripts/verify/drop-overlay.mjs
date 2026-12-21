@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
 import { openFixture } from "./local-power-fixture.mjs";
+import { openMainThread } from "./fixture-chat.mjs";
 
 const out = process.argv[2] || "test-results/drop-overlay";
 await mkdir(out, { recursive: true });
@@ -10,6 +11,7 @@ const browser = await chromium.launch();
 const fixture = await openFixture(browser, { port: 5231, replies: ["Work through each loop in turn. ".repeat(30)] });
 const { page, errors } = fixture;
 try {
+  await openMainThread(page);
   const box = page.locator(".composer textarea");
   await box.fill("Solve this circuit");
   await box.press("Enter");

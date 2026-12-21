@@ -4,6 +4,7 @@
 import { chromium } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { openFixture } from "./local-power-fixture.mjs";
+import { openSpaceChat } from "./fixture-chat.mjs";
 
 const out = "artifacts/answer-tables";
 await mkdir(out, { recursive: true });
@@ -33,6 +34,8 @@ for (const width of [1920, 1100]) {
   const fixture = await openFixture(browser, { viewport: { width, height: 1000 }, replies: [plan] });
   const { page, errors } = fixture;
   try {
+    // A subject's chat: the main thread has no Second opinion.
+    await openSpaceChat(page, "Biology 101");
     await page.locator(".composer textarea").fill("Make me a study plan for the week");
     await page.locator(".composer textarea").press("Enter");
     await page.locator(".message-text .table-wrap").nth(2).waitFor({ timeout: 10000 });

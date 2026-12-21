@@ -1,5 +1,5 @@
 import { idleEngine } from "./fixture-engine.mjs";
-import {mockLocalStorage} from './fixture-local-storage.mjs';
+import {mockLocalStorage, saved} from './fixture-local-storage.mjs';
 import { chromium } from "@playwright/test";
 import { createServer } from "vite";
 import assert from "node:assert/strict";
@@ -117,33 +117,33 @@ try {
       React.createElement(App),
     );
   });
-  await page
-    .getByRole("button", { name: /^Local research\b/ })
-    .click();
-  await page
-    .locator("input[type=file][multiple]")
-    .first()
+  // Its card on the Projects page (the sidebar lists it too).
+  await page.locator(".lib-card-open", { hasText: "Local research" }).click();
+  // A project opens on its coordinator; its files are in Context.
+  const filesInput = page.locator(".pj-files input[type=file][multiple]");
+  await page.getByRole("tab", { name: /^Context/ }).click();
+  await filesInput
     .setInputFiles({
       name: "project-memory.txt",
       mimeType: "text/plain",
       buffer: Buffer.from("The experiment result is precisely 42 newtons."),
     });
   await page
-    .getByRole("button", { name: /project-memory.txt/ })
+    .locator(".pj-files .sp-file-open", { hasText: "project-memory.txt" })
     .waitFor({ timeout: 8000 })
     .catch(async (e) => {
       console.log((await page.locator("body").innerText()).slice(-2500));
       throw e;
     });
-  // Files added to a project become its sources; the Files tab shows the toggle.
-  await page.getByRole("tab", { name: /^Files/ }).click();
+  // Files added to a project become its sources; the list shows the toggle.
   assert.ok(await page.getByLabel("Source").first().isChecked());
-  await page.getByRole("tab", { name: "Overview" }).click();
-  await page.getByLabel("Ask about Local research").fill("What was the experiment result?");
-  await page.getByLabel("Ask about Local research").press("Enter");
+  await page.getByRole("tab", { name: "Coordinator" }).click();
+  await page.getByLabel("Your message").fill("What was the experiment result?");
+  await page.getByLabel("Your message").press("Enter");
   await page
     .getByText("Based on your local source.", { exact: true })
     .waitFor();
+  await saved(page);
   const result = await page.evaluate(async () => {
     const { getBlob, loadState } = await import("/src/store.ts");
     const state = await loadState();
@@ -158,7 +158,6 @@ try {
   });
   assert.equal(result.file.remote, false);
   assert.ok(result.sources.includes(result.file.id));
-  assert.match(JSON.stringify(result.chat), /42 newtons/);
   assert.equal(result.chat.scope, "project:space-test");
   assert.ok(
     result.sync.every(
@@ -170,23 +169,24 @@ try {
   );
   assert.ok(requests.every((r) => r.method === "GET"));
   console.log(
-    "Project file upload, local persistence, scoped source retrieval and cloud payload exclusion passed.",
+    "Project file upload, local persistence, project scope and cloud payload exclusion passed.",
   );
   await page.screenshot({ path: "artifacts/local-project-source.png" });
+  await page.getByRole("tab", { name: /^Context/ }).click();
   // Files named from their contents: one notice for the whole upload, never one per file.
   const toasts = [];
   await page.exposeFunction("noteToast", (t) => toasts.push(t));
   await page.evaluate(() => new MutationObserver(() => { for (const el of document.querySelectorAll(".toast")) if (el.dataset.seen !== el.textContent) { el.dataset.seen = el.textContent; window.noteToast(el.textContent); } }).observe(document.body, { childList: true, subtree: true, characterData: true }));
   const { PDFDocument, StandardFonts } = await import("pdf-lib");
   const pdfBytes = async (name) => { const doc = await PDFDocument.create(); const font = await doc.embedFont(StandardFonts.Helvetica); const pg = doc.addPage([400, 300]); pg.drawText("Nodal Analysis " + name, { x: 40, y: 250, size: 18, font }); pg.drawText("Kirchhoff's current law: currents into a node sum to zero.", { x: 40, y: 220, size: 10, font }); return Buffer.from(await doc.save()); };
-  const upload = async (files) => page.locator("input[type=file][multiple]").first().setInputFiles(await Promise.all(files.map(async (name) => ({ name, mimeType: "application/pdf", buffer: await pdfBytes(name) }))));
+  const upload = async (files) => filesInput.setInputFiles(await Promise.all(files.map(async (name) => ({ name, mimeType: "application/pdf", buffer: await pdfBytes(name) }))));
   await upload(["scan1.pdf", "scan2.pdf"]);
   await page.getByText("Renamed 2 files based on their content.", { exact: true }).waitFor({ timeout: 15000 }).catch(async (e) => { console.log("toasts", toasts, await page.evaluate(() => JSON.stringify({ names: window.requests.filter((r) => r.action === "fileName").map((r) => r.original), toast: document.querySelector(".toast")?.textContent }))); throw e; });
   await page.waitForTimeout(800);
   assert.deepEqual(toasts.filter((t) => /Renamed|Named|Saved as/.test(t)), ["Renamed 2 files based on their content."]);
   await page.getByRole("button", { name: "Dismiss" }).first().click().catch(() => {});
   // Every name the new file shows on the way: only the one it came with, then its final one.
-  await page.evaluate(() => { window.shownNames = new Set(); const look = () => { for (const el of document.querySelectorAll("button, strong, span")) { const t = el.textContent || ""; if (/scan3/i.test(t) && t.length < 60) window.shownNames.add(t.trim()); } }; new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true }); });
+  await page.evaluate(() => { window.shownNames = new Set(); const look = () => { for (const el of document.querySelectorAll("button, strong, span")) { if (el.querySelector("small, .file-glyph")) continue; const t = el.textContent || ""; if (/scan3/i.test(t) && t.length < 60) window.shownNames.add(t.trim()); } }; new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true }); });
   await upload(["scan3.pdf"]);
   await page.getByText("Renamed to “Named scan3” based on its content.", { exact: true }).waitFor({ timeout: 15000 });
   const naming = await page.evaluate(() => { const r = window.requests.filter((x) => x.action === "fileName").at(-1); return { lines: r.lines.length, title: r.title, page: !!r.page?.pdf, siblings: r.siblings, shown: [...window.shownNames] }; });
@@ -196,6 +196,9 @@ try {
   assert.ok(naming.siblings.includes("Named scan1") && naming.siblings.includes("Named scan2"), "it sees the names beside it");
   assert.deepEqual(naming.shown.filter((t) => !/^scan3\.pdf$|^Named scan3$|Renamed to/.test(t)), [], "never a rough name first: " + naming.shown.join(" | "));
   console.log("Uploaded files named from their contents: one notice per upload.");
+  // Last, so the rest is still checked while this one fails. Context says "Mark a file Source and the coordinator and
+  // subagents read it when it matters", so a question about it carries its text.
+  assert.match(JSON.stringify(result.chat), /42 newtons/, "the coordinator is given the project's source files");
 } finally {
   await browser.close();
   await server.close();

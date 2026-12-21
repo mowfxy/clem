@@ -131,6 +131,15 @@ export async function openFixture(browser, { port = Number(process.env.CLEM_CHEC
         return { folderId: FOLDER.id, scope: FOLDER.scope, folder: "Biology 101", path: p, score: 20, snippet: { text: (from ? "…" : "") + text, marks: marks.map(([a, b]) => [a + (from ? 1 : 0), b + (from ? 1 : 0)]), line: t.slice(0, at).split("\n").length } };
       });
     };
+    // A reply that is a tool call, { op, args, say, when }: the window does it (src/desktop/bridge.ts "pdfTask"), then the AI answers.
+    const tasks = new Map();
+    const callTool = async (id, { op, args, say }) => {
+      const task = "tool-" + tasks.size;
+      const done = new Promise((ok) => tasks.set(task, ok));
+      for (const fn of chat) fn({ id, type: "pdfTask", task, op, args });
+      window.toolResults = [...(window.toolResults || []), await done];
+      stream(id, say || "Done.");
+    };
     window.clemDesktop = {
       onAuth: () => () => {}, onAttachment: () => () => {}, onCapture: () => () => {},
       onChat: (fn) => { chat.add(fn); return () => chat.delete(fn); },
@@ -157,6 +166,7 @@ export async function openFixture(browser, { port = Number(process.env.CLEM_CHEC
           case "folderEditApply": { const before = files[r.path]; if (!before.includes(r.find)) throw Error("The text to replace was not found."); files[r.path] = before.replace(r.find, r.replace); return { id: "22222222-2222-4222-8222-222222222222", added: 3, removed: 1 }; }
           case "pdfRender": return { bytes: new Uint8Array(await window.__renderSpec(r.spec)) };
           case "shareSave": window.lastShare = r.data; return { path: "C:\\Users\\Sam\\Downloads\\Clem\\" + r.name, name: r.name };
+          case "pdfTaskResult": tasks.get(r.id)?.({ data: r.data, error: r.error }); return {};
           case "shareReveal": return { ok: true };
           case "chat": {
             const system = r.messages[0]?.content || "", all = r.messages.map((m) => m.content).join("\n");
@@ -169,6 +179,7 @@ export async function openFixture(browser, { port = Number(process.env.CLEM_CHEC
                 ...harderWorksheet.sections.slice(was).map((s) => `@@@ INSERT AFTER ${was}\n${block(s)}`)].join("\n"));
             }
             else if (system.includes("You edit an existing PDF in place")) stream(r.id, JSON.stringify(handoutEdits));
+            else if (replies[0]?.op && all.includes(replies[0].when || "")) void callTool(r.id, replies.shift());
             else if (/worksheet PDF/.test(all) && !/HANDOFF-BY-AI/.test(all)) {
               const id = crypto.randomUUID(), spec = { ...worksheetSpec, title: "Week 3 worksheet", subtitle: "Biology 101 · Cells and membranes" };
               stream(r.id, "Here is a worksheet on cells and membranes, with space for your answers. I saved it as a PDF.", async () => {

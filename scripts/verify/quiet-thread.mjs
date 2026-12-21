@@ -33,6 +33,8 @@ try {
     h.notify = (n) => pushes.push(n);
     h.complete = async (r) => { calls.push(r); return JSON.stringify({ message: "Your midterm is on the 27th, so plan around it.", levels: [] }); };
     const engine = await Engine.open(OWNER, h, { memory: true, jobs: false, clock: () => clock.t });
+    // The main thread's AI writes what Clem says (EngineHost.speak); this one says each draft as it is (tests/guc-fake.ts).
+    h.speaker = engine.organizer;
     const o = engine.organizer;
     await engine.db.query("insert into guc_courses (owner_id, course_key, course_id, season_id, season, code, name, active) values ($1, '45:70', 45, 70, 'Winter 2026', 'MATH 301', 'Mathematics III', true)", [OWNER]);
     await engine.db.query("insert into subject_links (owner_id, subject_id, course_key) values ($1, 'math', '45:70')", [OWNER]);

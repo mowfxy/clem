@@ -44,7 +44,11 @@ const driveScript = () => {
     } };
   } });
 };
-const { page, errors, close } = await openFixture(browser, { port: 5199, initScripts: [driveScript] });
+const { page, errors, close } = await openFixture(browser, {
+  port: 5199, initScripts: [driveScript],
+  // Changing the file open beside a chat is the AI's own call (clem.editOpen).
+  replies: [{ op: "editOpen", when: "Move the due date to Monday and make question 2 more precise", args: { instruction: "Move the due date to Monday and make question 2 more precise" } }],
+});
 await page.route("**/api/drive/live/**", (r) => r.fulfill({ body: Buffer.from(handout), contentType: "application/pdf" }));
 const calls = (action) => page.evaluate((a) => window.driveCalls.filter((c) => c.action === a), action);
 try {

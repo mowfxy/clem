@@ -3,6 +3,7 @@
 import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
 import { openFixture } from "./local-power-fixture.mjs";
+import { openMainThread } from "./fixture-chat.mjs";
 
 const out = process.argv[2] || "test-results/plan-look";
 await mkdir(out, { recursive: true });
@@ -20,9 +21,11 @@ const reply = "Here is the plan.\n\n```plan\n" + JSON.stringify({ action: "creat
 const long = { id: "c-long", title: "create a pdf or two explaining lecture 3-6. make sure it covers all. and also everything else from the slides please", spaceId: "bio", updated: Date.now(), messages: [{ id: "x1", role: "user", content: "hi" }] };
 const browser = await chromium.launch();
 const { page, close, errors } = await openFixture(browser, { replies: [reply], extraChats: [long] });
+await openMainThread(page);
 await page.getByLabel("Your message").fill("Plan it"); await page.getByLabel("Your message").press("Enter");
 await page.locator(".pl-proposal").last().waitFor({ timeout: 15000 }); await page.waitForTimeout(800);
-await page.getByRole("button", { name: /Save plan/ }).last().click(); await page.waitForTimeout(400);
+// Asked for in the main thread, a plan for a subject with none is saved at once (docs/MAIN-THREAD.md).
+await page.locator(".pl-proposal.applied").last().getByText(/^Plan saved/).waitFor({ timeout: 15000 }); await page.waitForTimeout(400);
 await page.evaluate(() => { location.hash = "/app/subjects"; }); await page.waitForTimeout(500);
 await page.locator(".lib-card").first().click(); await page.waitForTimeout(2000);
 await page.screenshot({ path: `${out}/overview.png`, fullPage: true });
