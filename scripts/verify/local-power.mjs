@@ -5,11 +5,14 @@ import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { openFixture, FOLDER, notes } from "./local-power-fixture.mjs";
+import { editReply, openFixture, FOLDER, notes } from "./local-power-fixture.mjs";
 
 await mkdir("artifacts", { recursive: true });
 const browser = await chromium.launch();
-const { page, errors, close } = await openFixture(browser);
+const { page, errors, close } = await openFixture(browser, {
+  // Changing the file open beside a chat is the AI's own call (clem.editOpen), never read from the words by a rule.
+  replies: [editReply, { op: "editOpen", when: "Make it harder and add an answer key", args: { instruction: "Make it harder and add an answer key" } }, { op: "editOpen", when: "Move the due date to Monday and make question 2 more precise", args: { instruction: "Move the due date to Monday and make question 2 more precise" } }],
+});
 const pdfText = (id) => page.evaluate(async (id) => {
   const store = await import("/src/store.ts"), { openPdf, pageItems } = await import("/src/pdf/pdf-edit.ts");
   const pdf = await openPdf(new Uint8Array(await (await store.getBlob(id)).arrayBuffer()));
@@ -102,7 +105,7 @@ try {
   await editWithClem("Cell biology worksheet.pdf");
   await askFile("Make it harder and add an answer key");
   await page.getByText("Made every question harder and added an answer key.").first().waitFor({ timeout: 30000 });
-  assert.ok(await page.locator(".ps-mark").count() >= 3, "changed lines are highlighted");
+  await page.waitForFunction(() => document.querySelectorAll(".ps-mark").length >= 3, null, { timeout: 10000 }); // changed lines are highlighted once the new version is drawn
   await page.screenshot({ path: "artifacts/pdf-made-proposal.png" });
   await page.getByRole("button", { name: "Before" }).click();
   await page.getByRole("button", { name: "After" }).click();
@@ -150,7 +153,7 @@ try {
   await page.getByRole("button", { name: "Add to Clem" }).click();
   await page.locator(".space-page .sp-name", { hasText: "Biology 101" }).waitFor();
   await page.getByRole("tab", { name: /^Files/ }).click();
-  await page.locator(".sp-folder", { hasText: "Worksheets" }).getByText("3 items").waitFor();
+  await page.locator(".sp-folder", { hasText: "Worksheets" }).locator("small").getByText("3", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log("PASS folders on this PC, change notices, search, subject page and tabs, in-app folders, worksheet to folder, real PDF edits with undo, and one-step sharing");
 } finally {

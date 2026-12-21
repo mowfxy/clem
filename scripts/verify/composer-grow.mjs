@@ -3,6 +3,7 @@
 import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
 import { openFixture } from "./local-power-fixture.mjs";
+import { openMainThread } from "./fixture-chat.mjs";
 
 const out = process.argv[2] || "test-results/composer-grow";
 await mkdir(out, { recursive: true });
@@ -14,7 +15,8 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
 const box = page.locator(".composer textarea");
 const measure = () => box.evaluate((el) => { const m = el.previousElementSibling; return { h: el.clientHeight, scroll: el.scrollHeight, top: el.scrollTop, mirrorTop: m.scrollTop, width: el.clientWidth, mirrorWidth: m.clientWidth }; });
 try {
-  // Home's box expands into the main thread first (since #53): measure once it has settled.
+  // Measure once the box has settled.
+  await openMainThread(page);
   await page.waitForFunction(() => (document.querySelector(".composer textarea")?.clientHeight || 0) > 0);
   await page.waitForTimeout(700);
   await box.fill("Short question");

@@ -3,6 +3,7 @@
 import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
 import { openFixture } from "./local-power-fixture.mjs";
+import { openMainThread } from "./fixture-chat.mjs";
 
 const out = process.argv[2] || "test-results/overlap-audit";
 await mkdir(out, { recursive: true });
@@ -13,9 +14,11 @@ const plan = "Plan.\n\n```plan\n" + JSON.stringify({ action: "create", space: "b
 const browser = await chromium.launch();
 const { page, close, errors } = await openFixture(browser, { replies: ["## Osmosis\n\nWater moves **towards more solute**.\n\n| A | B |\n|---|---|\n| 1 | 2 |", plan] });
 const send = async (t) => { await page.getByLabel("Your message").fill(t); await page.getByLabel("Your message").press("Enter"); };
+await openMainThread(page);
 await send("Explain osmosis"); await page.locator(".message.assistant table").first().waitFor({ timeout: 15000 });
 await send("Plan it"); await page.locator(".pl-proposal").first().waitFor({ timeout: 15000 }); await page.waitForTimeout(800);
-await page.getByRole("button", { name: "Save plan" }).first().click(); await page.waitForTimeout(400);
+// Asked for in the main thread, a plan for a subject with none is saved at once (docs/MAIN-THREAD.md).
+await page.locator(".pl-proposal.applied").last().getByText(/^Plan saved/).waitFor({ timeout: 15000 }); await page.waitForTimeout(400);
 const chatHash = await page.evaluate(() => location.hash);
 const screens = [["chat", chatHash], ["home", "#/app"], ["visuals", "#/app/visuals"], ["projects", "#/app/projects"], ["subjects", "#/app/subjects"], ["files", "#/app/files"],
   ["subject", "#/app/space/bio"], ["subject-plan", "#/app/space/bio", "Plan"], ["subject-files", "#/app/space/bio", "Files"], ["subject-cards", "#/app/space/bio", "Flashcards"], ["subject-chats", "#/app/space/bio", "Chats"], ["subject-memory", "#/app/space/bio", "Memory"]];

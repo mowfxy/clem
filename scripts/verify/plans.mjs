@@ -1,10 +1,11 @@
-// Checks plans end to end against the real App with scripted replies: a chat outside any space drafts plans for a
-// subject and a new project (cards with Open/Save), saving them, an update applied when the reply finishes (with
+// Checks plans end to end against the real App with scripted replies: the main thread saves a plan for a project without
+// one at once; a subject's chat drafts plans for the subject and a new project (cards with Open/Save), saving them, an update applied when the reply finishes (with
 // Undo), the overdue mark on the subject card, the Plan tab (status, chart, ticking tasks, evenly spread tabs), its
 // small box changing the plan, deleting a plan only after confirming on its card, and the overdue reminder notice.
 import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
 import { openFixture, saved } from "./local-power-fixture.mjs";
+import { openMainThread, openSpaceChat } from "./fixture-chat.mjs";
 
 const out = process.argv[2] || "test-results/plans";
 await mkdir(out, { recursive: true });
@@ -33,6 +34,9 @@ ${fence({ action: "create", new: { kind: "project", name: "Portfolio site" }, ti
 ] })}
 
 I assumed about two hours a day for Biology.`;
+const quick = `Saved a short plan for the reading list.
+
+${fence({ action: "create", new: { kind: "project", name: "Reading list" }, title: "Reading list", tasks: [{ id: "r1", title: "Pick the first book", due: D(3) }] })}`;
 const update = `Nice work. I ticked off lecture 1 and moved lecture 2 to yesterday as you said.
 
 ${fence({ action: "update", space: "bio", summary: "Lecture 1 done; lecture 2 moved", changes: [{ op: "done", id: "t1" }, { op: "edit", id: "t2", due: D(-1) }] })}`;
@@ -48,7 +52,7 @@ const slip = `Moved the lab write-up to two days ago, when it was really due.
 ${fence({ action: "update", space: "bio", summary: "Lab write-up was due two days ago", changes: [{ op: "edit", id: "t3", due: D(-2) }] })}`;
 
 const browser = await chromium.launch();
-const fixture = await openFixture(browser, { replies: [draft, update, update, boxReply, remove, slip] });
+const fixture = await openFixture(browser, { extraSpaces: [{ id: "geo", name: "Geography", kind: "subject", description: "", memory: "", sources: [] }], replies: [quick, draft, update, update, boxReply, remove, slip] });
 const { page, errors } = fixture;
 let failed = false;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed = true; };
@@ -56,7 +60,17 @@ const plans = () => page.evaluate(async () => (await (await fetch("/api/local/st
 const send = async (text) => { await page.getByLabel("Your message").fill(text); await page.getByLabel("Your message").press("Enter"); };
 const idle = () => page.locator(".message.assistant").last().locator(".pl-proposal").first().waitFor({ timeout: 15000 });
 try {
-  // 1. Drafts from a chat outside any space: one card per plan, nothing saved yet.
+  // 0. The main thread is where the person asks for things to be done: a plan where there was none is saved at once
+  // (docs/MAIN-THREAD.md).
+  await openMainThread(page);
+  await send("Plan my reading list");
+  await page.locator(".pl-proposal.applied", { hasText: /Plan saved/ }).waitFor({ timeout: 15000 });
+  await saved(page);
+  const reading = (await plans())[0];
+  check((await plans()).length === 1 && reading.title === "Reading list", "the main thread saves a new plan at once, without a Save button");
+
+  // 1. Drafts from a subject's chat: one card per plan, nothing saved yet.
+  await openSpaceChat(page, "Biology 101");
   await send("Plan my Biology midterm and my portfolio site launch");
   await idle();
   await page.waitForFunction(() => document.querySelectorAll(".pl-proposal.draft footer .pl-btn.solid").length === 2, null, { timeout: 15000 });
@@ -64,7 +78,7 @@ try {
   check(await cards.count() === 2, "two plan cards in the reply");
   check(await cards.nth(0).getByText("Biology 101").isVisible(), "the first card names the subject");
   check(await cards.nth(1).getByText(/New project · Portfolio site/).isVisible(), "the second card says it makes a new project");
-  check((await plans()).length === 0, "nothing is saved before Save");
+  check((await plans()).length === 1, "nothing is saved before Save");
   await cards.nth(0).getByRole("button", { name: "Open plan" }).click();
   check(await cards.nth(0).locator(".pl-task").count() === 8, "Open plan shows every task");
   await cards.nth(0).evaluate((e) => e.scrollIntoView({ block: "start" }));
@@ -74,7 +88,7 @@ try {
   await cards.nth(1).getByRole("button", { name: "Save plan" }).click();
   await saved(page);
   let all = await plans();
-  check(all.length === 2, "both plans saved");
+  check(all.length === 3, "both plans saved");
   const state = await page.evaluate(async () => (await (await fetch("/api/local/state", { headers: { "X-Clem-Owner": "fixture-owner" } })).json()));
   const portfolio = state.spaces.find((s) => s.name === "Portfolio site");
   check(portfolio?.kind === "project" && all.some((p) => p.spaceId === portfolio.id), "saving made the Portfolio site project with its plan");
@@ -145,11 +159,11 @@ try {
   await send("Delete my portfolio plan");
   const del = page.locator(".pl-proposal.delete").last();
   await del.getByRole("button", { name: "Delete plan" }).waitFor({ timeout: 15000 });
-  check((await plans()).length === 2, "the plan is still there before confirming");
+  check((await plans()).length === 3, "the plan is still there before confirming");
   await del.screenshot({ path: `${out}/delete-card.png` });
   await del.getByRole("button", { name: "Delete plan" }).click();
   await saved(page);
-  check((await plans()).length === 1 && (await plans())[0].spaceId === "bio", "Delete plan removed only that plan");
+  check((await plans()).map((p) => p.spaceId).sort().join() === ["bio", reading.spaceId].sort().join(), "Delete plan removed only that plan");
 
   // 8. The overdue reminder: once a day per plan, with its own drawing, closed with its ×.
   await page.evaluate(() => localStorage.removeItem("clem-plan-reminders"));
@@ -172,12 +186,18 @@ try {
     check(await page.locator(".notice-card.kind-reminder").count() === 0, "the same plan is not reminded twice in a day");
   }
 
-  // 9. A space with no plan.
-  await page.evaluate((id) => { location.hash = "/app/space/" + id; }, portfolio.id);
+  // 9. A subject with no plan. (A project's page has no Plan tab: src/space/ProjectPage.tsx.)
+  await page.evaluate(() => { location.hash = "/app/space/geo"; });
   await page.getByRole("tab", { name: "Plan" }).click();
   await page.locator(".pl-empty").waitFor({ timeout: 5000 });
   await page.waitForTimeout(700);
   await page.locator(".pl-empty").screenshot({ path: `${out}/empty.png` });
+  // 10. A project's plan can be seen: the main thread saves plans for projects, and its card's overdue mark opens it.
+  await page.evaluate((id) => { location.hash = "/app/space/" + id; }, reading.spaceId);
+  await page.locator(".pj").waitFor({ timeout: 5000 });
+  await page.waitForTimeout(700);
+  check(await page.getByRole("tab", { name: "Plan" }).count() === 1, "a project's page shows its plan");
+  await page.screenshot({ path: `${out}/project-plan.png` });
   check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
 } catch (e) {
   failed = true;

@@ -43,9 +43,13 @@ try {
   await page.getByLabel("Backup passphrase").fill("correct horse battery");
   await page.getByLabel("Type the passphrase again").fill("correct horse battery");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.getByText("Set. You'll need it to restore on another PC.").waitFor();
+  const phrase = page.locator(".st-row", { hasText: "Passphrase" });
+  await phrase.getByRole("button", { name: "Change" }).waitFor();
+  assert.ok(await phrase.getByText("Set", { exact: true }).isVisible(), "the passphrase is set");
+  assert.ok(await page.getByText("Clem can't recover it if you forget it.", { exact: false }).isVisible(), "says a forgotten passphrase is lost");
   await page.getByRole("radio", { name: "Daily" }).click();
-  await page.getByText(/Every day, while Clem is open or in the tray/).waitFor();
+  await page.getByText("Keeps the newest 7").waitFor();
+  assert.equal(await page.getByRole("radio", { name: "Daily" }).getAttribute("aria-checked"), "true");
   await page.getByRole("button", { name: "Back up now" }).click();
   await page.getByText(/Last backed up/).waitFor();
   await page.screenshot({ path: "test-results/backups-settings.png" });

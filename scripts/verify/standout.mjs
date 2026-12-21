@@ -6,6 +6,7 @@ import { createServer } from "vite";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { mockLocalStorage } from "./fixture-local-storage.mjs";
+import { openSpaceChat } from "./fixture-chat.mjs";
 
 const visual = { kind: "diagram", title: "Water cycle", nodes: [{ id: "sea", label: "Ocean" }, { id: "cloud", label: "Clouds" }, { id: "rain", label: "Rain" }], edges: [{ from: "sea", to: "cloud", flow: true }, { from: "cloud", to: "rain" }, { from: "rain", to: "sea" }], steps: [{ title: "Evaporation", text: "Sun heats the ocean.", focus: ["sea", "cloud"] }, { title: "Rain", focus: ["cloud", "rain"] }] };
 const answer = `Water moves in a loop [[Hydrology.txt, p. 2]]. It takes about 9 days on average.
@@ -78,7 +79,7 @@ try {
     const store = await import("/src/store.ts");
     store.setStorageNamespace("fixture-owner");
     await store.storeBlob("hydro", new File(["The water cycle is a continuous cycle of evaporation and rain."], "Hydrology.txt", { type: "text/plain" }));
-    await store.saveState({ ...store.emptyState, files: [{ id: "hydro", name: "Hydrology.txt", size: 62, type: "text/plain", created: 1, spaceId: null }] });
+    await store.saveState({ ...store.emptyState, spaces: [{ id: "geo", name: "Geography", kind: "subject", description: "", memory: "", sources: [] }], files: [{ id: "hydro", name: "Hydrology.txt", size: 62, type: "text/plain", created: 1, spaceId: null }] });
     location.hash = "/app";
     const { default: React } = await import("/node_modules/.vite/deps/react.js");
     const { default: ReactDOM } = await import("/node_modules/.vite/deps/react-dom_client.js");
@@ -89,6 +90,8 @@ try {
   });
   await page.locator(".greeting-row").waitFor();
 
+  await openSpaceChat(page, "Geography");
+
   // A capture arrives as an image attachment in the composer.
   await page.evaluate(() => window.fireCapture());
   await page.locator(".composer-files .cf-photo").waitFor();
@@ -96,6 +99,8 @@ try {
 
   await page.getByRole("button", { name: "Add attachment" }).click();
   await page.getByRole("button", { name: "Choose a saved file" }).click();
+  // A file kept outside this subject is found by searching.
+  await page.getByLabel("Search saved files").fill("hydro");
   await page.getByRole("option", { name: /Hydrology\.txt/ }).click();
   await page.locator(".composer textarea").fill("Explain the water cycle");
   await page.locator(".composer textarea").press("Enter");

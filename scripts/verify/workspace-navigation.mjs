@@ -83,12 +83,13 @@ try {
   await page.keyboard.press("Control+6");
   await page.locator(".files-kinds").waitFor();
   await page.locator(".files-kinds").getByRole("button", { name: /^PDFs/ }).click();
-  assert.equal(await page.locator(".file-list .file-row").count(), 2);
+  assert.equal(await page.locator(".fx-list .fx-row").count(), 2);
   await page.getByRole("button", { name: /^Sort files/ }).click();
   await page.getByRole("menuitemradio", { name: "Name" }).click();
-  const names = await page.locator(".file-list .file-open").allTextContents();
+  const names = await page.locator(".fx-list .fx-name").allTextContents();
+  assert.equal(names.length, 2);
   assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)));
-  assert.match(await page.locator(".file-list small").first().textContent(), /today|yesterday|days ago|[A-Z][a-z]{2} \d/);
+  assert.match(await page.locator(".fx-list .fx-meta").first().textContent(), /today|yesterday|days ago|[A-Z][a-z]{2} \d/);
 
   // Shortcuts sheet.
   await page.keyboard.press("Control+/");

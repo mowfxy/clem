@@ -2,7 +2,7 @@
 // the main thread as plain messages ("Reminder: …", no Cancel button: cancelling is said in words, clem.unremind),
 // study sessions planned around another plan item and applied to the plan (facts for the AI, no card), the morning
 // brief as one plain message, no reminders list in Settings → Proactivity, and no calendar connector in Settings →
-// Connectors. Nothing calls a model.
+// Connectors. The organizer's model is a scripted one.
 // Usage: node scripts/verify/study-reminders.mjs [out-dir]   (screenshots are cal-*.png)
 import { chromium } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
@@ -31,7 +31,11 @@ try {
     const clock = { t: cairoAt(today, "07:30") };
     const h = host();
     h.workspace = async () => workspace;
+    // The rules only propose; the organizer's model writes the brief (core/proactivity/sweep.ts).
+    h.complete = async () => JSON.stringify({ message: "Lab prep today, then Problem set 4 before the robotics club.", levels: [], take: [] });
     const engine = await Engine.open(OWNER, h, { memory: true, jobs: false, clock: () => clock.t });
+    // The main thread's AI writes what Clem says (EngineHost.speak); this one says each draft as it is (tests/guc-fake.ts).
+    h.speaker = engine.organizer;
     const o = engine.organizer;
     await o.setSettings({ study: { days: [0, 1, 2, 3, 4, 5, 6] } });
     const brief = await o.sweep("morning");

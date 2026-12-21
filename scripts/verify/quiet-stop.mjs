@@ -2,6 +2,7 @@
 import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
 import { openFixture } from "./local-power-fixture.mjs";
+import { openMainThread } from "./fixture-chat.mjs";
 
 const out = process.argv[2] || "test-results/quiet-stop";
 await mkdir(out, { recursive: true });
@@ -34,6 +35,7 @@ const box = page.locator(".composer textarea");
 const say = async (text) => { await box.fill(text); await box.press("Enter"); };
 const noNotes = async () => check(!/Stopped\.|Interrupted|request is saved|closed unexpectedly|Make room for doubt/.test(await page.locator("body").innerText()), "no notes on the page");
 try {
+  await openMainThread(page);
   await say("First question");
   await page.locator(".thinking").waitFor({ timeout: 8000 });
   await page.waitForFunction(() => window.requests.filter((r) => r.action === "chat").length === 1);

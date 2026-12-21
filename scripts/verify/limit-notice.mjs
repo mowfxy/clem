@@ -3,6 +3,7 @@
 import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
 import { openFixture } from "./local-power-fixture.mjs";
+import { openMainThread } from "./fixture-chat.mjs";
 
 const out = process.argv[2] || "test-results/limit-notice";
 await mkdir(out, { recursive: true });
@@ -34,6 +35,7 @@ const { page, errors } = fixture;
 let failed = false;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed = true; };
 try {
+  await openMainThread(page);
   await page.locator(".composer textarea").fill("Write the full revision guide as a PDF");
   await page.locator(".composer textarea").press("Enter");
   const notice = page.locator(".limit-notice");

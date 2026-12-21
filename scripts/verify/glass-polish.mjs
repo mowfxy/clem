@@ -93,7 +93,8 @@ try {
     await effort.click();
     const pop = page.locator(".effort-pop");
     await pop.waitFor();
-    await page.waitForTimeout(100);
+    // It opens with a small scale: its place is where it ends up.
+    await pop.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
     if (shots) await page.screenshot({ path: `${shots}/${scheme}-thinking.png` });
     const at = await effort.boundingBox(), box = await pop.boundingBox();
     assert.ok(Math.abs(box.x - at.x) < 2 && (Math.abs(box.y + box.height + 8 - at.y) < 2 || Math.abs(box.y - at.y - at.height - 8) < 2), "Popover sits at its trigger: " + JSON.stringify({ at, box }));

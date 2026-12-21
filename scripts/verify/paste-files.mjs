@@ -5,6 +5,7 @@
 import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
 import { openFixture } from "./local-power-fixture.mjs";
+import { openMainThread } from "./fixture-chat.mjs";
 
 const out = process.argv[2] || "test-results/paste-files";
 await mkdir(out, { recursive: true });
@@ -32,6 +33,7 @@ const { page, errors } = fixture;
 let failed = false;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed = true; };
 try {
+  await openMainThread(page);
   const box = page.locator(".composer textarea");
   await box.click();
   // A screenshot on the clipboard: Chromium hands it over as one file called image.png.
@@ -62,6 +64,10 @@ try {
   await page.getByRole("button", { name: "Remove Lecture notes.md" }).click();
   await box.fill("Look at these"); await box.press("Enter");
   await page.locator(".message.user", { hasText: "Look at these" }).waitFor({ timeout: 8000 });
+  // While an answer streams the workspace is saved less often (STREAM_SAVE_MS in src/App.tsx), and at once when it ends.
+  await page.locator(".message.assistant .message-text").last().waitFor({ timeout: 8000 });
+  await page.waitForFunction(() => !document.querySelector(".thinking"));
+  await page.waitForTimeout(1500);
   const after = await kept();
   check(after.some((n) => /Results/.test(n)) && after.some((n) => /Pasted image/.test(n)), "sent files are in Files");
   check(!after.some((n) => /Lecture notes/.test(n)), "a file taken off before sending is not kept");

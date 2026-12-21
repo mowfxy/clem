@@ -1,14 +1,15 @@
-// Save rules, check schedules, saved files and the Drive copy against the real App and a real in-memory engine synced
-// from the fixture GUC, in dark and light: rules and a schedule set from words show on the subject's cards, a check
-// saves only the matching files (once each) and posts a file_saved card into the Setup chat with the files in the
-// subject's Files, Summarize starts a chat, and the Drive card shows copies, then Reconnect Drive when Drive is gone.
+// Save rules, check schedules and saved files against the real App and a real in-memory engine synced from the fixture
+// GUC, in dark and light: rules and a schedule set from words, a check that saves only the matching files (once each),
+// the files joining the subject's Files with nothing written into any chat, and a file_saved card an older version left
+// in a Setup chat still working (Preview, Summarize, Show in Files).
 // Usage: node scripts/verify/guc-rules.mjs [out-dir]   (screenshots are rules-*.png)
 import { chromium } from "@playwright/test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openFixture } from "./local-power-fixture.mjs";
+import { openFixture, saved as savedState } from "./local-power-fixture.mjs";
 import { Engine } from "../../desktop/engine/index.ts";
+import { cardBlock } from "../../core/guc/cards.ts";
 import { convertSaveRules, rulesPatch } from "../../core/guc/rules.ts";
 import { convertCheckSchedule } from "../../core/guc/schedule-rules.ts";
 import { fakeGuc, host, noWait, site } from "../../tests/guc-fake.ts";
@@ -40,6 +41,8 @@ try {
     const again = await engine.check("embedded", "schedule");
     check(again.saved === 0 && again.requests === 1, `${theme}: an unchanged page is one request and no downloads`);
 
+    const inbox = (await engine.inbox()).filter((i) => i.file);
+    await engine.setSettings("embedded", { setup: { done: { link: "answered" }, started: 1, finished: true } });
     const call = {
       gucStatus: () => engine.status(), gucSync: () => engine.status(), gucOverview: () => engine.overview(), gucCourses: () => engine.courses(),
       gucSchedule: (r) => engine.schedule(r.weekStart), gucAnnouncements: (r) => engine.announcements({ courseKey: r.courseId, cursor: r.cursor }), gucMarkRead: (r) => engine.markRead(r.ids),
@@ -53,6 +56,8 @@ try {
       port: 5236, viewport: { width: 1360, height: 900 },
       initScripts: [`try{localStorage.setItem("clem-theme",${JSON.stringify(theme)})}catch{}`],
       extraSpaces: [{ id: "embedded", name: "Embedded Systems", kind: "subject", description: "", memory: "", sources: [] }],
+      // Older versions posted a card per check in the Setup chat; those chats are still there.
+      extraChats: [{ id: "old-setup", title: "Setup", spaceId: "embedded", pinned: true, setup: true, renamed: true, updated: Date.now() - 864e5, messages: [{ id: "old-card", role: "assistant", at: Date.now() - 864e5, setupStep: "done", content: cardBlock({ type: "file_saved", subjectId: "embedded", files: inbox.map((i) => ({ id: i.file.id, name: i.file.name, size: i.file.size, type: i.file.type })) }) }] }],
       guc: (r) => call[r.action](r),
     });
     const { page, errors } = fx;
@@ -60,9 +65,13 @@ try {
     const card = (title) => page.locator(".guc-card", { hasText: title }).last();
     try {
       check(await page.locator("html").getAttribute("data-theme") === theme, `${theme}: theme applied`);
-      // What the check saved reaches the window: the files join the subject, a card goes to its Setup chat.
+      // What the check saved reaches the window: the files join the subject's Files, and no chat is written into.
       await page.evaluate(() => window.fireGuc({ phase: "done", done: 1, total: 1, label: "Up to date" }));
       check(await until(async () => (await engine.inbox()).length === 0), `${theme}: the window takes the inbox once and acknowledges it`);
+      await savedState(page);
+      const wrote = await page.evaluate(async () => { const s = await (await import("/src/store.ts")).loadState(); return { files: s.files.filter((x) => x.spaceId === "embedded").map((x) => x.name).sort(), chats: s.chats.filter((c) => c.spaceId === "embedded").map((c) => c.messages.length), main: s.chats.filter((c) => c.kind === "main").flatMap((c) => c.messages).length }; });
+      check(wrote.files.length === 2 && wrote.files.includes("Lecture 3.pdf"), `${theme}: both saved files join the subject (${wrote.files.join(", ")})`);
+      check(wrote.chats.join() === "1" && wrote.main === 0, `${theme}: nothing is written into any chat (${JSON.stringify(wrote)})`);
       await page.locator(".side-space .history-title", { hasText: "Embedded Systems" }).click();
       await page.getByRole("tab", { name: "Chats" }).click();
       await page.locator(".sp-chat", { hasText: "Setup" }).first().click();

@@ -1,12 +1,12 @@
 // A subject's GUC setup against the real App and a real in-memory engine synced from the fixture GUC, in dark and light:
-// the setup thread from the subject's CMS tab (Link on the card, a toggled chip and Looks good, a typed check time,
-// Skip), editing a setting from the closing card, the AI changing a setting on request, the subject page's linked view
-// and settings, the pinned Setup chat, and the main thread's new-semester card.
+// "Set up in a chat" links a sure match and says so in plain text (no cards, nothing else asked), asks which course an
+// unsure subject is and reads the typed answer, the AI changing a setting on request, the subject page's linked view,
+// the pinned Setup chat, Settings → GUC, and a new term's courses linked quietly, with nothing posted in the main thread.
 // Usage: node scripts/verify/guc-setup.mjs [out-dir]   (screenshots are setup-*.png)
 import { chromium } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { openFixture } from "./local-power-fixture.mjs";
+import { openFixture, saved } from "./local-power-fixture.mjs";
 import { Engine } from "../../desktop/engine/index.ts";
 import { urls } from "../../core/guc/parse.ts";
 import { fakeGuc, fixture, host, noWait, site } from "../../tests/guc-fake.ts";
@@ -37,7 +37,7 @@ try {
     const fx = await openFixture(browser, {
       port: 5234, viewport: { width: 1360, height: 900 },
       initScripts: [`try{localStorage.setItem("clem-theme",${JSON.stringify(theme)})}catch{}`],
-      extraSpaces: [{ id: "embedded", name: "Embedded Systems", kind: "subject", description: "", memory: "", sources: [] }],
+      extraSpaces: [{ id: "embedded", name: "Embedded Systems", kind: "subject", description: "", memory: "", sources: [] }, ...["Robotics lab", "Chess club", "Computer Graphics"].map((name) => ({ id: name.toLowerCase().replace(" ", "-"), name, kind: "subject", description: "", memory: "", sources: [] }))],
       replies: [aiUpdate], guc: (r) => call[r.action](r),
     });
     const { page, errors } = fx;
@@ -53,50 +53,46 @@ try {
       check(true, `${theme}: an unlinked subject offers CSEN 701 as its best match`);
       await shot("subject-unlinked");
 
-      // The setup thread: one question at a time, each with its card.
+      // A sure match: nothing to ask. Clem links it and says what it does, as plain text.
+      const setUp = async (name) => {
+        await page.locator(".side-space .history-title", { hasText: name }).click();
+        await page.getByRole("tab", { name: "CMS" }).click();
+        await page.getByRole("button", { name: "Set up in a chat" }).click();
+        await page.locator(".chat-view").waitFor();
+      };
+      const box = page.locator(".composer textarea"), said = page.locator(".message.assistant");
+      const type = async (text) => { await box.fill(text); await box.press("Enter"); };
       await page.getByRole("button", { name: "Set up in a chat" }).click();
-      const link = card("Embedded Systems Architecture");
-      await link.waitFor({ timeout: 6000 });
-      check(await page.getByText("This looks like CSEN 701 (Embedded Systems Architecture) on CMS. Link it?").count() === 1, `${theme}: Clem asks "This looks like CSEN 701 … link it?"`);
-      for (const b of ["Link", "Change", "Skip", "New subject from this course"]) check(await link.getByRole("button", { name: b, exact: true }).count() === 1, `${theme}: the link card offers ${b}`);
-      await shot("link");
-      const t0 = Date.now();
-      await link.getByRole("button", { name: "Link", exact: true }).click();
-      await card("What Clem saves").waitFor({ timeout: 6000 });
-      console.log(`time ${theme}: Link → next question ${Date.now() - t0} ms`);
+      await said.filter({ hasText: "I found Embedded Systems on CMS as CSEN 701 (Embedded Systems Architecture) and linked it." }).waitFor({ timeout: 6000 });
+      check(await said.count() === 1 && /I watch it on CMS every few minutes/.test(await said.first().textContent()), `${theme}: a sure match is linked and said in one message`);
+      check(await page.locator(".guc-card").count() === 0, `${theme}: setup speaks in plain text, without cards`);
       check((await engine.links()).some((l) => l.subjectId === "embedded" && l.courseKey === "1201:64"), `${theme}: linking writes the engine's link`);
-      check(await card("Embedded Systems Architecture").getByRole("button", { name: "Open in CMS" }).count() === 1, `${theme}: the link card now shows the live link (Open in CMS, Unlink)`);
-      await card("What Clem saves").getByRole("button", { name: "Videos" }).click();
-      check(await card("What Clem saves").getByRole("button", { name: "Videos" }).getAttribute("aria-pressed") === "true", `${theme}: a chip turns on at once`);
-      check(await until(async () => (await settings()).save.kinds.videos === true), `${theme}: the chip writes the save rule to the engine`);
-      await shot("save");
-      await card("What Clem saves").getByRole("button", { name: "Looks good" }).click();
-      await card("When Clem checks CMS").waitFor({ timeout: 6000 });
-      check(await page.getByText(/Half an hour after each lecture works well: Sun 12:00/).count() === 1, `${theme}: the check suggestion comes from the lecture slots`);
-      await shot("check");
-      const box = page.locator(".composer textarea");
-      await box.fill("every day at 8pm");
-      await box.press("Enter");
-      await card("Copy to Google Drive").waitFor({ timeout: 6000 });
-      const s = await settings();
-      check(s.check.mode === "custom" && s.check.times.length === 7 && s.check.times.every((t) => t.time === "20:00"), `${theme}: a typed answer is read locally ("every day at 8pm")`);
-      check(!(await page.evaluate(() => window.requests.some((r) => r.action === "chat"))), `${theme}: no AI call for answers the local parser reads`);
-      await shot("drive");
-      await card("Copy to Google Drive").getByRole("button", { name: "Skip" }).click();
-      await card("is set up").waitFor({ timeout: 6000 });
       check((await settings()).setup?.finished === true, `${theme}: setup finishes and is saved in the engine`);
       await shot("done");
 
-      // Editing a setting from the closing card.
-      await card("is set up").getByRole("button", { name: /^Saving/ }).click();
-      await card("is set up").locator(".guc-summary-edit").getByRole("button", { name: "Links" }).click();
-      check(await until(async () => (await settings()).save.kinds.links === true), `${theme}: editing a card writes the engine at once`);
-      check(await card("is set up").locator(".guc-summary li", { hasText: "Saving" }).textContent().then((t) => /Everything/.test(t)), `${theme}: the summary shows the live rule (every kind on now)`);
-      await shot("edit");
+      // Clem can't tell: it asks which course it is, and reads the typed answer.
+      await setUp("Robotics lab");
+      await said.filter({ hasText: "Which CMS course is Robotics lab?" }).waitFor({ timeout: 6000 });
+      check(/This term on CMS you have: .*DMET 901 Computer Vision/.test(await said.last().textContent()), `${theme}: the question lists this term's free courses`);
+      check(!/CSEN 701/.test(await said.last().textContent()), `${theme}: a course another subject has is not offered`);
+      await shot("ask");
+      await type("it's DMET 901");
+      await said.filter({ hasText: "Robotics lab is linked to DMET 901 (Computer Vision)." }).waitFor({ timeout: 6000 });
+      check((await engine.links()).some((l) => l.subjectId === "robotics-lab" && l.courseKey === "1203:64"), `${theme}: a typed answer links the course`);
+      await setUp("Chess club");
+      await said.filter({ hasText: "Which CMS course is Chess club?" }).waitFor({ timeout: 6000 });
+      await type("it isn't on CMS");
+      await said.filter({ hasText: "Okay, Chess club stays off CMS." }).waitFor({ timeout: 6000 });
+      check(!(await engine.links()).some((l) => l.subjectId === "chess-club") && (await engine.subject("chess-club")).settings.setup?.finished === true, `${theme}: "it isn't on CMS" ends setup without a link`);
+      check(!(await page.evaluate(() => window.requests.some((r) => r.action === "chat"))), `${theme}: no AI call for answers the local parser reads`);
+      await page.locator(".side-space .history-title", { hasText: "Embedded Systems" }).click();
+      await page.getByRole("tab", { name: "Chats" }).click();
+      await page.locator(".sp-chat", { hasText: "Setup" }).first().click();
+      await box.waitFor();
 
       // Telling the AI: its settings_update block is applied once the answer ends.
-      await box.fill("stop saving videos");
-      await box.press("Enter");
+      await engine.setSettings("embedded", { save: { kinds: { videos: true } } });
+      await type("stop saving videos");
       check(await until(async () => (await settings()).save.kinds.videos === false, 12000), `${theme}: "stop saving videos" in the chat changes the rule`);
       const sent = await page.evaluate(() => window.requests.filter((r) => r.action === "chat").at(-1));
       check(!!sent && sent.messages.some((m) => m.role === "system" && m.content.includes("settings_update") && m.content.includes("CSEN 701")), `${theme}: the subject chat's AI is told the settings and how to change them`);
@@ -123,26 +119,32 @@ try {
       await page.keyboard.press("Control+,");
       await page.getByRole("button", { name: /Connectors/ }).first().click();
       await page.locator(".st-row", { hasText: "GUC" }).getByRole("button", { name: "Manage" }).click();
-      await page.locator(".guc-linked-item").first().click();
-      await card("What Clem saves").waitFor({ timeout: 6000 }).then(() => check(true, `${theme}: Settings → GUC lists linked subjects with their settings`), () => check(false, `${theme}: Settings → GUC subjects`));
+      await page.locator(".guc-manage", { hasText: "GUC is connected" }).waitFor({ timeout: 6000 });
+      check(await page.locator(".guc-manage li", { hasText: "2 linked to subjects" }).count() === 1, `${theme}: Settings → GUC says how many subjects are linked`);
       await shot("settings-dialog", "dialog[open]");
       await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
 
-      // A new semester: courses no subject has get one card in the main thread.
+      // A new semester: a course that is clearly one of the subjects is linked quietly; the rest wait in the CMS tab.
+      const before = await page.evaluate(async () => (await (await import("/src/store.ts")).loadState()).chats.filter((c) => c.kind === "main").flatMap((c) => c.messages).length);
+      check(!(await engine.links()).some((l) => l.subjectId === "computer-graphics"), `${theme}: Computer Graphics has no course this term`);
       pages[urls.home] = fixture("cms-home").replace("Season : 64, Title: Winter 2026", "Season : 65, Title: Spring 2027")
         .replace("(|CSEN702|) Microprocessors (1202)", "(|CSEN802|) Software Engineering (1302)")
         .replace("(|DMET901|) Computer Vision (1203)", "(|DMET902|) Computer Graphics (1303)");
       await engine.sync();
+      await page.evaluate(() => { window.toasts = []; new MutationObserver(() => { const t = document.querySelector(".toast-text")?.textContent; if (t && window.toasts.at(-1) !== t) window.toasts.push(t); }).observe(document.body, { childList: true, subtree: true, characterData: true }); });
       await page.evaluate(() => window.fireGuc({ phase: "done", done: 1, total: 1, label: "Up to date" }));
+      const told = () => page.evaluate(() => window.toasts);
+      check(await until(async () => (await told()).includes("Linked CSEN 701, DMET 902 on CMS to the subjects you already have.")), `${theme}: a toast says what was linked (${(await told()).join(" | ")})`);
+      check((await engine.links()).some((l) => l.subjectId === "embedded" && l.courseKey === "1201:65"), `${theme}: a subject whose course runs again moves to this term's`);
+      check((await engine.links()).some((l) => l.subjectId === "computer-graphics" && l.courseKey === "1303:65"), `${theme}: the new term's course joins the subject that is clearly its own`);
+      check(!(await engine.links()).some((l) => l.courseKey === "1302:65"), `${theme}: a course no subject has is left alone`);
+      check(await until(async () => (await engine.newCourses()).length === 0), `${theme}: the new courses are looked at once`);
       await page.locator(".sidebar .nav-item:has(.nav-mark)").click();
-      const fresh = card("new courses this semester");
-      await fresh.waitFor({ timeout: 8000 }).then(() => check(true, `${theme}: the main thread offers the new courses`), () => check(false, `${theme}: new-semester card`));
-      check(await fresh.getByRole("button", { name: "Set up" }).count() === 3, `${theme}: one Set up per new course`);
+      await page.locator(".chat-view.main-thread").waitFor();
+      await saved(page);
+      const after = await page.evaluate(async () => (await (await import("/src/store.ts")).loadState()).chats.filter((c) => c.kind === "main").flatMap((c) => c.messages).length);
+      check(after === before && await page.locator(".guc-card").count() === 0, `${theme}: nothing is posted in the main thread`);
       await shot("new-semester");
-      await fresh.locator("li", { hasText: "CSEN 802" }).getByRole("button", { name: "Set up" }).click();
-      await page.getByText("is linked to **Software Engineering**").or(page.getByText(/CSEN 802 is linked to Software Engineering/)).first().waitFor({ timeout: 8000 }).then(() => check(true, `${theme}: Set up makes the subject and opens its setup thread`), () => check(false, `${theme}: Set up opens a setup thread`));
-      check((await engine.links()).some((l) => l.courseKey === "1302:65"), `${theme}: the new subject is linked to its course`);
-      await shot("new-subject-setup");
       check(!errors.length, `${theme}: no page errors` + (errors.length ? ": " + errors.join("; ") : ""));
     } catch (e) { check(false, `${theme}: ${e.message.split("\n")[0]}`); await shot("failure").catch(() => {}); }
     finally { await fx.close(); await engine.close(); }

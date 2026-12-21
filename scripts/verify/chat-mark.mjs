@@ -3,11 +3,13 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { openFixture } from "./local-power-fixture.mjs";
+import { openMainThread } from "./fixture-chat.mjs";
 
 const browser = await chromium.launch();
 const { page, close, errors } = await openFixture(browser, { replies: ["First answer, a short one.", "Second answer.\n\n- one\n- two"] });
 const send = async (t) => { await page.getByLabel("Your message").fill(t); await page.getByLabel("Your message").press("Enter"); };
 try {
+  await openMainThread(page);
   await send("Hello");
   await page.locator(".thinking").waitFor(); await page.waitForTimeout(250);
   await page.locator(".message-mark").evaluate((e) => e.getAnimations().forEach((a) => a.finish()));
