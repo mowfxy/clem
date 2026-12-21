@@ -136,9 +136,11 @@ export class DriveLive {
    *  chosen. An unknown scope (older service) is let through. */
   private async canBrowse(){
     const whole=()=>(this.cached?.scope||"").split(/\s+/).includes(FULL_SCOPE);
-    if(whole())await this.token(true);
+    // Asked again at most once a minute: a linked folder is listed on every message, and each asked the service anew.
+    if(whole()&&Date.now()-this.wholeAt>=60_000){await this.token(true);this.wholeAt=whole()?Date.now():0;}
     if(whole())throw Object.assign(Error(CHOOSE),{code:"reconnect"});
   }
+  private wholeAt=0;
   /** Items taken out of Clem's access (kept with the account), read again after a minute or any change. */
   private hiddenIds:{at:number;ids:Set<string>}|null=null;
   private async hidden():Promise<Set<string>>{
@@ -219,7 +221,7 @@ export class DriveLive {
   }
   private generation=0;
   /** Drops everything held for the signed-in person (token, connection state, folder trees, file details). */
-  forget(){this.generation++;this.cached=null;this.asking=null;this.known=null;this.trees.clear();this.meta.clear();this.hiddenIds=null;}
+  forget(){this.generation++;this.cached=null;this.asking=null;this.known=null;this.wholeAt=0;this.trees.clear();this.meta.clear();this.hiddenIds=null;}
 
   async search(question:string):Promise<{connected:boolean;files:DriveHit[]}>{
     if(!await this.token())return {connected:false,files:[]};
@@ -455,6 +457,12 @@ export class DriveLive {
   }
   private async listTree(folderId:string){
     const generation=this.generation;
+    // Known not to be connected: said at once, and asked again beside it. Every message in a subject with a linked folder
+    // waited a second or two for the service to say the same thing. Connecting (state(true)) is known straight away.
+    if(this.known&&!this.known.connected&&Date.now()-this.known.at<5*60_000){
+      if(Date.now()-this.known.at>=30_000)void this.token().catch(()=>{});
+      throw Object.assign(Error("Connect Google Drive in Settings → Connectors first."),{code:"not_connected"});
+    }
     if(!await this.token())throw Object.assign(Error("Connect Google Drive in Settings → Connectors first."),{code:"not_connected"});
     await this.canBrowse();
     const hidden=await this.hidden();

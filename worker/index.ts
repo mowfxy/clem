@@ -272,6 +272,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
         void engine!.organizer.poke("workspace").catch(() => {});
       },
       ops: (cursor) => ws!.opsAfter(cursor),
+      file: (id) => engine!.file(id),
       lease: () => lease("desktop"),
       health: async () => ({ ok: true, version: WORKER_VERSION, owner: config.owner, runner: engine!.isRunner ? "worker" : "desktop", model, ...(cli ? { cli: cli.names } : {}), ...(watched?.error() ? { aiError: watched.error() } : {}), db: env.DATABASE_URL ? "postgres" : "pglite", at: Date.now(), ws: await ws!.head().catch(() => null), waiting: await waiting.sentences().catch(() => []), disk: limit.last || null,
         copiesWish: (await state.get<boolean>("copies-wish").catch(() => undefined)) ?? null, waitingCms: (await waiting.items().catch(() => [])).filter((i) => i.item.startsWith("cms:") || i.item.startsWith("pc:")).length,

@@ -4,6 +4,8 @@ import {Illustration} from '../Illustrations';
 import {SpaceMark} from './SpaceMark';
 import {Menu} from './SpaceMenu';
 import {Editable,FilesView,type SpaceActions} from './SpacePage';
+import {PlanView,type PlanActions,type PlanDraftView} from './PlanView';
+import {planStatus,type SpacePlan} from '../../core/plans';
 import {InstructionsDialog,InstructionsGlyph,DescriptionDialog} from './InstructionsDialog';
 import {ProjectSettingsDialog} from './ProjectSettings';
 import {MessageBody} from '../chat/MessageBody';
@@ -23,7 +25,7 @@ import './space-files.css';
 import './space-simple.css';
 import './project.css';
 
-export type ProjectSection='coordinator'|'threads'|'context';
+export type ProjectSection='coordinator'|'threads'|'plan'|'context';
 export type ProjectActions={
   /** Sends a message with its files, which join the project's files; false when none of them could be kept. */
   send:(text:string,files?:File[])=>boolean|Promise<boolean>;
@@ -46,7 +48,7 @@ const who=(by:string)=>by==='you'?'You':by==='coordinator'?'Coordinator':roleNam
 const trouble=(t:ProjectThread)=>t.status==='failed'?'Failed':t.status==='stopped'?'Stopped':'';
 
 /** A project: the person talks to its coordinator, which opens threads with subagents; Context holds what it knows. */
-export function ProjectPage({space,room,memory,models,fallbackModel,busy,chats,files,driveSync,section,onSection,actions,project}:{space:Space;room:ProjectRoom;memory?:MemoryEntry[];models:Model[];fallbackModel:string;busy:Record<string,true>;chats:Chat[];files:StoredFile[];driveSync:Record<string,DriveSyncState>;section:ProjectSection;onSection:(s:ProjectSection)=>void;actions:SpaceActions;project:ProjectActions}){
+export function ProjectPage({space,room,memory,models,fallbackModel,busy,chats,files,driveSync,plan,planDraft,planActions,canAsk,section,onSection,actions,project}:{space:Space;room:ProjectRoom;memory?:MemoryEntry[];models:Model[];fallbackModel:string;busy:Record<string,true>;chats:Chat[];files:StoredFile[];driveSync:Record<string,DriveSyncState>;plan?:SpacePlan;planDraft?:PlanDraftView|null;planActions:PlanActions;canAsk:boolean;section:ProjectSection;onSection:(s:ProjectSection)=>void;actions:SpaceActions;project:ProjectActions}){
   const team=teamOf(space);
   const [settingsOpen,setSettingsOpen]=useState(false),[instructions,setInstructions]=useState(false),[describing,setDescribing]=useState(false);
   const [openThread,setOpenThread]=useState<string|null>(null);
@@ -54,14 +56,15 @@ export function ProjectPage({space,room,memory,models,fallbackModel,busy,chats,f
   const [cameFrom,setCameFrom]=useState<'coordinator'|'list'>('list');
   const showThread=(id:string)=>{setOpenThread(id);setCameFrom('coordinator');onSection('threads');};
   const pickSection=(id:ProjectSection)=>{if(id==='threads')setOpenThread(null);onSection(id);};
-  const tabs:[ProjectSection,string,ReactNode?][]=[['coordinator','Coordinator'],['threads','Threads',room.threads.length?<span>{room.threads.length}</span>:null],['context','Context',memory?.length?<span>{memory.length}</span>:null]];
+  const late=plan?planStatus(plan).overdue.length:0;
+  const tabs:[ProjectSection,string,ReactNode?][]=[['coordinator','Coordinator'],['threads','Threads',room.threads.length?<span>{room.threads.length}</span>:null],['plan','Plan',late?<span className="late" aria-label={`${late} overdue`} title={`${late} overdue`}><i aria-hidden="true"/>{late}</span>:null],['context','Context',memory?.length?<span>{memory.length}</span>:null]];
   const tabBar=useRef<HTMLElement>(null);
   // The underline glides to the chosen tab, as on a subject's page.
   useEffect(()=>{
     const bar=tabBar.current;if(!bar)return;
     const place=()=>{const b=bar.querySelector<HTMLElement>('[aria-selected=true]');if(!b)return;bar.style.setProperty('--tab-x',b.offsetLeft+'px');bar.style.setProperty('--tab-w',b.offsetWidth+'px');bar.dataset.ready='1';};
     place();const ro=new ResizeObserver(place);ro.observe(bar);return()=>ro.disconnect();
-  },[section,room.threads.length,memory?.length]);
+  },[section,room.threads.length,memory?.length,late]);
   return <div className="space-page is-project pj">
     <div className="sp-top">
       <header className="sp-hero pj-hero">
@@ -88,6 +91,7 @@ export function ProjectPage({space,room,memory,models,fallbackModel,busy,chats,f
     <div className={`sp-body pj-body pj-in-${section}`} key={section}>
       {section==='coordinator'&&<CoordinatorChat space={space} room={room} models={models} model={team.coordinatorModel||fallbackModel} effort={team.coordinatorEffort} running={!!busy[space.id]} project={project} onThread={showThread} onModel={id=>actions.onUpdateSpace({...space,team:{...team,coordinatorModel:id,coordinatorEffort:undefined}})} onEffort={e=>actions.onUpdateSpace({...space,team:{...team,coordinatorEffort:e}})}/>}
       {section==='threads'&&<Threads room={room} models={models} agentModel={team.agentModel||team.coordinatorModel||fallbackModel} busy={busy} open={openThread} cameFrom={cameFrom} onOpen={id=>{setOpenThread(id);setCameFrom('list');}} onBack={()=>{setOpenThread(null);if(cameFrom==='coordinator')onSection('coordinator');}} project={project} onCoordinator={()=>onSection('coordinator')}/>}
+      {section==='plan'&&<PlanView space={space} plan={plan} draft={planDraft} actions={planActions} canAsk={canAsk}/>}
       {section==='context'&&<Context space={space} memory={memory} chats={chats} files={files} driveSync={driveSync} actions={actions} project={project} onInstructions={()=>setInstructions(true)}/>}
     </div>
     </ProjectFiles.Provider>

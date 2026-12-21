@@ -1450,6 +1450,7 @@ void app.whenReady().then(async () => {
     vps: () => (vpsSet.get(owner) ? { files: vpsModes.get(owner) === "vps" } : undefined),
     hookBase: () => "http://127.0.0.1:" + HOOK_PORT,
   });
+  const engineFailed = new Map<string, { tries: number; until: number; error: Error }>();
   const rawEngineFor = (owner: string): Promise<Engine> => {
     let engine = engines.get(owner);
     if (engine && !enginesClosing) {
@@ -1463,6 +1464,10 @@ void app.whenReady().then(async () => {
       });
     }
     if (!engine) {
+      // One that would not open is tried again after a pause, longer each time up to a minute: everything that reads GUC
+      // asks for it, and each try starts a whole Postgres (once, sixty a minute for ten minutes).
+      const failed = engineFailed.get(owner);
+      if (failed && Date.now() < failed.until) return Promise.reject(failed.error);
       // With a VPS running Clem's jobs, its heartbeat decides who runs them (vps/manager.ts): none start here before it
       // has asked, or both would sync, sweep and read Telegram for the first minute of every start.
       engine = (async () => {
@@ -1472,7 +1477,12 @@ void app.whenReady().then(async () => {
         return e;
       })();
       engines.set(owner, engine);
-      engine.catch((error) => { engines.delete(owner); console.warn("[engine]", (error as Error).message); });
+      engine.then(() => { engineFailed.delete(owner); }, (error) => {
+        engines.delete(owner);
+        const tries = (engineFailed.get(owner)?.tries ?? 0) + 1;
+        engineFailed.set(owner, { tries, error: error as Error, until: Date.now() + (tries < 2 ? 0 : Math.min(60_000, 1000 * 2 ** (tries - 1))) });
+        console.warn("[engine]", (error as Error).message);
+      });
     }
     return engine;
   };
@@ -1592,10 +1602,10 @@ void app.whenReady().then(async () => {
           let job = remoteFiles.get(key);
           if (!job) {
             job = (async () => {
-              const f = await remote.call<{ id: string; name: string; type: string; size: number; stored: boolean; data: string }>("fileBytes", [id]);
+              const { bytes, ...f } = await remote.file(id);
               const dir = join(app.getPath("temp"), "clem-guc", owner); await mkdir(dir, { recursive: true });
-              const p = join(dir, id.replace(/[^\w-]/g, "_") + extname(f.name)); await writeFile(p, Buffer.from(f.data, "base64"));
-              const { data: _data, ...rest } = f; return { ...rest, path: p };
+              const p = join(dir, id.replace(/[^\w-]/g, "_") + extname(f.name)); await writeFile(p, bytes);
+              return { ...f, path: p };
             })();
             remoteFiles.set(key, job);
             const mine = job; mine.catch(() => { if (remoteFiles.get(key) === mine) remoteFiles.delete(key); });

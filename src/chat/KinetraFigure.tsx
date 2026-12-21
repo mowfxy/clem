@@ -22,7 +22,10 @@ export function readKinetraBlock(body: string): KinetraBlock | null {
   try { value = parseModelJson(body); } catch { return null; }
   const figure = value?.figure && typeof value.figure === 'object' ? { ...value.figure, ...value, figure: undefined } : value;
   if (typeof figure?.module !== 'string' || typeof figure?.fn !== 'string' || !Array.isArray(figure?.args)) return null;
-  return { title: typeof figure.title === 'string' && figure.title.trim() ? figure.title.trim() : '', caption: typeof figure.caption === 'string' ? figure.caption : undefined, module: figure.module, fn: figure.fn, args: figure.args };
+  const title = typeof figure.title === 'string' && figure.title.trim() ? figure.title.trim() : '';
+  // A visual named beside its arguments instead of in them takes that name.
+  const args = title && /(?:^|\.)visual$/.test(figure.fn) && figure.args[0] && typeof figure.args[0] === 'object' && !Array.isArray(figure.args[0]) && !figure.args[0].title ? [{ ...figure.args[0], title: title.slice(0, 80) }, ...figure.args.slice(1)] : figure.args;
+  return { title, caption: typeof figure.caption === 'string' ? figure.caption : undefined, module: figure.module, fn: figure.fn, args };
 }
 
 /** What the card's eyebrow calls the figure, from the Kinetra function that draws it. */
@@ -37,14 +40,19 @@ function kindOf(block: KinetraBlock) {
   return 'Textbook figure';
 }
 
-/** Each figure is drawn once per session, however often the message renders. */
-const drawn = new Map<string, Promise<string>>();
+/** Each figure is drawn once per session, however often the message renders; the ones used longest ago are let go. */
+const drawn = new Map<string, Promise<string>>(), DRAWN_MAX = 120;
+/** A specification Kinetra refuses is refused again, so it is not asked on every render; anything else is tried again. */
+const passing = /timed out|worker stopped|out of memory|desktop app/i;
 function draw(block: KinetraBlock) {
   const figure = JSON.stringify({ module: block.module, fn: block.fn, args: block.args });
-  if (!drawn.has(figure)) {
+  const known = drawn.get(figure);
+  if (known) { drawn.delete(figure); drawn.set(figure, known); }
+  else {
     const job = desktop ? desktop.invoke({ action: 'kinetraFigure', figure }).then((r: { svg: string }) => r.svg) : Promise.reject(Error('Kinetra figures are drawn by the Clem desktop app.'));
-    job.catch(() => drawn.delete(figure));
+    job.catch((e) => { if (passing.test(String(e?.message || e))) drawn.delete(figure); });
     drawn.set(figure, job);
+    if (drawn.size > DRAWN_MAX) drawn.delete(drawn.keys().next().value!);
   }
   return drawn.get(figure)!;
 }

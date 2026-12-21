@@ -289,7 +289,7 @@ export async function coordinatorTurn(space: Space, runs: { coordinator: Run; ag
     }
     // What to forget is the AI's decision; only when it read the person's files, which could ask for it, must their words ask too.
     const said = userMessage?.content || "", prior = before.messages.filter((m) => m.from === "coordinator" && m.content).at(-1)?.content;
-    const remembered = await keep(io, directives.remember, !filesInPlay(before).length || asksToForget(said, prior) ? directives.forget : []);
+    const remembered = await keep(io, directives.remember, !(filesInPlay(before).length || space.sources?.length) || asksToForget(said, prior) ? directives.forget : []);
     const jobs = mayOpen ? directives.delegate.slice(0, MAX_THREADS) : [];
     const threads: ProjectThread[] = jobs.map((j) => ({ id: uid(), agent: roleName(j.agent), title: j.title || cut(j.task, 60), status: "working", created: Date.now(), updated: Date.now(), from: id,
       messages: [{ id: uid(), from: "coordinator", content: j.task, at: Date.now() }] }));
