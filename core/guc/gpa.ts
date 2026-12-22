@@ -71,10 +71,11 @@ const expectedRows = (now: Standing[]): GpaRow[] => now.flatMap((s) => {
   return s.grade && counts ? [{ name: s.name || "", numeric: s.grade.points, hours: counts, counts }] : [];
 });
 /** The cumulative GPA with those courses in it. `official`: the portal's own, which decides how the past is counted, and
- *  stands for it when the rows don't give that number. Undefined when no course of this term counts yet. */
+ *  stands for it when the rows don't give that number. Undefined when no course of this term counts yet, or when the
+ *  portal has a GPA but the courses behind it aren't read: this term alone is not the cumulative GPA. */
 export function gpaWithIfs(past: GpaRow[], now: Standing[], official?: number) {
   const before = cumulativeGpa(past, official), mine = expectedRows(now);
-  if (!mine.length) return undefined;
+  if (!mine.length || (official !== undefined && !before)) return undefined;
   const all = before && !before.exact ? transcriptAverage([{ numeric: official!, hours: before.hours }, ...mine])!
     : average(counted([...past, ...mine], before?.german ?? "latest"))!;
   return { average: all.average, hours: all.hours, courses: mine.length };

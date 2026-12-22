@@ -31,6 +31,7 @@ test("the GPA with ifs adds only courses with a grade and hours to what is on th
   assert.deepEqual(gpaWithIfs(past, [a, standingOf({ grade: "F" }, undefined), standingOf({ hours: 4 }, undefined)]), { average: 1.5, hours: 20, courses: 1 });
   assert.equal(gpaWithIfs(past, [a], 3)!.average, 2, "the portal's own GPA stands for the past when the rows don't give it");
   assert.equal(gpaWithIfs([], [a])!.average, 1, "a first semester");
+  assert.equal(gpaWithIfs([], [a], 2.08), undefined, "the portal has a GPA but its courses aren't read: this term alone is not the cumulative one");
   assert.equal(gpaWithIfs(past, []), undefined);
 });
 

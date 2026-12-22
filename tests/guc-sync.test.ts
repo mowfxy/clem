@@ -55,6 +55,8 @@ test("a full sync reads every current course's page (files listed, none download
     assert.equal(status.stats!.skipped, 10);
     assert.equal(status.stats!.changed, 0);
     assert.equal(status.stats!.missed, undefined, "every part was read");
+    // The empty older year is asked for twice more before it counts as before the student started.
+    await engine.sync(); await engine.sync();
 
     pages[urls.course(1201, 64)] = fixture("cms-course")
       .replace("</div>\n    </div>\n  </div>\n  <div class=\"weeksdata\">", `<p>Project milestone 2 deadline is 3 December 2026.</p></div>\n    </div>\n  </div>\n  <div class="weeksdata">`)
@@ -83,7 +85,7 @@ test("a full sync reads every current course's page (files listed, none download
     status = await engine.sync();
     assert.equal(status.stats!.events, 0);
     assert.equal((await engine.db.query("select * from guc_events")).length, 10);
-    assert.equal((await engine.db.query("select * from guc_snapshots")).length, 4, "the latest snapshots are kept, older ones pruned at 5");
+    assert.equal((await engine.db.query("select * from guc_snapshots")).length, 5, "the latest snapshots are kept, older ones pruned at 5");
 
     // New grades stay new until the person looks at Grades, then stop being new, also after the next sync.
     assert.ok((await engine.term()).midterms.some((m) => m.fresh), "the new midterm mark is new");
@@ -297,6 +299,55 @@ test("a sync that hangs doesn't stop GUC being read: after STUCK_MS the next pul
     const done = await engine.pulse();
     assert.ok(done, "past STUCK_MS the pulse reads GUC again");
     assert.ok(logs.some((l) => /a sync has been running for \d+ min/.test(l)), logs.join("\n"));
+  } finally { await engine.close(); }
+});
+
+/** The transcript, whose 2025-2026 year comes back without its grades while `blank` says so. The page opens on 2026-2027. */
+function pastYears() {
+  const state = { blank: false }, full = fixture("transcript"), select = full.slice(full.indexOf("<select"), full.indexOf("</select>") + 9);
+  const empty = (year: string) => `<html><body>Transcript${select.replace(' selected="selected"', "").replace("</select>", '<option value="2026">2026-2027</option></select>').replace(`value="${year}"`, `value="${year}" selected="selected"`)}</body></html>`;
+  const page = (r: { form?: Record<string, string> }) => (Object.values(r.form || {}).includes("2025") ? (state.blank ? empty("2025") : full) : empty("2026"));
+  return { state, page };
+}
+test("a past year that comes back empty keeps its grades, and nothing is news when it reads right again", async () => {
+  const { state, page } = pastYears(), guc = fakeGuc({ ...site(), [urls.transcript]: page });
+  const engine = await Engine.open("owner-blank", host(), { http: guc.http, sleep: noWait, memory: true, jobs: false, clock: FIXED });
+  try {
+    await engine.connect("student.name", "secret");
+    for (let i = 0; i < 5; i++) await engine.sync();
+    const had = (await engine.grades()).map((g) => g.name).sort();
+    assert.equal(had.length, 4);
+    state.blank = true;
+    for (let i = 0; i < 6; i++) { await engine.sync(); assert.equal((await engine.grades()).length, 4, "still there"); }
+    state.blank = false;
+    for (let i = 0; i < 3; i++) await engine.sync();
+    assert.deepEqual((await engine.grades()).map((g) => g.name).sort(), had);
+    assert.equal((await engine.db.query("select 1 from guc_events where kind = 'new_grade'")).length, 0);
+  } finally { await engine.close(); }
+});
+test("past grades an older version lost come back on the next pulse, quietly; a wrong first year is found out too", async () => {
+  const { state, page } = pastYears(), guc = fakeGuc({ ...site(), [urls.transcript]: page });
+  const engine = await Engine.open("owner-lost", host(), { http: guc.http, sleep: noWait, memory: true, jobs: false, clock: FIXED });
+  const events = async () => (await engine.db.query("select 1 from guc_events where kind = 'new_grade'")).length;
+  try {
+    await engine.connect("student.name", "secret");
+    // As 0.3.84-0.3.90 left it: 2025-2026 taken for a year before the start, its grades gone.
+    const lost = { at: { "2025-2026": 1, "2026-2027": 2 }, end: "2025-2026", read: { v: 2, years: ["2025-2026", "2026-2027"] } };
+    await engine.db.query("update guc_snapshots set data = jsonb_set(data, '{grades}', '[]'), seen = jsonb_set(seen, '{transcript}', $1::jsonb)", [lost]);
+    await engine.db.query("delete from guc_grades");
+    await engine.pulse();
+    assert.equal((await engine.grades()).length, 4);
+    assert.equal(await events(), 0);
+    // This version, after GUC sent it empty often enough to be believed: last year is still looked at, and comes back.
+    await engine.db.query("update guc_snapshots set data = jsonb_set(data, '{grades}', '[]'), seen = jsonb_set(seen, '{transcript}', '{\"at\":{}}')");
+    await engine.db.query("delete from guc_grades");
+    state.blank = true;
+    for (let i = 0; i < 5; i++) await engine.sync();
+    assert.equal((await engine.grades()).length, 0);
+    state.blank = false;
+    for (let i = 0; i < 2; i++) await engine.sync();
+    assert.equal((await engine.grades()).length, 4);
+    assert.equal(await events(), 0);
   } finally { await engine.close(); }
 });
 
