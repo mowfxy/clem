@@ -379,8 +379,11 @@ export function formFields(html: string) {
   return fields;
 }
 
-/** How the transcript is read; raised when it reads something new, so the years already read are read again. */
-export const TRANSCRIPT_VERSION = 2;
+/** How the transcript is read; raised when it reads something new, so the years already read are read again. 3: one
+ *  empty answer used to drop a year's grades and stop at it for good, so every year is looked for again. */
+export const TRANSCRIPT_VERSION = 3;
+/** Empty answers in a row before a past year counts as before the student started: GUC sometimes sends a page without its grades. */
+export const TRANSCRIPT_BLANKS = 3;
 
 /** The transcript's study-year dropdown: its field name and the newest year's option. */
 export function transcriptYears(html: string) {
@@ -398,12 +401,13 @@ export const studyYear = (now: Date) => now.getUTCMonth() >= 8 ? now.getUTCFullY
 type YearOption = { value: string; text: string };
 /** The transcript year to read next. GUC lets the transcript load only once a minute and shows one study year per load,
  *  so a sync reads one year: past years Clem hasn't read yet first (newest first, stopping at `end`, the first past
- *  year with no grades), then whichever of this year and last year was read longer ago. `more`: past years still unread. */
+ *  year with no grades), then whichever of this year and last year was read longer ago, last year even past `end`: that
+ *  is how a wrong `end` is found out. `more`: past years still unread. */
 export function nextTranscriptYear(options: YearOption[], state: { at: Record<string, number>; end?: string } | undefined, now: Date) {
   const start = (text: string) => Number(/20\d{2}/.exec(text)?.[0]);
   const current = studyYear(now), endAt = state?.end ? start(state.end) : -Infinity;
-  const years = options.filter((o) => start(o.text) <= current && start(o.text) > endAt && start(o.text) > current - 8).sort((a, b) => start(b.text) - start(a.text));
-  const pending = years.filter((o) => start(o.text) < current && !state?.at?.[o.text]);
+  const years = options.filter((o) => start(o.text) <= current && start(o.text) > current - 8).sort((a, b) => start(b.text) - start(a.text));
+  const pending = years.filter((o) => start(o.text) < current && start(o.text) > endAt && !state?.at?.[o.text]);
   if (pending.length) return { year: pending[0], more: pending.length > 1 };
   const recent = years.slice(0, 2).sort((a, b) => (state?.at?.[a.text] || 0) - (state?.at?.[b.text] || 0))[0];
   return recent ? { year: recent, more: false } : undefined;
