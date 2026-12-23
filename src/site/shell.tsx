@@ -1,10 +1,12 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MARK_PATH } from '../../core/mark';
+import { applyTheme } from '../theme/theme';
+import { Sky } from './Sky';
 import { BUGS, SUMMARIES } from './release-summaries';
 import './site.css';
 
-/** The public site's frame. Clem's own look: white and black, Mowafy
- *  Serif Display headlines, rounded cards and pill buttons. It follows the system's light or dark setting. */
+/** The public site's frame: Clem's own horizon (Sky.tsx) behind everything, glass over it, Mowafy Serif Display for
+ *  headlines. Always night, as the app looks after dark, whatever the system's setting. */
 
 export type Release = { version: string; url: string; signed: boolean; sha256: string; size: number; released?: string };
 
@@ -73,9 +75,6 @@ export function DownloadButton({ label = 'Download for Windows', small = false }
   return <Btn href="/download/windows" kind="primary" small={small}>{label}</Btn>;
 }
 
-/** A small label above a heading. */
-export const Label = ({ children }: { children: ReactNode }) => <p className="cs-label">{children}</p>;
-
 const NAV: [string, string][] = [['#/features', 'Features'], ['#/releases', 'Releases'], ['#/about', 'About'], ['#/support', 'Support']];
 
 function Top({ route }: { route: string }) {
@@ -121,61 +120,93 @@ function Foot() {
   );
 }
 
-/** Like the app, the site follows the system's light or dark setting. */
-function useNight() {
-  const [night, setNight] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
-  useEffect(() => {
-    const query = matchMedia('(prefers-color-scheme: dark)'), on = () => setNight(query.matches);
-    query.addEventListener('change', on);
-    return () => query.removeEventListener('change', on);
-  }, []);
-  return night;
-}
-const Night = createContext(false);
-
 /** Every public page sits in this frame. */
 export function SitePage({ route, children, className = '' }: { route: string; children: ReactNode; className?: string }) {
-  const ref = useRef<HTMLDivElement>(null), night = useNight();
+  const ref = useRef<HTMLDivElement>(null), [solid, setSolid] = useState(false);
   useArrivals(ref, route);
-  const [solid, setSolid] = useState(false);
   useEffect(() => {
-    document.documentElement.dataset.theme = night ? 'dark' : 'light';
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', night ? '#000000' : '#ffffff');
-  }, [night]);
+    document.documentElement.dataset.theme = 'dark';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#000000');
+    return () => applyTheme();
+  }, []);
   useEffect(() => {
     const on = () => setSolid(scrollY > 8);
     on(); addEventListener('scroll', on, { passive: true });
     return () => removeEventListener('scroll', on);
   }, []);
   return (
-    <Night.Provider value={night}>
-      <div className={'cs ' + (night ? 'is-night ' : '') + (solid ? 'is-scrolled ' : '') + className} ref={ref}>
-        <a className="cs-skip" href="#cs-main" onClick={(e) => { e.preventDefault(); document.getElementById('cs-main')?.focus(); }}>Skip to content</a>
-        <Top route={route} />
-        <main id="cs-main" tabIndex={-1}>{children}</main>
-        <Foot />
-      </div>
-    </Night.Provider>
+    <div className={'cs ' + (solid ? 'is-scrolled ' : '') + className} ref={ref}>
+      <Sky />
+      <a className="cs-skip" href="#cs-main" onClick={(e) => { e.preventDefault(); document.getElementById('cs-main')?.focus(); }}>Skip to content</a>
+      <Top route={route} />
+      <main id="cs-main" tabIndex={-1}>{children}</main>
+      <Foot />
+    </div>
   );
 }
 
-/** Each is captured in the light theme (`-day`) and the dark one (scripts/site/capture.mjs). */
+/** Captured from the desktop app by scripts/site/capture.mjs. */
 export type Shot = 'home' | 'thread' | 'chat' | 'cited' | 'visual' | 'ringing' | 'subjects' | 'subject' | 'flashcards' | 'plan' | 'files' | 'models';
+const file = (shot: Shot, width: number) => `/shots/${shot}-${width}.webp`;
+/** The captures' height at 1440 wide (all windows are captured at one size). */
+export const SHOT_HEIGHT = 853;
+const GLYPHS = '.·:;+*#';
+
+/** The new picture arrives as type: a front sweeps across, each cell turns into a character in the new picture's colour,
+ *  then clears to the picture itself. `from` is what stood there before, or nothing the first time. */
+function resolveInto(canvas: HTMLCanvasElement, next: HTMLImageElement, from: HTMLImageElement | null) {
+  const W = 1440, H = SHOT_HEIGHT, cols = 120, cw = W / cols, ch = cw * 1.6, rows = Math.ceil(H / ch), ctx = canvas.getContext('2d')!;
+  canvas.width = W; canvas.height = H; canvas.style.visibility = 'visible';
+  const small = document.createElement('canvas'); small.width = cols; small.height = rows;
+  const read = small.getContext('2d', { willReadFrequently: true })!; read.drawImage(next, 0, 0, cols, rows);
+  const px = read.getImageData(0, 0, cols, rows).data, stage = new Uint8Array(cols * rows);
+  if (from) ctx.drawImage(from, 0, 0, W, H); else { ctx.fillStyle = '#04060c'; ctx.fillRect(0, 0, W, H); }
+  ctx.font = `600 ${cw * 1.6}px 'Mowafy Sans', sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const start = performance.now(), length = from ? 620 : 1300; let raf = 0;
+  const step = (now: number) => {
+    const t = (now - start) / length * 1.5;
+    for (let i = 0; i < stage.length; i++) {
+      const x = i % cols, y = (i / cols) | 0, noise = Math.abs(Math.sin(x * 12.99 + y * 78.23) * 43758.5) % 1, at = (x / cols) * 0.55 + (y / rows) * 0.25 + noise * 0.25;
+      if (stage[i] === 0 && t > at) {
+        const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2], lum = Math.sqrt((0.3 * r + 0.59 * g + 0.11 * b) / 255);
+        stage[i] = 1; ctx.fillStyle = '#04060c'; ctx.fillRect(x * cw, y * ch, cw + 1, ch + 1);
+        ctx.fillStyle = `rgb(${Math.min(255, r * 1.7 + 14)},${Math.min(255, g * 1.7 + 18)},${Math.min(255, b * 1.7 + 28)})`; ctx.fillText(GLYPHS[Math.min(GLYPHS.length - 1, (lum * GLYPHS.length) | 0)], (x + 0.5) * cw, (y + 0.5) * ch);
+      } else if (stage[i] === 1 && t > at + 0.38) { stage[i] = 2; ctx.clearRect(x * cw, y * ch, cw + 1, ch + 1); }
+    }
+    if (t < 1.5) raf = requestAnimationFrame(step); else canvas.style.visibility = 'hidden';
+  };
+  step(start); raf = requestAnimationFrame(step);
+  return () => { cancelAnimationFrame(raf); canvas.style.visibility = 'hidden'; };
+}
 
 /** A real capture of the desktop app: always the whole window, never cropped. */
-export function Window({ shot, alt, caption, eager = false, className = '' }: { shot: Shot; alt: string; caption?: ReactNode; eager?: boolean; className?: string }) {
+export function Window({ shot, alt, caption, eager = false }: { shot: Shot; alt: string; caption?: ReactNode; eager?: boolean }) {
+  const pane = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), before = useRef<HTMLImageElement | null>(null), [seen, setSeen] = useState(false);
   // On a phone the window keeps a readable size and slides; it starts on its content, not on the sidebar.
-  const file = `/shots/${shot}${useContext(Night) ? '' : '-day'}`, pane = useRef<HTMLDivElement>(null);
   useEffect(() => { const el = pane.current; if (el && el.scrollWidth > el.clientWidth + 8) el.scrollLeft = (el.scrollWidth - el.clientWidth) * 0.66; }, [shot]);
+  useEffect(() => {
+    if (!('IntersectionObserver' in window)) return;
+    const eye = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setSeen(true); eye.disconnect(); } }, { rootMargin: '0px 0px -6% 0px' });
+    eye.observe(pane.current!);
+    return () => eye.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!seen || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const next = new Image(); let stop: (() => void) | undefined, gone = false;
+    next.src = file(shot, 1440);
+    next.decode().then(() => { if (gone) return; stop = resolveInto(canvas.current!, next, before.current); before.current = next; }).catch(() => {});
+    return () => { gone = true; stop?.(); };
+  }, [shot, seen]);
   return (
-    <figure className={'cs-window ' + className} data-arrive>
-      <div className="cs-pane" ref={pane}><img src={`${file}-1440.webp`} srcSet={`${file}-1440.webp 1440w, ${file}-2878.webp 2878w`} sizes="(min-width: 1400px) 1320px, (min-width: 641px) 94vw, 780px" width={1440} height={SHOT_HEIGHT} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async" /></div>
+    <figure className="cs-window">
+      <div className="cs-pane" ref={pane}><div className="cs-glass">
+        <img key={shot} src={file(shot, 1440)} srcSet={`${file(shot, 1440)} 1440w, ${file(shot, 2878)} 2878w`} sizes="(min-width: 1400px) 1320px, (min-width: 641px) 94vw, 780px" width={1440} height={SHOT_HEIGHT} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async" />
+        <canvas ref={canvas} aria-hidden="true" />
+      </div></div>
       {caption && <figcaption>{caption}</figcaption>}
     </figure>
   );
 }
-/** The captures' height at 1440 wide (all windows are captured at one size). */
-export const SHOT_HEIGHT = 853;
 
 /** One entry of Clem's release notes, as published on github.com/mowfxy/clem-releases. */
 export type ReleaseNote = { version: string; date: string; notes: string; url: string };

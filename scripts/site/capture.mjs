@@ -1,13 +1,15 @@
 // The website's pictures: real captures of the desktop build, photographed with the operating system's capture so
 // Windows' caption buttons are in frame. Like scripts/glass-electron.mjs it runs a throwaway copy with its own user data
 // folder and never touches an installed Clem or its sign-in. The workspace is a scripted demo; nothing calls a model.
-//   npm run desktop:build && node scripts/site/capture.mjs [out]
+//   npm run desktop:build && node scripts/site/capture.mjs [out] [--part=1|2] [--publish]
 import { _electron as electron, chromium } from "@playwright/test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const out = process.argv[2] || "test-results/site-shots";
+const out = process.argv.slice(2).find((a) => !a.startsWith("--")) || "test-results/site-shots";
+// --part=1 (home, chats, visuals) and --part=2 (subjects, files, settings) can run side by side.
+const part = process.argv.find((a) => a.startsWith("--part="))?.slice(7), taken = [];
 await mkdir(out, { recursive: true });
 const userData = await mkdtemp(join(tmpdir(), "clem-site-"));
 const DAY = 864e5, now = new Date().setHours(21, 24, 0, 0), morning = new Date().setHours(8, 12, 0, 0), day = (n) => new Date(now + n * DAY).toISOString().slice(0, 10);
@@ -75,13 +77,13 @@ const ch4 = { id: "c-methane", title: "Why methane is a tetrahedron", spaceId: "
   { id: "m2", role: "assistant", at: morning - DAY, model: "claude:sonnet", content: "The four bonding pairs around carbon push each other as far apart as they can, which puts the hydrogens at the corners of a tetrahedron, 109.5° apart. Turn it and look down any bond.\n\n```visual\n" + JSON.stringify(methane) + "\n```" },
 ] };
 // The main thread as Clem writes it now: plain messages, no cards or buttons (a question about one course still leaves
-// the link to the chat it continued in). The light windows are the morning, the dark ones the evening of the same day.
+// the link to the chat it continued in). Home is captured in the morning, everything else that evening.
 const at = (h, m = 0, plusDays = 0) => { const d = new Date(now + plusDays * DAY); d.setHours(h, m, 0, 0); return d; };
 const card = (c) => "```clem-card\n" + JSON.stringify(c) + "\n```";
 const said = (h, m, content) => ({ id: id("mt"), role: "assistant", at: +at(h, m), content });
 const asked = (h, m, content) => ({ id: id("mt"), role: "user", at: +at(h, m), content });
 const mainThread = { id: "main-sam", kind: "main", title: "Clem", titled: true, renamed: true, pinned: true, spaceId: null, updated: +at(8, 5), messages: [
-  said(7, 30, "Morning, Sam. Your osmosis write-up is due tomorrow, so I put it in your free slot at 10. Six Biology cards are due too; that’s about ten minutes."),
+  said(7, 30, "Morning, Sam. Your osmosis write-up is due tomorrow, so it has your free slot at 10. Six Biology cards are due too; that’s about ten minutes."),
   said(8, 2, "You didn’t get to the ratio test problems yesterday, so I moved them to 4 today and kept your evening free."),
   said(8, 5, "Calculus is fifteen days after Biology. I left its revision light until then."),
   asked(18, 2, "remind me to submit the lab report tomorrow at 9"),
@@ -119,18 +121,31 @@ const workspace = {
     { id: "set-cells", spaceId: "bio", kind: "flashcards", title: "Cell organelles", created: now - 8 * DAY, attempts: [], items: organelles, cards: cards(organelles, 6) },
     { id: "set-quiz", spaceId: "bio", kind: "quiz", title: "Membranes quiz", created: now - 5 * DAY, attempts: [{ at: now - 2 * DAY, correct: 8, total: 10 }], items: [{ question: "Water moves toward the side with…", answer: "more solute", choices: ["more solute", "less solute"], correct: 0 }] },
   ],
-  plans: [{ id: "plan-bio", spaceId: "bio", title: "Midterm plan", goal: `Ready for the midterm on ${date(12)}`, start: day(-6), created: now - 6 * DAY, updated: now - DAY, rev: 3, history: [], tasks: [
-    { id: "t1", title: "Reread membranes and transport", due: day(-2), done: true, group: "This week" },
-    { id: "t2", title: "Osmosis lab write-up", due: day(1), group: "This week" },
-    { id: "t3", title: "Practice quiz on respiration", due: day(3), group: "This week" },
-    { id: "t4", title: "Genetics problem set", due: day(6), group: "Next week" },
-  ] }],
+  plans: [
+    { id: "plan-bio", spaceId: "bio", title: "Midterm plan", goal: `Ready for the midterm on ${date(12)}`, start: day(-6), created: now - 6 * DAY, updated: now - DAY, rev: 3, history: [], tasks: [
+      { id: "t0", title: "Label the cell diagram", due: day(-4), done: true, group: "This week" },
+      { id: "t1", title: "Reread membranes and transport", due: day(-2), done: true, group: "This week" },
+      { id: "t2", title: "Review 6 flashcards", due: day(0), time: "07:45", done: true, group: "This week" },
+      { id: "t3", title: "Osmosis lab write-up", due: day(0), time: "10:00", group: "This week" },
+      { id: "t4", title: "Practice quiz on respiration", due: day(3), group: "This week" },
+      { id: "t5", title: "Genetics problem set", due: day(6), group: "Next week" },
+    ] },
+    { id: "plan-calc", spaceId: "calc", title: "Series plan", goal: "Comfortable with convergence tests", start: day(-6), created: now - 6 * DAY, updated: now - DAY, rev: 2, history: [], tasks: [
+      { id: "k1", title: "Ratio test problems", due: day(0), time: "16:00", group: "This week" },
+      { id: "k2", title: "Notes on power series", due: day(0), time: "17:00", group: "This week" },
+      { id: "k3", title: "Alternating series", due: day(2), group: "This week" },
+    ] },
+    { id: "plan-report", spaceId: "report", title: "Report plan", goal: "Report handed in", start: day(-6), created: now - 6 * DAY, updated: now - DAY, rev: 2, history: [], tasks: [
+      { id: "p1", title: "Plot overshoot against cable length", due: day(0), time: "18:30", group: "This week" },
+      { id: "p2", title: "Write the method section", due: day(4), group: "Next week" },
+    ] },
+  ],
   visuals: [{ id: "v0", chatId: "c-methane", title: methane.title, created: now - 1800e3, spec: methane }, { id: "v1", chatId: "c-cable", title: ringing.title, created: now - 2 * 3600e3, spec: ringing }],
   skills: [], automations: [], memory: "", quiet: false,
 };
 
 /** The workspace as it stands at `t`: later messages in the main thread aren't there yet. */
-const upTo = (t) => ({ ...workspace, chats: workspace.chats.map((c) => c.kind === "main" ? { ...c, messages: c.messages.filter((m) => m.at <= t) } : c) });
+const upTo = (t) => ({ ...workspace, chats: workspace.chats.map((c) => c.kind === "main" ? { ...c, messages: c.messages.filter((m) => m.at <= t) } : { ...c, updated: Math.min(c.updated, t - 9 * 3600e3) }) });
 
 // A real PDF for the citation to open: the lab handout the demo chat quotes.
 const printer = await chromium.launch(), sheet = await printer.newPage();
@@ -148,7 +163,9 @@ try {
   const page = await app.firstWindow();
   page.on("pageerror", (e) => log.push("page error: " + e.message));
   const capture = async (name) => {
-    await page.waitForTimeout(1800);
+    taken.push(name);
+    await page.mouse.move(900, 820).catch(() => {});
+    await page.waitForTimeout(1500);
     const png = await app.evaluate(async ({ BrowserWindow, desktopCapturer }) => {
       const win = BrowserWindow.getAllWindows().find((w) => w.isVisible()) || BrowserWindow.getAllWindows()[0];
       win.focus();
@@ -160,7 +177,6 @@ try {
     else { log.push("window capture unavailable for " + name); await page.screenshot({ path: `${out}/${name}.png` }); }
   };
   await page.getByRole("heading", { name: "Welcome to Clem." }).waitFor();
-  await capture("welcome");
   await app.evaluate(async ({ app: electronApp, ipcMain, net, protocol, BrowserWindow }, { workspace, handout }) => {
     const { join } = process.getBuiltinModule("path"), { pathToFileURL } = process.getBuiltinModule("url");
     const root = join(electronApp.getAppPath(), "..", "dist"), user = { id: "tour", email: "sam@example.com", name: "Sam" };
@@ -206,62 +222,75 @@ try {
 
   const nav = (label) => page.locator(".sidebar .nav-item", { hasText: label }).click({ timeout: 4000 }).catch((e) => log.push(String(e.message).split("\n")[0]));
   const open = (title) => page.locator(".history-title", { hasText: title }).first().click({ timeout: 4000 }).catch((e) => log.push(String(e.message).split("\n")[0]));
-  const tour = async (suffix) => {
-    await nav("Home");
-    await capture("home" + suffix);
-    await nav("Clem");
-    await page.locator(".chat-view.main-thread").waitFor({ timeout: 6000 }).catch(() => log.push("no main thread"));
-    for (let i = 0; i < 6; i++) { await page.locator(".workspace").evaluate((el) => { el.scrollTop = el.scrollHeight; }).catch(() => {}); await page.waitForTimeout(300); }
-    await page.getByRole("button", { name: /Jump to latest/ }).click({ timeout: 1500 }).catch(() => {});
-    await page.waitForTimeout(1200);
-    await capture("thread" + suffix);
-    await page.locator(".workspace").evaluate((el) => { el.scrollTop = 0; }).catch(() => {});
-    await page.waitForTimeout(900);
-    await capture("brief" + suffix);
-    await open("Osmosis lab");
-    await page.waitForTimeout(700);
-    await page.getByText("Source check").first().click({ timeout: 3000 }).catch(() => log.push("no source check"));
-    await capture("chat" + suffix);
-    await page.locator("main a, main button").filter({ hasText: /Lab handout\.pdf.*p\. 3/ }).first().click({ timeout: 3000 }).catch(() => log.push("no citation"));
-    await page.waitForTimeout(3500);
-    await capture("cited" + suffix);
-    await page.keyboard.press("Escape");
-    await open("Why a long cable");
-    await page.waitForTimeout(1200);
-    await capture("ringing" + suffix);
-    await open("Why methane");
-    await page.waitForTimeout(3500);
-    await capture("visual" + suffix);
-    await nav("Subjects");
-    await capture("subjects" + suffix);
-    await page.locator("main").getByText("Biology 101", { exact: true }).first().click({ timeout: 4000 }).catch((e) => log.push(String(e.message).split("\n")[0]));
-    await capture("subject" + suffix);
-    await page.getByRole("tab", { name: /Flashcards/ }).click({ timeout: 3000 }).catch(() => log.push("no Flashcards tab"));
-    await capture("flashcards" + suffix);
-    await page.getByRole("tab", { name: /Plan/ }).click({ timeout: 3000 }).catch(() => log.push("no Plan tab"));
-    await capture("plan" + suffix);
-    await nav("Visuals");
-    await capture("visuals" + suffix);
-    await nav("Files");
-    await capture("files" + suffix);
-    await page.locator(".profile-settings").click({ timeout: 4000 }).catch(() => {});
-    await page.waitForTimeout(600);
-    await page.getByRole("button", { name: /^Models$/ }).click({ timeout: 3000 }).catch(() => log.push("no Models tab"));
-    await capture("models" + suffix);
-    await page.keyboard.press("Escape");
-  };
-  // Morning in the light theme (the thread holds only what Clem has said by then), then the evening in the dark one.
-  // Biology, Chemistry and the report are unfolded in the sidebar, so their chats show.
-  for (const [theme, clock, suffix] of [["light", morning, "-day"], ["dark", now, ""]]) {
+  // Two of Home's panels belong to one university's portal, which the site doesn't show; the rest close up around them.
+  const settle = async (clock) => {
     await app.evaluate((_, w) => { globalThis.siteState = w; }, upTo(clock));
     await page.clock.setFixedTime(clock);
-    await page.evaluate((theme) => { localStorage.setItem("clem-theme", theme); localStorage.setItem("clem-sidebar-open", JSON.stringify(["bio", "chem", "report"])); location.reload(); }, theme);
+    await page.evaluate(() => { localStorage.setItem("clem-theme", "dark"); localStorage.setItem("clem-sidebar-open", JSON.stringify(["bio", "chem", "report"])); location.reload(); });
     await page.waitForTimeout(1200);
-    await page.locator(".greeting-row").waitFor({ timeout: 20000 }).catch(() => log.push("no home " + theme));
-    await tour(suffix);
+    await page.locator(".study-home").waitFor({ timeout: 12000 }).catch(() => log.push("no home"));
+    await page.addStyleTag({ content: ".sw-today,.sw-due,.sw-news{display:none!important}.study-home .sw-recent{grid-column:span 6}" });
+  };
+  const click = (locator, what) => locator.first().click({ timeout: 4000 }).catch(() => log.push("not found: " + what));
+  // Home in the morning, with the day ahead; everything else that evening.
+  if (part !== "2") { await settle(morning); await capture("home"); }
+  await settle(now);
+  if (part !== "2") {
+  await nav("Clem");
+  await page.locator(".chat-view.main-thread").waitFor({ timeout: 6000 }).catch(() => log.push("no main thread"));
+  for (let i = 0; i < 4; i++) { await page.locator(".workspace").evaluate((el) => { el.scrollTop = el.scrollHeight; }).catch(() => {}); await page.waitForTimeout(250); }
+  await capture("thread");
+  await open("Osmosis lab");
+  await page.waitForTimeout(700);
+  await click(page.getByText("Source check"), "source check");
+  await capture("chat");
+  await click(page.locator("main a, main button").filter({ hasText: /Lab handout\.pdf.*p\. 3/ }), "citation");
+  await page.waitForTimeout(2500);
+  await capture("cited");
+  await page.keyboard.press("Escape");
+  await open("Why a long cable");
+  await capture("ringing");
+  await open("Why methane");
+  await page.waitForTimeout(2500);
+  await capture("visual");
+  }
+  if (part !== "1") {
+  await nav("Subjects");
+  await capture("subjects");
+  await click(page.locator("main").getByText("Biology 101", { exact: true }), "Biology 101");
+  await capture("subject");
+  await click(page.getByRole("tab", { name: /Flashcards/ }), "Flashcards tab");
+  await capture("flashcards");
+  await click(page.getByRole("tab", { name: /Plan/ }), "Plan tab");
+  await capture("plan");
+  await nav("Files");
+  await capture("files");
+  await click(page.locator(".profile-settings"), "Settings");
+  await page.waitForTimeout(600);
+  await click(page.getByRole("button", { name: /^Models$/ }), "Models");
+  await capture("models");
   }
 } finally {
   console.log(log.length ? log.slice(0, 30).join("\n") : "no problems logged");
   await app.close().catch(() => {});
   await rm(userData, { recursive: true, force: true }).catch(() => {});
+}
+// `--publish` also writes the site's two sizes to public/shots.
+if (process.argv.includes("--publish")) {
+  const { readFile } = await import("node:fs/promises");
+  await mkdir("public/shots", { recursive: true });
+  const browser = await chromium.launch(), page = await browser.newPage();
+  for (const name of taken) {
+    const png = (await readFile(`${out}/${name}.png`)).toString("base64");
+    for (const [width, quality] of [[1440, 0.84], [2878, 0.78]]) {
+      const webp = await page.evaluate(async ([png, width, quality]) => {
+        const image = new Image(); image.src = "data:image/png;base64," + png; await image.decode();
+        const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = Math.round((image.height * width) / image.width);
+        const ctx = canvas.getContext("2d"); ctx.imageSmoothingQuality = "high"; ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL("image/webp", quality).split(",")[1];
+      }, [png, width, quality]);
+      await writeFile(`public/shots/${name}-${width}.webp`, Buffer.from(webp, "base64"));
+    }
+  }
+  await browser.close();
 }

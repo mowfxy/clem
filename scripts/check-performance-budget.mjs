@@ -13,7 +13,9 @@ import {gzipSync} from 'node:zlib';
 // so splitting a chunk cannot hide growth. Raise a number only in the change that needs it, and say why there.
 // total 1_850_000 → 1_950_000 in 0.3.77: hls.js (about 187 KB, a lazy chunk loaded only when a GUC CMS video opens) plays
 // Dacast's streams; its light build can't, because Dacast sends the audio as a separate track (alternate audio).
-const BUDGET = {initial: 145_000, largestLazy: 650_000, total: 1_950_000};
+// 1_950_000 → 1_960_000 in the December 2026 website rebuild: its live sky, molecule and window transition (about 6 KB, in
+// the site's own lazy chunks, never loaded by the app) took the last of the room.
+const BUDGET = {initial: 145_000, largestLazy: 650_000, total: 1_960_000};
 const manifestPath = path.join('dist', '.vite', 'manifest.json');
 if (!fs.existsSync(manifestPath)) throw Error(`No build manifest at ${manifestPath}. Run the build first (npm run build).`);
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { FEATURES, featureById, type Feature } from './features-data';
-import { DownloadButton, Label, SitePage, Window, usePageTitle } from './shell';
+import { DownloadButton, SitePage, Window, usePageTitle } from './shell';
 import { Releases } from './Releases';
 
 /** #/features, #/features/<id>, #/about and #/support. #/pricing goes to support, where the price is answered. */
@@ -19,13 +19,12 @@ function Features() {
   return (
     <SitePage route="/features" className="cs-index">
       <header className="cs-page-head">
-        <Label>Features</Label>
         <h1>What Clem does.</h1>
-        <p className="cs-lede">Clem keeps the plan. You bring the course, the research question, the report, the pile of PDFs.</p>
+        <p className="cs-lede">You bring the course, the research question, the report, the pile of PDFs. Clem keeps the plan.</p>
       </header>
       <ol className="cs-list">
         {FEATURES.map((f, i) => (
-          <li key={f.id} data-arrive style={{ '--i': i } as React.CSSProperties}>
+          <li key={f.id} data-arrive>
             <a href={`#/features/${f.id}`}>
               <span className="cs-list-name">{f.name}</span>
               <span className="cs-list-line">{f.line}</span>
@@ -45,7 +44,6 @@ function FeaturePage({ feature: f }: { feature: Feature }) {
     <SitePage route={`/features/${f.id}`} className="cs-feature">
       <header className="cs-page-head">
         <a className="cs-back" href="#/features">Features</a>
-        <Label>{f.name}</Label>
         <h1>{f.title}</h1>
         <p className="cs-lede">{f.line}</p>
       </header>
@@ -70,7 +68,6 @@ function About() {
   return (
     <SitePage route="/about" className="cs-about">
       <header className="cs-page-head">
-        <Label>About</Label>
         <h1>One quiet place for the work you bring to an AI.</h1>
         <p className="cs-lede">Clem is the first app from <a href="https://m4labs.xyz">M4 Labs</a>, a small lab making AI actually useful, day to day.</p>
       </header>
@@ -90,7 +87,7 @@ function About() {
         <h2>A preview</h2>
         <p>Most of Clem is used every day, but some flows are still being checked. The list of what is tested and what is not is <a href="https://github.com/mowfxy/clem/blob/main/docs/PRODUCTION-STATUS.md">in the repository</a>.</p>
       </section>
-      <Window shot="home" alt="Clem’s home screen: a greeting, a message box, study activity, recent chats, the next exam and what is up next." />
+      <Window shot="home" alt="Clem’s home in the morning: a greeting, today’s plan for three courses, the next exam in 12 days, chats to pick up and cards due." />
     </SitePage>
   );
 }
@@ -99,7 +96,8 @@ const QUESTIONS: [string, React.ReactNode][] = [
   ['What does Clem cost?', <>Nothing. There is no plan, no trial and no card. You use the AI plan you already have, and Clem adds nothing to it.</>],
   ['Which AI plans work?', <>ChatGPT through Codex, Claude through Claude Code, Grok through the Grok CLI, and Google AI through Antigravity. Connect them in Settings, under Models.</>],
   ['Where is my work kept?', <>On your PC, in Documents\Clem, as plain files. If you point Clem at a server of your own, it can keep working there too.</>],
-  ['Can I use it from my phone?', <>On Telegram, in early access. Sign up in Settings, under Channels; you can connect once you’re let in.</>],
+  ['Can I use it from my phone?', <>On Telegram, in early access. Sign up in Settings, under Telegram; you can connect once you’re let in. Send a file there with /send and it lands in Clem on your PC.</>],
+  ['Does it listen to me?', <>Only while the microphone in the message box is on. Speech is turned into text on your PC, and nothing is sent until you press Send. The speech model is a one-time download of 1.7 GB.</>],
   ['Windows warned me about the installer.', <>The installer is not code-signed yet, so SmartScreen may ask whether you trust it. The download page lists its SHA-256 checksum, so you can check the file is ours.</>],
   ['Does it run on a Mac?', <>Not yet. Clem is for Windows 10 and 11, 64-bit.</>],
   ['Is it finished?', <>It is a preview. Most of it is used every day; some flows are still being checked.</>],
@@ -110,7 +108,6 @@ function Support() {
   return (
     <SitePage route="/support" className="cs-support">
       <header className="cs-page-head">
-        <Label>Support</Label>
         <h1>Ask, and someone from M4 Labs answers.</h1>
         <p className="cs-lede">Write to <a href="mailto:support@m4labs.xyz">support@m4labs.xyz</a>, or open Settings in Clem and choose Help &amp; support, where replies arrive in the app.</p>
       </header>

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://clem.m4labs.xyz"><img src="docs/assets/banner.png" alt="Clem: study with the AI you already pay for, over Earth's limb at sunrise set in characters" width="100%"></a>
+  <a href="https://clem.m4labs.xyz"><img src="docs/assets/banner.png" alt="Clem: it plans your day before you ask, under Earth's limb at sunrise set in characters" width="100%"></a>
 </p>
 
 <p align="center">
@@ -29,7 +29,7 @@
 <br>
 
 <p align="center">
-  <img src="docs/assets/screenshots/home.png" alt="Clem's home screen: a greeting, a message box and shortcuts to research, learn, make a document or see an idea" width="92%">
+  <img src="docs/assets/screenshots/home.png" alt="Clem's home in the morning: today's plan for three courses, the next exam in 12 days, chats to pick up and cards due" width="92%">
 </p>
 
 ## Why Clem
@@ -78,7 +78,7 @@ Clem is one quiet place for the work you bring to an AI: a course, a research qu
 </table>
 
 <p align="center">
-  <img src="docs/assets/screenshots/website-visual.png" alt="The website showing Clem drawing methane as a 3D molecule you can turn" width="92%">
+  <img src="docs/assets/screenshots/website-visual.png" alt="The website's molecule, drawn in 3D with characters, which you can turn" width="92%">
 </p>
 
 <details>
@@ -88,10 +88,10 @@ Clem is one quiet place for the work you bring to an AI: a course, a research qu
 | A subject | Your files |
 | :---: | :---: |
 | <img src="docs/assets/screenshots/subject.png" alt="The Biology 101 subject page with flashcards to review, recent chats and files"> | <img src="docs/assets/screenshots/files.png" alt="The Files page showing a linked folder and PDFs kept on this PC"> |
-| **A chat** | **Open source, on the website** |
-| <img src="docs/assets/screenshots/chat.png" alt="A chat about an osmosis lab with Second opinion, Check sources and Export"> | <img src="docs/assets/screenshots/website-open-source.png" alt="The website's closing line: Make room for doubt. Check the things that matter. Every line of Clem is on GitHub under the MIT License."> |
+| **An answer from your handout** | **The website** |
+| <img src="docs/assets/screenshots/chat.png" alt="A chat about an osmosis lab, with the cited handout open beside it at page 3"> | <img src="docs/assets/screenshots/website-app.png" alt="The website's tour of the app, with tabs for Home, Your day, Answers, Visuals, Subjects and Your AI"> |
 
-<sub>Screenshots come from the built-in demo workspace with scripted replies. Re-shoot them with <code>node scripts/readme-screenshots.mjs</code>.</sub>
+<sub>Screenshots come from the built-in demo workspace with scripted replies. Re-shoot them with <code>node scripts/site/capture.mjs --publish</code>, then <code>node scripts/readme-screenshots.mjs</code>.</sub>
 </details>
 
 See **[Features in detail](docs/FEATURES.md)** for the full tour, with pointers into the code.
