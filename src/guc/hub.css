@@ -222,3 +222,37 @@ html[data-quiet=true] :is(.gm,.go-clock,.go-track li>*){animation:none}
 .cg .gp-course{margin:0}
 html:root body .gt-link{height:auto;min-height:0;padding:0;border:0;background:none;box-shadow:none;color:inherit;font:inherit;text-align:left}
 html:root body .gt-link:hover{text-decoration:underline;text-underline-offset:3px}
+/* The transcript's evaluations (Evaluations.tsx). */
+.ev{display:grid;gap:12px}
+html:root body .ev h2{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0;padding:0 12px;font:500 var(--text)/1.3 var(--sans);letter-spacing:0;color:var(--ink)}
+.ev h2 span{font-weight:400;font-size:12.5px;color:var(--muted)}
+.ev-lead{margin:0;padding:0 12px;max-width:620px;font:400 var(--text-s)/1.5 var(--sans);color:var(--muted)}
+html:root body .ev-again{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.ev-fill{display:grid;gap:8px;justify-items:start}
+.ev-fill .gh-seg{margin:0}
+.ev-fill .gp-ask{width:100%;box-sizing:border-box}
+html:root body .ev-ai{flex:none;display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 11px;border:0;border-radius:8px;background:color-mix(in srgb,var(--sky) 30%,transparent);box-shadow:none;color:var(--ink);font:400 12.5px/1 var(--sans)}
+html:root body .ev-ai:hover:not(:disabled){background:color-mix(in srgb,var(--sky) 42%,transparent)}
+.ev-list{margin:0;padding:0;list-style:none;border-radius:14px;background:var(--calm-tile);box-shadow:var(--glass-rim)}
+.ev-list li+li{border-top:1px solid color-mix(in srgb,var(--ink) 7%,transparent)}
+html:root body .ev-row{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;height:auto;min-height:0;padding:10px 12px;border:0;border-radius:14px;background:none;box-shadow:none;color:var(--ink);font:400 var(--text-s)/1.35 var(--sans);text-align:left;opacity:1}
+html:root body .ev-row:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.ev-name{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.ev-name small{font-size:12px;color:var(--muted)}
+.ev-state{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--muted)}
+.ev-state.is-ready{color:var(--sky)}
+.ev-state.is-error{color:var(--ember)}
+.ev-form{display:grid;gap:16px;justify-items:start;padding:6px 12px 14px}
+.ev-form fieldset{min-width:0;margin:0;padding:0;border:0}
+.ev-form legend{padding:0;margin:0 0 7px;font:400 var(--text-s)/1.45 var(--sans);color:var(--ink)}
+.ev-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.ev-options small{font-size:12px;color:var(--muted)}
+.ev-options label{position:relative;cursor:pointer}
+.ev-options input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.ev-options span{display:block;padding:7px 10px;border-radius:8px;background:color-mix(in srgb,var(--ink) 5%,transparent);font:400 12px/1 var(--sans);color:var(--muted)}
+.ev-options label:hover span{color:var(--ink)}
+.ev-options input:checked+span{background:color-mix(in srgb,var(--sky) 30%,transparent);color:var(--ink)}
+.ev-options input:focus-visible+span{outline:2px solid var(--sky);outline-offset:1px}
+.ev-form textarea{width:100%;box-sizing:border-box;padding:9px 12px;border:0;border-radius:10px;background:color-mix(in srgb,var(--ink) 4%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 8%,transparent);font:400 12.5px/1.5 var(--sans);color:var(--ink);resize:vertical}
+.ev-send{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.ev-send .gc-note{margin:0}

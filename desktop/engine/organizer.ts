@@ -158,10 +158,10 @@ export class Organizer {
   detach() { this.jobs = undefined; if (this.timer) { clearTimeout(this.timer); this.timer = undefined; } }
 
   /** One side request on the main thread's model (the organizer's model and reasoning), or null without a model. */
-  async complete(system: string, user: string): Promise<string | null> {
+  async complete(system: string, user: string, source?: import("../../core/usage-guard.ts").UsageSource): Promise<string | null> {
     if (!this.host.complete) return null;
     const snap = await this.workspace();
-    return this.host.complete({ system, user, model: snap.organizer?.model, reasoning: snap.organizer?.reasoning });
+    return this.host.complete({ system, user, model: snap.organizer?.model, reasoning: snap.organizer?.reasoning, ...(source ? { source } : {}) });
   }
 
   /** Only an ask with something in it the model hasn't seen in the last day is made; the rest is the rules' (as

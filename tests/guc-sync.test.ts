@@ -334,13 +334,13 @@ test("past grades an older version lost come back on the next pulse, quietly; a 
     // As 0.3.84-0.3.90 left it: 2025-2026 taken for a year before the start, its grades gone.
     const lost = { at: { "2025-2026": 1, "2026-2027": 2 }, end: "2025-2026", read: { v: 2, years: ["2025-2026", "2026-2027"] } };
     await engine.db.query("update guc_snapshots set data = jsonb_set(data, '{grades}', '[]'), seen = jsonb_set(seen, '{transcript}', $1::jsonb)", [lost]);
-    await engine.db.query("delete from guc_grades");
+    await engine.db.query("delete from guc_grades"); await engine.db.query("delete from guc_transcript_kept");
     await engine.pulse();
     assert.equal((await engine.grades()).length, 4);
     assert.equal(await events(), 0);
     // This version, after GUC sent it empty often enough to be believed: last year is still looked at, and comes back.
     await engine.db.query("update guc_snapshots set data = jsonb_set(data, '{grades}', '[]'), seen = jsonb_set(seen, '{transcript}', '{\"at\":{}}')");
-    await engine.db.query("delete from guc_grades");
+    await engine.db.query("delete from guc_grades"); await engine.db.query("delete from guc_transcript_kept");
     state.blank = true;
     for (let i = 0; i < 5; i++) await engine.sync();
     assert.equal((await engine.grades()).length, 0);

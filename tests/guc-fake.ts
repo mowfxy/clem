@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { EWS_URL } from "../core/guc/ews.ts";
-import { portalUrls, stableId, urls } from "../core/guc/parse.ts";
+import { evaluationPages, portalUrls, stableId, urls } from "../core/guc/parse.ts";
 import type { Http, HttpRequest } from "../desktop/engine/guc-client.ts";
 import type { EngineHost } from "../desktop/engine/host.ts";
 
@@ -177,3 +177,34 @@ export const site = (): Record<string, FakePage> => ({
   [portalUrls.attendance]: attendance(),
   [EWS_URL]: fakeEws([{ id: "AAMk1", subject: "Welcome back", from: "Student Affairs", at: "2026-09-01T08:00:00Z", body: "Classes start Saturday." }]),
 });
+
+/** GUC's evaluations as the portal lays them out: a dropdown that posts back, the statements (a repeater whose values run
+ *  1,2,3,6,5,4), three questions about the student for a course, a comment and Post. The transcript stays closed until
+ *  every course is evaluated. `posts` logs each evaluation taken; `drop`: GUC takes nothing; `lose`: it takes it but the
+ *  answer is an error. */
+export function fakeEvaluations(o: { open?: FakePage; drop?: boolean; lose?: boolean } = {}) {
+  const P = "ctl00$ctl00$ContentPlaceHolderright$ContentPlaceHoldercontent$", I = "ContentPlaceHolderright_ContentPlaceHoldercontent_";
+  const names = { course: [["501", "Mathematics III"], ["502", "Electrical Circuits I"]], staff: [["9001", "Dr. Mona Said"]] };
+  const said = { course: ["The course was well organised.", "The pace was too fast."], staff: ["Explains clearly."] };
+  const done = new Set<string>(), posts: { key: string; form: Record<string, string> }[] = [], state = { ...o };
+  const page = (kind: "course" | "staff"): FakePage => (r) => {
+    const field = P + (kind === "course" ? "crsIdLst" : "stfIdLst"), f = r.form || {}, id = f[field] || "", key = kind + ":" + id;
+    const grades = said[kind].map((_, i) => `${P}objRptr$ctl0${i}$grade`), scales = kind === "course" ? [1, 2, 3].map((n) => `${P}RadioButtonList${n}`) : [];
+    if (r.method === "POST" && f.__VIEWSTATE !== "VS" + kind + (f.__EVENTTARGET ? "" : id)) throw Error("view state");
+    if (r.method === "POST" && !f.__EVENTTARGET && f[P + "pstEvalBtn"] && [...grades, ...scales].every((g) => f[g]) && grades.every((g, i) => f[g.replace(/\$grade$/, "$evalObjId")] === String(70 + i)) && !done.has(key) && !state.drop) {
+      done.add(key); posts.push({ key, form: f });
+      if (state.lose) throw Error("ECONNRESET");
+    }
+    const shows = r.method === "POST" && names[kind].some(([v]) => v === id), taken = done.has(key);
+    const labels = ["Strongly Agree", "Agree", "Slightly Agree", "Slightly Disagree", "Disagree", "Strongly Disagree"], values = [1, 2, 3, 6, 5, 4];
+    const form = shows && !taken ? `<table>${said[kind].map((q, i) => `<tr><td><span id="${I}objRptr_evalObjLbl_${i}">${q}</span><input type="hidden" name="${P}objRptr$ctl0${i}$evalObjId" value="${70 + i}" /></td><td>${labels.map((l, k) => `<input id="${I}objRptr_grade_${i}_${k}_${i}" type="radio" name="${grades[i]}" value="${values[k]}" /><label for="${I}objRptr_grade_${i}_${k}_${i}">${l}</label>`).join("")}</td></tr>`).join("")}</table>
+      ${kind === "course" ? `<table id="${I}Table1">${["How often did you attend?", "How much did you study?", "How was the amount of work?"].map((q, i) => `<tr><td><span id="${I}lb_q${i + 1}">${q}</span></td><td><span id="${I}Label${i * 2 + 1}">Little</span></td><td><table id="${I}RadioButtonList${i + 1}"><tr>${[1, 2, 3, 4, 5].map((v) => `<td><input id="${I}RadioButtonList${i + 1}_${v - 1}" type="radio" name="${scales[i]}" value="${v}" /><label for="${I}RadioButtonList${i + 1}_${v - 1}">${v}</label></td>`).join("")}</tr></table></td><td><span id="${I}Label${i * 2 + 2}">A lot</span></td></tr>`).join("")}</table>` : ""}
+      <textarea name="${P}rmrk" id="${I}rmrk"></textarea><input type="submit" name="${P}pstEvalBtn" value="Post Evaluation" />` : "";
+    return `<html><body><form method="post"><input type="hidden" name="__EVENTTARGET" value="" /><input type="hidden" name="__VIEWSTATE" value="VS${kind}${shows ? id : ""}" />
+      <select name="${field}" id="${I}x"><option value="">Choose ${kind === "course" ? "Course" : "Staff Member"}</option>${names[kind].map(([v, n]) => `<option ${v === id ? 'selected="selected" ' : ""}value="${v}">${n}</option>`).join("")}</select>
+      <span id="${I}msgLbl">${taken ? "You have already evaluated this one." : ""}</span>${form}</form></body></html>`;
+  };
+  const transcript: FakePage = (r) => names.course.every(([v]) => done.has("course:" + v)) ? (typeof o.open === "function" ? o.open(r) : o.open || fixture("transcript"))
+    : `<html><head><script>var m = "x";</script></head><body><form>Transcript<select disabled="disabled" name="${P}stdYrLst"><option value="0">Choose a study year</option><option value="2025">2025-2026</option></select><div><span id="${I}msgLbl">You have not evaluated the following Courses: Mathematics III, Electrical Circuits I</span></div></form></body></html>`;
+  return { pages: { [evaluationPages.course]: page("course"), [evaluationPages.staff]: page("staff"), [urls.transcript]: transcript } as Record<string, FakePage>, done, posts, state };
+}

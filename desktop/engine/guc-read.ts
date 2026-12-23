@@ -167,7 +167,7 @@ export async function grades(db: Db, owner: string, courseKey?: string): Promise
 
 /** The latest snapshot's portal parts and Inbox (kept in the snapshot, not in tables of their own). */
 async function latest(db: Db, owner: string) {
-  const [row] = await db.query<{ data: Partial<GucSnapshot>; stats: { missed?: string[] } | null; seen: { mailRead?: string[]; attendance?: boolean; gradesSeen?: string[] } | null }>("select data, stats, seen from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
+  const [row] = await db.query<{ data: Partial<GucSnapshot>; stats: { missed?: string[] } | null; seen: { mailRead?: string[]; attendance?: boolean; gradesSeen?: string[]; evaluate?: { at: number; said: string } } | null }>("select data, stats, seen from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
   return row;
 }
 
@@ -191,7 +191,7 @@ export async function term(db: Db, owner: string): Promise<HubTerm> {
   const freshMid = new Set([...fresh].filter((k) => k.startsWith("mid:")).map((k) => k.split(":")[1]));
   // Events from before an assessment's parts were one piece of news have other ids; they just don't show as new.
   const freshWork = new Set([...fresh].filter((k) => k.startsWith("cw:")).map((k) => k.split(":")[1]));
-  return { ...(d.gpa ? { gpa: d.gpa } : {}), midterms: applyRecordCorrections((d.midterms || []).map((m) => ({ ...m, fresh: freshMid.has(m.id) })), await loadCorrections(db, owner), "midterm"), coursework: (d.coursework || []).map((w) => ({ ...w, entries: w.entries.map((e) => (freshWork.has(workId(w.course, e.name)) ? { ...e, fresh: true } : e)) })), exams: d.exams || [], attendance: d.attendance || [], attendanceRead: !!row?.seen?.attendance };
+  return { ...(d.gpa ? { gpa: d.gpa } : {}), ...(row?.seen?.evaluate ? { evaluate: row.seen.evaluate } : {}), midterms: applyRecordCorrections((d.midterms || []).map((m) => ({ ...m, fresh: freshMid.has(m.id) })), await loadCorrections(db, owner), "midterm"), coursework: (d.coursework || []).map((w) => ({ ...w, entries: w.entries.map((e) => (freshWork.has(workId(w.course, e.name)) ? { ...e, fresh: true } : e)) })), exams: d.exams || [], attendance: d.attendance || [], attendanceRead: !!row?.seen?.attendance };
 }
 export async function mail(db: Db, owner: string): Promise<HubMail> {
   const row = await latest(db, owner);

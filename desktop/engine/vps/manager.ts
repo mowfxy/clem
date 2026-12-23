@@ -17,6 +17,7 @@ import { StorageRouter, type LocalBlobs } from "./router.ts";
 import { VpsStore, vpsRoot } from "./store.ts";
 import { WorkerClient } from "./rpc.ts";
 import { exportState, mergeState, type OrganizerState } from "../organizer-sync.ts";
+import type { KeptYear } from "../transcript-kept.ts";
 import { VpsTools } from "./tools.ts";
 import { DiskLimit, sshDisk } from "./limit.ts";
 
@@ -329,6 +330,7 @@ export class VpsManager {
       const plans = await this.worker().then((c) => c.call<unknown[]>("rawGradePlans", [])).catch(() => []);
       if (Array.isArray(plans) && plans.length) await (await this.d.engine()).putGradePlans(plans as any).catch(() => {});
       // So do the reminders, mutes, watches and routines set there, and what was already said.
+      await this.worker().then(async (c) => this.syncTranscript(c, await this.d.engine())).catch(() => {});
       await this.worker().then(async (c) => this.syncOrganizer(c, await this.d.engine())).catch((e) => this.log("[vps] organizer state: " + (e as Error).message));
     }
     if (v.worker?.kind) await stopWorker(await this.link(), this.owner, v.worker.kind).catch((e) => this.log("[vps] stop worker: " + (e as Error).message));
@@ -435,6 +437,12 @@ export class VpsManager {
     await c.call("worker.orgMerge", [mine]);
     await mergeState(engine.db, engine.owner, theirs);
   }
+  /** The transcript's kept years both ways: a year the VPS lost comes back from this PC, and the other way round. */
+  async syncTranscript(c: Pick<WorkerClient, "call">, engine: Pick<Engine, "keptTranscript" | "putTranscript">) {
+    const theirs = await c.call<KeptYear[]>("keptTranscript"), mine = await engine.keptTranscript();
+    if (mine.length) await c.call("putTranscript", [mine]);
+    if (Array.isArray(theirs) && theirs.length) await engine.putTranscript(theirs);
+  }
   private beating?: Promise<void>; private lastBeat = 0; private awakeSince = 0; private failures = 0; private retryAt = 0; private workerDown = 0; private revivedAt = 0;
   /** One beat: step the lease on the worker; this engine runs jobs only when the lease says so, or when the worker
    *  has been unreachable for longer than STALE_MS. Pulls the worker's notices; Telegram stays here without its model.
@@ -491,6 +499,7 @@ export class VpsManager {
       await this.sendPresence();
       // The organizer's own state (reminders, what was sent and said) both ways, so whichever side runs Clem next rings
       // the same reminders and never says again what the other said (desktop/engine/organizer-sync.ts).
+      if (now - this.orgSyncedAt > ORG_SYNC_MS) await this.syncTranscript(c, engine).catch((e) => this.log("[vps] transcript: " + (e as Error).message));
       if (now - this.orgSyncedAt > ORG_SYNC_MS) await this.syncOrganizer(c, engine).then(() => { this.orgSyncedAt = now; }, (e) => this.log("[vps] organizer state: " + (e as Error).message));
       for (const n of await c.notices().catch(() => [])) this.d.notify?.(n);
     } catch (e) {
@@ -700,6 +709,7 @@ export class VpsManager {
     // Grade plans (the GUC hub's Grade planner) go with it, so the worker answers "what do I need in the final" the same.
     const plans = await engine.rawGradePlans().catch(() => []);
     if (plans.length) await c.call("putGradePlans", [plans]).catch(() => {});
+    await this.syncTranscript(c, engine).catch(() => {});
   }
 
   async status(): Promise<VpsStatus> {

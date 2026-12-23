@@ -6,6 +6,7 @@ import { cumulativeGpa, gpaHours, gpaText, gpaWithIfs, semesterGpa, semesterText
 import { GUC_SCALE, letterOf, pct, upToDatePlans, type HubPlan } from "../../core/guc/grade-plan";
 import { gradeCourses } from "../../core/guc/match";
 import { EmptyState } from "../ui/Calm";
+import { Evaluations } from "./Evaluations";
 import { useGradesSeen } from "./CourseGrades";
 import { GpaBox, useExpected } from "./GpaBox";
 import type { GucActions } from "./GucCards";
@@ -23,7 +24,7 @@ const words = (s: Standing) => [
 
 type Row = { key: string; name: string; code: string; hours: number | null; numeric: number | null; letter: string; fresh?: boolean; to?: string; /** Taken now: where the planner has it. */ now?: Standing };
 export function Transcript({ onConnect, onCourse, actions }: { onConnect: () => void; onCourse: (key: string) => void; actions?: GucActions }) {
-  const grades = useGuc<HubGrade[]>({ action: "gucGrades" }), all = useGuc<HubCourse[]>({ action: "gucCourses" }).data || [], gpa = useGuc<HubTerm>({ action: "gucTerm" }).data?.gpa;
+  const grades = useGuc<HubGrade[]>({ action: "gucGrades" }), all = useGuc<HubCourse[]>({ action: "gucCourses" }).data || [], term = useGuc<HubTerm>({ action: "gucTerm" }).data, gpa = term?.gpa;
   const plans = useGuc<HubPlan[]>({ action: "gucGradePlans" }), [expected, setExpected] = useExpected();
   useGradesSeen({ transcript: true });
   if (!grades.data) return grades.error ? <Problem message={grades.error} onRetry={() => void grades.reload()} onConnect={onConnect} /> : <Skeleton rows={6} />;
@@ -34,7 +35,8 @@ export function Transcript({ onConnect, onCourse, actions }: { onConnect: () => 
   const of = (label: string) => { const k = label.trim().toLowerCase(); if (!semesters.has(k)) semesters.set(k, { label, rows: [], now: false }); return semesters.get(k)!; };
   for (const g of rows) of(g.semester).rows.push({ key: g.id, name: g.name, code: g.code, hours: g.hours, numeric: g.numeric, letter: letterFor(g), fresh: g.fresh, to: gradeCourses(g, current)[0]?.key });
   for (const c of current) { const s = of(c.season); s.now = true; if (!done.has(c.key)) s.rows.push({ key: c.key, name: c.name, code: c.code, hours: null, numeric: null, letter: "", to: c.key, now: ((x) => ({ ...x, name: c.name, hours: gpaHours({ name: c.name, hours: null, counts: x.hours }) ?? undefined }))(standingOf(expected[c.key], views.find((v) => v.courseKey === c.key))) }); }
-  if (!semesters.size) return <EmptyState scene="checklist" line="Nothing on your transcript yet. Final grades show here once the portal posts them." />;
+  const evaluations = <Evaluations closed={term?.evaluate} />;
+  if (!semesters.size) return term?.evaluate ? <div className="gt">{evaluations}</div> : <EmptyState scene="checklist" line="Nothing on your transcript yet. Final grades show here once the portal posts them." />;
   const list = [...semesters.values()].sort((a, b) => semesterOrder(b.label) - semesterOrder(a.label) || b.label.localeCompare(a.label));
   const official = gpa?.cumulative, total = cumulativeGpa(rows, official), gpaOf = (label: string) => Object.entries(gpa?.semesters || {}).find(([k]) => k.trim().toLowerCase() === label.trim().toLowerCase())?.[1];
   const waiting = list.flatMap((s) => s.rows).filter((r) => r.now), ifs = gpaWithIfs(rows, waiting.map((r) => r.now!), official);
@@ -54,11 +56,13 @@ export function Transcript({ onConnect, onCourse, actions }: { onConnect: () => 
       <strong>{gpaText(ifs.average)}</strong>
       <p><b>{"With your ifs"}</b><span>If {ifs.courses === 1 ? "1 subject goes" : `${ifs.courses} subjects go`} the way it says below, over {ifs.hours} counted hours.</span></p>
     </header>}</div>}
+    {official && !ifs && !rows.length && waiting.some((r) => r.now!.grade) && <p className="gc-note">Your GPA with these grades shows once your earlier courses are read{term?.evaluate ? ", when GUC opens your transcript again" : ""}.</p>}
+    {term?.evaluate && evaluations}
     {list.map((s) => {
       const avg = semesterGpa(s.rows), said = gpaOf(s.label), open = s.rows.filter((r) => !r.letter && r.numeric === null).length;
-      const term = s.now ? termGpaWithIfs(s.rows, s.rows.flatMap((r) => r.now || [])) : undefined;
+      const expectedTerm = s.now ? termGpaWithIfs(s.rows, s.rows.flatMap((r) => r.now || [])) : undefined;
       return <section key={s.label} className="gt-sem" aria-label={s.label}>
-        <h2>{s.label}<span>{term ? `GPA ${semesterText(term.average)} with your ifs` : said ? `GPA ${semesterText(said)}` : avg ? `GPA ${semesterText(avg.average)} over ${avg.hours} hours` : s.now ? "Grades come out after the finals" : ""}</span></h2>
+        <h2>{s.label}<span>{expectedTerm ? `GPA ${semesterText(expectedTerm.average)} with your ifs` : said ? `GPA ${semesterText(said)}` : avg ? `GPA ${semesterText(avg.average)} over ${avg.hours} hours` : s.now ? "Grades come out after the finals" : ""}</span></h2>
         <table>
           <thead><tr><th scope="col">Subject</th><th scope="col" className="is-num">Hours</th><th scope="col" className="is-num">Points</th><th scope="col" className="is-num">Grade</th></tr></thead>
           <tbody>{s.rows.map((r) => { const x = r.now, on = x?.grade; return <tr key={r.key} className={r.fresh ? "is-fresh" : ""}>
@@ -73,5 +77,6 @@ export function Transcript({ onConnect, onCourse, actions }: { onConnect: () => 
           noHours={waiting.filter((r) => r.now!.grade && !r.now!.hours).map((r) => r.code || r.name)} />}
       </section>;
     })}
+    {!term?.evaluate && evaluations}
   </div>;
 }
