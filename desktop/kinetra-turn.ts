@@ -363,7 +363,7 @@ export const BATCH_NOTE = "Your last steps each asked for one request. Each step
 /** Requests that only read or compute: quick, and never depend on a file being made. */
 /** A result with a note for the model added to it. */
 const withNote = (r: any, note: string) => r && typeof r === "object" && !Array.isArray(r) ? { ...r, note: typeof r.note === "string" ? r.note + " " + note : note } : { result: r, note };
-const QUICK = new Set(["call", "read", "search", "files", "look", "regions", "crop", "recipes", "find", "help", "api", "skill", "open", ...GUC_ACTIONS.filter((a) => a !== "guc.settings"), "clem.calendar", "clem.reminders", "vps.service_status", "vps.read_file"]);
+const QUICK = new Set(["call", "read", "search", "files", "look", "regions", "crop", "recipes", "find", "help", "api", "skill", "open", ...GUC_ACTIONS.filter((a) => a !== "guc.settings" && a !== "guc.evaluate"), "clem.calendar", "clem.reminders", "vps.service_status", "vps.read_file"]);
 // editpdf makes or revises a file like the others: two at once would both read the same stored edits and Undo copy.
 const IN_ORDER = new Set(["pdf", "docx", "pptx", "xlsx", "file", "image", "editpdf", "look", "open", "attach"]);
 /**

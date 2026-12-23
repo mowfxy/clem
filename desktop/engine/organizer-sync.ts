@@ -14,8 +14,11 @@ export type ReminderRow = { id: string; text: string; at: string; space_id: stri
 type MuteRow = { mute_key: string; mute: unknown; removed: boolean; updated_at: string; created_at: string };
 type WatchRow = { id: string; watch: unknown; fired: number; last_fired: string | null; stopped: boolean; created_at: string };
 type RoutineRow = { id: string; routine: unknown; secret: string | null; state: unknown; runs: number; last_run: string | null; last_result: string | null; stopped: boolean; updated_at: string; created_at: string };
+/** An evaluation and where it stands (evaluate-auto.ts): what one side was asked to send, the side that takes over sends. */
+type EvalRow = Record<(typeof EVAL_COLS)[number], unknown> & { item_key: string; state: string; updated_at: string };
+const EVAL_COLS = ["item_key", "kind", "item_id", "name", "state", "how", "tries", "next_at", "tell", "stuck_told", "told_at", "sent_at", "graded_at", "updated_at"] as const;
 /** The later parts are missing from a side that runs an older version. */
-export type OrganizerState = { mutes?: MuteRow[]; watches?: WatchRow[]; routines?: RoutineRow[]; settings?: { settings: unknown; updated_at: string } | null; days?: { kind: string; last_day: string }[]; reminders: ReminderRow[]; sent: { event_key: string; channel: string; sent_at: string }[]; said: { key: string; sweep: string; action: unknown; text: string; status: string; created_at: string }[] };
+export type OrganizerState = { mutes?: MuteRow[]; watches?: WatchRow[]; routines?: RoutineRow[]; settings?: { settings: unknown; updated_at: string } | null; evaluations?: EvalRow[]; days?: { kind: string; last_day: string }[]; reminders: ReminderRow[]; sent: { event_key: string; channel: string; sent_at: string }[]; said: { key: string; sweep: string; action: unknown; text: string; status: string; created_at: string }[] };
 /** How far back the state goes: older markers can no longer cause a repeat (keys carry their day or time). */
 export const STATE_DAYS = 14;
 const DONE = ["applied", "undone", "dismissed", "failed", "said", "skipped"];
@@ -32,7 +35,9 @@ export async function exportState(db: Db, owner: string, now = Date.now()): Prom
   const routines = await db.query<Record<string, unknown>>("select id, routine, secret, state, runs, last_run, last_result, stopped, updated_at, created_at from organizer_routines where owner_id = $1 order by created_at desc limit 500", [owner]);
   const [settings] = await db.query<Record<string, unknown>>("select settings, updated_at from organizer_settings where owner_id = $1", [owner]);
   const days = await db.query<{ kind: string; last_day: string }>("select kind, last_day from organizer_sweeps where owner_id = $1 and kind = any($2::text[]) and last_day is not null", [owner, JOB_KINDS]);
+  const evals = await db.query<Record<string, unknown>>(`select ${EVAL_COLS.join(", ")} from guc_evaluations where owner_id = $1 limit 300`, [owner]);
   return {
+    evaluations: evals.map((r) => ({ ...r, ...Object.fromEntries(EVAL_COLS.filter((c) => c.endsWith("_at")).map((c) => [c, iso(r[c])])) }) as EvalRow),
     mutes: mutes.map((r) => ({ mute_key: String(r.mute_key), mute: r.mute, removed: !!r.removed, updated_at: iso(r.updated_at)!, created_at: iso(r.created_at)! })),
     watches: watches.map((r) => ({ id: String(r.id), watch: r.watch, fired: Number(r.fired), last_fired: iso(r.last_fired), stopped: !!r.stopped, created_at: iso(r.created_at)! })),
     routines: routines.map((r) => ({ id: String(r.id), routine: r.routine, secret: (r.secret as string) ?? null, state: r.state ?? null, runs: Number(r.runs), last_run: iso(r.last_run), last_result: (r.last_result as string) ?? null, stopped: !!r.stopped, updated_at: iso(r.updated_at)!, created_at: iso(r.created_at)! })),
@@ -121,6 +126,15 @@ async function mergeAsked(db: Db, owner: string, theirs: Partial<OrganizerState>
   if (s?.settings && typeof s.settings === "object" && when(s.updated_at))
     changed += (await db.query(`insert into organizer_settings as o (owner_id, settings, updated_at) values ($1, $2, $3)
       on conflict (owner_id) do update set settings = excluded.settings, updated_at = excluded.updated_at where excluded.updated_at > o.updated_at returning 1`, [owner, s.settings, when(s.updated_at)])).length;
+  // The later word on an evaluation counts, but one GUC has stays in, and what was told on either side is told.
+  for (const e of list(theirs.evaluations, 300)) {
+    if (typeof e.item_key !== "string" || !["unread", "open", "queued", "sent"].includes(e.state) || !["course", "staff"].includes(String(e.kind)) || !when(e.updated_at)) continue;
+    changed += (await db.query(`insert into guc_evaluations as o (owner_id, ${EVAL_COLS.join(", ")}) values ($1, ${EVAL_COLS.map((_, i) => "$" + (i + 2)).join(", ")})
+      on conflict (owner_id, item_key) do update set ${["state", "how", "tries", "next_at", "tell", "stuck_told", "updated_at"].map((c) => `${c} = excluded.${c}`).join(", ")}, fill = null,
+        told_at = coalesce(o.told_at, excluded.told_at), sent_at = coalesce(o.sent_at, excluded.sent_at), graded_at = coalesce(o.graded_at, excluded.graded_at)
+      where (excluded.updated_at > o.updated_at and not (o.state = 'sent' and excluded.state <> 'sent')) or (excluded.state = 'sent' and o.state <> 'sent') returning 1`,
+      [owner, ...EVAL_COLS.map((c) => (c.endsWith("_at") ? when(e[c]) : c === "tell" || c === "stuck_told" ? !!e[c] : c === "tries" ? Number(e[c]) || 0 : e[c] ?? null))])).length;
+  }
   // A brief the other side gave today isn't given again here.
   for (const d of list(theirs.days, 10)) {
     if (!(JOB_KINDS as readonly string[]).includes(d.kind) || !/^\d{4}-\d{2}-\d{2}$/.test(d.last_day)) continue;

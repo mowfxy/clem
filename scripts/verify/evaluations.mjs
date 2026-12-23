@@ -21,7 +21,7 @@ let failed = false;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed = true; };
 try {
   for (const theme of ["dark", "light"]) {
-    const ev = fakeEvaluations(), gate = { closed: false };
+    const ev = fakeEvaluations(), gate = { closed: false }, refuse = { gucEvaluation: theme === "light" ? 3 : 0, gucEvaluationSend: 0 };
     const guc = fakeGuc({ ...site(), ...ev.pages, [urls.transcript]: (r) => (gate.closed ? ev.pages[urls.transcript](r) : fixture("transcript").replace("</form>", '<span id="x_cmGpaLbl">2.08</span></form>')) });
     const ai = async (r) => (/evaluations as a draft/.test(r.system) ? JSON.stringify({ items: [{ item: 1, answers: [1, 5, 4, 3, 3], remark: "The lectures were clear and well paced." }, { item: 2, answers: [3, 2, 3, 3, 4] }, { item: 3, answers: [2] }, { item: 4, answers: [2] }] }) : "{}");
     const engine = await Engine.open(OWNER, { ...host(), complete: ai }, { http: guc.http, sleep: noWait, memory: true, jobs: false });
@@ -33,7 +33,7 @@ try {
       gucEvaluations: () => engine.evaluations(), gucEvaluation: (r) => engine.evaluation(r.kind, r.id), gucEvaluationsFill: (r) => engine.fillEvaluations(r.items, r.say), gucEvaluationSend: (r) => engine.sendEvaluation(r.kind, r.id, r.answers, r.remark), gucTranscriptNow: () => engine.transcriptNow() };
     const context = await browser.newContext({ viewport: { width: 1360, height: 900 } }), page = await context.newPage(), errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.exposeFunction("__guc", async (json) => { const r = JSON.parse(json); await new Promise((d) => setTimeout(d, 60)); try { const f = read[r.action]; return JSON.stringify({ ok: f ? (await f(r)) ?? null : null }); } catch (e) { return JSON.stringify({ error: e.message }); } });
+    await page.exposeFunction("__guc", async (json) => { const r = JSON.parse(json); await new Promise((d) => setTimeout(d, 60)); try { const f = read[r.action]; if (refuse[r.action] > 0) { refuse[r.action]--; throw Error("GUC isn't answering right now."); } return JSON.stringify({ ok: f ? (await f(r)) ?? null : null }); } catch (e) { return JSON.stringify({ error: e.message }); } });
     await page.addInitScript(({ theme, courses }) => {
       try { localStorage.setItem("clem-theme", theme); localStorage.setItem("clem-gpa-ifs:fixture-owner", JSON.stringify(courses)); } catch {}
       window.clemDesktop = { onAuth: () => () => {}, onChat: () => () => {}, onGuc: () => () => {}, invoke: async (r) => {
@@ -82,6 +82,7 @@ try {
     await page.locator(".ev-fill").waitFor({ timeout: 20000 });
     check(await page.locator('.gh-nav [aria-current="page"]').innerText() === "Evaluations" && (await page.locator(".gh-head h1").innerText()) === "Evaluations", `${theme}: the transcript's link opens it`);
     check(await page.locator(".ev h2").innerText().then((t) => t.replace(/\s+/g, " ")) === "Courses and staff 4 to do" && await page.evaluate(() => { const h = document.querySelector(".ev h2").getBoundingClientRect(), l = document.querySelector(".ev-list").getBoundingClientRect(); return h.bottom <= l.top && l.top - h.bottom < 12; }), `${theme}: the list's own header says how many are left`);
+    await page.waitForFunction(() => { const s = [...document.querySelectorAll(".ev-state")]; return s.length === 4 && s.every((x) => x.textContent === "To do"); }, null, { timeout: 20000 }).catch(() => {});
     check(await row.count() === 4 && await page.locator(".ev-send .strong").isDisabled(), `${theme}: two courses, a doctor and a TA to do, nothing to send yet`);
     check(await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), a = box(".ev .gh-seg"), b = box(".ev-list"), l = [...document.querySelectorAll(".ev .gh-seg button")].at(-1).getBoundingClientRect(); return Math.abs(a.left - b.left) < 1 && Math.abs(a.right - b.right) < 1 && a.right - l.right < 6; }), `${theme}: the ratings are as wide as the list below`);
     await page.screenshot({ path: join(out, `closed-${theme}.png`), fullPage: true });
@@ -105,7 +106,10 @@ try {
     await page.getByText("Your transcript is open. 2 still to do.").waitFor({ timeout: 20000 });
     check((await states()).join() === "Done,Done,Ready,Ready", `${theme}: the doctor and the TA are still filled in`);
     await page.screenshot({ path: join(out, `staff-${theme}.png`), fullPage: true });
+    // Light: GUC errs on the first ones, as it does with many at once; the page waits and sends them by itself.
+    if (theme === "light") refuse.gucEvaluationSend = 2;
     await page.locator(".ev-send .strong").click();
+    if (theme === "light") { await page.getByText("GUC didn't take 2. Trying again…").waitFor({ timeout: 10000 }); check(ev.posts.length === 2, "light: refused ones are waited for"); await page.screenshot({ path: join(out, "again-light.png"), fullPage: true }); }
     await page.waitForFunction(() => !document.querySelector(".ev-send"), null, { timeout: 20000 });
     check(ev.posts.length === 4 && Object.entries(ev.posts[0].form).find(([k]) => k.endsWith("ctl00$grade"))[1] === "3", `${theme}: all four sent, with the answer changed by hand`);
     await page.waitForTimeout(500);

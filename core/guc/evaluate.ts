@@ -1,6 +1,7 @@
 // GUC's end-of-term evaluations (EvaluateCourse.aspx, EvaluateStaff.aspx): the questions as Clem shows them, one rating
 // for all of them, and what the AI is asked when it fills them in. Pure: the pages are read in parse.ts, sent by
-// desktop/engine/evaluate.ts. Whatever fills the answers, only the student's press of Send sends them.
+// desktop/engine/evaluate.ts. One is sent only when the student presses Send, tells Clem to in the main thread, or has
+// told it to fill each one that opens (evaluate-auto.ts).
 import { parseModelJson } from "../model-json.ts";
 import { nameKey } from "./names.ts";
 
@@ -15,6 +16,11 @@ export type EvalList = { items: EvalItem[]; /** A page that couldn't be read or 
 /** Field name → option value. */
 export type EvalAnswers = Record<string, string>;
 export type EvalFill = { answers: EvalAnswers; remark?: string };
+/** How the student wants them filled: one rating on every statement, or in their words (the AI answers). */
+export const EVAL_RATINGS = ["strongly agree", "agree", "slightly agree", "slightly disagree", "disagree", "strongly disagree"] as const;
+export type EvalHow = { rating?: string; say?: string };
+/** The same for every evaluation that opens; `only`: courses or staff alone. */
+export type EvalChoice = EvalHow & { only?: EvalKind };
 export const evalKey = (i: Pick<EvalItem, "kind" | "id">) => i.kind + ":" + i.id;
 export const REMARK_MAX = 1000;
 
@@ -29,6 +35,19 @@ export function fillRating(f: Pick<EvalForm, "questions">, at: number, of: numbe
     if (!n) continue;
     if (q.kind === "scale") { out[q.name] = q.options.some((o) => o.value === had[q.name]) ? had[q.name] : q.options[Math.floor((n - 1) / 2)].value; continue; }
     out[q.name] = q.options[n === of ? Math.min(at, n - 1) : Math.round((at / Math.max(1, of - 1)) * (n - 1))].value;
+  }
+  return out;
+}
+
+/** `rating` on every statement, by the page's own words, whatever their order: an evaluation can't be taken back, so a page
+ *  that doesn't offer it gives nothing, never a guess. The questions about the student are in the middle. */
+export function rateAll(f: Pick<EvalForm, "questions">, rating: string): EvalAnswers | undefined {
+  const flat = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, " ").trim(), want = flat(rating), plain = want.replace(/^slightly /, "");
+  const out = fillRating(f, 0, 1);
+  for (const q of f.questions) if (q.kind === "agree") {
+    const o = q.options.find((x) => flat(x.label) === want) || q.options.find((x) => flat(x.label) === plain);
+    if (!o) return undefined;
+    out[q.name] = o.value;
   }
   return out;
 }
