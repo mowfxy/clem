@@ -194,10 +194,13 @@ export class Engine {
   /** What the organizer reads from GUC: this week's classes, deadlines, links and the Now card (all local rows; empty
    *  once GUC is disconnected). */
   private async gucFacts() {
-    const [slots, list, links, now] = await Promise.all([read.schedule(this.db, this.owner, cairo(this.clock()).ymd).then((s) => s.slots), read.deadlines(this.db, this.owner, this.clock()), this.links(), this.now()]);
+    const [slots, list, links, now, courses] = await Promise.all([read.schedule(this.db, this.owner, cairo(this.clock()).ymd).then((s) => s.slots), read.deadlines(this.db, this.owner, this.clock()), this.links(), this.now(), this.courses()]);
     // Coming up as the hub shows it (exam seats included, as kind "exam" with their hall and seat), but nothing done:
-    // what is over is never handed to the organizer.
-    return { slots, deadlines: list.filter((d) => !d.done), links, now };
+    // what is over is never handed to the organizer. What the person finished or removed goes apart (`settled`), so a
+    // copy of it in a plan isn't reminded of either.
+    const settled = [...list.filter((d) => d.done), ...(await this.corrections()).flatMap((c) => (c.kind === "hide" && !c.patch?.target && !c.patch?.copy && c.before ? [c.before as GucDeadline] : []))]
+      .map((d) => ({ title: d.title, due: d.due, courseKey: d.courseKey }));
+    return { slots, deadlines: list.filter((d) => !d.done), settled, courses, links, now };
   }
 
   /** A request on the reader client (a message or a file read now). GUC can refuse one NTLM exchange of a live client

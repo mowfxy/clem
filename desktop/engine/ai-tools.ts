@@ -478,8 +478,11 @@ async function correctItem(ctx: GucToolContext, a: Record<string, any>, course: 
   const common = { itemId: found.id, ...(stored?.ref ? { sourceRef: stored.ref } : {}), ...(portal ? {} : { fingerprint: fingerprint(base) }), ...(found.courseKey ? { courseKey: found.courseKey } : {}), ...(stored ? { before: stored } : {}) };
   const when = whenText(found.due, found.timeKnown !== false);
   let done: Correction;
-  if (a.do === "remove") done = await e.correct({ ...common, kind: "hide", patch: a.why ? { why: a.why } : {}, label: `Removed ${said(found)} (${when}) from Coming up` }, portal ? {} : { drop: found.id });
-  else if (a.do === "done") done = await e.correct({ ...common, kind: "done", patch: {}, label: `Marked ${said(found)} (${when}) done` });
+  if (a.do === "remove") {
+    // One of two copies of the same thing removed: the other one stays.
+    const copy = !portal && list.some((d) => d.id !== found.id && d.courseKey === found.courseKey && fingerprint(d) === fingerprint(base));
+    done = await e.correct({ ...common, kind: "hide", patch: { ...(a.why ? { why: a.why } : {}), ...(copy ? { copy: true } : {}) }, label: `Removed ${said(found)} (${when}) from Coming up` }, portal ? {} : { drop: found.id });
+  } else if (a.do === "done") done = await e.correct({ ...common, kind: "done", patch: {}, label: `Marked ${said(found)} (${when}) done` });
   else if (a.do === "note") {
     if (!a.note) return { error: 'guc.correct note: give "note" (their words).' };
     done = await e.correct({ ...common, kind: "note", patch: { note: a.note }, label: `Added a note to ${said(found)}: "${a.note}"` });

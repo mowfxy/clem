@@ -294,7 +294,7 @@ export function deadlinesText(list: HubDeadline[], w: { from: number; to: number
   // portal's exam seats are in the same list.
   return `Deadlines${course ? " for " + label(course) : ""}:\n` + sorted.slice(0, LIST).map((d) => {
     const r = relativeDue(d.due, now), when = d.timeKnown === false ? r.date.replace(/, \d{2}:\d{2}$/, "") + " (time not given)" : `${r.date} (${r.label})`;
-    return `- ${d.code || "Course"}: ${d.kind ? `[${d.kind}] ` : ""}${clip(d.title, 160)} · ${when}${d.either ? ` · ${d.either}` : ""}${d.place ? ` · ${d.place}` : ""}${d.covers ? ` · covers ${clip(d.covers, 140)}` : ""}${endsAt(d) <= now ? " · done" : ""}${d.note ? ` — "${clip(d.note, 200)}"` : ""} ${link("deadlines", d.id)}`;
+    return `- ${d.code || "Course"}: ${d.kind ? `[${d.kind}] ` : ""}${clip(d.title, 160)} · ${when}${d.either ? ` · ${d.either}` : ""}${d.place ? ` · ${d.place}` : ""}${d.covers ? ` · covers ${clip(d.covers, 140)}` : ""}${endsAt(d) <= now ? " · done" : d.done ? " · done (they already finished it: nothing left to do, plan or remind)" : ""}${d.note ? ` — "${clip(d.note, 200)}"` : ""} ${link("deadlines", d.id)}`;
   }).join("\n") + more(sorted.length - LIST, "deadlines", "narrow the range");
 }
 
