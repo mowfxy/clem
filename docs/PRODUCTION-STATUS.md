@@ -1,16 +1,35 @@
 # Production status
 
-## Current release: Clem 0.3.92 for Windows
+## Current release: Clem 0.3.93 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.3.92**, released 23 December 2026 (commit `a378620`) |
+| Version | **0.3.93**, released 23 December 2026 (commit `dd54aa1`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.3.92.exe`, 247.7 MB, SHA-256 `39a85baeeeb5a40ac601ce2e82651732b9380c5055a0c97f93cef1d537fec700` |
+| Installer | `Clem-Setup-0.3.93.exe`, 247.7 MB, SHA-256 `9b3b665ec6b5058bda9e7154c16ae2bc04daf2ee8d42632556edc708bdf57119` |
 | Signing | Clem signs the update feed. The installer has no Windows publisher signature and SmartScreen may warn. |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
+
+**Changes in 0.3.93**
+
+- Home has a full-width "Today's plan" card: a column for each subject and project with work today, ticked off in place, late work after today's, and the next task of plans with nothing on. Today's plan tasks no longer show in Due soon too.
+- Pressing a reply's quote goes to the quoted part of the answer, with nothing marked. It went to the top when the quote covered a list, a formula or several paragraphs. It also works in the main thread for answers not drawn yet.
+
+**Release checks**
+
+PR #247 passed the Linux and Windows checks. All 1,096 unit tests and 516 desktop tests passed locally, and Chromium checked the card in dark and light and the quotes over lists, formulas, repeated words and the main thread, all with sample data. Clem's signature on the feed was verified and the three GitHub asset hashes matched the local files. A signed-in copy and installation over an existing copy were not tested.
+
+**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
+
+**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
+
+**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
+
+## History
+
+### 23 December 2026, version 0.3.92
 
 **Changes in 0.3.92**
 
@@ -20,14 +39,6 @@ Update this section in the same pull request as each release (see [MAINTAINING.m
 **Release checks**
 
 PR #245 passed the Linux and Windows checks. All 1,095 unit tests passed locally, and Chromium checked the evaluations from filling to sending, courses and staff, over the real engine and a fake portal. Restoring past years was tried on a copy of a real local database, before the last changes to staff evaluations. The three GitHub asset hashes matched the local files. GUC's live evaluation pages (their layout comes from public tools), a real VPS and installation over an existing copy were not tested.
-
-**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
-
-**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
-
-**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
-
-## History
 
 ### 22 December 2026, version 0.3.91
 
