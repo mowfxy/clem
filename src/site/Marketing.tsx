@@ -97,7 +97,7 @@ const QUESTIONS: [string, React.ReactNode][] = [
   ['Which AI plans work?', <>ChatGPT through Codex, Claude through Claude Code, Grok through the Grok CLI, and Google AI through Antigravity. Connect them in Settings, under Models.</>],
   ['Where is my work kept?', <>On your PC, in Documents\Clem, as plain files. If you point Clem at a server of your own, it can keep working there too.</>],
   ['Can I use it from my phone?', <>On Telegram, in early access. Sign up in Settings, under Telegram; you can connect once you’re let in. Send a file there with /send and it lands in Clem on your PC.</>],
-  ['Does it listen to me?', <>Only while the microphone in the message box is on. Speech is turned into text on your PC, and nothing is sent until you press Send. The first press downloads the speech model, 1.7 GB.</>],
+  ['Does it listen to me?', <>Only while the microphone in the message box is on. Speech is turned into text on your PC, and nothing is sent until you press Send. The speech model is a one-time download of 1.7 GB.</>],
   ['Windows warned me about the installer.', <>The installer is not code-signed yet, so SmartScreen may ask whether you trust it. The download page lists its SHA-256 checksum, so you can check the file is ours.</>],
   ['Does it run on a Mac?', <>Not yet. Clem is for Windows 10 and 11, 64-bit.</>],
   ['Is it finished?', <>It is a preview. Most of it is used every day; some flows are still being checked.</>],
