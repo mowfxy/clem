@@ -1,16 +1,35 @@
 # Production status
 
-## Current release: Clem 0.3.91 for Windows
+## Current release: Clem 0.3.92 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.3.91**, released 22 December 2026 (commit `56891eb`) |
+| Version | **0.3.92**, released 23 December 2026 (commit `a378620`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.3.91.exe`, 247.6 MB, SHA-256 `2e337d9b57f508b7144f48018ee10b877cf31d1801d1f072c366762da291fd92` |
+| Installer | `Clem-Setup-0.3.92.exe`, 247.7 MB, SHA-256 `39a85baeeeb5a40ac601ce2e82651732b9380c5055a0c97f93cef1d537fec700` |
 | Signing | Clem signs the update feed. The installer has no Windows publisher signature and SmartScreen may warn. |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
+
+**Changes in 0.3.92**
+
+- GUC's course and staff evaluations are on the Transcript page: filled by one rating or by the AI from what the student says, changed by hand, and sent only on Send. Doctors and TAs show their role and course when the portal's schedule has them.
+- Each study year on the transcript is stored once read, and the PC and VPS exchange their years. Grades, the GPA and the GPA with ifs stay while GUC keeps the transcript closed.
+
+**Release checks**
+
+PR #245 passed the Linux and Windows checks. All 1,095 unit tests passed locally, and Chromium checked the evaluations from filling to sending, courses and staff, over the real engine and a fake portal. Restoring past years was tried on a copy of a real local database, before the last changes to staff evaluations. The three GitHub asset hashes matched the local files. GUC's live evaluation pages (their layout comes from public tools), a real VPS and installation over an existing copy were not tested.
+
+**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
+
+**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
+
+**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
+
+## History
+
+### 22 December 2026, version 0.3.91
 
 **Changes in 0.3.91**
 
@@ -20,14 +39,6 @@ Update this section in the same pull request as each release (see [MAINTAINING.m
 **Release checks**
 
 PR #243 passed the Linux and Windows checks. All unit tests passed locally, and the new transcript tests fail on 0.3.90. The GPA from a real transcript's rows matched the portal's. Clem's signature on the feed was verified. The live portal, a real VPS and installation over an existing copy were not tested.
-
-**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
-
-**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
-
-**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
-
-## History
 
 ### 21 December 2026, version 0.3.90
 
