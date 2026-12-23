@@ -97,7 +97,13 @@ export class WorkerClient {
     if (!r.ok) throw Error(json.error || "Clem's worker on your VPS didn't answer.");
     return json as T;
   }
-  async call<T = unknown>(path: string, args: unknown[] = []) { return (await this.req<{ result: T }>("/rpc", { method: "POST", body: { path, args: JSON.parse(JSON.stringify(args, (_k, v) => (typeof v === "function" ? undefined : v))) }, timeout: 180_000 })).result; }
+  async call<T = unknown>(path: string, args: unknown[] = []) {
+    // JSON has no undefined: an argument left out at the end would arrive as null, which a method's default doesn't cover.
+    let n = args.length;
+    while (n && (args[n - 1] === undefined || typeof args[n - 1] === "function")) n--;
+    args = args.slice(0, n);
+    return (await this.req<{ result: T }>("/rpc", { method: "POST", body: { path, args: JSON.parse(JSON.stringify(args, (_k, v) => (typeof v === "function" ? undefined : v))) }, timeout: 180_000 })).result;
+  }
   /** A CMS file's bytes, as they are: base64 in JSON took nearly three times its size in memory at both ends, and a file
    *  over about 400 MB could not be sent at all. A worker not refreshed yet answers the old way. */
   async file(id: string): Promise<WorkerFile> {

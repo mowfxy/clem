@@ -128,9 +128,9 @@ html body .messages .message-text .md :not(pre)>code[data-selected][data-selecte
 .checks li.checks-note{display:block;color:var(--c-faint);font-size:12px;padding-top:4px}
 
 /* Answer tools */
-.message-tools{position:relative;display:flex;align-items:center;gap:2px;margin:10px 0 0 -8px;opacity:0;transition:opacity .2s}
+.message-tools{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:2px;margin:10px 0 0 -8px;opacity:0;transition:opacity .2s}
 .message.assistant:hover .message-tools,.message.assistant:focus-within .message-tools,.message.assistant.latest .message-tools{opacity:1}
-.message-tools>button{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 9px;border-radius:8px;border:0;background:none;color:var(--c-muted);font:400 13px var(--sans);transition:background .15s,color .15s}
+.message-tools>button{flex:none;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;height:30px;padding:0 9px;border-radius:8px;border:0;background:none;color:var(--c-muted);font:400 13px var(--sans);transition:background .15s,color .15s}
 .message-tools>button:hover:not(:disabled){background:#ffffff0b;color:var(--c-ink)}
 .message-tools>button:disabled{opacity:.4}
 .message-tools>button span{display:none}

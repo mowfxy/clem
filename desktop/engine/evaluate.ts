@@ -42,14 +42,14 @@ export async function readEvaluation(client: GucClient, kind: EvalKind, id: stri
 }
 
 /** Sends one evaluation. "already": GUC had it before this. */
-export async function sendEvaluation(client: GucClient, kind: EvalKind, id: string, answers: EvalAnswers, remark = ""): Promise<"sent" | "already"> {
+export async function sendEvaluation(client: GucClient, kind: EvalKind, id: string, answers: EvalAnswers, remark?: string | null): Promise<"sent" | "already"> {
   const o = await open(client, kind, id);
   if ("gone" in o) throw new GucError("unavailable", "no such evaluation", "GUC doesn't list that one any more.");
   if (o.done) return "already";
   if (!o.questions.length || !o.submit) throw new GucError("site_changed", "evaluation form");
   if (unanswered(o, answers).length) throw new GucError("unavailable", "unanswered", "Some questions still need an answer.");
   const chosen = Object.fromEntries(o.questions.map((q) => [q.name, answers[q.name]]));
-  const form = { ...withoutButtons(o.html, postbackForm(o.html, o.field, id)), ...chosen, ...(o.remark ? { [o.remark]: remark.slice(0, REMARK_MAX) } : {}), __EVENTTARGET: "", __EVENTARGUMENT: "", [o.submit.name]: o.submit.value };
+  const form = { ...withoutButtons(o.html, postbackForm(o.html, o.field, id)), ...chosen, ...(o.remark ? { [o.remark]: (remark || "").slice(0, REMARK_MAX) } : {}), __EVENTTARGET: "", __EVENTARGUMENT: "", [o.submit.name]: o.submit.value };
   // Once only: an answer lost on the way may still have been taken. Asking GUC again settles it either way.
   const failure = await client.page(o.url, {}, { method: "POST", form, once: true }).then(() => undefined, (e) => e);
   if (failure instanceof GucError && failure.kind === "auth") throw failure;

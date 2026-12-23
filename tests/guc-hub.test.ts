@@ -234,6 +234,7 @@ test("a subject's views have their own links, and links to its files keep workin
   assert.deepEqual(routeCourse(parseHubRoute(coursePath("1201:64", "grades"))!), { key: "1201:64", view: "grades" });
   assert.deepEqual(routeCourse(parseHubRoute("/app/guc/cms/1201%3A64/900301")!), { key: "1201:64", view: "files" });
   assert.equal(routeCourse(parseHubRoute("/app/guc/transcript")!), undefined);
+  assert.deepEqual([parseHubRoute(hubPath("evaluations"))!.tab, routeCourse(parseHubRoute("/app/guc/evaluations")!)], ["evaluations", undefined]);
 });
 
 test("the overview's day: the class on now, the next one, then the next day with classes", () => {

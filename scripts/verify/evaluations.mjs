@@ -1,4 +1,4 @@
-// The transcript's evaluations (src/guc/Evaluations.tsx) in the real App over the real engine and the fake portal
+// The hub's Evaluations page (src/guc/Evaluations.tsx) in the real App over the real engine and the fake portal
 // (tests/guc-fake.ts fakeEvaluations), dark and light: the closed transcript keeps its grades and GPA, one rating and the
 // AI fill everything, Send sends, and the transcript opens again.
 // Usage: node scripts/verify/evaluations.mjs [out-dir]
@@ -70,11 +70,20 @@ try {
     };
     await boot("/app/guc/transcript");
     const row = page.locator(".ev-row"), states = () => page.locator(".ev-state").allInnerTexts();
-    await page.locator(".ev-fill").waitFor({ timeout: 20000 });
+    await page.locator(".gt-closed").waitFor({ timeout: 20000 });
     check(/2\.08/.test(await page.locator(".gt-total").first().innerText()), `${theme}: the GPA stays while GUC holds the transcript`);
     check(await page.locator(".gt-total.is-if").count() === 1, `${theme}: the new GPA with the ifs shows: ${(await page.locator(".gt-totals").innerText()).replace(/\s+/g, " ")}`);
     check(await page.locator(".gt-sem").count() >= 3, `${theme}: the earlier semesters stay (${await page.locator(".gt-sem").count()})`);
+    check(await page.locator(".ev").count() === 0, `${theme}: the transcript itself has no evaluations`);
+    await page.screenshot({ path: join(out, `transcript-${theme}.png`) });
+    const nav = await page.locator(".gh-nav button:not(.gh-course) span:first-of-type").allInnerTexts();
+    check(nav.slice(-3).join() === "Transcript,Evaluations,Mail", `${theme}: Evaluations sits between Transcript and Mail (${nav.join()})`);
+    await page.locator(".gt-closed button").click();
+    await page.locator(".ev-fill").waitFor({ timeout: 20000 });
+    check(await page.locator('.gh-nav [aria-current="page"]').innerText() === "Evaluations" && (await page.locator(".gh-head h1").innerText()) === "Evaluations", `${theme}: the transcript's link opens it`);
+    check(await page.locator(".ev h2").innerText().then((t) => t.replace(/\s+/g, " ")) === "Courses and staff 4 to do" && await page.evaluate(() => { const h = document.querySelector(".ev h2").getBoundingClientRect(), l = document.querySelector(".ev-list").getBoundingClientRect(); return h.bottom <= l.top && l.top - h.bottom < 12; }), `${theme}: the list's own header says how many are left`);
     check(await row.count() === 4 && await page.locator(".ev-send .strong").isDisabled(), `${theme}: two courses, a doctor and a TA to do, nothing to send yet`);
+    check(await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), a = box(".ev .gh-seg"), b = box(".ev-list"), l = [...document.querySelectorAll(".ev .gh-seg button")].at(-1).getBoundingClientRect(); return Math.abs(a.left - b.left) < 1 && Math.abs(a.right - b.right) < 1 && a.right - l.right < 6; }), `${theme}: the ratings are as wide as the list below`);
     await page.screenshot({ path: join(out, `closed-${theme}.png`), fullPage: true });
     await page.locator(".ev .gh-seg button", { hasText: /^Agree$/ }).click();
     check((await states()).every((s) => s === "Ready"), `${theme}: one rating fills everything`);
@@ -94,15 +103,17 @@ try {
     await page.waitForFunction(() => document.querySelectorAll(".ev-state.is-done").length === 1);
     await row.nth(1).click(); await one.click();
     await page.getByText("Your transcript is open. 2 still to do.").waitFor({ timeout: 20000 });
-    check(await page.evaluate(() => !!(document.querySelector(".ev").compareDocumentPosition(document.querySelector(".gt-sem")) & 4)), `${theme}: with the transcript open, the staff left stay where they were`);
     check((await states()).join() === "Done,Done,Ready,Ready", `${theme}: the doctor and the TA are still filled in`);
     await page.screenshot({ path: join(out, `staff-${theme}.png`), fullPage: true });
     await page.locator(".ev-send .strong").click();
     await page.waitForFunction(() => !document.querySelector(".ev-send"), null, { timeout: 20000 });
     check(ev.posts.length === 4 && Object.entries(ev.posts[0].form).find(([k]) => k.endsWith("ctl00$grade"))[1] === "3", `${theme}: all four sent, with the answer changed by hand`);
     await page.waitForTimeout(500);
-    check(!(await engine.term()).evaluate && !/keeps your transcript closed/.test(await page.locator(".gt").innerText()), `${theme}: the transcript is open again`);
+    check(!(await engine.term()).evaluate && !/keeps your transcript closed/.test(await page.locator(".ev").innerText()), `${theme}: the transcript is open again`);
     await page.screenshot({ path: join(out, `sent-${theme}.png`), fullPage: true });
+    await page.locator(".gh-nav button", { hasText: "Transcript" }).click();
+    await page.locator(".gt-sem").first().waitFor();
+    check(await page.locator(".gt-closed").count() === 0, `${theme}: the transcript no longer says it is closed`);
     check(!errors.length, `${theme}: no page errors ${errors.join("; ")}`);
     await context.close(); await engine.close();
   }
