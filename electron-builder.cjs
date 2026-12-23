@@ -10,7 +10,10 @@ module.exports = {
   // Copy the Electron runtime npm already installed instead of re-extracting the zip; Windows antivirus
   // scanning of the freshly extracted electron.exe can block electron-builder's staging rename (EPERM).
   electronDist: process.env.CLEM_ELECTRON_DIST || "node_modules/electron/dist",
-  extraResources:[{from:'node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc',to:'codex',filter:['**/*']}],
+  extraResources:[{from:'node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc',to:'codex',filter:['**/*']},
+    // Transcribe's worker with its speech library (desktop/speech.ts); the model itself is downloaded on first use.
+    {from:'desktop/speech-worker.mjs',to:'speech/speech-worker.mjs'},
+    ...['transcribe-cpp','@transcribe-cpp/win32-x64-cpu-vulkan','koffi','@koromix/koffi-win32-x64'].map(name=>({from:'node_modules/'+name,to:'speech/node_modules/'+name,filter:['**/*','!vendor/**','!doc/**']}))],
   files: ["dist/**/*", "desktop-dist/**/*", "desktop/icon.ico", "licenses/**/*", "package.json","!node_modules/**/*",
     // Only the website and the emails use these.
     "!dist/email/**","!dist/shots/**","!dist/m4labs/**","!dist/og.png","!dist/releases.json"],

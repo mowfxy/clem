@@ -61,6 +61,8 @@ await copyFile("node_modules/katex/dist/katex.min.css", "desktop-dist/katex/kate
 await cp("node_modules/katex/dist/fonts", "desktop-dist/katex/fonts", { recursive: true, filter: (source) => !/\.(woff|ttf)$/.test(source) });
 await copyFile("desktop/preload.cjs", "desktop-dist/preload.cjs");
 await copyFile("desktop/capture-preload.cjs", "desktop-dist/capture-preload.cjs");
+// Runs as its own process beside its libraries: from node_modules here, from resources/speech when packaged (electron-builder.cjs).
+await copyFile("desktop/speech-worker.mjs", "desktop-dist/speech-worker.mjs");
 await mkdir("desktop-package/desktop", { recursive: true });
 // The build manifest (dist/.vite) is only for the performance budget; the app never reads it.
 await cp("dist", "desktop-package/dist", { recursive: true, filter: (source) => !/[\\/]\.vite([\\/]|$)/.test(source) });

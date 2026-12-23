@@ -10,6 +10,8 @@ import {InstructionsDialog,InstructionsGlyph,DescriptionDialog} from './Instruct
 import {ProjectSettingsDialog} from './ProjectSettings';
 import {MessageBody} from '../chat/MessageBody';
 import {ComposerFiles} from '../chat/ComposerFiles';
+import {LiveWords,MicButton,SpeakingBar,useTranscribe} from '../chat/Transcribe';
+import {placeWords} from '../../core/dictation';
 import {ModelSelector} from '../ModelSelector';
 import {EmptyState} from '../ui/Calm';
 import {shortWhen} from '../ui/when';
@@ -32,6 +34,8 @@ export type ProjectActions={
   reply:(thread:string,text:string,files?:File[])=>boolean|Promise<boolean>;
   /** Set by the message box on the page: where files pasted or dropped on the window go. */
   inbox:MutableRefObject<((files:File[])=>void)|null>;
+  /** A short notice over the workspace. */
+  notice:(message:string)=>void;
   stop:(key:string)=>void;
   react:(ref:MessageRef,emoji:string)=>void;
   clear:()=>void;
@@ -40,7 +44,7 @@ export type ProjectActions={
 };
 
 /** What the message box and the sent messages need from the page, wherever they sit in it. */
-const ProjectFiles=createContext<{files:StoredFile[];open:(file:StoredFile)=>void;inbox:MutableRefObject<((files:File[])=>void)|null>}|null>(null);
+const ProjectFiles=createContext<{files:StoredFile[];open:(file:StoredFile)=>void;inbox:MutableRefObject<((files:File[])=>void)|null>;notice:(message:string)=>void}|null>(null);
 
 const ago=(t:number)=>shortWhen(t);
 const who=(by:string)=>by==='you'?'You':by==='coordinator'?'Coordinator':roleName(by);
@@ -87,7 +91,7 @@ export function ProjectPage({space,room,memory,models,fallbackModel,busy,chats,f
         </nav>
       </header>
     </div>
-    <ProjectFiles.Provider value={{files,open:actions.onOpenFile,inbox:project.inbox}}>
+    <ProjectFiles.Provider value={{files,open:actions.onOpenFile,inbox:project.inbox,notice:project.notice}}>
     <div className={`sp-body pj-body pj-in-${section}`} key={section}>
       {section==='coordinator'&&<CoordinatorChat space={space} room={room} models={models} model={team.coordinatorModel||fallbackModel} effort={team.coordinatorEffort} running={!!busy[space.id]} project={project} onThread={showThread} onModel={id=>actions.onUpdateSpace({...space,team:{...team,coordinatorModel:id,coordinatorEffort:undefined}})} onEffort={e=>actions.onUpdateSpace({...space,team:{...team,coordinatorEffort:e}})}/>}
       {section==='threads'&&<Threads room={room} models={models} agentModel={team.agentModel||team.coordinatorModel||fallbackModel} busy={busy} open={openThread} cameFrom={cameFrom} onOpen={id=>{setOpenThread(id);setCameFrom('list');}} onBack={()=>{setOpenThread(null);if(cameFrom==='coordinator')onSection('coordinator');}} project={project} onCoordinator={()=>onSection('coordinator')}/>}
@@ -213,21 +217,29 @@ function Composer({placeholder,running,background,onSend,onStop,disabled,childre
     setSending(false);
     if(sent){setText('');setTray([]);}
   };
+  // Spoken words go where the caret was; with Send, the message goes once they are in the box, as if typed.
+  const latest=useRef(text),spokenToSend=useRef<string|null>(null);latest.current=text;
+  const speech=useTranscribe({field,onNotice:message=>page?.notice(message),onSpoken:({words,at,send})=>{const {value,caret}=placeWords(latest.current,...at,words);
+    spokenToSend.current=send?value:null;setText(value);requestAnimationFrame(()=>{const el=field.current;if(el?.value!==value)return;el.focus({preventScroll:true});el.setSelectionRange(caret,caret);});}});
+  useEffect(()=>{if(spokenToSend.current===null||spokenToSend.current!==text)return;spokenToSend.current=null;void submit();},[text]);
   const ready=!!text.trim()||tray.length>0;
-  return <form className="composer pj-composer-form" onSubmit={submit}>
+  return <form className={`composer pj-composer-form${speech.speaking?' speaking':''}`} onSubmit={submit}>
     <ComposerFiles items={tray.map(({key,file})=>({key,file,name:file.name,type:file.type,size:file.size,onRemove:()=>setTray(t=>t.filter(x=>x.key!==key))}))}/>
     <textarea ref={field} rows={1} value={text} aria-label="Your message" placeholder={disabled||placeholder} disabled={!!disabled} onChange={e=>setText(e.target.value)}
       onKeyDown={e=>{if(e.nativeEvent.isComposing)return;if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit();}}}/>
+    {speech.speaking&&<LiveWords speech={speech} field={field} value={text}/>}
     <div className="composer-bottom">
-      <div className="composer-tools pj-composer-left">
+      <div className="composer-tools live-keep pj-composer-left">
         <button type="button" className="icon-button" aria-label="Add files" disabled={!!disabled} onClick={()=>picker.current?.click()}><Icon name="plus" size={19}/></button>
         <input ref={picker} type="file" multiple hidden onChange={e=>{add([...(e.target.files||[])]);e.target.value='';}}/>
         {children}
       </div>
       <div className="composer-tools">
+        <MicButton speech={speech} disabled={!!disabled}/>
         {running||(background&&!ready)?<button type="button" className="send-button" aria-label="Stop" aria-description="Stops the reply and any threads it started" onClick={onStop}><span className="stop-square"/></button>
           :<button className="send-button" aria-label="Send message" disabled={!ready||sending||!!disabled}><Icon name="up" size={22}/></button>}
       </div>
+      {speech.speaking&&<SpeakingBar speech={speech}/>}
     </div>
   </form>;
 }

@@ -8,7 +8,14 @@ import { cut } from "./text-cut.ts";
  * - The files each earlier message carried are named on it (the person's attachments, the files an answer made), so
  *   "the PDF I sent earlier" or "the deck you made" still points at the right file on an AI that never saw that turn.
  */
-export type TurnMessage = { id: string; role: string; content: string; failed?: boolean; attachments?: string[] };
+export type TurnMessage = { id: string; role: string; content: string; failed?: boolean; attachments?: string[]; drive?: unknown[]; pointers?: { area?: boolean }[] };
+
+/** What the AI reads in place of the words of a message sent with none: only that there were none. What it wants is the AI's to see. */
+export const WORDLESS = "[Sent with no words: only what is attached.]";
+/** A person's message that is only what came with it: a picture, a file, an area marked on a page. */
+export const wordless = (m: Omit<TurnMessage, "id">) => m.role === "user" && !m.content.trim() && !!(m.attachments?.length || m.drive?.length || m.pointers?.some((p) => p.area));
+/** A message as the AI gets it: one sent with no words says so. */
+export const worded = <M extends Omit<TurnMessage, "id">>(m: M): M => (wordless(m) ? { ...m, content: WORDLESS } : m);
 
 /** How the files of an earlier message are named on it. A kept session's fingerprint ignores it (chat-sessions.ts spoken). */
 export const FILES_NOTE = "\n\n[Files with this message: ";
@@ -38,7 +45,7 @@ export const sendable = (m: TurnMessage) => !m.failed && !!m.content.trim();
  * list), so it is left as it is.
  */
 export function replayTurns<M extends TurnMessage>(messages: M[], { current, nameOf }: { current?: string; nameOf: (id: string) => string | undefined }) {
-  return messages.filter(sendable).map((m) => m.id === current ? m : { ...m, content: (m.role === "assistant" ? withoutCutOff(m.content) : m.content) + filesNote(m.attachments, nameOf) });
+  return messages.map(worded).filter(sendable).map((m) => m.id === current ? m : { ...m, content: (m.role === "assistant" ? withoutCutOff(m.content) : m.content) + filesNote(m.attachments, nameOf) });
 }
 
 /**

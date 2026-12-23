@@ -30,6 +30,12 @@ Both are licensed under the GNU Lesser General Public License v3.0; the full tex
 - Source code: the versions above, from the repositories linked; `npm pack libheif-js@1.23.2` gives the exact package Clem ships.
 - HEVC (the codec inside HEIC) is covered by patents in some countries; the library is provided as is.
 
+## transcribe.cpp, koffi and Cohere Transcribe 2
+
+Transcribe in the message box runs [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (`transcribe-cpp` 0.6.0, MIT, with ggml, miniz and Silero VAD, MIT) through [koffi](https://koffi.dev/) (MIT). Their license files ship
+beside them in the app's `resources/speech/node_modules/`. The speech model, [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) by Cohere and Cohere Labs (Apache 2.0), is not part of
+the app: Clem downloads the [GGUF conversion](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) by handy-computer the first time it is used.
+
 ## Horizon photograph
 
 `src/glass/horizon.webp` is a retouched crop of a NASA photograph of Earth's limb from orbit (the shuttle silhouette in the original is painted out). NASA imagery is generally not subject to copyright in the United States.

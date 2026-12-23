@@ -358,6 +358,9 @@ export const requestSchema = z.discriminatedUnion("action", [
   }),
   /** Scanned pages drawn by the window, read with Windows' own OCR (desktop/ocr.ts). */
   z.object({ action: z.literal("ocr"), pictures: z.array(z.instanceof(Uint8Array).refine((d) => d.length <= 12_000_000)).min(1).max(12) }),
+  /** Transcribe in the message box (desktop/speech.ts): the one-time model download, and up to ten minutes of 16 kHz speech. */
+  z.object({ action: z.literal("speech"), op: z.enum(["status", "download", "cancel", "warm"]) }),
+  z.object({ action: z.literal("speechText"), audio: z.instanceof(Float32Array).refine((d) => d.length <= 16_000 * 610, "Recordings are limited to ten minutes.") }),
   z.object({
     action: z.literal("fileName"),
     original: z.string().min(1).max(260),

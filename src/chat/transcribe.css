@@ -1,0 +1,25 @@
+/* Transcribe in the message box (Transcribe.tsx). While someone speaks, their words stand in for the text box and the
+   waveform for the tools; both are only hidden, so the box comes back as it was. */
+.composer.speaking :is(textarea,.slash-field,.composer-tools:not(.live-tools,.live-keep)){display:none}
+.composer.speaking .live-keep>:not(:first-child){display:none}
+.live-words{box-sizing:border-box;width:100%;overflow-y:auto;scrollbar-width:none;white-space:pre-wrap;overflow-wrap:break-word;text-align:start;color:var(--ink)}
+.live-words em{font-style:italic;color:var(--muted)}
+.live-caret{display:inline-block;width:1.5px;height:1.15em;margin:0 1px;vertical-align:text-bottom;background:var(--ink);animation:live-caret 1.06s steps(1) infinite}
+@keyframes live-caret{50%{opacity:0}}
+.live-wave{flex:1;min-width:0;width:0;height:20px;color:var(--muted)}
+.composer .live-stop{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:#ffffff24;color:#f4f4f2;cursor:pointer}
+.composer .live-stop:hover{background:#ffffff38}
+.composer .live-stop:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.live-stop i{width:11px;height:11px;border-radius:2.5px;background:currentColor}
+html:root[data-theme=light] .composer .live-stop{background:#1b27401f;color:var(--ink)}
+html:root[data-theme=light] .composer .live-stop:hover{background:#1b274033}
+/* The last reading, after Stop or Send. */
+.live-wave:has(~.writing){opacity:.45;transition:opacity .2s}
+.live-tools.writing .live-stop{opacity:.5;cursor:default}
+.composer .transcribe-get{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 11px;border:1px solid #ffffff1f;border-radius:99px;background:#ffffff12;color:#f4f4f2;font:500 12px var(--sans);white-space:nowrap;cursor:pointer}
+.composer .transcribe-get:hover{background:#ffffff1f}
+.composer .transcribe-get:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+html:root[data-theme=light] .composer .transcribe-get{border-color:#1b274029;background:#1b27400f;color:var(--ink)}
+html:root[data-theme=light] .composer .transcribe-get:hover{background:#1b27401f}
+@media(prefers-reduced-motion:reduce){.live-caret{animation:none}}
+.live-said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

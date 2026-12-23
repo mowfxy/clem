@@ -107,6 +107,7 @@ import type {EditHelpers} from './pdf-edit-tools';
 import {typesetBlock} from './text-block';
 import {kinetraTool} from './kinetra-runtime';
 import {CodeRunner, type CodeRequest} from './code-runner';
+import { Speech } from './speech';
 import {turnTimer,addTokens,markStage,prepTimer,type TurnStats} from './turn-timing';
 import {UsageGuard,estimate,fingerprint as usagePrint,type UsageSource} from '../core/usage-guard.ts';
 import {ORGANIZER_GUIDE} from '../core/proactivity/sweep.ts';
@@ -1727,6 +1728,9 @@ void app.whenReady().then(async () => {
     return codeRunner.handle(request);
   });
   app.on("before-quit", () => codeRunner.stopAll());
+  // Transcribe in the message box (desktop/speech.ts). The packaged worker and its libraries sit outside the app archive.
+  const speech = new Speech({ folder: join(app.getPath("userData"), "speech"), worker: app.isPackaged ? join(process.resourcesPath, "speech", "speech-worker.mjs") : join(__dirname, "speech-worker.mjs") });
+  app.on("before-quit", () => speech.stop());
   // Clem updating itself from its GitHub releases (desktop/app-update.ts); on or off in Settings → General.
   const updatesKey = "update-settings";
   const updates = appUpdates({
@@ -1774,10 +1778,10 @@ void app.whenReady().then(async () => {
   });
   // Everything is refused except what Clem's own page needs for video: full screen, and reaching the private
   // 127.0.0.1 server that streams Drive video (Chromium's Local Network Access asks for it; without it the player is blocked),
-  // and writing to the clipboard so the Copy buttons work.
+  // and writing to the clipboard so the Copy buttons work. The microphone, never the camera, is for Transcribe in the message box.
   const allowed = new Set(["fullscreen", "loopback-network", "local-network-access", "clipboard-sanitized-write"]);
   window.webContents.session.setPermissionRequestHandler(
-    (contents, permission, callback, details) => callback(allowed.has(permission) && contents === window.webContents && (permission === "fullscreen" || String(details?.requestingUrl || "").startsWith("clem://app/"))),
+    (contents, permission, callback, details) => callback((allowed.has(permission) || (permission === "media" && (details as Electron.MediaAccessPermissionRequest).mediaTypes?.join() === "audio")) && contents === window.webContents && (permission === "fullscreen" || String(details?.requestingUrl || "").startsWith("clem://app/"))),
   );
   Menu.setApplicationMenu(null);
   // Right-click: spelling suggestions for a misspelled word, then the usual edit actions. Pages that open their own
@@ -2141,6 +2145,8 @@ void app.whenReady().then(async () => {
       // Scanned pages, read with Windows' own OCR so a scanned PDF can be searched and read like any other.
       return { texts: await readPictures(join(local, "scratch"), request.pictures) };
     }
+    if (request.action === "speech") return speech[request.op]();
+    if (request.action === "speechText") return { text: await speech.text(request.audio) };
     if (request.action === "fileName") {
       // Named by the AI the person is using, from the first page; the rule-based name stands in when it cannot answer.
       const ext = request.original.match(/\.[^.\s]{1,6}$/)?.[0] || "";

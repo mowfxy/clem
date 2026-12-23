@@ -37,7 +37,7 @@ import {ProfileAvatar} from "./ProfileAvatar";
 import "./settings.css";
 import {cachedFileText,localSourceContext} from "./source-context";
 import {contextBudget} from "../core/context-budget";
-import {replayTurns,notReadyNotice,CUT_OFF_NOTE} from "../core/chat-turns";
+import {replayTurns,notReadyNotice,wordless,worded,filesNote,CUT_OFF_NOTE,WORDLESS} from "../core/chat-turns";
 import {essentials,applyEssentials} from "./essential-state";
 import {PageHead,EmptyState,Squiggle,Templates,type Template} from "./ui/Calm";
 import {shortWhen} from "./ui/when";
@@ -220,6 +220,8 @@ import { FindBar } from "./chat/FindBar";
 import { SlashField, CommandChip, type MentionSpace } from "./chat/SlashField";
 import { pastedFiles, pasteTarget } from "./chat/paste";
 import { ComposerFiles } from "./chat/ComposerFiles";
+import { LiveWords, MicButton, SpeakingBar, useTranscribe } from "./chat/Transcribe";
+import { placeWords } from "../core/dictation";
 import { VisualSaveContext } from "./chat/visual-save";
 import { driveIntent, driveContext, linkedDriveIds, viewFormat, type DriveRef } from "../core/drive-search";
 import { smallTalk, asksToKeepInSpace } from "../core/chat-intent";
@@ -655,6 +657,22 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const archiveUploader=useRef<HTMLInputElement>(null);
   const uploader = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  /** Spoken words go where the caret was; when the person has moved to another chat, into the draft they were spoken for. */
+  const spokenToSend = useRef<string | null>(null);
+  const transcribe = useTranscribe({ box: draftKey, field: composer, onNotice: (message) => setToast(message), onSpoken: ({ words, at, box, send: go }) => {
+    if (box !== draftKeyRef.current) {
+      const kept = drafts.current.get(box!) ?? "";
+      drafts.current.set(box!, placeWords(kept, kept.length, kept.length, words).value);
+      setToast("Your words are in the message box of the chat you spoke them in.");
+      return;
+    }
+    const { value, caret } = placeWords(draftNow.current, ...at, words);
+    spokenToSend.current = go ? value : null;
+    setDraft(value);
+    requestAnimationFrame(() => { const el = composer.current; if (!el || el.value !== value) return; el.focus({ preventScroll: true }); el.setSelectionRange(caret, caret); });
+  } });
+  // Send pressed while speaking: the message goes once its last words are in the box, as if typed.
+  useEffect(() => { if (spokenToSend.current === null || spokenToSend.current !== draft) return; spokenToSend.current = null; void send(); }, [draft]);
   const fileQueue = useRef(Promise.resolve());
   const saveQueue = useRef(Promise.resolve());
   const ownerRef = useRef("guest");
@@ -1379,7 +1397,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     return Promise.race([asked, new Promise<GucNow | null>((r) => setTimeout(() => r(lastGucNow.current), GUC_NOW_WAIT_MS))]);
   }
   async function mainRequest(chat: Chat, current: string, { prefix, instructions, memory, guc }: { prefix: string[]; instructions: string; memory: string; guc?: GucNow | null }) {
-    const s = stateRef.current, earlier = chat.messages.slice(0, -1).filter((m) => !m.trim && !m.failed).map((m) => m.reactions?.length ? { ...m, content: m.content + turnNote(m) } : m);
+    const s = stateRef.current, earlier = chat.messages.slice(0, -1).filter((m) => !m.trim && !m.failed).map((m) => wordless(m) ? { ...m, content: WORDLESS + filesNote(m.attachments, (fid) => s.files.find((f) => f.id === fid)?.name) } : m).map((m) => m.reactions?.length ? { ...m, content: m.content + turnNote(m) } : m);
     const docs = [
       ...earlier.filter((m) => m.content.trim() && !m.content.includes("```clem-card") && (!m.digest || m.digest.into)).map((m) => ({ id: m.id, text: m.content, source: m.digest ? `Notes (${m.digest.level})` : "Main thread", at: m.at })),
       ...s.chats.filter((c) => isSpaceChat(c) && c.summary).map((c) => ({ id: "chat:" + c.id, text: `${c.title}. ${c.summary}`, source: `${s.spaces.find((x) => x.id === c.spaceId)?.name || "A"} chat`, at: c.updated })),
@@ -1556,8 +1574,11 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     const panelFile = into ? null : here.panelFile, panelEdit = into ? false : here.panelEdit, pointers = into ? [] : here.pointers;
     const temporaryNext = into ? false : here.temporaryNext, running = into ? into.id in runs : here.running, long = into ? false : here.long;
     // A command typed mid-message is read as if it came first (see core/commands.ts).
-    const prompt = leadingCommand((override ?? draft).trim()).trim();
-    if (!prompt) return;
+    const typed = leadingCommand((override ?? draft).trim()).trim();
+    // A picture (a file, a marked area) is a message on its own: it needs no words.
+    const alone = !typed && !!((carry?.attachments ?? attachments).length || (carry?.drive ?? driveRefs).length || (!carry && pointers.some((p) => p.image)));
+    if (!typed && !alone) return;
+    const prompt = typed || WORDLESS;
     if (activeChat?.archived) return;
     // An @mentioned subject or project scopes this turn: its files, memory and tools, as a chat there would have them.
     const mentionIds = turn?.mentions ?? (override === undefined ? mentions.map((m) => m.id) : []);
@@ -1568,11 +1589,11 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     // Sending while Clem answers interrupts it: the partial answer stays, then the new message goes.
     if (running) {
       // A hand-off never interrupts the thread it goes to: it waits its turn (the queue only sends into idle threads).
-      if (into) { handoffQueue.current.push({ prompt, carry: carry ?? { attachments: [], drive: [] }, turn: turn! }); setHandoffTick((n) => n + 1); return "waiting" as const; }
-      if (override === undefined) { setQueued({ prompt, chat: conversationTarget, box: { attachments, drive: driveRefs }, turn: { ...turn, mentions: mentionIds } }); setDraft(""); stopChat(conversationTarget); }
+      if (into) { handoffQueue.current.push({ prompt: typed, carry: carry ?? { attachments: [], drive: [] }, turn: turn! }); setHandoffTick((n) => n + 1); return "waiting" as const; }
+      if (override === undefined) { setQueued({ prompt: typed, chat: conversationTarget, box: { attachments, drive: driveRefs }, turn: { ...turn, mentions: mentionIds } }); setDraft(""); stopChat(conversationTarget); }
       // Sent for the person (a suggestion, a card's button): it waits for the answer instead of being dropped. The same
       // words twice (a double click) are one message.
-      else if (activeChat?.messages.filter((m) => m.role === "user").at(-1)?.content !== prompt) setQueued((q) => q ?? { prompt, chat: conversationTarget, carry: carry ?? { attachments: [], drive: [] }, turn });
+      else if (activeChat?.messages.filter((m) => m.role === "user").at(-1)?.content !== prompt) setQueued((q) => q ?? { prompt: typed, chat: conversationTarget, carry: carry ?? { attachments: [], drive: [] }, turn });
       return;
     }
     const files = carry?.attachments ?? attachments;
@@ -1594,7 +1615,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     if (!activeChat && !spaceId && !temporaryNext && main) {
       openMain(false);
       if (override === undefined) setDraft("");
-      setQueued({ prompt, chat: main.id, carry: { attachments: carry?.attachments ?? attachments, drive: carry?.drive ?? driveRefs }, turn: { ...turn, mentions: mentionIds } });
+      setQueued({ prompt: typed, chat: main.id, carry: { attachments: carry?.attachments ?? attachments, drive: carry?.drive ?? driveRefs }, turn: { ...turn, mentions: mentionIds } });
       return;
     }
     const id = chatId || (desktop?draftChatId.current:uid());
@@ -1606,7 +1627,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     const user = {
       id: turn?.userId || uid(),
       role: "user" as const,
-      content: prompt,
+      content: typed,
       at: Date.now(),
       attachments: [...new Set(files)],
       // The file open beside the chat is read with the message but not shown as a new attachment.
@@ -1637,7 +1658,8 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     }
     const chat = activeChat || {
       id,
-      title: prompt.replace(/^\/visual\s*/, "").slice(0, 70),
+      // Sent with no words, it goes by its file's name until the answer names it.
+      title: (typed ? typed.replace(/^\/visual\s*/, "") : [...pendingRef.current, ...stateRef.current.files].find((f) => f.id === files[0])?.name.replace(/\.\w+$/, "") || pickedDrive[0]?.name || "Picture").slice(0, 70),
       spaceId,
       messages: [],
       updated: Date.now(),
@@ -1723,7 +1745,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
                 goal: prompt,
                 sources,
                 memory: activeSpace ? activeSpace.memory : state.memory,
-                conversation: boundedConversation(next.messages.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content })), 20000, undefined, undefined, { clipRequest: true }).slice(0, -1),
+                conversation: boundedConversation(next.messages.map(worded).filter((m) => m.content).map((m) => ({ role: m.role, content: m.content })), 20000, undefined, undefined, { clipRequest: true }).slice(0, -1),
               }),
             },
           ],
@@ -2200,7 +2222,7 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
   sendRef.current = send;
   /** What a document edit may need besides the instruction: the recent conversation and the chat's files. */
   async function chatContext(chat:Chat,query:string,signal?:AbortSignal){
-    const recent=chat.messages.slice(-9,-1).filter(m=>m.content).map(m=>`${m.role==='user'?'User':'Assistant'}: ${compressReply(m.content,4000)}`).join('\n\n');
+    const recent=chat.messages.slice(-9,-1).map(worded).filter(m=>m.content).map(m=>`${m.role==='user'?'User':'Assistant'}: ${compressReply(m.content,4000)}`).join('\n\n');
     const files=await chatSources(chat,query,signal);
     return [recent&&`Recent conversation:\n${recent}`,files&&`Files:\n${files}`].filter(Boolean).join('\n\n');
   }
@@ -3138,7 +3160,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     return ()=>clearTimeout(timer);
   },[state.chats,ready,runs,queued,offline]);
   function resend(chatId:string,messageId:string,prompt:string){
-    if(!prompt.trim())return;
+    const was=stateRef.current.chats.find(c=>c.id===chatId)?.messages.find(m=>m.id===messageId);
+    if(!prompt.trim()&&!(was?.attachments?.length||was?.drive?.length))return;
     setEditingMessage(null);
     setQueued({prompt:prompt.trim(),chat:chatId,from:messageId});
     stopChat(chatId);
@@ -3534,7 +3557,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     const mark = latest && <div className="message-mark" key="mark"><Logo size={28} thinking={streaming}/></div>;
     // React sits in the tools row beside copy, retry and edit; a message without that row keeps it under its chips.
     const assistantTools = !chat.archived && m.role === "assistant" && !!m.content && !onlyCard(m.content) && !streaming && !m.plan && !m.visual && m.review?.status !== "running" && m.verify?.status !== "running";
-    const userTools = !chat.archived && m.role === "user" && !!m.content && editingMessage !== m.id;
+    const userTools = !chat.archived && m.role === "user" && (!!m.content || wordless(m)) && editingMessage !== m.id;
     const reactable = !chat.archived && canReact(m, streaming);
     const react = (emoji: string) => act.current.updateChat(chat.id, (c) => ({ ...c, messages: reactIn(c.messages, m.id, emoji, "you") }));
     return (
@@ -3542,8 +3565,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       {waiting && mark}
       {m.carried && <details className="carried-note"><summary><Icon name="chat" size={13} />{carriedLabel(m.carried)}</summary><p>{m.carried}</p></details>}
       {m.via === "telegram" && <span className="via-note"><Icon name="send" size={13} />From Telegram</span>}
-      {m.role === "user" && editingMessage === m.id ? <UserMessageEdit id={m.id} content={m.content} onCancel={() => setEditingMessage(null)} onSend={(text) => act.current.resend(chat.id, m.id, text)} /> : <div className="message-text">
-        {m.content ? (
+      {m.role === "user" && editingMessage === m.id ? <UserMessageEdit id={m.id} content={m.content} onCancel={() => setEditingMessage(null)} bare={!!(m.attachments?.length || m.drive?.length)} onSend={(text) => act.current.resend(chat.id, m.id, text)} /> : wordless(m) && !m.mentions?.length && !m.pointers?.length ? null : <div className="message-text">
+        {m.content || m.role === "user" ? (
           m.role === "assistant" ? (
             <>{m.brought && <button type="button" className="brought-from" onClick={() => { const c = stateRef.current.chats.find((x) => x.id === m.brought!.chat); if (c) { setChatId(c.id); setSpaceId(c.spaceId); navigate("/app"); } else setToast(`That chat in ${m.brought!.name} was deleted.`); }}><Icon name={stateRef.current.spaces.find((x) => x.id === m.brought!.space)?.kind === "project" ? "projects" : "subjects"} size={13} />From {stateRef.current.spaces.find((x) => x.id === m.brought!.space)?.name || m.brought.name}<Icon name="arrow" size={12} /></button>}{m.compact && <p className="compact-note"><Icon name="cmd-compact" size={14} />Clem continues from this brief</p>}<MessageBody content={streaming ? withoutReact(m.content) : m.content} streaming={streaming} handlers={bodyHandlers(chat, m)} /></>
           ) : (
@@ -3598,8 +3621,10 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     const live = (busy && last) || editingMessage === m.id || !!(m.plan || m.limit || m.visual || m.verify || m.brought);
     return <MessageRow key={m.id} live={live} draw={() => drawMessage(chat, m, index)} deps={[m, chat.id, chat.archived, chat.kind, chat.title, chat.spaceId, last, busy, day, models, model, gucConnected, openChatFiles.length > 0, desktopScope, planStampOf(chat, m), m.mentions && state.spaces, m.attachments && state.files]} />;
   };
+  // What is on the box can be sent with no words.
+  const hasFiles = attachments.length > 0 || driveRefs.length > 0 || pointers.some((p) => !!p.image);
   const composerUI = (
-    <form className="composer" onSubmit={send}>
+    <form className={`composer ${transcribe.speaking ? "speaking" : ""}`} onSubmit={send}>
       {pointers.length > 0 && <div className="pointer-chips">{pointers.map((p) => <span className="pointer-chip" key={p.id} aria-description={p.text || "Selected area"}>{(() => { const inner = <>{p.image && <img src={"data:image/png;base64," + p.image} alt="" />}{p.text && !p.image && <span className="pc-quote">“{p.text.slice(0, 60)}{p.text.length > 60 ? "…" : ""}”</span>}{p.page && <small>p. {p.page}</small>}</>; return p.file === REPLY_SOURCE ? <button type="button" className="pc-go" aria-label="Show where this was quoted from" onClick={() => activeChat && showQuote(activeChat, p)}>{inner}</button> : p.page ? <button type="button" className="pc-go" aria-label={`Show in ${p.file}, page ${p.page}`} onClick={() => showPointer(p)}>{inner}</button> : inner; })()}<button type="button" aria-label="Remove" onClick={() => setPointers((all) => all.filter((x) => x.id !== p.id))}><Icon name="close" size={12} /></button></span>)}</div>}
       <ComposerFiles items={[
         ...attachments.map((id) => { const file = state.files.find((f) => f.id === id) || pendingFiles.find((f) => f.id === id); return { key: id, fileId: id, name: file?.name || "Attachment", type: file?.type, size: file?.size, onRemove: () => setAttachments((a) => a.filter((x) => x !== id)) }; }),
@@ -3629,8 +3654,9 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         value={draft}
         onChange={setDraft}
       />
+      {transcribe.speaking && <LiveWords speech={transcribe} field={composer} value={draft} />}
       <div className="composer-bottom">
-        <div className="composer-tools">
+        <div className="composer-tools live-keep">
           <div className="popover-wrap">
             <button
               type="button"
@@ -3681,7 +3707,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         <div className="composer-tools">
           {/* The main thread runs on Clem's organizer model, chosen only in Settings → Proactivity. */}
           {!inMain && <ModelSelector models={models} value={model} effort={reasoning} onEffort={chooseReasoning} onChange={chooseModel} onConnect={()=>openSettings("Models")}/>}
-          {running && !draft.trim() ? (
+          <MicButton speech={transcribe} />
+          {running && !draft.trim() && !hasFiles ? (
             <button
               type="button"
               className="send-button"
@@ -3696,12 +3723,13 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
               className="send-button"
               aria-label={running ? "Interrupt and send" : "Send message"}
               aria-description={running ? "Stops this answer and sends your message" : undefined}
-              disabled={!draft.trim()}
+              disabled={!draft.trim() && !hasFiles}
             >
               <Icon name="up" size={22} />
             </button>
           )}
         </div>
+        {transcribe.speaking && <SpeakingBar speech={transcribe} sendLabel={running ? "Interrupt and send" : undefined} />}
       </div>
     </form>
   );
@@ -3991,7 +4019,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
             ) : pageSpace ? (
               pageSpace.kind === "project" ? <Suspense fallback={<div className="page"/>}><ProjectPage key={pageSpace.id} space={pageSpace} room={projects.roomOf(pageSpace.id)} memory={projects.memoryOf(pageSpace.id)} models={models} fallbackModel={defaultModel} busy={projects.busy}
                 chats={savedChats.filter(c=>c.spaceId===pageSpace.id)} files={state.files.filter(f=>f.spaceId===pageSpace.id)} driveSync={driveSync} plan={(state.plans||[]).find(p=>p.spaceId===pageSpace.id)} planDraft={planDrafts[pageSpace.id]||null} planActions={planActionsFor(pageSpace)} canAsk={models.some(m=>m.connected)&&!offline} section={projectSection} onSection={setProjectSection} actions={spaceActions(pageSpace)}
-                project={{send:(text,files)=>sendInProject(pageSpace.id,files,(kept)=>void projects.send(pageSpace,text,kept)),reply:(thread,text,files)=>sendInProject(pageSpace.id,files,(kept)=>void projects.reply(pageSpace,thread,text,kept)),inbox:projectInbox,stop:projects.stop,react:(ref,emoji)=>projects.react(pageSpace.id,ref,emoji),
+                project={{send:(text,files)=>sendInProject(pageSpace.id,files,(kept)=>void projects.send(pageSpace,text,kept)),reply:(thread,text,files)=>sendInProject(pageSpace.id,files,(kept)=>void projects.reply(pageSpace,thread,text,kept)),inbox:projectInbox,notice:setToast,stop:projects.stop,react:(ref,emoji)=>projects.react(pageSpace.id,ref,emoji),
                   clear:()=>void confirmDialog({title:"Clear the conversation?",message:"The coordinator chat and its threads are removed. The memory file and files stay.",confirm:"Clear",danger:true}).then(ok=>{if(ok)projects.clearRoom(pageSpace.id);}),
                   memory:projects.memoryActions(pageSpace),onConnect:()=>openSettings("Models")}}/></Suspense> :
               <Suspense fallback={<div className="page"/>}><SpacePage key={pageSpace.id} space={pageSpace} tab={spaceTab} onTab={setSpaceTab} reviewNow={reviewFor===pageSpace.id} onReviewStarted={()=>setReviewFor(null)}
