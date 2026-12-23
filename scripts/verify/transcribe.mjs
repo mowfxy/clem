@@ -1,4 +1,4 @@
-// Checks Transcribe in the message box with a pretend microphone: the first press downloads the model, the next records
+// Checks Transcribe in the message box with a pretend microphone: a press during Clem's own quiet download shows how far it is, the next records
 // with the words and the waveform showing live, Stop leaves them at the caret unsent, Send sends them, Esc discards, a switch of chats keeps the words with their chat; and which boxes have it.
 import { chromium } from "playwright";
 import { mkdir } from "node:fs/promises";
@@ -16,20 +16,20 @@ const box = page.locator(".composer textarea"), mic = page.getByRole("button", {
 try {
   await page.evaluate(() => {
     const was = window.clemDesktop.invoke;
-    window.speech = { phase: "missing", got: 0, size: 100, heard: [], words: "explain osmosis" };
+    window.speech = { phase: "downloading", quiet: true, got: 0, size: 100, heard: [], words: "explain osmosis" };
     window.clemDesktop.invoke = async (r) => {
       const s = window.speech;
-      if (r.action === "speech") { if (r.op === "download") s.phase = "downloading"; return { phase: s.phase, got: s.got, size: s.size }; }
+      if (r.action === "speech") { if (r.op === "download") s.phase = "downloading"; if (r.op === "download") s.quiet = false; return { phase: s.phase, got: s.got, size: s.size, ...(s.quiet ? { quiet: true } : {}) }; }
       if (r.action === "speechText") { s.heard.push({ n: r.audio.length, peak: r.audio.reduce((m, v) => Math.max(m, Math.abs(v)), 0) }); await new Promise((ok) => setTimeout(ok, 400)); return { text: s.words }; }
       return was(r);
     };
   });
   await openMainThread(page);
-  check(await mic.count() === 1, "the main thread's box has the microphone");
+  check(await mic.count() === 1, "the main thread's box has the microphone, with Clem's own download running quietly");
   await mic.click();
   await page.evaluate(() => { window.speech.got = 34; });
   await page.getByText("Speech model 34%").waitFor({ timeout: 5000 });
-  check(true, "the first press downloads the model and shows how far it is");
+  check(true, "pressed before the model is here, it shows how far the download is");
   await page.locator(".composer").screenshot({ path: out + "/download.png" });
   await page.evaluate(() => { window.speech.phase = "ready"; });
   await mic.waitFor({ timeout: 5000 });

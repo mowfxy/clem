@@ -1220,6 +1220,18 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     setTemporaryNext(false); setChatId(main.id); setSpaceId(null); navigate("/app");
     if (carry) requestAnimationFrame(() => { const el = composer.current; if (!el) return; el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); });
   }
+  /** Settings → Skills → New skill: the main thread, with /skill ready in its box after any words already waiting there
+   *  (Home has no box to write in). */
+  function newSkill() {
+    setSettingsOpen(false);
+    const main = mainThreadOf(stateRef.current.chats);
+    if (!main) { newChat(); setDraft("/skill "); return; }
+    const here = draftKeyRef.current === main.id, waiting = ((here ? draftNow.current : drafts.current.get(main.id)) || "").trimEnd();
+    const text = /(^|\s)\/skill$/i.test(waiting) ? waiting + " " : waiting ? waiting + "\n/skill " : "/skill ";
+    if (here) setDraft(text); else drafts.current.set(main.id, text);
+    openMain(false);
+    setTimeout(() => { const el = composer.current; if (!el) return; el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); }, 60);
+  }
   /** Home ⇄ main thread: the box morphs between them (src/main-thread/morph.ts); anywhere else it is a plain swap. */
   function goMain(carry = false) { if (placeRef.current === "home") morph("in", () => openMain(carry)); else openMain(carry); }
   // ---------- Tabs (src/tabs/tabs.ts) ----------
@@ -1600,14 +1612,8 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     const pickedDrive = (carry?.drive ?? driveRefs).map(({ id, name, mimeType, modified, size, durationMs }) => ({ id, name, mimeType, modified, size, durationMs }));
     if (offline) { setToast("You’re offline. Your chats and files are here to read; sending needs a connection."); return; }
     const isVisual = /^\/visual\b/i.test(prompt);
-    const createSkill = /^\/skill(?=\s|$)/i.test(prompt);
     if (isVisual && !prompt.replace(/^\/visual\s*/i, "").trim()) {
       setToast("Add what you want to visualize after /visual.");
-      return;
-    }
-    if (createSkill) {
-      setEditingSkill(null);
-      setModal("skill-create");
       return;
     }
     // Home's box writes to the main thread: a message sent from home (a suggestion, a queued prompt) goes there.
@@ -2499,11 +2505,11 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   // Clem's organizer (src/proactivity/pro.ts): what it decided is applied here, its messages land in the main thread.
   const pro=useMemo(()=>createPro({state:()=>stateRef.current,patch}),[]);
   // What the AI changes when the person asks (core/workspace-edit.ts edit.*): files, folders, subjects and projects, plan
-  // tasks, applied here at once; a deleted file's bytes and versions go too.
+  // tasks and skills, applied here at once; a deleted file's bytes and versions go too.
   useEffect(()=>{setWorkspaceEditor(({here,...request})=>{
     const r=applyEdit(stateRef.current,request,{here:typeof here==="string"?here:null});
     if("error" in r)return {error:r.error};
-    patch(s=>({...s,spaces:r.state.spaces,files:r.state.files,plans:r.state.plans}));
+    patch(s=>({...s,spaces:r.state.spaces,files:r.state.files,plans:r.state.plans,skills:r.state.skills}));
     if(r.gone?.length){const ids=new Set(r.gone.map(f=>f.id)),owner=ownerRef.current,gone=r.gone;setAttachments(a=>a.filter(x=>!ids.has(x)));setPanelFile(p=>p&&ids.has(p.id)?null:p);
       const next=stateRef.current,persistence=saveQueue.current.then(()=>saveState(next,owner));saveQueue.current=persistence.catch(()=>{});
       void persistence.then(()=>Promise.allSettled(gone.flatMap(f=>[...(f.remote?[api("files/"+f.id,"DELETE")]:[]),deleteBlob(f.id,owner),deleteBlob('spec-'+f.id,owner),...(f.versions||[]).flatMap(v=>[deleteBlob(v.blob,owner),deleteBlob('spec-'+v.blob,owner)])]))).catch(()=>{});}
@@ -3848,7 +3854,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                         {desktop ? <SettingsPopup title="Memory" action="Open memory" className="memory-dialog"><MemoryConversation labelFor={memoryLabel} places={memoryPlaces} summary={state.memory} summaryLabel="Your notes" onSummary={text=>patch(s=>({...s,memory:text}))}/></SettingsPopup> : <p className="muted">Available in the desktop app.</p>}
                       </SettingsCard>
                     ) : settingsTab === "Skills" ? (
-                      <SkillsSettings skills={skills} onOpen={skill=>{setEditingSkill(skill);setModal("skill-detail");}} onCreate={()=>{setSettingsOpen(false);newChat();setDraft("/skill-creator ");}} onImport={()=>setModal("skill-import")}/>
+                      <SkillsSettings skills={skills} onOpen={skill=>{setEditingSkill(skill);setModal("skill-detail");}} onCreate={newSkill} onImport={()=>setModal("skill-import")}/>
                     ) : settingsTab === "Automations" ? (
                       <SettingsCard note="Start a routine from any chat.">
                         {desktop?<LocalAutomations items={state.automations} onChange={update=>patch(s=>({...s,automations:update(s.automations)}))}/>:<p className="muted">Available in the desktop app.</p>}
@@ -4159,8 +4165,6 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                   ? "Find a thought"
                   : modal === "skill-detail"
                     ? editingSkill?.name || "Skill"
-                    : modal === "skill-create"
-                      ? "Create a way of working"
                       : modal === "skill-import"
                         ? "Bring your own skill"
                         : modal === "project-create"
@@ -4295,77 +4299,6 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                 )}
               </div>
             </>
-          ) : modal === "skill-create" ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const fd = new FormData(e.currentTarget);
-                const steps = String(fd.get("steps"))
-                  .split("\n")
-                  .map((s) => s.trim())
-                  .filter(Boolean);
-                if (steps.length < 2) {
-                  setToast("A skill needs at least two meaningful steps.");
-                  return;
-                }
-                // The sync schema allows 30 steps of 12 000 characters; a larger skill would stop skills and memory syncing.
-                if (steps.length > 30 || steps.some((x) => x.length > 12000)) {
-                  setToast("A skill can have up to 30 steps, each under 12,000 characters.");
-                  return;
-                }
-                patch((s) => ({
-                  ...s,
-                  skills: [
-                    ...s.skills,
-                    {
-                      id: uid(),
-                      name: String(fd.get("name")).trim(),
-                      description: String(fd.get("description")),
-                      steps,
-                      category: "Workflow",
-                      icon: String(fd.get("icon")||"skills"),
-                      builtin: false,
-                    },
-                  ],
-                }));
-                setModal(null);
-                setToast("Your skill is ready to review and use.");
-              }}
-            >
-              <label className="field">
-                Skill name
-                <input
-                  name="name"
-                  required
-                  maxLength={100}
-                  autoFocus
-                  placeholder="How you like to work"
-                />
-              </label>
-              <label className="field">
-                What does it help you do?
-                <input name="description" required maxLength={300} />
-              </label>
-              <label className="field">
-                Workflow · one step per line
-                <textarea
-                  name="steps"
-                  required
-                  rows={7}
-                  placeholder={
-                    "Define the outcome and required inputs.\nWork through the task.\nValidate the result against the original goal."
-                  }
-                />
-              </label>
-              <SkillIconField/>
-              <p className="fine">
-                You can also open this editor with /skill in chat. Skills are
-                instructions, not executable code.
-              </p>
-              <button className="primary">
-                Save skill <Icon name="check" size={18} />
-              </button>
-            </form>
           ) : modal === "skill-import" ? (
             <>
               <p>
@@ -4482,5 +4415,4 @@ function FolderChanges({onError}:{onError:(message:string)=>void}){
   </div>)}</div>;
 }
 
-function SkillIconField(){const [icon,setIcon]=useState("skills");return <fieldset className="icon-field"><legend>Skill icon</legend><input type="hidden" name="icon" value={icon}/><IconPicker value={icon} onChange={setIcon}/></fieldset>;}
 

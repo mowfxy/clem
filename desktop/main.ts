@@ -1731,6 +1731,13 @@ void app.whenReady().then(async () => {
   // Transcribe in the message box (desktop/speech.ts). The packaged worker and its libraries sit outside the app archive.
   const speech = new Speech({ folder: join(app.getPath("userData"), "speech"), worker: app.isPackaged ? join(process.resourcesPath, "speech", "speech-worker.mjs") : join(__dirname, "speech-worker.mjs") });
   app.on("before-quit", () => speech.stop());
+  // The speech model comes by itself after an install or update (owner, 2026-12-23), and a dropped download carries on.
+  // Only in the installed app: tests and trial runs with their own data folder never fetch 1.7 GB.
+  if (app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) {
+    const getSpeech = () => void speech.fetchQuietly().catch((e) => console.warn("Speech model:", (e as Error)?.message));
+    setTimeout(getSpeech, 30_000).unref();
+    setInterval(getSpeech, 10 * 60_000).unref();
+  }
   // Clem updating itself from its GitHub releases (desktop/app-update.ts); on or off in Settings → General.
   const updatesKey = "update-settings";
   const updates = appUpdates({

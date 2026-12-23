@@ -9,7 +9,7 @@ import { documentIntent } from "./document-standard.ts";
 import { driveIntent } from "./drive-search.ts";
 import { figureRecipeText, figureVocabulary } from "./figure-recipes.ts";
 import { GUC_GUIDE } from "./guc/ai-tools.ts";
-import { EDIT_GUIDE } from "./workspace-edit.ts";
+import { EDIT_GUIDE, SKILL_EDIT } from "./workspace-edit.ts";
 import { VPS_GUIDE } from "./vps/tools.ts";
 
 export type ClemSkill = { id: string; name: string; description: string; when: RegExp; steps: string[] };
@@ -93,7 +93,7 @@ export const clemSkills: ClemSkill[] = [
   },
   {
     // core/workspace-edit.ts (EDIT_GUIDE, the edit.* actions): desktop/main.ts asks the window; Telegram's thread (both sides) applies them itself.
-    id: "edits", name: "Changing files, folders, subjects and plans", description: "Renames, moves and deletes files, makes and removes folders, changes subjects and plan tasks.",
+    id: "edits", name: "Changing files, folders, subjects, plans and skills", description: "Renames, moves and deletes files, makes and removes folders, changes subjects, plan tasks and skills.",
     when: /\b(rename|move|moved|put|file|organi[sz]e|folders?|delete|remove|trash|subject|project|exam date|plan|tasks?|mark(?:ed)? (?:as )?done|change|update|edit|fix|set)\b/i,
     steps: EDIT_GUIDE.split("\n").map((l) => l.replace(/^- /, "")),
   },
@@ -164,14 +164,15 @@ export const clemSkills: ClemSkill[] = [
     ],
   },
   {
-    // src/App.tsx ("/skill" opens the New skill form; own skills are added to every request by workflowText).
+    // core/workspace-edit.ts edit.skill saves, changes and deletes them; src/App.tsx ownWorkflows adds them to every request.
     id: "own-skills", name: "The person's own skills", description: "Reusable workflows the person saves and Clem follows.",
-    when: /(?:^|\s)\/skill(?:-creator)?(?=\s|$)|\b(?:create|make|build|save|add|write|edit|change|update|delete|remove|new|my|custom|own) (?:a |an |my |this |own |new )*(?:skills?|workflows?)\b/i,
+    when: /(?:^|\s)\/skill(?:-creator)?(?=\s|$)|\b(?:create|make|build|save|add|write|edit|change|update|delete|remove|rename|turn|new|my|custom|own)\b[^.?!\n]{0,60}\bskills?\b|\b(?:create|make|build|save|write|new|my|custom|own) (?:a |an |my |this |own |new )*workflows?\b/i,
     steps: [
-      "A skill is a named list of steps the person saves in Clem (type /skill in the message box to open the form; Settings → Skills → Create a skill starts a chat with /skill-creator to work one out first). The form has a name (up to 100 characters), a one-line description and the steps, one per line, at least two. Once saved, Clem adds every one of the person's skills to each request under “The user's own workflows”, and you apply the ones that fit.",
-      "You cannot save, change or delete a skill yourself. To help the person make one, write it ready to paste: a name, a one-line description, then 3–10 steps as plain lines (no numbers or bullets, since each line becomes one step), each an instruction that produces something checkable.",
-      "Name the Clem features each step should use (web search, Kinetra PDFs and figures, ```visual blocks, ```check blocks, [[file, p. N]] citations, Drive files) so the workflow uses the app fully, and keep every step within what Clem can do.",
-      "Then tell the person to open the form with /skill and paste the steps in. They can edit or delete a skill later in Settings → Skills.",
+      "A skill is a named way of working, written as steps. Once saved, Clem adds every one of the person's skills to each request under “The user's own workflows”, and you apply the ones that fit.",
+      `You save skills yourself, at once: ${SKILL_EDIT}`,
+      "When they ask for a skill, write it and save it in the same answer; never give them steps to paste or ask them to save it. Fill gaps with sensible choices and what you know about them; ask one short question only when you can't tell what the skill is for.",
+      "Write 3–10 steps, each an instruction that produces something checkable, without numbers or bullets. Name the Clem features each step should use (web search, Kinetra PDFs and figures, ```visual blocks, ```check blocks, [[file, p. N]] citations, Drive files) and keep every step within what Clem can do.",
+      "Then say in a line or two what you saved and when it applies; they can ask you to change it. It is said to be saved only when the result says so. They can also see, import and delete skills in Settings → Skills.",
       "When the person's own workflow applies to a request, follow it, but the Clem rules above it (formats, citations, never inventing links or files) still win.",
     ],
   },
