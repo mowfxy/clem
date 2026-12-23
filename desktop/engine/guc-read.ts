@@ -103,21 +103,22 @@ export async function materials(db: Db, owner: string, courseKey: string): Promi
     .map(({ at: _at, ...w }) => w) };
 }
 
-/** File names and announcements across courses; every word must appear. */
-export async function search(db: Db, owner: string, query: string, limit = 40): Promise<HubHit[]> {
+/** File names and announcements across courses; every word must appear. `first`: that course's come before the rest, so
+ *  the limit never cuts them off. */
+export async function search(db: Db, owner: string, query: string, limit = 40, first = ""): Promise<HubHit[]> {
   const terms = query.toLowerCase().split(/\s+/).filter((t) => t.length > 1 || /\d/.test(t)).slice(0, 6);
   if (!terms.length) return [];
   const params: unknown[] = [owner, ...terms.map(like)];
   const all = (expr: string) => terms.map((_, i) => `${expr} ilike $${i + 2}`).join(" and ");
-  params.push(limit);
-  const lim = `$${params.length}`;
+  params.push(limit, first);
+  const lim = `$${params.length - 1}`, mine = `$${params.length}`;
   const [files, notes] = await Promise.all([
     db.query<{ material_id: string; course_key: string; code: string | null; title: string; kind: string; week: string; url: string }>(`select m.material_id, m.course_key, c.code, m.title, m.kind, m.week, m.url
       from guc_materials m left join guc_courses c on c.owner_id = m.owner_id and c.course_key = m.course_key
-      where m.owner_id = $1 and ${all("(m.title || ' ' || m.kind || ' ' || coalesce(c.code, ''))")} order by m.first_seen desc limit ${lim}`, params),
+      where m.owner_id = $1 and ${all("(m.title || ' ' || m.kind || ' ' || coalesce(c.code, ''))")} order by (m.course_key = ${mine}) desc, m.first_seen desc limit ${lim}`, params),
     db.query<{ announcement_id: string; course_key: string; code: string | null; name: string | null; body: string; week: string | null }>(`select a.announcement_id, a.course_key, c.code, c.name, a.body, a.week
       from guc_announcements a left join guc_courses c on c.owner_id = a.owner_id and c.course_key = a.course_key
-      where a.owner_id = $1 and ${all("a.body")} order by a.first_seen desc limit ${lim}`, params),
+      where a.owner_id = $1 and ${all("a.body")} order by (a.course_key = ${mine}) desc, a.first_seen desc limit ${lim}`, params),
   ]);
   const snippet = (text: string) => { const at = Math.max(0, text.toLowerCase().indexOf(terms[0]) - 50); return (at ? "…" : "") + text.slice(at, at + 160).replace(/\s+/g, " "); };
   return [

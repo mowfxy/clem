@@ -14,8 +14,34 @@ const SPECKLE = ['#ff5a36', '#3f8cff', '#37d08c', '#e8c547', '#b27bff'];
 
 type Cell = { x: number; y: number; c: number; fill: string; alpha: number };
 
-export function HorizonField({ live }: { live: boolean }) {
-  const ref = useRef<HTMLCanvasElement>(null), liveRef = useRef(live);
+/** The frosted sheet a chat or a page lies on: the backdrop blurred, coloured and tinted by --pane-filter and
+ *  --pane-tint, exactly as a backdrop-filter would. Nothing behind it moves while it shows, so it is worked out once per
+ *  size and theme; as a live filter the whole window was blurred again for every frame of every scroll above it.
+ *  A blur this wide holds no detail, so a quarter of the window's size is enough. */
+const PANE_SCALE = 0.25;
+function frost(pane: HTMLCanvasElement, field: HTMLCanvasElement, w: number, h: number) {
+  const css = getComputedStyle(document.documentElement), read = (name: string) => css.getPropertyValue(name).trim();
+  const filter = read('--pane-filter'), radius = Number(/blur\(([\d.]+)px\)/.exec(filter)?.[1] ?? 0);
+  const pw = Math.max(1, Math.round(w * PANE_SCALE)), ph = Math.max(1, Math.round(h * PANE_SCALE)), pad = Math.ceil(radius * PANE_SCALE * 3);
+  // The backdrop with its edges mirrored outwards, as the browser does it, so they do not fade into nothing.
+  const small = document.createElement('canvas'); small.width = pw; small.height = ph;
+  const s = small.getContext('2d')!; s.fillStyle = read('--bg'); s.fillRect(0, 0, pw, ph);
+  s.imageSmoothingQuality = 'high'; s.drawImage(field, 0, 0, pw, ph);
+  const wide = document.createElement('canvas'); wide.width = pw + pad * 2; wide.height = ph + pad * 2;
+  const c = wide.getContext('2d')!;
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) {
+    c.setTransform(x ? -1 : 1, 0, 0, y ? -1 : 1, pad + (x === 0 ? 0 : x < 0 ? 0 : pw * 2), pad + (y === 0 ? 0 : y < 0 ? 0 : ph * 2));
+    c.drawImage(small, 0, 0);
+  }
+  pane.width = pw; pane.height = ph;
+  const p = pane.getContext('2d')!;
+  p.filter = filter.replace(/blur\([\d.]+px\)/, `blur(${radius * PANE_SCALE}px)`); p.drawImage(wide, -pad, -pad);
+  p.filter = 'none'; p.fillStyle = read('--pane-tint'); p.fillRect(0, 0, pw, ph);
+}
+
+/** `pane`: also draws the frosted sheet over it (.glass-pane), for the workspace. */
+export function HorizonField({ live, pane = false }: { live: boolean; pane?: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null), paneRef = useRef<HTMLCanvasElement>(null), liveRef = useRef(live);
   liveRef.current = live;
   useEffect(() => {
     const canvas = ref.current!, ctx = canvas.getContext('2d', { alpha: true });
@@ -80,6 +106,7 @@ export function HorizonField({ live }: { live: boolean }) {
         ctx.fillText(RAMP[cell.c], (cell.x + cw / 2) * dpr, (cell.y + ch / 2) * dpr);
       }
       ctx.globalAlpha = 1;
+      if (paneRef.current) frost(paneRef.current, canvas, w, h);
     };
     const twinkle = () => {
       if (!cells.length || !liveRef.current || document.hidden || !document.hasFocus() || quiet()) return;
@@ -113,5 +140,8 @@ export function HorizonField({ live }: { live: boolean }) {
     document.addEventListener('visibilitychange', seen);
     return () => { gone = true; clearInterval(timer); clearTimeout(resize); clearTimeout(nap); window.removeEventListener('resize', onResize); window.removeEventListener('clem-theme', draw); document.removeEventListener('visibilitychange', seen); };
   }, []);
-  return <canvas ref={ref} className="horizon-field" aria-hidden="true" />;
+  return <>
+    <canvas ref={ref} className="horizon-field" aria-hidden="true" />
+    {pane && <div className="glass-pane" aria-hidden="true"><canvas ref={paneRef} /></div>}
+  </>;
 }

@@ -12,6 +12,8 @@ import type { Space, StoredFile } from "../../core/types";
 export type Finder = {
   files: () => StoredFile[];
   spaces: () => Space[];
+  /** The conversation's own subject or project: a file asked for by name is this one's before another's. */
+  here?: string;
   /** A file's text, read once and kept (src/source-context.ts cachedFileText). */
   text: (file: StoredFile) => Promise<string>;
   /** Files attached during this answer, so look and crop can open them too. */
@@ -30,7 +32,7 @@ const MAX_TEXT_FILE = 60_000_000;
 
 const where = (finder: Finder, file: StoredFile) => {
   const space = file.spaceId ? finder.spaces().find((s) => s.id === file.spaceId) : undefined;
-  return space ? `${space.kind} "${space.name}"` : "Files (no subject or project)";
+  return space ? `${space.kind} "${space.name}"${space.id === finder.here ? " (this conversation's)" : ""}` : "Files (no subject or project)";
 };
 const pagesOf = (text: string) => [...text.matchAll(/\n\[[^\n]*?, page (\d+)\]\n/g)].reduce((n, m) => Math.max(n, Number(m[1])), 0);
 
@@ -114,7 +116,9 @@ async function attach(finder: Finder, wanted: string) {
     file = { id: "drive_" + id, name: ref.name, size: ref.size || 0, type: isGoogleFormat(ref.mimeType) ? "application/pdf" : ref.mimeType, created: Date.now(), spaceId: null };
   } else {
     const all = finder.files().filter((f) => !f.remote);
-    file = all.find((f) => f.id === wanted) || all.find((f) => f.name.toLowerCase() === wanted.toLowerCase());
+    const named = all.filter((f) => f.name.toLowerCase() === wanted.toLowerCase()), own = named.filter((f) => finder.here && f.spaceId === finder.here);
+    file = all.find((f) => f.id === wanted) || own[0] || (new Set(named.map((f) => f.spaceId)).size === 1 ? named[0] : undefined);
+    if (!file && named.length) throw Error(`"${wanted}" is in more than one place: ${named.slice(0, 8).map((f) => `${f.id} in ${where(finder, f)}`).join("; ")}. Attach the one you need by its id.`);
   }
   if (!file) throw Error(`No file "${wanted}". Use an id from {"action":"find"}.`);
   const text = await finder.text(file);

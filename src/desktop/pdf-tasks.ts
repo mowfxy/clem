@@ -1,3 +1,4 @@
+import { exactFile } from "../../core/file-tools";
 import { getBlob } from "../store";
 import type { StoredFile } from "../../core/types";
 import { pdfjs } from "./page-images";
@@ -43,8 +44,8 @@ const isPicture = (f: StoredFile) => f.type.startsWith("image/") || /\.(png|jpe?
 function pick(files: StoredFile[], name: unknown) {
   const wanted = String(name ?? "").trim().toLowerCase();
   if (!wanted) throw Error('Give "file": a PDF or picture from this conversation, by name.');
-  const exact = files.filter((f) => f.name.toLowerCase() === wanted);
-  const near = exact.length ? exact : files.filter((f) => f.name.toLowerCase().includes(wanted) || wanted.includes(f.name.toLowerCase()));
+  const exact = exactFile(files, wanted);
+  const near = exact ? [exact] : files.filter((f) => f.name.toLowerCase().includes(wanted) || wanted.includes(f.name.toLowerCase()));
   if (near.length !== 1) throw Error(near.length ? `"${name}" matches ${near.length} files; use the exact name.` : `No file named "${name}" in this conversation.`);
   if (!isPdf(near[0]) && !isPicture(near[0])) throw Error(`${near[0].name} is not a PDF or a picture.`);
   return near[0];

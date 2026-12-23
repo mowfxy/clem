@@ -37,6 +37,29 @@ export function distinctNames<T extends { name: string }>(files: T[]): T[] {
   });
 }
 
+/** The file of exactly this name, numbered as distinctNames shows them: "notes.pdf" is the first of that name and
+ *  "notes.pdf (2)" the second. */
+export function exactFile<T extends { name: string }>(files: T[], name: string): T | undefined {
+  const wanted = name.trim().toLowerCase(), of = (n: string) => files.filter((f) => f.name.toLowerCase() === n);
+  const copy = /^(.+) \((\d+)\)$/.exec(wanted);
+  return of(wanted)[0] || (copy ? of(copy[1])[Number(copy[2]) - 1] : undefined);
+}
+
+/** Files a name fits, told apart for the AI by id and by the subject or project each is in. */
+export const toldApart = (files: { id: string; name: string; spaceId?: string | null }[], spaces: { id: string; name: string }[]) =>
+  files.slice(0, 8).map((f) => `${f.name} (id ${f.id}, in ${spaces.find((s) => s.id === f.spaceId)?.name || "no subject"})`).join("; ");
+
+/** Adds an attached file's text to an answer's files and returns the name it has there: the one already here when it is
+ *  the same file, "notes.pdf (2)" when a different file has its name. */
+export function attachText(library: LibraryFile[], name: string, text: string) {
+  const base = name.toLowerCase(), same = library.filter((f) => { const n = f.name.toLowerCase(); return n === base || (n.startsWith(base + " (") && /^ \(\d+\)$/.test(n.slice(base.length))); });
+  const here = same.find((f) => f.text === text);
+  if (here) return here.name;
+  const as = same.length ? `${name} (${same.length + 1})` : name;
+  library.push({ name: as, text, kind: "file" });
+  return as;
+}
+
 const plainName = (s: string) => s.toLowerCase().replace(/\\/g, "/").replace(/\s+/g, " ").trim();
 /** The "[name, page N]" markers PDFs carry (src/documents.ts), each on its own line. A name may itself hold brackets. */
 const markers = (f: LibraryFile) => [...f.text.matchAll(/(?:^|\n)\[[^\n]*?, page (\d+)\]\n/g)].map((m) => ({ at: m.index! + (m[0].startsWith("\n") ? 1 : 0), page: Number(m[1]) }));

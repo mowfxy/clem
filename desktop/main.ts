@@ -120,7 +120,7 @@ import {readPictures} from './ocr';
 import {installCli,installedPath} from './cli-install';
 import {detectPcSignIns} from './ai-detect';
 import {CodexEngine,daily} from './engines';
-import {CLEM_FILE,cliFileToolsGuide,distinctNames,fileTool,fileToolsGuide,findFile,type LibraryFile} from '../core/file-tools';
+import {CLEM_FILE,attachText,cliFileToolsGuide,distinctNames,fileTool,fileToolsGuide,findFile,toldApart,type LibraryFile} from '../core/file-tools';
 import {
   inside,
   link,
@@ -1634,7 +1634,7 @@ void app.whenReady().then(async () => {
     return remote.call<string | { error: string }>("worker.gucTool", [request, ctx]);
   };
   const threadCtx = async (owner: string, engine: Engine): Promise<ThreadToolCtx> => {
-    const state = await disk.readState(owner).catch(() => null) as { spaces?: { id: string; name: string; kind?: string; description?: string; examDate?: string }[]; files?: { id: string; name: string; type?: string }[] } | null;
+    const state = await disk.readState(owner).catch(() => null) as { spaces?: { id: string; name: string; kind?: string; description?: string; examDate?: string }[]; files?: { id: string; name: string; type?: string; spaceId?: string | null }[] } | null;
     const files = state?.files || [];
     const named = (name: string) => { const want = name.trim().toLowerCase(), exact = files.filter((f) => f.id === name || f.name.toLowerCase() === want), near = exact.length ? exact : files.filter((f) => f.name.toLowerCase().includes(want)); return want ? near : []; };
     const m = await vpsConfigured(owner) ? vpsFor(owner) : undefined;
@@ -1645,7 +1645,7 @@ void app.whenReady().then(async () => {
       workspaceFile: async (name) => {
         const near = named(name);
         if (!near.length) return null;
-        if (near.length > 1) return { error: `"${name}" matches ${near.length} files: ${near.slice(0, 8).map((f) => f.name).join(", ")}. Use the exact name.` };
+        if (near.length > 1) return { error: `"${name}" matches ${near.length} files: ${toldApart(near, state?.spaces || [])}. Give the id of the one they mean.` };
         const bytes = await blobs.readFile(owner, near[0].id).catch(() => null);
         if (!bytes) return { error: `${near[0].name} isn't available on this PC right now.` };
         return { name: near[0].name, type: near[0].type || "application/octet-stream", bytes: new Uint8Array(bytes) };
@@ -1658,7 +1658,7 @@ void app.whenReady().then(async () => {
         copies: async (on: boolean) => { await m.setCopies(on); vpsModes.set(owner, on ? "vps" : "device"); return { ok: true, copies: on, note: on ? "Their files are copied to the VPS in the background, under its limit; the PC keeps everything. Say so in one plain sentence." : "The VPS copies are removed once this PC holds each file; the PC keeps everything. Say so in one plain sentence." }; },
         keep: async (file: string, where: "pc" | "vps" | "auto") => {
           const near = named(file);
-          if (near.length !== 1) return { error: near.length ? `"${file}" matches ${near.length} files. Use the exact name.` : `No file named "${file}".` };
+          if (near.length !== 1) return { error: near.length ? `"${file}" matches ${near.length} files: ${toldApart(near, state?.spaces || [])}. Give the id of the one they mean.` : `No file named "${file}".` };
           return { ok: true, file: near[0].name, done: await m.keep(near[0].id, where), note: "Say so in one plain sentence." };
         },
       } } : {}),
@@ -3125,8 +3125,9 @@ void app.whenReady().then(async () => {
           if (tool.action === "vps.waiting" || tool.action === "vps.copies" || tool.action === "vps.cleanup") return runThreadTool(await threadCtx(user.id, await engineFor(user.id)), tool);
           // Where one file is kept, overriding the storage move (the router and the move to the VPS follow it).
           if (tool.action === "vps.keep") {
-            const want = String(tool.file || "").trim().toLowerCase(), state = await disk.readState(user.id).catch(() => null) as { files?: { id: string; name: string }[] } | null;
-            const files = state?.files || [], f = files.find((x) => x.id === tool.file || x.name.toLowerCase() === want) || (files.filter((x) => x.name.toLowerCase().includes(want)).length === 1 ? files.find((x) => x.name.toLowerCase().includes(want)) : undefined);
+            const want = String(tool.file || "").trim().toLowerCase(), state = await disk.readState(user.id).catch(() => null) as { spaces?: { id: string; name: string }[]; files?: { id: string; name: string; spaceId?: string | null }[] } | null;
+            const files = state?.files || [], exact = files.filter((x) => x.id === tool.file || x.name.toLowerCase() === want), near = exact.length ? exact : files.filter((x) => x.name.toLowerCase().includes(want)), f = near.length === 1 ? near[0] : undefined;
+            if (want && near.length > 1) return { error: `"${tool.file}" matches ${near.length} files: ${toldApart(near, state?.spaces || [])}. Give the id of the one they mean.` };
             if (!want || !f) return { error: `No single file named "${tool.file}".` };
             try { return { ok: true, file: f.name, done: await vpsFor(user.id).keep(f.id, tool.where === "pc" || tool.where === "vps" ? tool.where : "auto"), note: "Say so in one plain sentence." }; }
             catch (e) { return { error: (e as Error).message }; }
@@ -3186,8 +3187,9 @@ void app.whenReady().then(async () => {
             const { data, files } = await windowTask(tool.action, { query: tool.query, file: tool.file ?? tool.id, ...(tool.action === "find" && tool.savedOnly === true ? { savedOnly: true } : work ? { driveOnly: true } : {}) });
             if (tool.action !== "attach" || !files[0]) return data;
             // Its whole text joins this answer's files, so read and search work on it; look and crop open it in the window.
-            if (!library.some((f) => f.name === data.attached)) library.push({ name: data.attached, text: new TextDecoder().decode(files[0]), kind: "file" });
-            return { ...data, note: "Attached to this answer: read and search it by this name, and look at or crop its pages." };
+            // Another file of that name already here (another subject's) keeps its name; this one is "name (2)", never lost to it.
+            const text = new TextDecoder().decode(files[0]), named = attachText(library, data.attached, text);
+            return { ...data, attached: named, note: "Attached to this answer: read and search it by this name, and look at or crop its pages." };
           } catch (error) {
             return { error: (error as Error).message };
           }

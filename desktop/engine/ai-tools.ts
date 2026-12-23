@@ -163,7 +163,7 @@ async function act(ctx: GucToolContext, action: GucAction, a: Record<string, any
       if ("error" in c) return c;
       return materialsText(await e.materials(c.courseKey), c);
     }
-    case "guc.search": return searchText(await e.search(a.query), a.query, course);
+    case "guc.search": return searchText(await e.search(a.query, course?.courseKey), a.query, course);
     case "guc.grades": return gradesText(await e.grades(), course, await e.term(), await e.courses());
     case "guc.attendance": return attendanceText((await e.term()).attendance, course);
     case "guc.read": return readFile(ctx, a.file, a.from, course);
@@ -181,7 +181,7 @@ async function act(ctx: GucToolContext, action: GucAction, a: Record<string, any
       return mailListText(m.items, { limit: a.limit ?? 20, query: a.query, missed: m.missed });
     }
     case "guc.save": {
-      const id = await findMaterial(e, a.file, course);
+      const id = await findMaterial(ctx, a.file, course);
       if (!id) return { error: `No CMS file "${a.file}". List a subject's files with {"action":"guc.materials","subject":…}.` };
       if (typeof id === "object") return id;
       const r = await e.saveFile(id, a.drive !== undefined ? { drive: a.drive } : {});
@@ -255,22 +255,45 @@ async function openMail(e: Engine, id: string): Promise<string | { error: string
   }
 }
 
-/** The material a "file" names: its id (or guc_<id>), else a file name or title, in the course first. */
-async function findMaterial(e: Engine, file: string, course?: Resolved) {
-  const id = file.replace(/^(guc[_:])/, "");
+/** Whose each course's files are, for the AI: the course by its subject's name, and whether it is this chat's own subject.
+ *  The parts GUC splits one course into (Physics III (t) and (P)) are the same subject. */
+async function owners(ctx: GucToolContext) {
+  const [links, courses] = await Promise.all([ctx.engine.links(), ctx.engine.courses()]);
+  const d = { links, courses, subjects: ctx.subjects };
+  const of = (key: string) => { const r = resolveSubject(key, d); return r && !("error" in r) ? r : undefined; };
+  const own = resolveSubject(undefined, { ...d, scope: ctx.scope });
+  const mine = own && !("error" in own) ? own : undefined;
+  return {
+    name: (key: string) => { const c = of(key); return c ? label(c) : "a course no longer listed"; },
+    /** "" outside a linked subject's chat, where no course is this chat's own. */
+    standing: (key: string) => {
+      if (!mine) return "";
+      const c = of(key);
+      return key === mine.courseKey || (c && courseFamily([mine, c])) ? "this chat's subject" : `NOT this chat's subject, which is ${label(mine)}`;
+    },
+  };
+}
+
+/** The material a "file" names: its id (or guc_<id>), else a file name or title. A name is looked for in `course` when
+ *  there is one: a file only another course has is never handed over as this one's, it is offered by id with its course. */
+async function findMaterial(ctx: GucToolContext, file: string, course?: Resolved): Promise<string | { error: string } | undefined> {
+  const e = ctx.engine, id = file.replace(/^(guc[_:])/, "");
   const [byId] = await e.db.query<{ material_id: string }>("select material_id from guc_materials where owner_id = $1 and material_id = $2", [e.owner, id]);
   if (byId) return byId.material_id;
-  const name = file.toLowerCase().replace(/\.[a-z0-9]{1,5}$/, "");
-  const rows = await e.db.query<{ material_id: string; title: string; course_key: string }>("select material_id, title, course_key from guc_materials where owner_id = $1 and lower(title) like $2 order by (course_key = $3) desc, first_seen desc limit 5",
-    [e.owner, "%" + name.replace(/[\\%_]/g, (c) => "\\" + c) + "%", course?.courseKey || ""]);
-  const exact = rows.filter((r) => r.title.toLowerCase() === name), here = rows.filter((r) => r.course_key === course?.courseKey);
-  const one = [exact.find((r) => r.course_key === course?.courseKey), exact.length === 1 ? exact[0] : undefined, here.length === 1 ? here[0] : undefined, rows.length === 1 ? rows[0] : undefined].find(Boolean);
+  const name = file.toLowerCase().replace(/\.[a-z0-9]{1,5}$/, ""), key = course?.courseKey || "";
+  // The exact title in this course, exact titles elsewhere, then partial ones, this course's first: none is cut off by the limit.
+  const rows = await e.db.query<{ material_id: string; title: string; course_key: string }>("select material_id, title, course_key from guc_materials where owner_id = $1 and lower(title) like $2 order by (course_key = $3 and lower(title) = $4) desc, (lower(title) = $4) desc, (course_key = $3) desc, first_seen desc limit 8",
+    [e.owner, "%" + name.replace(/[\\%_]/g, (c) => "\\" + c) + "%", key, name]);
+  if (!rows.length) return undefined;
+  const exact = rows.filter((r) => r.title.toLowerCase() === name), here = course ? rows.filter((r) => r.course_key === key) : rows;
+  const one = course ? exact.find((r) => r.course_key === key) || (!exact.length && here.length === 1 ? here[0] : undefined) : exact.length === 1 ? exact[0] : rows.length === 1 ? rows[0] : undefined;
   if (one) return one.material_id;
-  return rows.length ? { error: `"${file}" could be ${rows.map((r) => `${r.title} (${r.material_id})`).join(", ")}: give the id.` } : undefined;
+  const whose = await owners(ctx), list = rows.map((r) => `${r.title} (id ${r.material_id}, from ${whose.name(r.course_key)})`).join("; ");
+  return { error: course && !here.length ? `${label(course)} has no CMS file "${file}". Other courses do: ${list}. Open one by its id only if that course's file is what's wanted; it says nothing about ${label(course)}.` : `"${file}" could be ${list}: give the id.` };
 }
 
 async function readFile(ctx: GucToolContext, file: string, from: number | undefined, course?: Resolved) {
-  const id = await findMaterial(ctx.engine, file, course);
+  const id = await findMaterial(ctx, file, course);
   if (!id) return { error: `No CMS file "${file}". List a subject's files with {"action":"guc.materials","subject":…} or search with guc.search.` };
   if (typeof id === "object") return id;
   const [m] = await ctx.engine.db.query<{ course_key: string; week: string; url: string }>("select course_key, week, url from guc_materials where owner_id = $1 and material_id = $2", [ctx.engine.owner, id]);
@@ -286,7 +309,8 @@ async function readFile(ctx: GucToolContext, file: string, from: number | undefi
   }
   const head = `${t.name} · ${m.week} · ${t.stored ? "saved" : "read from CMS (not saved)"} · ${page.total} ${t.unit}${page.total === 1 ? "" : "s"} ${link("cms", m.course_key, id)}`;
   const tail = page.next ? `\n\n[Continues at ${t.unit} ${page.next} of ${page.total}: {"action":"guc.read","file":"${id}","from":${page.next}}]` : "";
-  return `${head}\n${page.text}${tail}`;
+  const whose = await owners(ctx), standing = whose.standing(m.course_key);
+  return `${head}\nThis file belongs to ${whose.name(m.course_key)}${standing ? ` (${standing})` : ""}.\n${page.text}${tail}`;
 }
 
 /** guc.grading: each course's grading scheme, from the pages of its outline or first lecture that read like one. All the
@@ -442,7 +466,7 @@ export async function runTelegramTool(ctx: GucToolContext, request: Record<strin
     const [links, courses] = await Promise.all([ctx.engine.links(), ctx.engine.courses()]);
     const course = resolveSubject(typeof request.subject === "string" ? request.subject : undefined, { links, courses, subjects: ctx.subjects, scope: ctx.scope });
     if (course && "error" in course) return course;
-    const id = await findMaterial(ctx.engine, file, course || undefined);
+    const id = await findMaterial(ctx, file, course || undefined);
     if (!id) return { error: `No CMS file "${file}". List a subject's files with {"action":"guc.materials","subject":…}.` };
     if (typeof id === "object") return id;
     const r = await t.sendFile(id);

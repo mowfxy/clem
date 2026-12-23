@@ -82,7 +82,7 @@ test('display maths in a list item keeps the item indentation, so the next line 
 
 test('an address the model adds after a citation is dropped, not printed after the chip', async () => {
   const { linkCitations } = await import('../core/citations.ts');
-  assert.equal(linkCitations('mode [[Chapter 18 notes, p. 4]](#/app/guc/cms/399%3A70/286010).'), 'mode [Chapter 18 notes · p. 4](source:Chapter%2018%20notes#p=4).');
+  assert.equal(linkCitations('mode [[Chapter 18 notes, p. 4]](#/app/guc/cms/399%3A70/286010).'), 'mode [Chapter 18 notes · p. 4](source:Chapter%2018%20notes#p=4&cms=286010).');
 });
 
 test('chats get a one-line summary from a hidden marker, with a readable fallback', () => {
