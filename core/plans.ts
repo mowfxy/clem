@@ -293,6 +293,18 @@ export function planStatus(plan: SpacePlan, today = localDay()): PlanStatus {
   return { state, total: work.length, done, percent: work.length ? done / work.length : 0, overdue, today: dueToday, expected, next, nextMilestone, start, end, daysLeft: daysBetween(today, end) };
 }
 
+/** One plan's day: what is due today (and events today), then work left from earlier days. A task ticked today stays in
+ *  its place, so the day can be seen filling up. `next` is the first open task after today, for a plan with nothing on. */
+export function dayOfPlans(plan: SpacePlan, today = localDay()): { plan: SpacePlan; tasks: PlanTask[]; next?: PlanTask } {
+  const sorted = [...plan.tasks].sort(byDue);
+  const late = (t: PlanTask) => t.kind !== 'milestone' && !!t.due && t.due < today && (!t.done || localDay(t.done) === today);
+  return {
+    plan,
+    tasks: [...sorted.filter((t) => t.due === today), ...sorted.filter(late)],
+    next: sorted.find((t) => !t.done && (!t.due || t.due > today)),
+  };
+}
+
 /** Sections for the task list: the plan's own groups in the order they first appear, or weeks when it has none. */
 export function planSections(plan: SpacePlan): { title: string; tasks: PlanTask[] }[] {
   if (plan.tasks.some((t) => t.group)) {

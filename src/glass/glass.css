@@ -202,6 +202,30 @@ body .sw-big{flex:1;display:flex;flex-direction:column;align-items:flex-start;ju
 .sw-big strong{font:400 34px/1.05 var(--serif-display);letter-spacing:-.02em;color:var(--sky)}
 .sw-big span{max-width:100%;margin-top:4px;font:500 13px/1.3 var(--sans);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sw-big small{font:400 12px/1.3 var(--sans);color:var(--muted)}
+/* Today's plan: the full width, a column for each subject or project with something on today. */
+.study-home>.sw-plan{grid-column:1/-1}
+.tp-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px 22px}
+.tp-col{min-width:0}
+body .tp-name{display:block;max-width:100%;height:auto;margin:0 0 3px;padding:0;border-radius:4px;background:none;font:400 12px/1.4 var(--sans);color:var(--muted);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body :is(.tp-name,.tp-more):hover{color:var(--ink)}
+.tp-col ul{display:grid;gap:1px;margin:0 -6px;padding:0;list-style:none}
+body .tp-row{display:flex;align-items:flex-start;justify-content:flex-start;gap:9px;width:100%;height:auto;padding:5px 6px;border-radius:9px;background:none;color:var(--ink);font:500 13px/1.35 var(--sans);text-align:left}
+body button.tp-row:hover{background:#ffffff12}
+html:root[data-theme=light] body button.tp-row:hover{background:#ffffff73}
+.tp-row i{flex:none;display:grid;place-items:center;width:16px;height:16px;margin-top:1px;border-radius:50%;box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--ink) 42%,transparent);transition:background .2s,box-shadow .2s}
+.tp-row[aria-checked=true] i{background:var(--sky);box-shadow:none;color:#0b1220}
+html:root[data-theme=light] .tp-row[aria-checked=true] i{color:#fff}
+.tp-row[aria-checked=true] i .drawn-icon{color:inherit}
+.tp-event i{width:9px;height:9px;margin:4px 4px 0 3px;border-radius:2px;background:var(--sky);box-shadow:none;transform:rotate(45deg)}
+.tp-text{flex:1;min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tp-row[aria-checked=true] .tp-text{color:var(--muted);text-decoration:line-through;text-decoration-thickness:1px}
+.tp-row time{flex:none;font:400 12px/1.45 var(--sans);font-variant-numeric:tabular-nums;color:var(--muted)}
+.tp-row time[data-late]{color:var(--ember)}
+body .tp-more{height:auto;padding:2px 0 0;background:none;font:400 12px/1.3 var(--sans);color:var(--muted)}
+.tp-next{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 16px;margin-top:8px;font:400 12px/1.4 var(--sans);color:var(--muted)}
+body .tp-next button{height:auto;padding:0;border-radius:4px;background:none;font:inherit;color:var(--muted)}
+.tp-next b{font-weight:500;color:var(--ink)}
+body .tp-next button:hover b{text-decoration:underline;text-underline-offset:3px}
 /* Home's greeting sits centred over the panels. */
 html:root body .new-chat-content:has(.study-home)>.greeting-row{width:100%;justify-content:center}
 html:root body .new-chat-content:has(.study-home)>.greeting-row h1{text-align:center}
@@ -214,7 +238,7 @@ html:root body .new-chat-content:has(.study-home)>.greeting-row h1{text-align:ce
 html:root body .new-chat-content:has(.study-home[data-intro]) .greeting-text{animation:greet-in .9s cubic-bezier(.16,1,.3,1) .05s backwards}
 @keyframes greet-in{from{opacity:0;filter:blur(10px);transform:translateY(8px)}}
 .study-home[data-intro]>.sw{--open:calc(.5s + var(--n,0) * .09s);animation:sw-open 1s cubic-bezier(.16,1,.3,1) var(--open) backwards}
-.study-home[data-intro]>.sw:nth-child(2){--n:1}.study-home[data-intro]>.sw:nth-child(3){--n:2}.study-home[data-intro]>.sw:nth-child(4){--n:3}.study-home[data-intro]>.sw:nth-child(5){--n:4}.study-home[data-intro]>.sw:nth-child(6){--n:5}
+.study-home[data-intro]>.sw:nth-child(2){--n:1}.study-home[data-intro]>.sw:nth-child(3){--n:2}.study-home[data-intro]>.sw:nth-child(4){--n:3}.study-home[data-intro]>.sw:nth-child(5){--n:4}.study-home[data-intro]>.sw:nth-child(6){--n:5}.study-home[data-intro]>.sw:nth-child(7){--n:6}
 @keyframes sw-open{
   0%{opacity:0;clip-path:inset(0 calc(50% - 24px) calc(100% - 8px) calc(50% - 24px) round 4px)}
   15%{opacity:1}

@@ -5,6 +5,7 @@ import { chromium } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { openFixture } from "./local-power-fixture.mjs";
 import { addDays, cairo, WEEK_DAYS } from "../../core/guc/hub.ts";
+import { addDays as planDay, localDay } from "../../core/plans.ts";
 
 const out = process.argv[2] || process.env.CLEM_SHOTS || "test-results/home-panels";
 await mkdir(out, { recursive: true });
@@ -39,6 +40,8 @@ const call = {
 const spaces = [
   { id: "dsa", name: "Data Structures and Algorithms", kind: "subject", description: "CSEN 301", memory: "", sources: [] },
   { id: "phys", name: "Physics 3", kind: "subject", description: "PHYS 301", memory: "", sources: [] },
+  { id: "circ", name: "Electric Circuits", kind: "subject", description: "ELCT 201", memory: "", sources: [] },
+  { id: "math", name: "Math 301", kind: "subject", description: "MATH 301", memory: "", sources: [] },
 ];
 const said = (id, role, content, at) => ({ id, role, content, at });
 const chats = [
@@ -47,13 +50,23 @@ const chats = [
   { id: "c3", title: "Kinetic Energy Formula", spaceId: "phys", updated: now - 6 * day, messages: [said("m3", "user", "KE?", now - 6 * day)] },
 ];
 
+const today = localDay(now), on = (n) => planDay(today, n);
+const task = (id, title, due, more = {}) => ({ id, title, due, ...more });
+const plan = (spaceId, title, tasks) => ({ id: "plan-" + spaceId, spaceId, title, start: on(-7), tasks, created: now - 7 * day, updated: now, rev: 1 });
+const plans = [
+  plan("dsa", "Heaps before Quiz 3", [task("t1", "Redo the heapify exercises from Tutorial 6", today, { done: now - 60e3 }), task("t2", "Write a priority queue from scratch", today), task("t3", "Quiz 3 practice paper, timed", today, { time: "18:00" }), task("t4", "Review the marked quiz", on(3))]),
+  plan("phys", "Oscillations", [task("p1", "Solve problems 3 to 7 on driven oscillations", today), task("p2", "Read the resonance slides", on(-2)), task("p3", "Assignment 4 first draft", on(1))]),
+  plan("circ", "Lab report", [task("e1", "Lab quiz", today, { kind: "milestone", time: "13:45" }), task("e2", "Plot the Thévenin measurements", today), task("e3", "Write the results section", on(2))]),
+  plan("math", "Midterm revision", [task("m1", "Chapter 4 summary", on(1))]),
+];
+
 const browser = await chromium.launch();
 let failed = false;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed = true; };
 try {
   for (const theme of ["dark", "light"]) {
     const fx = await openFixture(browser, {
-      port: 5253, viewport: { width: 1440, height: 900 }, extraSpaces: spaces, extraChats: chats,
+      port: 5253, viewport: { width: 1440, height: 900 }, extraSpaces: spaces, extraChats: chats, extraState: { plans },
       // CLEM_VIDEO=1 records the opening (Playwright's .webm next to the screenshots).
       ...(process.env.CLEM_VIDEO ? { recordVideo: { dir: out, size: { width: 1440, height: 900 } } } : {}),
       initScripts: [`try{localStorage.setItem("clem-theme",${JSON.stringify(theme)})}catch{}`],
@@ -70,6 +83,15 @@ try {
       check(titles.length >= 5, `${theme}: the panels (${titles.join(", ")})`);
       check(await page.locator(".sw-due li").count() === 4, `${theme}: four things due`);
       check((await page.locator(".sw-news li").allTextContents()).join("|").includes("3 new announcements"), `${theme}: GUC news counts`);
+      check(await page.locator(".tp-col").count() === 3 && (await page.locator(".tp-next").textContent()).includes("Math 301"), `${theme}: a column per plan with work today, the rest underneath`);
+      check((await page.locator(".sw-plan .sw-note").textContent()) === "1 of 6 done", `${theme}: today's count`);
+      await page.locator(".tp-row", { hasText: "priority queue" }).click();
+      check((await page.locator(".sw-plan .sw-note").textContent()) === "2 of 6 done", `${theme}: ticking a task counts it`);
+      await page.locator(".tp-row", { hasText: "resonance slides" }).click();
+      check(await page.locator(".tp-row[aria-checked=true]", { hasText: "resonance slides" }).count() === 1, `${theme}: a late task ticked today stays in place`);
+      await page.setViewportSize({ width: 900, height: 900 }); await page.waitForTimeout(400);
+      await page.screenshot({ path: `${out}/home-panels-${theme}-narrow.png` });
+      await page.setViewportSize({ width: 1440, height: 900 });
       await page.locator(".sw-due li button").first().click();
       check(await page.evaluate(() => location.hash.includes("/app/guc/deadlines/q1")), `${theme}: a deadline opens in GUC`);
       await page.locator(".nav-item", { hasText: "Clem" }).first().click();

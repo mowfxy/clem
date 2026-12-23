@@ -231,3 +231,20 @@ test("a plan saved in a subject ZIP comes back with what was done and when", () 
   assert.equal(plan.tasks[0].done, 1234);
   assert.equal(plan.tasks[1].done, undefined);
 });
+
+test("a plan's day: today's work, then what is late, with what was ticked today kept in place", async () => {
+  const { dayOfPlans } = await import("../core/plans.ts");
+  const today = "2026-12-23", ticked = new Date(2026, 11, 23, 10).getTime(), before = new Date(2026, 11, 21, 10).getTime();
+  const plan = { id: "p", spaceId: "s", title: "Plan", start: "2026-12-01", created: 0, updated: 0, rev: 1, tasks: [
+    { id: "late", title: "Late", due: "2026-12-20" },
+    { id: "lateDoneToday", title: "Caught up", due: "2026-12-21", done: ticked },
+    { id: "old", title: "Done on time", due: "2026-12-21", done: before },
+    { id: "pastQuiz", title: "Quiz", due: "2026-12-22", kind: "milestone" as const },
+    { id: "untimed", title: "Read", due: today, done: ticked },
+    { id: "timed", title: "Practice", due: today, time: "18:00" },
+    { id: "next", title: "Next", due: "2026-12-25" },
+  ] };
+  const day = dayOfPlans(plan, today);
+  assert.deepEqual(day.tasks.map((t) => t.id), ["timed", "untimed", "late", "lateDoneToday"]);
+  assert.equal(day.next?.id, "next");
+});

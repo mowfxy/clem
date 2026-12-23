@@ -214,7 +214,7 @@ import { SpaceMark, markKeys } from './space/SpaceMark';
 import { titleInstruction, takeTitle, hideTitleMarker, chaptersOf, splitWork } from "../core/chat-title";
 import { Chapters } from "./chat/Chapters";
 import { Bookmarks } from "./chat/Bookmarks";
-import { findQuoted, jumpTo } from "./chat/jump";
+import { findQuoted, jumpToQuote, quotePlace } from "./chat/jump";
 import { letGo, opensOn, useChatScroll } from "./chat/useChatScroll";
 import { FindBar } from "./chat/FindBar";
 import { SlashField, CommandChip, type MentionSpace } from "./chat/SlashField";
@@ -521,11 +521,11 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   // A spot to show in the open file, asked for by pressing a pointer in the chat.
   const [panelFocus, setPanelFocus] = useState<FileFocus | null>(null);
   // Text selected in an answer, offered as a quote for the next message.
-  const [replyPick, setReplyPick] = useState<{ text: string; x: number; y: number; messageId?: string } | null>(null);
+  const [replyPick, setReplyPick] = useState<{ text: string; x: number; y: number; messageId?: string; place?: number } | null>(null);
   useEffect(() => {
     let dragging = false, frame = 0;
     // The quote of the selection last read, kept so following a scroll only moves the chip and never re-reads the page.
-    let last: { start: Node; startAt: number; end: Node; endAt: number; kept: Range; text: string; messageId?: string } | null = null;
+    let last: { start: Node; startAt: number; end: Node; endAt: number; kept: Range; text: string; messageId?: string; place?: number } | null = null;
     /** The chip for the selection as it is now: beside where the drag ended, off the text the pointer is on (below the
      *  last line, or above the first when the drag went upward), kept clear of the title bar, the chat box and the
      *  window's edges. None when nothing in an answer is selected, or the selection's end is scrolled out of view. */
@@ -537,7 +537,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
         const answer = answerOf(range);
         if (!answer) { last = null; return null; }
         const kept = answerRange(range, answer);
-        last = { start: range.startContainer, startAt: range.startOffset, end: range.endContainer, endAt: range.endOffset, kept, text: quoteText(kept), messageId: answer.closest("[data-message-id]")?.getAttribute("data-message-id") || undefined };
+        last = { start: range.startContainer, startAt: range.startOffset, end: range.endContainer, endAt: range.endOffset, kept, text: quoteText(kept), place: quotePlace(kept, answer), messageId: answer.closest("[data-message-id]")?.getAttribute("data-message-id") || undefined };
       }
       if (!last.text) return null;
       const { box, backward } = selectionEnd(sel, last.kept);
@@ -545,7 +545,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       const bottom = Math.min(innerHeight, document.querySelector(".chat-composer")?.getBoundingClientRect().top ?? innerHeight) - 6;
       if (box.bottom < top || box.top > bottom) return null;
       const y = backward ? box.top - 40 : box.bottom + 8;
-      return { text: last.text.slice(0, 8000), messageId: last.messageId, x: Math.min(innerWidth - 96, Math.max(8, (backward ? box.left : box.right) - 40)), y: Math.min(bottom - 32, Math.max(top, y)) };
+      return { text: last.text.slice(0, 8000), messageId: last.messageId, place: last.place, x: Math.min(innerWidth - 96, Math.max(8, (backward ? box.left : box.right) - 40)), y: Math.min(bottom - 32, Math.max(top, y)) };
     };
     // Read once the drag is over (mouse up, or a key that changes the selection), never while it is under way: the chip
     // appearing mid-drag would sit under the pointer. The quote is read from the page (src/chat/selection-quote.ts),
@@ -1612,7 +1612,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       // The file open beside the chat is read with the message but not shown as a new attachment.
       ...(panelFile && !files.includes(panelFile.id) ? { context: [panelFile.id] } : {}),
       ...(pickedDrive.length ? { drive: pickedDrive } : {}),
-      ...(pointed.length ? { pointers: pointed.map((p) => ({ file: p.file, ...(p.messageId ? { messageId: p.messageId } : {}), ...(p.fileId ? { fileId: p.fileId } : {}), page: p.page, text: p.text?.slice(0, 600), area: !!p.image, ...(p.box ? { box: p.box } : {}) })) } : {}),
+      ...(pointed.length ? { pointers: pointed.map((p) => ({ file: p.file, ...(p.messageId ? { messageId: p.messageId, ...(p.place !== undefined ? { place: p.place } : {}) } : {}), ...(p.fileId ? { fileId: p.fileId } : {}), page: p.page, text: p.text?.slice(0, 600), area: !!p.image, ...(p.box ? { box: p.box } : {}) })) } : {}),
       ...(mentionIds.length ? { mentions: mentionIds } : {}),
       ...(turn?.carried ? { carried: turn.carried } : {}),
     };
@@ -2268,13 +2268,15 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
     if(panelFile?.id!==file.id)openInPanel(file);
     if(p.page)setPanelFocus({page:p.page,box:p.box,key:Date.now()});
   }
-  /** A quote pressed in the chat: back to the answer it came from, with its words marked. The whole chat is rendered
+  /** A quote pressed in the chat: back to the part of the answer it came from. The whole chat is rendered
    *  first when that answer is further up than the last few messages. */
-  function showQuote(chat:Chat,p:{text?:string;messageId?:string}){
-    if(jumpTo(findQuoted(p.messageId,p.text),p.text))return;
+  function showQuote(chat:Chat,p:{text?:string;messageId?:string;place?:number}){
+    if(jumpToQuote(findQuoted(p.messageId,p.text),p.text,p.place))return;
     if(p.messageId&&!chat.messages.some(m=>m.id===p.messageId)){setToast('That answer is no longer in this chat.');return;}
     setWholeChat(chat.id);
-    let tries=0;const retry=()=>{if(jumpTo(findQuoted(p.messageId,p.text),p.text))return;if(++tries<20)setTimeout(retry,50);else setToast('That answer is no longer in this chat.');};
+    // The main thread draws only the messages near the view: it brings this one in first.
+    if(p.messageId)setBring({id:p.messageId});
+    let tries=0;const retry=()=>{if(jumpToQuote(findQuoted(p.messageId,p.text),p.text,p.place))return;if(++tries<20)setTimeout(retry,50);else setToast('That answer is no longer in this chat.');};
     setTimeout(retry,30);
   }
   const toggleBookmark=(chatId:string,messageId:string)=>updateChat(chatId,c=>({...c,messages:c.messages.map(x=>{if(x.id!==messageId)return x;const{bookmark,...rest}=x;return bookmark?rest:{...rest,bookmark:true};})}));
@@ -2485,7 +2487,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       void persistence.then(()=>Promise.allSettled(gone.flatMap(f=>[...(f.remote?[api("files/"+f.id,"DELETE")]:[]),deleteBlob(f.id,owner),deleteBlob('spec-'+f.id,owner),...(f.versions||[]).flatMap(v=>[deleteBlob(v.blob,owner),deleteBlob('spec-'+v.blob,owner)])]))).catch(()=>{});}
     return {done:r.said};
   });return()=>setWorkspaceEditor(undefined);},[]);
-  const [focusMessage,setFocusMessage]=useState<string>();
+  const [focusMessage,setFocusMessage]=useState<string>();const [bring,setBring]=useState<{id:string}>();
   const proActions:ProActions={spaceName:(id)=>stateRef.current.spaces.find(x=>x.id===id)?.name,open:(href)=>navigate(href.slice(1)),
     // A new lecture's one-tap buttons: a chat in the subject with the request typed, the saved file attached when there is one.
     lecture:(id,file,want)=>{const saved=stateRef.current.files.some(f=>f.id==="guc_"+file.id);setTemporaryNext(false);setSpaceId(id);setChatId(null);navigate('/app');setAttachments(saved?["guc_"+file.id]:[]);
@@ -3907,7 +3909,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                   <>
                     <VisualSaveContext.Provider value={chatVisualSaves}>
                       {activeChat.messages.some((m) => !m.digest)
-                        ? <MainThread chat={activeChat} listRef={chatScroll.messages} focus={focusMessage} opensOn={opensOn(activeChat.id)} render={(m, i) => renderMessage(activeChat, m, i)} />
+                        ? <MainThread chat={activeChat} listRef={chatScroll.messages} focus={focusMessage} bring={bring} opensOn={opensOn(activeChat.id)} render={(m, i) => renderMessage(activeChat, m, i)} />
                         : <div className="main-thread-empty"><EmptyState scene="conversation" line={<>This is your thread with Clem. Plan the day, ask anything, or type <b>@</b> to bring in a subject or project. Work on one of them runs in its own chat and comes back here.</>} /></div>}
                     </VisualSaveContext.Provider>
                     <div className="chat-composer">
@@ -3955,7 +3957,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                         </button>
                       ))}
                     </div>}
-                    {!activeSpace && !temporaryNext && <StudyHome chats={spaceChats} spaces={state.spaces} studySets={state.studySets} plans={state.plans || []} onChat={(c) => { setChatId(c.id); setSpaceId(c.spaceId); navigate("/app"); }} onSpace={openSpace} onSubjects={() => navigate("/app/subjects")} onSearch={() => setEverything("")}  onGuc={navigate} onConnectGuc={() => setModal("guc")} />}
+                    {!activeSpace && !temporaryNext && <StudyHome chats={spaceChats} spaces={state.spaces} studySets={state.studySets} plans={state.plans || []} onChat={(c) => { setChatId(c.id); setSpaceId(c.spaceId); navigate("/app"); }} onSpace={openSpace} onSubjects={() => navigate("/app/subjects")} onSearch={() => setEverything("")}  onGuc={navigate} onConnectGuc={() => setModal("guc")} onPlanTask={(planId, taskId) => setPlans(all => all.map(p => p.id === planId ? toggleTask(p, taskId) : p))} />}
                   </div>
                 ) : (
                   <>
@@ -4420,7 +4422,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       {packShare&&<Suspense fallback={null}><ShareSheet space={packShare.space} folderId={packShare.folderId} sets={state.studySets.filter(x=>x.spaceId===packShare.space.id)} files={state.files.filter(f=>f.spaceId===packShare.space.id)} author={state.name} onClose={()=>setPackShare(null)} onDone={message=>setToast(message)}/></Suspense>}
       {cardImport&&<Suspense fallback={null}><FlashcardImport source={cardImport.source} target={cardImport.target} subjects={state.spaces.filter(x=>x.kind==='subject')} onImport={addImportedCards} onCancel={()=>setCardImport(null)}/></Suspense>}
       {packOpen&&<Suspense fallback={null}><PackPreview opened={packOpen} subjects={state.spaces.filter(x=>x.kind==='subject')} onImport={addPack} onCancel={()=>setPackOpen(null)}/></Suspense>}
-      {replyPick && <button type="button" className="reply-pick" style={{ left: replyPick.x, top: replyPick.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { setPointers((all) => [...all, { id: uid(), file: REPLY_SOURCE, text: replyPick.text, ...(replyPick.messageId ? { messageId: replyPick.messageId } : {}) }].slice(-6)); window.getSelection()?.removeAllRanges(); setReplyPick(null); setTimeout(() => composer.current?.focus({ preventScroll: true }), 20); }}><Icon name="chat" size={14} />Reply</button>}
+      {replyPick && <button type="button" className="reply-pick" style={{ left: replyPick.x, top: replyPick.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { setPointers((all) => [...all, { id: uid(), file: REPLY_SOURCE, text: replyPick.text, ...(replyPick.messageId ? { messageId: replyPick.messageId, place: replyPick.place } : {}) }].slice(-6)); window.getSelection()?.removeAllRanges(); setReplyPick(null); setTimeout(() => composer.current?.focus({ preventScroll: true }), 20); }}><Icon name="chat" size={14} />Reply</button>}
       {savingVideo && <SaveVideoDialog places={savingVideo.choose ? [{ id: null, name: "Personal" }, ...state.spaces.map((x) => ({ id: x.id, name: x.name }))] : []} place={savingVideo.place} folderId={savingVideo.folderId ?? null} existing={state.files} store={(id, blob) => storeBlob(id, blob)} onSaved={(r) => videosSaved(r, savingVideo.folderId ?? null)} onClose={() => setSavingVideo(null)} />}
       {viewer?.video && <VideoViewer key={"video-" + viewer.id} file={viewer} onClose={() => setViewer(null)} onAsk={askAboutFile} />}
       {viewer && !viewer.video && <FilePanel key={"viewer-" + viewer.id} variant="modal" file={viewer} focus={viewerFocus} scope={desktopScope} selection={{model:model||undefined,reasoning:reasoning||undefined}}
