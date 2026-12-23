@@ -1,12 +1,16 @@
 // GUC's course and staff evaluations, a page of the GUC hub: the portal keeps the transcript closed until they are in.
 // One rating fills every statement, or the student says how it went and the AI drafts the answers; each can be opened and
-// changed. Nothing is sent before the student presses Send, and a sent one is checked with GUC (desktop/engine/evaluate.ts).
+// changed. Nothing is sent from here before the student presses Send, one GUC refused is tried again after a
+// wait, and a sent one is checked with GUC (desktop/engine/evaluate.ts).
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { evalKey, fillRating, REMARK_MAX, unanswered, type EvalFill, type EvalForm, type EvalItem, type EvalList } from "../../core/guc/evaluate";
 import { Icon } from "../Icons";
 import { storageNamespace } from "../store";
 import { gucAsk, gucCache } from "./useGuc";
 
+/** Waits before what GUC refused is asked for or sent again: it often errs on the first few of many. */
+const AGAIN_MS = [8_000, 20_000];
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 type Row = EvalItem & { form?: EvalForm; error?: string; sending?: boolean };
 /** What was filled in and not sent yet, kept while Clem is open, so another page and back loses nothing. */
 const drafts = new Map<string, Record<string, EvalFill>>();
@@ -21,9 +25,9 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
   useEffect(() => { live.current = true; return () => { live.current = false; run.current++; }; }, []);
   useEffect(() => { drafts.set(owner, fills); }, [fills, owner]);
   const patch = (key: string, p: Partial<Row>) => { if (live.current) setRows((l) => l && l.map((r) => (evalKey(r) === key ? { ...r, ...p } : r))); };
-  const read = async (r: Row) => {
+  const read = async (r: Row, last = true) => {
     patch(evalKey(r), { error: undefined });
-    await gucAsk<EvalForm>({ action: "gucEvaluation", kind: r.kind, id: r.id }).then((form) => patch(evalKey(r), { form }), (e) => patch(evalKey(r), { error: said(e) }));
+    return gucAsk<EvalForm>({ action: "gucEvaluation", kind: r.kind, id: r.id }).then((form) => { patch(evalKey(r), { form }); return true; }, (e) => { if (last) patch(evalKey(r), { error: said(e) }); return false; });
   };
   const load = async () => {
     const mine = ++run.current;
@@ -32,8 +36,13 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
       const list = await gucAsk<EvalList>({ action: "gucEvaluations" });
       if (mine !== run.current) return;
       setRows(list.items); setMissed(list.missed);
-      const queue = [...list.items];
-      await Promise.all([0, 1].map(async () => { for (let r = queue.shift(); r && mine === run.current; r = queue.shift()) await read(r); }));
+      let queue: Row[] = [...list.items];
+      for (let round = 0; queue.length && mine === run.current; round++) {
+        const again: Row[] = [], last = round === AGAIN_MS.length;
+        await Promise.all([0, 1].map(async () => { for (let r = queue.shift(); r && mine === run.current; r = queue.shift()) if (!(await read(r, last)) && !last) again.push(r); }));
+        queue = again;
+        if (queue.length) await pause(AGAIN_MS[round]);
+      }
     } catch (e) { if (mine === run.current) setError(said(e)); }
   };
   useEffect(() => { void load(); }, []);
@@ -72,19 +81,26 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
     if (busy || !these.length) return;
     setBusy("send"); setNote(null);
     let sent = 0, stopped = "";
-    for (const r of these) {
+    let left = these, again: typeof these = [];
+    for (let round = 0; left.length; round++, left = again, again = []) {
+    if (round) { setNote({ text: `GUC didn't take ${left.length}. Trying again…` }); await pause(AGAIN_MS[round - 1]); if (!live.current) return; setNote(null); }
+    let refused = 0;
+    for (const r of left) {
+      // Three in a row is GUC itself: the rest wait for the next round too.
+      if (refused >= 3) { stopped ||= "GUC isn't answering."; if (round < AGAIN_MS.length) again.push(r); continue; }
       const key = evalKey(r), fill = fills[key];
       patch(key, { sending: true, error: undefined });
       try {
         await gucAsk({ action: "gucEvaluationSend", kind: r.kind, id: r.id, answers: Object.fromEntries(r.form.questions.map((q) => [q.name, fill.answers[q.name]])), ...(fill.remark?.trim() ? { remark: fill.remark.trim() } : {}) });
-        sent++;
+        sent++; refused = 0;
         patch(key, { sending: false, form: { ...r.form, done: true } });
         const { [key]: _gone, ...rest } = drafts.get(owner) || {};
         drafts.set(owner, rest);
         if (live.current) setFills(rest);
-      } catch (err) { stopped = said(err); patch(key, { sending: false, error: stopped }); }
+      } catch (err) { refused++; stopped = said(err); if (round < AGAIN_MS.length) again.push(r); patch(key, { sending: false, error: stopped }); }
       // Leaving the page stops after the one being sent.
       if (!live.current) return;
+    }
     }
     setBusy("");
     if (sent < these.length) setNote({ text: sent ? `${sent} sent, ${these.length - sent} not.` : stopped, error: true });

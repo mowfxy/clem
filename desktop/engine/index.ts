@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { gucNow, type FileText, type GucNow } from "../../core/guc/ai-tools.ts";
 import { CMS_BUDGET, CMS_FILES, best, bestParts, clipText, score, termsOf } from "../../core/guc/source-check.ts";
-import { cairo, materialFile, type HubFile, type HubOverview } from "../../core/guc/hub.ts";
+import { cairo, materialFile, semesterOrder, type HubFile, type HubOverview } from "../../core/guc/hub.ts";
 import { TRANSCRIPT_VERSION, cmsVodId, urls } from "../../core/guc/parse.ts";
 import { AUTH_RETRY_MS, PASSWORD_RECHECK_MS, PASSWORD_SAID } from "../../core/guc/password.ts";
 import { active, cronLines } from "../../core/guc/schedule-rules.ts";
@@ -25,6 +25,8 @@ import { GucError, asGucError } from "./errors.ts";
 import { buildPlan, changeItem, planInput, type GradePlan, type ItemChange, type PlanInput } from "../../core/guc/grade-plan.ts";
 import { evalKey, fillPrompt, readFill, staffAbout, type EvalAnswers, type EvalFill, type EvalForm, type EvalKind } from "../../core/guc/evaluate.ts";
 import { listEvaluations, readEvaluation, sendEvaluation } from "./evaluate.ts";
+import { Evaluations } from "./evaluate-auto.ts";
+import { matchCourse } from "../../core/guc/match.ts";
 import { normCode } from "../../core/guc/codes.ts";
 import { GucClient, fetchFile, login, type Credentials, type Http } from "./guc-client.ts";
 import * as read from "./guc-read.ts";
@@ -36,12 +38,12 @@ import { dueParts, previousSnapshot, syncGuc, type Part } from "./guc-sync.ts";
 import { keptYears, mergeYears, type KeptYear } from "./transcript-kept.ts";
 import type { EngineHost } from "./host.ts";
 import { Jobs } from "./jobs.ts";
-import { Organizer } from "./organizer.ts";
+import { draftsLine, Organizer } from "./organizer.ts";
 import { TelegramRelay } from "./telegram.ts";
 import type { Backend } from "./db.ts";
 
 const SNAPSHOT_FIRST_MS = 3 * 60_000, SNAPSHOT_EVERY_MS = 6 * 3_600_000;
-const GUC_TABLES = ["guc_courses", "guc_schedule_slots", "guc_announcements", "guc_materials", "guc_grades", "guc_deadlines", "guc_snapshots", "guc_events", "subject_links", "guc_account", "guc_checks", "subject_drive", "guc_corrections", "guc_too_big", "guc_transcript_kept"];
+const GUC_TABLES = ["guc_courses", "guc_schedule_slots", "guc_announcements", "guc_materials", "guc_grades", "guc_deadlines", "guc_snapshots", "guc_events", "subject_links", "guc_account", "guc_checks", "subject_drive", "guc_corrections", "guc_too_big", "guc_transcript_kept", "guc_evaluations"];
 /** The GUC pulse: every 2 minutes it reads only the parts whose pace has come round (guc-sync.ts PACE): mail and
  *  course pages every few minutes, grades every 15, heavy pages rarely. Runs where the engine runs (this PC or the VPS). */
 export const GUC_SYNC_CRON = "*/2 * * * *";
@@ -87,6 +89,8 @@ export class Engine {
   readonly organizer: Organizer;
   /** Telegram: the paired chat's messages answered, cards and files sent, the notifier's channel (docs/DESKTOP.md). */
   readonly telegram: TelegramRelay;
+  /** Evaluations as they open, sent the way the person said, and the final grades behind them (evaluate-auto.ts). */
+  readonly evals: Evaluations;
 
   private constructor(owner: string, host: EngineHost, backend: Backend, db: Db, o: { http?: Http; sleep?: (ms: number) => Promise<void>; store?: FileStore; text?: TextCacheOptions; clock?: () => number }) {
     this.owner = owner; this.host = host; this.backend = backend; this.db = db; this.http = o.http; this.sleep = o.sleep; this.texts = textCache(o.text); this.clock = o.clock || Date.now;
@@ -95,6 +99,9 @@ export class Engine {
     if (host.account) this.organizer.telegram = this.telegram;
     // "Undo that" (clem.undo) also lifts the person's latest correction of what Clem synced (docs/GUC-VPS-ENGINE.md).
     this.organizer.corrections = { recent: (since) => loadCorrections(this.db, this.owner, since), undo: (id) => this.uncorrect(id) };
+    this.evals = new Evaluations({ db, owner, clock: this.clock, sleep: (ms) => this.wait(ms), log: (m) => host.log("warn", m),
+      list: () => this.withReader((c) => listEvaluations(c)), read: (kind, id) => this.withReader((c) => readEvaluation(c, kind, id)), send: (kind, id, answers, remark) => this.withReader((c) => sendEvaluation(c, kind, id, answers, remark)),
+      draft: (forms, say) => this.draftEvaluations(forms, say), choice: async () => (await this.organizer.settings()).evaluate, transcript: () => this.transcriptNow(), grade: (name) => this.finalGrade(name), voice: (key, brief, draft) => this.organizer.voice(key, brief + "\n" + draftsLine([draft])) });
     this.deviceStore = o.store || new DeviceStore(host.paths.files || (host.paths.data ? join(host.paths.data, "..", "Files") : join(tmpdir(), "clem-guc-files", owner)));
   }
 
@@ -153,7 +160,8 @@ export class Engine {
   private async switchRunner(on: boolean) {
     if (on === this.runnerOn || this.closing) return;
     this.runnerOn = on;
-    if (on) return this.startJobs();
+    if (on) { this.evals.start(); return this.startJobs(); }
+    await this.evals.stop();
     this.organizer.detach();
     await this.telegram.stop();
     await this.jobs?.stop().catch(() => {});
@@ -173,6 +181,8 @@ export class Engine {
       if (!(await this.credentials()) || await this.paused()) return;
       // A wrong password is not retried: it needs the person, and they have been told once.
       try { await this.pulse(); } catch (e) { if (!(e instanceof GucError && e.kind === "auth")) throw e; }
+      // On its own: sending a term's evaluations through GUC's errors takes minutes, and the next pulse doesn't wait.
+      finally { void this.evals.tick().catch((e) => this.host.log("warn", "[guc] evaluations: " + asGucError(e).kind)); }
     }, { retries: 0 });
     // A subject's own checks (its schedule rules): a light sync of its course.
     await this.jobs.queue("guc.check", async ({ subjectId }: { subjectId: string }) => {
@@ -452,9 +462,24 @@ export class Engine {
     return put;
   }
   // ---------- Evaluations (desktop/engine/evaluate.ts) ----------
+  private wait(ms: number) { return (this.sleep || ((n: number) => new Promise<void>((r) => setTimeout(r, n))))(ms); }
+  /** GUC's evaluation pages answer the first few requests with errors when many are sent at once or grades have just come
+   *  out: waited out and tried again, for up to about half a minute. Not what trying again can't change. */
+  private async patient<T>(run: () => Promise<T>): Promise<T> {
+    const began = Date.now();
+    for (const ms of [2_000, 5_000, 10_000]) {
+      try { return await run(); } catch (e) {
+        const g = asGucError(e);
+        if (g.kind === "auth" || g.detail === "unanswered" || g.detail === "no such evaluation" || Date.now() - began > 30_000) throw e;
+        await this.wait(ms);
+      }
+    }
+    return run();
+  }
   /** What the portal lists to evaluate; `evaluation` opens one (its questions, or that it is done). */
   async evaluations() {
-    const [list, about] = await Promise.all([this.withReader((c) => listEvaluations(c)), this.staffAbout()]);
+    const listed = async () => { const l = await this.withReader((c) => listEvaluations(c)); if (!l.missed.length) return l; await this.wait(3_000); return this.withReader((c) => listEvaluations(c)); };
+    const [list, about] = await Promise.all([listed(), this.staffAbout()]);
     return { ...list, items: list.items.map((i) => { const what = i.kind === "staff" ? about(i.name) : undefined; return what ? { ...i, about: what } : i; }) };
   }
   /** What a member of staff teaches the student; nothing when the portal's schedule doesn't answer soon. */
@@ -468,7 +493,7 @@ export class Engine {
     try { return await Promise.race([people, new Promise<() => undefined>((done) => { timer = setTimeout(() => done(() => undefined), 12_000); })]); } finally { clearTimeout(timer); }
   }
   async evaluation(kind: EvalKind, id: string) {
-    const form = await this.withReader((c) => readEvaluation(c, kind, id));
+    const form = await this.patient(() => this.withReader((c) => readEvaluation(c, kind, id)));
     this.evalForms.set(evalKey(form), form);
     return form;
   }
@@ -479,17 +504,35 @@ export class Engine {
     const forms: EvalForm[] = [];
     for (const k of keys) { const at = k.indexOf(":"), f = this.evalForms.get(k) || await this.evaluation(k.slice(0, at) as EvalKind, k.slice(at + 1)); if (!f.done) forms.push(f); }
     if (!forms.length) return {};
+    return this.draftEvaluations(forms, say);
+  }
+  private async draftEvaluations(forms: EvalForm[], say: string): Promise<Record<string, EvalFill>> {
+    if (!this.host.complete) throw Error("Connect an AI in Settings first.");
     const [{ attendance }, about] = await Promise.all([this.term(), this.staffAbout()]);
     const { system, user } = fillPrompt(forms.map((f) => (f.kind === "staff" ? { ...f, about: about(f.name) } : f)), say, attendance.filter((a) => a.total).map((a) => `${a.code || a.course}: ${a.total - a.absent} of ${a.total} sessions attended`).join("\n"));
     const out = readFill(await this.organizer.complete(system, user, "side") || "{}", forms);
     if (!Object.keys(out).length) throw Error("The AI's answer couldn't be read. Try again.");
     return out;
   }
-  /** Sends one evaluation, at the student's press of Send only. */
+  /** Sends one evaluation, at the student's press of Send. */
   async sendEvaluation(kind: EvalKind, id: string, answers: EvalAnswers, remark?: string) {
-    const out = await this.withReader((c) => sendEvaluation(c, kind, id, answers, remark));
-    this.evalForms.delete(evalKey({ kind, id }));
+    const key = evalKey({ kind, id }), out = await this.patient(() => this.withReader((c) => sendEvaluation(c, kind, id, answers, remark)));
+    // Its final grade is looked for as for the ones Clem sends.
+    const name = this.evalForms.get(key)?.name;
+    if (name) await this.evals.markSent({ kind, id, name }, true);
+    this.evalForms.delete(key);
     return out;
+  }
+  /** The final grade the transcript has for the course an evaluation names, this term's only. `told`: a sync saw it
+   *  appear, so it is told as a new grade already. */
+  private async finalGrade(name: string): Promise<{ mark: string; told: boolean } | undefined> {
+    const active = (await this.courses()).filter((c) => c.active), term = Math.max(...active.map((c) => semesterOrder(c.season)));
+    const rows = (await this.grades()).filter((g) => semesterOrder(g.semester) === term && (g.letter || g.numeric !== null));
+    const m = matchCourse({ name }, rows.map((g) => ({ key: g.id, code: g.code, name: g.name, g })));
+    if (!m.sure) return undefined;
+    const g = m.best!.item.g;
+    const [event] = await this.db.query("select 1 from guc_events where owner_id = $1 and starts_with(event_key, $2) limit 1", [this.owner, `grade:${g.id}:`]);
+    return { mark: [g.letter, g.numeric].filter((x) => x !== "" && x !== null).join(", "), told: !!event };
   }
   /** Reads the transcript again now, whatever its turn (the evaluations were just sent); true when it is open. The pulses
    *  go on from here: the rest of its years, or this one again when GUC asks to wait. */
@@ -945,11 +988,12 @@ export class Engine {
     if (this.firstSnapshot) clearTimeout(this.firstSnapshot);
     if (this.rechecking) clearInterval(this.rechecking);
     await this.catchUp;
+    await this.evals.stop();
     await this.organizer.close()?.catch(() => {});
     await this.telegram.stop();
     for (const { timer } of this.settling.values()) clearTimeout(timer);
     this.settling.clear();
-    await Promise.allSettled([this.running, this.light, ...this.checks.values()]);
+    await Promise.allSettled([this.evals.busy, this.running, this.light, ...this.checks.values()]);
     await this.jobs?.stop().catch(() => {});
     await this.dropTemp();
     await this.snapshotting;

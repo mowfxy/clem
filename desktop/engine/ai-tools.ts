@@ -46,7 +46,7 @@ const READS = new Set<GucAction>(["guc.schedule", "guc.deadlines", "guc.announce
  *  slow request (a file or a message read from GUC now) may take, half that for the rest; the turn never hangs on GUC.
  *  `remoteRead`: the VPS's answer to a read; past it, the read is answered from this PC's copy, saying so. */
 export const GUC_TOOL_LIMITS = { fresh: 20_000, resync: 60_000, tool: 120_000, remoteRead: 45_000 };
-const SLOW: GucAction[] = ["guc.read", "guc.grading", "guc.save", "guc.resync", "guc.reread", "guc.rebuild"];
+const SLOW: GucAction[] = ["guc.read", "guc.grading", "guc.save", "guc.resync", "guc.reread", "guc.rebuild", "guc.evaluate"];
 class TimedOut extends Error { constructor() { super("timed out"); this.name = "TimedOut"; } }
 /** `p`, or TimedOut after `ms` (p keeps running: a sync still finishes and is kept). */
 export function within<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -189,6 +189,21 @@ async function act(ctx: GucToolContext, action: GucAction, a: Record<string, any
       return `${r.already ? "Already saved" : "Saved"} ${r.name} to their files${r.subjectId ? " (under its subject)" : ""}${r.drive ? `, and uploaded it to Google Drive → ${r.drive.folder}` : ""}. Say so in one short sentence.`;
     }
     case "guc.settings": return settings(ctx, a, a.everywhere ? "all" : await need());
+    case "guc.evaluate": {
+      const how = { ...(a.rating ? { rating: a.rating } : {}), ...(a.say ? { say: a.say } : {}), ...(a.only ? { only: a.only } : {}) }, said: string[] = [];
+      if (a.always && !a.rating && !a.say) return { error: '"always":true needs "rating" and/or "say": how to fill each one that opens. Ask them.' };
+      if (a.always !== undefined) {
+        await e.organizer.setSettings({ evaluate: a.always ? how : null });
+        said.push(a.always ? "Saved: from now on Clem fills and sends each evaluation that way as it opens, tells them, and reads the transcript for the grade." : "Saved: Clem asks them again before filling in an evaluation.");
+      }
+      const act = a.items?.length || a.all;
+      if (act && !a.rating && !a.say) return { error: 'Say how to fill them: "rating" and/or "say". Ask the person when they didn\'t say.' };
+      if (act || a.always === undefined) said.push(await e.evals.run(a));
+      const c = (await e.organizer.settings()).evaluate;
+      if (!act && a.always === undefined) said.push(c ? `New ones are filled by themselves as they open: ${[c.rating && `"${c.rating}"`, c.say && JSON.stringify(c.say)].filter(Boolean).join(", ")}${c.only ? ` (${c.only} only)` : ""}.` : "For new ones they are asked each time.");
+      ctx.changed?.();
+      return said.join("\n");
+    }
     case "guc.correct": return correctItem(ctx, a, course, now);
     case "guc.learn": {
       const rule = toRule(a.rule);

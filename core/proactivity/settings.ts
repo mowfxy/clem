@@ -2,6 +2,7 @@
 // What is worth telling is Clem's judgement, not a switch per kind of news (user, 2026-11-12). Kept in the engine (organizer_settings) so a VPS host reads the same thing.
 // Times are Cairo wall-clock times.
 import { z } from "zod";
+import { EVAL_RATINGS } from "../guc/evaluate.ts";
 import { cairo } from "../guc/hub.ts";
 
 export const LEVELS = ["quiet", "balanced", "proactive"] as const;
@@ -22,6 +23,7 @@ export const studyPrefs = z.object({
   gap: z.number().int().min(0).max(120),
 });
 export type StudyPrefs = z.infer<typeof studyPrefs>;
+const evalChoice = z.object({ rating: z.enum(EVAL_RATINGS).optional(), say: z.string().max(1000).optional(), only: z.enum(["course", "staff"]).optional() });
 export const proSettings = z.object({
   level: z.enum(LEVELS),
   quiet: z.object({ on: z.boolean(), from: hm, to: hm }),
@@ -29,6 +31,8 @@ export const proSettings = z.object({
   /** Hours before a deadline that it is reminded (default 48 and 3). */
   deadlineHours: z.array(z.number().int().min(1).max(168)).min(1).max(4),
   study: studyPrefs,
+  /** How the person wants every GUC evaluation filled as it opens (desktop/engine/evaluate-auto.ts); none: they are asked. */
+  evaluate: evalChoice.optional(),
 });
 export type ProSettings = z.infer<typeof proSettings>;
 /** A change from Settings: any part, merged into what is saved. */
@@ -38,6 +42,8 @@ export const proPatch = z.object({
   jobs: z.partialRecord(z.enum(JOB_KINDS), job.partial()).optional(),
   deadlineHours: proSettings.shape.deadlineHours.optional(),
   study: studyPrefs.partial().optional(),
+  /** null: ask them each time again. */
+  evaluate: evalChoice.nullable().optional(),
 });
 export type ProPatch = z.infer<typeof proPatch>;
 
@@ -55,7 +61,7 @@ export const DEFAULT_PRO: ProSettings = {
  *  channels per kind of news (`events`); they are dropped. */
 export function readPro(saved: unknown): ProSettings {
   const s = (saved && typeof saved === "object" ? saved : {}) as Partial<ProSettings>;
-  const merged = mergePro(DEFAULT_PRO, { level: s.level, quiet: s.quiet, jobs: s.jobs, deadlineHours: s.deadlineHours, study: s.study } as ProPatch);
+  const merged = mergePro(DEFAULT_PRO, { level: s.level, quiet: s.quiet, jobs: s.jobs, deadlineHours: s.deadlineHours, study: s.study, evaluate: evalChoice.safeParse(s.evaluate).data } as ProPatch);
   const ok = proSettings.safeParse(merged);
   return ok.success ? ok.data : structuredClone(DEFAULT_PRO);
 }
@@ -63,6 +69,7 @@ export function mergePro(cur: ProSettings, patch: ProPatch): ProSettings {
   const jobs = { ...cur.jobs };
   for (const [k, v] of Object.entries(patch.jobs || {})) if (v && k in jobs) jobs[k as JobKind] = { ...jobs[k as JobKind], ...v };
   return { level: patch.level || cur.level, quiet: { ...cur.quiet, ...(patch.quiet || {}) }, jobs, deadlineHours: patch.deadlineHours ? [...new Set(patch.deadlineHours)].sort((a, b) => b - a) : cur.deadlineHours,
+    ...(patch.evaluate === null || !(patch.evaluate || cur.evaluate) ? {} : { evaluate: patch.evaluate || cur.evaluate }),
     study: { ...cur.study, ...(patch.study || {}), ...(patch.study?.days ? { days: [...new Set(patch.study.days)].sort((a, b) => a - b) } : {}) } };
 }
 

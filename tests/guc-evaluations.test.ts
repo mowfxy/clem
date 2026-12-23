@@ -167,7 +167,7 @@ test("an evaluation is posted once: not again when it is done, not when the answ
     ev.state.drop = true;
     const before = presses();
     await assert.rejects(engine.sendEvaluation("course", "501", a), /didn't record/);
-    assert.equal(presses() - before, 3, "opened, posted once, asked again");
+    assert.equal(presses() - before, 12, "each of the four tries: opened, posted once, and tried again only when GUC, asked, still had it open");
     ev.state.drop = false; ev.state.lose = true;
     assert.equal(await engine.sendEvaluation("course", "501", a), "sent", "GUC has it though its answer was lost");
     ev.state.lose = false;
