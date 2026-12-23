@@ -184,7 +184,7 @@ export const site = (): Record<string, FakePage> => ({
  *  answer is an error. */
 export function fakeEvaluations(o: { open?: FakePage; drop?: boolean; lose?: boolean } = {}) {
   const P = "ctl00$ctl00$ContentPlaceHolderright$ContentPlaceHoldercontent$", I = "ContentPlaceHolderright_ContentPlaceHoldercontent_";
-  const names = { course: [["501", "Mathematics III"], ["502", "Electrical Circuits I"]], staff: [["9001", "Dr. Mona Said"]] };
+  const names = { course: [["501", "Mathematics III"], ["502", "Electrical Circuits I"]], staff: [["9001", "Dr. Galal Example"], ["9002", "Nader Fekry"], ["9002", "Nader Fekry"]] };
   const said = { course: ["The course was well organised.", "The pace was too fast."], staff: ["Explains clearly."] };
   const done = new Set<string>(), posts: { key: string; form: Record<string, string> }[] = [], state = { ...o };
   const page = (kind: "course" | "staff"): FakePage => (r) => {

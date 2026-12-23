@@ -39,7 +39,7 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
   };
   useEffect(() => { if (open) void load(); }, [open]);
 
-  if (!open) return <div className="ev-start"><button type="button" className="lib-btn" onClick={() => setOpen(true)}>Evaluate your courses</button></div>;
+  if (!open) return <div className="ev-start"><button type="button" className="lib-btn" onClick={() => setOpen(true)}>Evaluate your courses and staff</button></div>;
   const list = rows || [], reading = list.filter((r) => !r.form && !r.error).length;
   const todo = list.filter((r): r is Row & { form: EvalForm } => !!r.form && !r.form.done), done = list.filter((r) => r.form?.done).length;
   const ready = todo.filter((r) => !unanswered(r.form, fills[evalKey(r)]?.answers).length);
@@ -62,13 +62,13 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
     } catch (err) { if (live.current) setNote({ text: said(err), error: true }); }
     finally { if (live.current) setBusy(""); }
   };
-  const transcript = async () => {
+  const transcript = async (left = 0) => {
     setBusy("transcript");
     const opened = await gucAsk<boolean>({ action: "gucTranscriptNow" }).catch(() => false);
     void gucCache.revalidateAll();
     if (!live.current) return;
     setBusy("");
-    if (!opened) setNote({ text: "GUC hasn't opened your transcript yet. Clem keeps checking." });
+    setNote({ text: !opened ? "GUC hasn't opened your transcript yet. Clem keeps checking." : left ? `Your transcript is open. ${left} still to do.` : "All sent. Your transcript is open." });
   };
   const send = async (these: (Row & { form: EvalForm })[]) => {
     if (busy || !these.length) return;
@@ -90,7 +90,8 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
     }
     setBusy("");
     if (sent < these.length) setNote({ text: sent ? `${sent} sent, ${these.length - sent} not.` : stopped, error: true });
-    else if (closed) await transcript();
+    // GUC holds the transcript for the courses, and shows it at most once a minute: no use asking before they are in.
+    else if (closed && !todo.some((r) => r.kind === "course" && !these.some((t) => evalKey(t) === evalKey(r)))) await transcript(todo.length - sent);
     else setNote({ text: sent === 1 ? "Sent." : `All ${sent} sent.` });
   };
 
@@ -105,7 +106,7 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
     {todo.length > 0 && !reading && <div className="ev-fill">
       {ratings.length > 1 && <div className="gh-seg" role="group" aria-label="Rate everything">{ratings.map((l, i) => <button key={l + i} type="button" disabled={!!busy} aria-pressed={i === rated} onClick={() => rate(i)}>{l}</button>)}</div>}
       <form className={`gp-ask ${busy === "ai" ? "busy" : ""}`} onSubmit={ask}>
-        <input value={say} onChange={(e) => setSay(e.target.value)} maxLength={4000} disabled={!!busy} placeholder="Or say how it went: “Math was great, the labs felt rushed”" aria-label="Tell Clem how your courses went" />
+        <input value={say} onChange={(e) => setSay(e.target.value)} maxLength={4000} disabled={!!busy} placeholder="Or say how it went: “Math was great, its TA was hard to follow”" aria-label="Tell Clem how your courses went" />
         <button type="submit" className="ev-ai" disabled={!!busy}>{busy === "ai" ? <><span className="gp-spin" aria-hidden="true" />Filling…</> : "Fill with AI"}</button>
       </form>
       {about && rated >= 0 && <p className="gc-note">The questions about you, like attendance and study time, start in the middle. Open a course to change them.</p>}
@@ -116,7 +117,7 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
       const state = r.sending ? "Sending…" : r.error ? "Didn't work" : !form ? "Reading…" : form.done ? "Done" : !left ? "Ready" : left === form.questions.length ? "Not filled in" : `${left} left`;
       return <li key={key}>
         <button type="button" className="ev-row" aria-expanded={on} disabled={!r.error && (!form || form.done)} onClick={() => (r.error && !form ? void read(r) : setShown(on ? "" : key))}>
-          <span className="ev-name">{r.name}<small>{r.error || (fill?.remark && !form?.done ? `“${fill.remark}”` : r.kind === "course" ? "Course" : "Staff")}</small></span>
+          <span className="ev-name">{r.name}<small>{r.error || [r.kind === "course" ? "Course" : r.about || "Staff", ...(fill?.remark && !form?.done ? [`“${fill.remark}”`] : [])].join(" · ")}</small></span>
           <span className={`ev-state ${form?.done ? "is-done" : !left && form ? "is-ready" : r.error ? "is-error" : ""}`}>{form?.done && <Icon name="check" size={13} />}{state}</span>
         </button>
         {on && <div className="ev-form">
@@ -136,6 +137,6 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
       <button type="button" className="lib-btn strong" disabled={!!busy || !ready.length || reading > 0} onClick={() => void send(ready)}>{busy === "send" ? "Sending…" : ready.length === 1 ? "Send 1 evaluation" : `Send ${ready.length || ""} evaluations`.replace("  ", " ")}</button>
       <p className="gc-note">GUC doesn't let you change them after.</p>
     </div>}
-    {closed && !!list.length && !todo.length && !reading && !busy && <div className="ev-send"><button type="button" className="lib-btn" onClick={() => void transcript()}>Open my transcript</button></div>}
+    {closed && !!list.length && !todo.some((r) => r.kind === "course") && !reading && !busy && <div className="ev-send"><button type="button" className="lib-btn" onClick={() => void transcript(todo.length)}>Open my transcript</button></div>}
   </section>;
 }

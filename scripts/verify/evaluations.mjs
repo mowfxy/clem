@@ -23,7 +23,7 @@ try {
   for (const theme of ["dark", "light"]) {
     const ev = fakeEvaluations(), gate = { closed: false };
     const guc = fakeGuc({ ...site(), ...ev.pages, [urls.transcript]: (r) => (gate.closed ? ev.pages[urls.transcript](r) : fixture("transcript").replace("</form>", '<span id="x_cmGpaLbl">2.08</span></form>')) });
-    const ai = async (r) => (/evaluations as a draft/.test(r.system) ? JSON.stringify({ items: [{ item: 1, answers: [1, 5, 4, 3, 3], remark: "The lectures were clear and well paced." }, { item: 2, answers: [3, 2, 3, 3, 4] }, { item: 3, answers: [2] }] }) : "{}");
+    const ai = async (r) => (/evaluations as a draft/.test(r.system) ? JSON.stringify({ items: [{ item: 1, answers: [1, 5, 4, 3, 3], remark: "The lectures were clear and well paced." }, { item: 2, answers: [3, 2, 3, 3, 4] }, { item: 3, answers: [2] }, { item: 4, answers: [2] }] }) : "{}");
     const engine = await Engine.open(OWNER, { ...host(), complete: ai }, { http: guc.http, sleep: noWait, memory: true, jobs: false });
     await engine.connect("student.name", "secret");
     for (let i = 0; i < 3; i++) await engine.sync();
@@ -74,7 +74,7 @@ try {
     check(/2\.08/.test(await page.locator(".gt-total").first().innerText()), `${theme}: the GPA stays while GUC holds the transcript`);
     check(await page.locator(".gt-total.is-if").count() === 1, `${theme}: the new GPA with the ifs shows: ${(await page.locator(".gt-totals").innerText()).replace(/\s+/g, " ")}`);
     check(await page.locator(".gt-sem").count() >= 3, `${theme}: the earlier semesters stay (${await page.locator(".gt-sem").count()})`);
-    check(await row.count() === 3 && await page.locator(".ev-send .strong").isDisabled(), `${theme}: three to do, nothing to send yet`);
+    check(await row.count() === 4 && await page.locator(".ev-send .strong").isDisabled(), `${theme}: two courses, a doctor and a TA to do, nothing to send yet`);
     await page.screenshot({ path: join(out, `closed-${theme}.png`), fullPage: true });
     await page.locator(".ev .gh-seg button", { hasText: /^Agree$/ }).click();
     check((await states()).every((s) => s === "Ready"), `${theme}: one rating fills everything`);
@@ -88,9 +88,18 @@ try {
     await page.screenshot({ path: join(out, `filled-${theme}.png`), fullPage: true });
     await page.locator(".ev-form fieldset").first().locator("label").nth(2).click();
     if (theme === "light") { await page.setViewportSize({ width: 560, height: 900 }); await page.waitForTimeout(250); check(await page.evaluate(() => document.querySelector(".ev").scrollWidth <= document.querySelector(".ev").clientWidth + 1), "narrow: nothing runs out of the section"); await page.screenshot({ path: join(out, "narrow.png"), fullPage: true }); await page.setViewportSize({ width: 1360, height: 900 }); }
+    // The courses first, one by one: GUC opens the transcript, and the staff stay in front of the student.
+    const one = page.locator(".ev-form .lib-btn");
+    await one.click();
+    await page.waitForFunction(() => document.querySelectorAll(".ev-state.is-done").length === 1);
+    await row.nth(1).click(); await one.click();
+    await page.getByText("Your transcript is open. 2 still to do.").waitFor({ timeout: 20000 });
+    check(await page.evaluate(() => !!(document.querySelector(".ev").compareDocumentPosition(document.querySelector(".gt-sem")) & 4)), `${theme}: with the transcript open, the staff left stay where they were`);
+    check((await states()).join() === "Done,Done,Ready,Ready", `${theme}: the doctor and the TA are still filled in`);
+    await page.screenshot({ path: join(out, `staff-${theme}.png`), fullPage: true });
     await page.locator(".ev-send .strong").click();
     await page.waitForFunction(() => !document.querySelector(".ev-send"), null, { timeout: 20000 });
-    check(ev.posts.length === 3 && Object.entries(ev.posts[0].form).find(([k]) => k.endsWith("ctl00$grade"))[1] === "3", `${theme}: all three sent, with the answer changed by hand`);
+    check(ev.posts.length === 4 && Object.entries(ev.posts[0].form).find(([k]) => k.endsWith("ctl00$grade"))[1] === "3", `${theme}: all four sent, with the answer changed by hand`);
     await page.waitForTimeout(500);
     check(!(await engine.term()).evaluate && !/keeps your transcript closed/.test(await page.locator(".gt").innerText()), `${theme}: the transcript is open again`);
     await page.screenshot({ path: join(out, `sent-${theme}.png`), fullPage: true });

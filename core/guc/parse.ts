@@ -615,7 +615,7 @@ export function parseEvaluationList(html: string, kind: EvalKind): { field: stri
   const $ = cheerio.load(html), select = $(`select[name$="${kind === "course" ? "crsIdLst" : "stfIdLst"}"]`).first(), field = select.attr("name");
   if (!field) return undefined;
   const items = select.find("option").toArray().map((o) => ({ kind, id: ($(o).attr("value") || "").trim(), name: oneLine($(o).text()) }))
-    .filter((o) => o.id && !/^(0|-1)$/.test(o.id) && !/^(choose|select)\b|^-+$/i.test(o.name));
+    .filter((o, i, all) => o.id && !/^(0|-1)$/.test(o.id) && !/^(choose|select)\b|^-+$/i.test(o.name) && all.findIndex((x) => x.id === o.id) === i);
   return { field, items };
 }
 

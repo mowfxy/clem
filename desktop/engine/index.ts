@@ -23,7 +23,7 @@ import type { GucErrorKind, GucProgress, GucStatus, GucSyncStats } from "../../c
 import { migrate, openPglite, openPgliteRepairing, snapshotPglite, type Db } from "./db.ts";
 import { GucError, asGucError } from "./errors.ts";
 import { buildPlan, changeItem, planInput, type GradePlan, type ItemChange, type PlanInput } from "../../core/guc/grade-plan.ts";
-import { evalKey, fillPrompt, readFill, type EvalAnswers, type EvalFill, type EvalForm, type EvalKind } from "../../core/guc/evaluate.ts";
+import { evalKey, fillPrompt, readFill, staffAbout, type EvalAnswers, type EvalFill, type EvalForm, type EvalKind } from "../../core/guc/evaluate.ts";
 import { listEvaluations, readEvaluation, sendEvaluation } from "./evaluate.ts";
 import { normCode } from "../../core/guc/codes.ts";
 import { GucClient, fetchFile, login, type Credentials, type Http } from "./guc-client.ts";
@@ -450,7 +450,20 @@ export class Engine {
   }
   // ---------- Evaluations (desktop/engine/evaluate.ts) ----------
   /** What the portal lists to evaluate; `evaluation` opens one (its questions, or that it is done). */
-  evaluations() { return this.withReader((c) => listEvaluations(c)); }
+  async evaluations() {
+    const [list, about] = await Promise.all([this.withReader((c) => listEvaluations(c)), this.staffAbout()]);
+    return { ...list, items: list.items.map((i) => { const what = i.kind === "staff" ? about(i.name) : undefined; return what ? { ...i, about: what } : i; }) };
+  }
+  /** What a member of staff teaches the student; nothing when the portal's schedule doesn't answer soon. */
+  private async staffAbout(): Promise<(name: string) => string | undefined> {
+    const people = (async () => {
+      const courses = (await this.courses()).filter((c) => c.active), [week, term] = await Promise.all([read.schedule(this.db, this.owner, cairo(this.clock()).ymd), this.term()]);
+      const got = await this.people.teaching({ courses: courses.map(({ key, code }) => ({ key, code })), slots: week.slots, coursework: term.coursework });
+      return (name: string) => staffAbout(name, got.people, (key) => courses.find((c) => c.key === key)?.name || "");
+    })().catch(() => () => undefined);
+    let timer: NodeJS.Timeout | undefined;
+    try { return await Promise.race([people, new Promise<() => undefined>((done) => { timer = setTimeout(() => done(() => undefined), 12_000); })]); } finally { clearTimeout(timer); }
+  }
   async evaluation(kind: EvalKind, id: string) {
     const form = await this.withReader((c) => readEvaluation(c, kind, id));
     this.evalForms.set(evalKey(form), form);
@@ -463,8 +476,8 @@ export class Engine {
     const forms: EvalForm[] = [];
     for (const k of keys) { const at = k.indexOf(":"), f = this.evalForms.get(k) || await this.evaluation(k.slice(0, at) as EvalKind, k.slice(at + 1)); if (!f.done) forms.push(f); }
     if (!forms.length) return {};
-    const { attendance } = await this.term();
-    const { system, user } = fillPrompt(forms, say, attendance.filter((a) => a.total).map((a) => `${a.code || a.course}: ${a.total - a.absent} of ${a.total} sessions attended`).join("\n"));
+    const [{ attendance }, about] = await Promise.all([this.term(), this.staffAbout()]);
+    const { system, user } = fillPrompt(forms.map((f) => (f.kind === "staff" ? { ...f, about: about(f.name) } : f)), say, attendance.filter((a) => a.total).map((a) => `${a.code || a.course}: ${a.total - a.absent} of ${a.total} sessions attended`).join("\n"));
     const out = readFill(await this.organizer.complete(system, user, "side") || "{}", forms);
     if (!Object.keys(out).length) throw Error("The AI's answer couldn't be read. Try again.");
     return out;

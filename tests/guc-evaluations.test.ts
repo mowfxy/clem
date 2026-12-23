@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cumulativeGpa, gpaWithIfs, standingOf } from "../core/guc/gpa.ts";
-import { fillPrompt, fillRating, readFill, unanswered, type EvalForm } from "../core/guc/evaluate.ts";
+import { fillPrompt, fillRating, readFill, staffAbout, unanswered, type EvalForm } from "../core/guc/evaluate.ts";
+import { STAFF_URL } from "../core/guc/people.ts";
 import { evaluationsNeeded, urls } from "../core/guc/parse.ts";
 import { Engine } from "../desktop/engine/index.ts";
 import { callPath } from "../desktop/engine/vps/rpc.ts";
@@ -16,11 +17,11 @@ const news = async (e: Engine) => (await e.db.query("select 1 from guc_events wh
 async function opened(owner: string, o: Parameters<typeof fakeEvaluations>[0] = {}, complete?: (r: { system: string; user: string }) => Promise<string>, username = "student.name") {
   const ev = fakeEvaluations(o), gate = { closed: false };
   const transcript: FakePage = (r) => (gate.closed ? (ev.pages[urls.transcript] as (r: any) => string)(r) : fixture("transcript"));
-  const guc = fakeGuc({ ...site(), ...ev.pages, [urls.transcript]: transcript });
+  const pages: Record<string, FakePage> = { ...site(), ...ev.pages, [urls.transcript]: transcript }, guc = fakeGuc(pages);
   const engine = await Engine.open(owner, { ...host(), ...(complete ? { complete } : {}) }, { http: guc.http, sleep: noWait, memory: true, jobs: false, clock: FIXED });
   await engine.connect(username, "secret");
   for (let i = 0; i < 4; i++) await engine.sync();
-  return { engine, ev, guc, gate };
+  return { engine, ev, guc, gate, pages };
 }
 const lose = async (e: Engine, kept = true) => {
   await e.db.query("update guc_snapshots set data = jsonb_set(data, '{grades}', '[]')");
@@ -102,7 +103,7 @@ test("the evaluations are listed and read; one rating fills the statements and l
   const { engine } = await opened("ev-read");
   try {
     const list = await engine.evaluations();
-    assert.deepEqual(list, { items: [{ kind: "course", id: "501", name: "Mathematics III" }, { kind: "course", id: "502", name: "Electrical Circuits I" }, { kind: "staff", id: "9001", name: "Dr. Mona Said" }], missed: [] });
+    assert.deepEqual(list, { items: [{ kind: "course", id: "501", name: "Mathematics III" }, { kind: "course", id: "502", name: "Electrical Circuits I" }, { kind: "staff", id: "9001", name: "Dr. Galal Example" }, { kind: "staff", id: "9002", name: "Nader Fekry" }], missed: [] });
     const f = await engine.evaluation("course", "501");
     assert.equal(f.done, false); assert.equal(f.remark, true);
     assert.deepEqual(f.questions.map((q) => [q.kind, q.text]), [["agree", "The course was well organised."], ["agree", "The pace was too fast."], ["scale", "How often did you attend?"], ["scale", "How much did you study?"], ["scale", "How was the amount of work?"]]);
@@ -164,7 +165,7 @@ test("the AI drafts every open evaluation from what the student said; what it ge
   try {
     const out = await engine.fillEvaluations(["course:501", "course:502", "staff:9001"], "Math was great");
     assert.match(asked.user, /The student said: "Math was great"/);
-    assert.match(asked.user, /3\. Staff: Dr\. Mona Said \(questions B\)/);
+    assert.match(asked.user, /3\. Staff: Dr\. Galal Example \(questions B\)/);
     assert.equal(asked.user.split("The pace was too fast.").length, 2, "the courses' questions are written once");
     assert.match(asked.user, /sessions attended/);
     const f = await engine.evaluation("course", "501"), g = await engine.evaluation("course", "502");
@@ -177,4 +178,29 @@ test("the AI drafts every open evaluation from what the student said; what it ge
   const form: EvalForm = { kind: "staff", id: "1", name: "A", done: false, remark: false, questions: [] };
   assert.deepEqual(readFill('{"items":[{"item":1,"answers":[],"remark":"x"}]}', [form]), { "staff:1": { answers: {} } });
   assert.match(fillPrompt([form], "").user, /\(nothing\)/);
+});
+
+test("doctors and TAs are listed once each with what they teach, rated by the AI as such, and sent like a course", async () => {
+  let asked = "";
+  const { engine, ev, pages } = await opened("ev-staff", {}, async (r) => { if (!/evaluations as a draft/.test(r.system)) return "{}"; asked = r.user; return '{"items":[{"item":1,"answers":[1]},{"item":2,"answers":[5],"remark":"Hard to follow."}]}'; });
+  try {
+    const course = (await engine.courses()).find((c) => c.active)!;
+    const slot = (id: string, staff: string, group: string) => `<div class="slot" data-course-id="20" data-staff-id="${id}"><dl><dt>Group</dt><dd>${group}</dd><dt>Location</dt><dd>X1</dd><dt>Staff</dt><dd>${staff}</dd></dl></div>`;
+    pages[STAFF_URL] = (r) => r.method === "POST" ? `<table id="ContentPlaceHolderright_ContentPlaceHoldercontent_schedule"><tr><th></th><th>1st</th></tr><tr><th>Sunday</th><td>${slot("1", "Galal Example", "L1")}${slot("2", "Nader  Fekry", "T1")}</td></tr></table>` : `<form></form><script>var courses = [{ 'id': '20', 'value': '${course.code}: ${course.name}' }];</script>`;
+    const staff = (await engine.evaluations()).items.filter((i) => i.kind === "staff");
+    assert.deepEqual(staff.map((i) => [i.name, i.about]), [["Dr. Galal Example", `Lecturer, ${course.name}`], ["Nader Fekry", `TA, ${course.name}`]]);
+    const out = await engine.fillEvaluations(staff.map((i) => "staff:" + i.id), "the TA was hard to follow");
+    assert.ok(asked.includes(`2. Staff: Nader Fekry [TA, ${course.name}]`));
+    for (const i of staff) {
+      const f = await engine.evaluation("staff", i.id), fill = out["staff:" + i.id];
+      assert.deepEqual(f.questions.map((q) => [q.kind, q.text]), [["agree", "Explains clearly."]], "staff have no questions about the student");
+      assert.equal(await engine.sendEvaluation("staff", i.id, fill.answers, fill.remark), "sent");
+      assert.equal((await engine.evaluation("staff", i.id)).done, true);
+    }
+    assert.deepEqual(ev.posts.map((p) => [p.key, Object.entries(p.form).find(([k]) => k.endsWith("$grade"))![1]]), [["staff:9001", "1"], ["staff:9002", "5"]]);
+    assert.equal(Object.entries(ev.posts[1].form).find(([k]) => k.endsWith("rmrk"))![1], "Hard to follow.");
+  } finally { await engine.close(); }
+  const p = (name: string, role: string, courseKey: string, yours: boolean) => ({ name, role, courseKey, yours });
+  assert.equal(staffAbout("Dr. A B", [p("A B", "TA", "x", false), p("A B", "Lecturer", "y", true)], (k) => k), "Lecturer, y", "the student's own class comes first");
+  assert.equal(staffAbout("A C", [p("A B", "TA", "x", true)], (k) => k), undefined);
 });
