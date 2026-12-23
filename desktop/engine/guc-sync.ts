@@ -4,7 +4,7 @@ import { announcementEdits, bareText, diffSnapshots, newCourses, type Announceme
 import { courseDeadlines, DEADLINE_VERSION, fileUpdate } from "../../core/guc/deadlines.ts";
 import { applyReader, courseTexts, fileText, isSeatingFile, mailTexts, readerPrompt, type CourseText } from "../../core/guc/deadline-ai.ts";
 import { DONE_DAYS, endsAt, materialFile, weekLabel } from "../../core/guc/hub.ts";
-import { applyCorrections, rulesFor, rulesText, textAllowed } from "../../core/guc/corrections.ts";
+import { applyCorrections, rulesFor, rulesText, settledText, textAllowed } from "../../core/guc/corrections.ts";
 import { loadCorrections } from "./corrections.ts";
 import { extractText } from "./file-text.ts";
 import { mailAbout } from "../../core/guc/mail-about.ts";
@@ -407,7 +407,7 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
       const sig = stableId(unread.map((t) => t.id).sort().join("|")), was = fails[course.key]?.texts === sig ? fails[course.key] : undefined, tries = was?.n ?? 0;
       ok = !o.reader;
       if (o.reader && (tries < READER_TRIES || at - (was?.at ?? 0) >= READER_WAIT)) {
-        const input = { course, slots: next.slots, texts: unread, tracked, now: at, exams: (next.exams || []).filter((e) => sameCode(e.code, course.code)), rules: rulesText(rules), firstRead };
+        const input = { course, slots: next.slots, texts: unread, tracked, now: at, exams: (next.exams || []).filter((e) => sameCode(e.code, course.code)), rules: [...rulesText(rules), ...settledText(fixes, course.key, at)], firstRead };
         let ai: GucDeadline[] | null = null;
         try { const raw = await within(o.reader(readerPrompt(input)), o.readerMs ?? READER_MS); ai = raw == null ? null : applyReader(parseModelJson(raw), input); } catch { ai = null; }
         if (!ai) { fails[course.key] = { texts: sig, n: tries + 1, at }; warnings.push(course.code + ": deadline reader didn't answer"); }

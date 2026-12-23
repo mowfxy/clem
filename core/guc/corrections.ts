@@ -2,12 +2,13 @@
 // edited, marked done or annotated, and what it taught becomes a rule the deadline reader is given and the code
 // enforces. Each one is keyed to a stable identity of what it corrects: the item's id, the fingerprint of what it is
 // (its course and "quiz|2", or its normalized title), and the message it was read from. So the next sync, a re-read or
-// a new reader finds it again and the correction holds; a NEW message about the same item is news and shows. Pure: the
+// a new reader finds it again and the correction holds. A NEW message about the same item is news and shows, unless it
+// only repeats, for the same time, what the person removed or finished: that stays removed or done. Pure: the
 // engine stores them (desktop/engine/corrections.ts) and applies them at sync time (guc-sync.ts) and read time
 // (guc-read.ts).
 import { itemKey, type CourseText } from "./deadline-ai.ts";
 import { nameOnly } from "./deadlines.ts";
-import { DONE_DAYS, endsAt } from "./hub.ts";
+import { cairo, DONE_DAYS, endsAt } from "./hub.ts";
 import type { GucDeadline } from "./types.ts";
 
 /** hide: gone from Coming up · edit: its title, date, time or place changed · done: shown as done · note: a note added
@@ -33,13 +34,29 @@ const plain = (s: string) => s.toLowerCase().replace(/\b[a-z]{2,5}\s?\d{3}[a-z]?
 /** What an item is, stably: its course and "quiz|2" (however the post or mail named it), else its title's words. */
 export const fingerprint = (d: Pick<GucDeadline, "courseKey" | "title" | "kind">) => `${d.courseKey}|${itemKey(d.title, d.kind) || plain(d.title)}`;
 
+/** The item is when it was at the time it was corrected: the same instant, or the same Cairo day when either has no time. */
+function sameTime(c: Correction, d: Item) {
+  const was = c.before as Partial<Item> | undefined;
+  if (!was?.due) return false;
+  const a = Date.parse(was.due), b = Date.parse(d.due);
+  return a === b || ((was.timeKnown === false || d.timeKnown === false) && cairo(a).ymd === cairo(b).ymd);
+}
 /** A correction is about this item: the same id or the same fingerprint (in the same course), and read from the same
- *  message, when both say which. */
+ *  message, when both say which. What the person removed or finished also stays so when another message only repeats it
+ *  for the same time (owner, 2026-12-23: a post repeating three quizzes brought them back); one moved to another time is
+ *  news. Not for a removal of one of two copies (`patch.copy`): the other copy is the item. */
 export function matches(c: Correction, d: Item) {
   if (c.kind === "rule" || c.kind === "link" || c.patch?.target) return false;
   if (c.courseKey && d.courseKey && c.courseKey !== d.courseKey) return false;
   if (!((c.itemId && c.itemId === d.id) || (c.fingerprint && c.fingerprint === fingerprint(d)))) return false;
-  return !c.sourceRef || !d.ref || c.sourceRef === d.ref;
+  if (!c.sourceRef || !d.ref || c.sourceRef === d.ref) return true;
+  return (c.kind === "done" || (c.kind === "hide" && !c.patch?.copy)) && sameTime(c, d);
+}
+/** What the person removed or finished and is still ahead, in plain sentences for the reader's prompt: it decides, with
+ *  the post in front of it, whether a new post says anything new about one. */
+export function settledText(corrections: Correction[], courseKey: string, now: number) {
+  return corrections.filter((c) => (c.kind === "hide" || c.kind === "done") && c.courseKey === courseKey && !c.patch?.target && !c.patch?.copy && Date.parse((c.before as Partial<Item> | undefined)?.due || "") > now)
+    .slice(-20).map((c) => `${c.label}. A post that only repeats it is nothing new: leave it out. Return it only if a post moves it to another day or time.`);
 }
 
 /** The list with the person's corrections applied, oldest first so the latest wins: hidden items leave, edits and notes

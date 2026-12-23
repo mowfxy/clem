@@ -5,8 +5,9 @@
 // state.json (EngineHost.workspace); a VPS host is handed the same snapshot by the desktop. No electron here.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { cardBlock } from "../../core/guc/cards.ts";
-import { addDays, cairo, type HubDeadline } from "../../core/guc/hub.ts";
-import { scheduleDays } from "../../core/guc/ai-tools.ts";
+import { addDays, cairo, type HubCourse, type HubDeadline } from "../../core/guc/hub.ts";
+import { sameName } from "../../core/guc/deadline-ai.ts";
+import { courseFamily, resolveSubject, scheduleDays } from "../../core/guc/ai-tools.ts";
 import { PASSWORD_NOTICE, PASSWORD_REMINDER, PASSWORD_ROUTE, passwordChannels, passwordDue } from "../../core/guc/password.ts";
 import type { GucNow } from "../../core/guc/ai-tools.ts";
 import type { SubjectLink } from "../../core/guc/settings.ts";
@@ -31,7 +32,8 @@ import type { EngineHost } from "./host.ts";
 import type { Jobs } from "./jobs.ts";
 
 /** What the organizer reads from GUC (empty while it isn't connected). */
-export type GucFacts = { slots: GucSlot[]; deadlines: HubDeadline[]; links: SubjectLink[]; now: GucNow | null };
+/** `settled`: what the person finished or removed from Coming up. `courses`: to tell which course an unlinked subject is. */
+export type GucFacts = { slots: GucSlot[]; deadlines: HubDeadline[]; settled?: { title: string; due: string; courseKey: string }[]; courses?: HubCourse[]; links: SubjectLink[]; now: GucNow | null };
 export type Open = { route?: string; chat?: string; message?: string };
 export type LogRow = { key: string; sweep: string; text: string; status: string; at: number; undo: boolean; type: string };
 /** `revert`: Clem's own changes the person asked to undo in words (clem.undo), for the window to put back. */
@@ -225,11 +227,25 @@ export class Organizer {
     });
     return { changes, last: rows.at(-1)?.created_at };
   }
+  /** Coming up's open items and the plans' open milestones, each thing once: a milestone for something Coming up holds
+   *  (the same day and name in that subject) is that item, and what is finished or removed on either side is over on both
+   *  (owner, 2026-12-23: a submitted assignment was reminded again from the plan's own copy of it). */
   private deadlines(g: GucFacts, snap: Snapshot): Deadline[] {
     const subject = new Map(g.links.map((l) => [l.courseKey, l.subjectId]));
+    const marks = snap.plans.flatMap((p) => p.tasks.filter((t) => t.milestone && t.due).map((t) => ({ spaceId: p.spaceId, t })));
+    // Which course a plan's subject is: its link, or by its name when none is saved ("Electric Circuits" is Electrical
+    // Circuits I; "Physics 3" is both Physics III courses). A subject that could be several others is none.
+    const coursesOf = new Map([...new Set(marks.map((m) => m.spaceId))].map((id): [string, string[]] => {
+      const linked = g.links.filter((l) => l.subjectId === id).map((l) => l.courseKey), name = snap.spaces.find((x) => x.id === id)?.name;
+      if (linked.length || !name) return [id, linked];
+      const r = resolveSubject(name, { links: [], courses: (g.courses || []).filter((c) => c.active), subjects: [] });
+      return [id, !r ? [] : "error" in r ? (courseFamily(r.options) || []).map((c) => c.courseKey) : [r.courseKey]];
+    }));
+    const same = (m: (typeof marks)[number], d: { title: string; due: string; courseKey: string }) => !!coursesOf.get(m.spaceId)?.includes(d.courseKey) && cairo(Date.parse(d.due)).ymd === m.t.due && sameName(d.title, m.t.title);
+    const held = [...g.deadlines, ...(g.settled || [])];
     // A sitting whose time GUC didn't give is a day, not 23:59; what is already done is never reminded.
-    return [...g.deadlines.filter((d) => !d.done).map((d) => ({ id: d.id, title: d.title, due: d.timeKnown === false ? cairo(Date.parse(d.due)).ymd : d.due, code: d.code, ...(d.kind ? { kind: d.kind } : {}), ...(d.place ? { place: d.place } : {}), ...(d.either ? { either: d.either } : {}), ...(subject.get(d.courseKey) ? { spaceId: subject.get(d.courseKey) } : {}) })),
-      ...snap.plans.flatMap((p) => p.tasks.filter((t) => t.milestone && !t.done && t.due).map((t) => ({ id: `plan-${p.spaceId}-${t.id}`, title: t.title, due: t.time ? new Date(cairoAt(t.due!, t.time)).toISOString() : t.due!, spaceId: p.spaceId })))];
+    return [...g.deadlines.filter((d) => !d.done && !marks.some((m) => m.t.done && same(m, d))).map((d) => ({ id: d.id, title: d.title, due: d.timeKnown === false ? cairo(Date.parse(d.due)).ymd : d.due, code: d.code, ...(d.kind ? { kind: d.kind } : {}), ...(d.place ? { place: d.place } : {}), ...(d.either ? { either: d.either } : {}), ...(subject.get(d.courseKey) ? { spaceId: subject.get(d.courseKey) } : {}) })),
+      ...marks.filter((m) => !m.t.done && !held.some((d) => same(m, d))).map(({ spaceId, t }) => ({ id: `plan-${spaceId}-${t.id}`, title: t.title, due: t.time ? new Date(cairoAt(t.due!, t.time)).toISOString() : t.due!, spaceId }))];
   }
 
   /** One sweep: the snapshot and GUC's changes since the last one → the rules (and, only when they need it, one short
@@ -437,6 +453,10 @@ export class Organizer {
       const name = (id?: string) => snap.spaces.find((x) => x.id === id)?.name;
       const due = deadlineReminders(this.deadlines(g, snap), now, s.deadlineHours);
       const said: (typeof due[number] & { text: string })[] = [];
+      // In quiet hours a reminder that can wait is not written yet: one written at midnight and sent at 07:30 told the
+      // person to do what they had finished in between (owner, 2026-12-23). It is written when quiet hours end, from what
+      // is true then. Written now all the same: when they are reading the main thread, or it would be over by then.
+      const asleep = inQuiet(s, now) && !(this.where && reach(this.where, now) === "app"), morning = quietEnd(s, now);
       for (const r of due) {
         if ((await this.db.query("select 1 from organizer_actions where owner_id = $1 and key = $2", [this.owner, r.key])).length) continue;
         // Just told as news (a deadline that appeared already inside the window): the 48-hour reminder would only repeat it.
@@ -444,6 +464,7 @@ export class Organizer {
           await this.record(r.key, "reminder", { type: "note", kind: "info", text: `${r.deadline.title}: told as news, not reminded again` }, `Skipped a repeat reminder for ${r.deadline.title}`.slice(0, 300), "skipped");
           continue;
         }
+        if (asleep && now + r.left > morning) continue;
         said.push({ ...r, text: deadlineText(r.deadline, now, name, { left: r.left }) });
       }
       // The AI tells them (owner, 2026-11-16 and 2026-11-21): what is coming up goes to it as a briefing with the item as
@@ -987,6 +1008,7 @@ export function reminderBrief(now: number, due: { text: string; deadline: { id: 
   const c = cairo(now);
   return [`Now: ${c.ymd} ${c.time} (Cairo).`, "Coming up soon, as Clem's Coming up list holds it (check with guc.deadlines; if the conversation shows it is wrong, fix it with guc.correct and tell them the right one):",
     ...due.map((r) => `- ${r.text}${r.deadline.place ? ` Place: ${r.deadline.place}.` : ""}${r.deadline.covers ? ` Covers: ${r.deadline.covers}.` : ""}${r.deadline.note ? ` Note: ${r.deadline.note}.` : ""} (Coming up id ${r.deadline.id})`),
+    "If the conversation shows they already finished one, or don't want it, settle it quietly (guc.correct done or remove, and its task in their plan) and say nothing about it.",
     "Remind them of what still matters, in your own words: one message per item unless two belong together.", context ? "\nTheir next days:\n" + context : "", draftsLine(due.map((r) => r.text))].filter(Boolean).join("\n");
 }
 /** The drafts a briefing carries, last and machine-readable: facts for the AI, never sent as they are. */
