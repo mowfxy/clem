@@ -184,6 +184,30 @@ test('an agent failing with its own "Internal error" is replaced: the person see
   } finally { console.warn = warn; p.stop(); }
 });
 
+for (const ahead of [false, true]) test(`an agent that cannot open a conversation is replaced too, and the message is tried again (${ahead ? 'the conversation opened ahead' : 'a new conversation'})`, async () => {
+  const p = new FakeAgent('stuck');
+  const warned: string[] = [];
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => { warned.push(args.join(' ')); };
+  try {
+    await p.status();
+    const stuck = await (p as any).ready();
+    const requests: string[] = [];
+    const request = stuck.acp.request.bind(stuck.acp);
+    stuck.acp.request = (method: string, ...rest: any[]) => { requests.push(method); return request(method, ...rest); };
+    const options = {workspace: {root: mkdtempSync(join(tmpdir(), 'agy-work-'))}};
+    if (ahead) { (p as any).fillSpare({cwd: options.workspace.root, system: undefined, folder: true, native: false}); await new Promise((done) => setTimeout(done, 20)); assert.ok((p as any).spare); }
+    await assert.rejects(answer(p, 'Hi', undefined, {options}), (error: unknown) =>
+      error instanceof Transient && /could not complete this request \(Internal error\)/.test(error.message) && error.note === 'Gemini hit an error (Internal error); restarting it and trying again…');
+    assert.ok(warned.some((line) => /opening a conversation failed: Internal error/.test(line) && /could not open a conversation/.test(line)));
+    // The stuck agent is asked once, not a second time after the conversation opened ahead failed.
+    assert.equal(requests.filter((method) => method === 'session/new').length, 1);
+    const events = await answer(p, 'Hi', undefined, {options});
+    assert.equal(events.filter((e) => e.type === 'delta').map((e) => e.text).join(''), 'Hello from gemini-3.1-pro.');
+    assert.equal(stuck.killed, true);
+  } finally { console.warn = warn; p.stop(); }
+});
+
 test('every retried Gemini failure says what happened, not just "busy"', () => {
   assert.equal(replyProblem('Agent execution error: UNAVAILABLE: model overloaded')?.note, 'Gemini is busy; trying again in a moment…');
   assert.equal(replyProblem('Agent connection was lost. Retrying did not help.')?.note, 'Gemini lost its connection to Google; trying again…');

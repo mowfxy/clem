@@ -143,6 +143,8 @@ const STOPPED_NOTE = 'Gemini stopped; starting it again…';
 const URL_MARKER = ANTIGRAVITY_URL_MARKER, URL_PRINTED = ANTIGRAVITY_URL_PRINTED;
 export {googleSignInUrl, replyProblem};
 const signedOut = /authentication required|not authenticated|logged out|sign in again|unauthenticated|invalid_grant|onboarding failed/i;
+/** The agent itself failed ("Internal error") or never replied, rather than refusing the request: a fresh one may work. */
+const stuck = (error: unknown) => error instanceof AcpError && (error.code === -32603 || error.code === -32001 || /^internal error$/i.test(error.message.trim()));
 function friendly(detail: string) {
   if (signedOut.test(detail)) return 'Sign in to Gemini again in Settings → Models.';
   if (/SUBSCRIPTION_REQUIRED/.test(detail)) return 'Google says this account has no Gemini plan. Check your Google AI plan.';
@@ -364,6 +366,20 @@ export class AntigravityProvider {
     live.retired = true;
     this.rest(live);
   }
+  /** What a failed prompt, or a conversation that could not be opened, ends the step with: tried again when nothing was shown yet. */
+  private failure(live: Live, error: unknown, what: string, wrote: boolean): Error {
+    if (error instanceof AcpClosed) return new Transient('Gemini stopped.', STOPPED_NOTE);
+    if (error instanceof AcpError && (error.code === -32000 || signedOut.test(error.message))) { this.statusCache = null; return Error('Sign in to Gemini again in Settings → Models.'); }
+    const raw = (error as Error).message || '';
+    const message = friendly(raw);
+    // The agent's own failure (JSON-RPC "Internal error"): a long-running agent can fail every request this way while a
+    // fresh one answers, so the next try starts a fresh agent; what it wrote last goes in the log, to see why.
+    const replace = stuck(error);
+    console.warn(`[antigravity] ${what} failed:`, raw, replace && live.tail ? '\n[antigravity] agent output before it: ' + live.tail.trim().slice(-1500) : '');
+    if (replace && !wrote) { this.retire(live); return new Transient(message, `Gemini hit an error (${shortReason(raw)}); restarting it and trying again…`); }
+    // Nothing shown yet: the step is tried again (main.ts steady) instead of ending the answer.
+    return !wrote && !lasting(message) ? new Transient(message, `Gemini hit an error (${shortReason(raw)}); trying again…`) : Error(message);
+  }
   /** Ends the agent with everything it started (its harness and helpers), which a plain kill would leave running. */
   private kill(live: Live) {
     live.killed = true;
@@ -486,7 +502,8 @@ export class AntigravityProvider {
     const spare = this.spare;
     if (!spare || spare.live !== live || spare.key !== specKey(spec) || live.acp.closed) return undefined;
     this.spare = null;
-    const id = await spare.session.catch(() => undefined);
+    // An agent that is stuck would keep the message waiting as long again for a second session: it is replaced instead.
+    const id = await spare.session.catch((error) => { if (stuck(error)) throw error; return undefined; });
     return id && live.sessions.has(id) ? id : undefined;
   }
   /** A session Clem is done with: its endpoint closes (the agent keeps the session itself until it closes). */
@@ -679,11 +696,12 @@ export class AntigravityProvider {
         }
       } else {
         // A new chat message takes the session opened ahead for it, and the next one is opened meanwhile.
-        agentSession = await this.takeSpare(live, spec);
+        try { agentSession = await this.takeSpare(live, spec); }
+        catch (error) { throw this.failure(live, error, 'opening a conversation', false); }
         emit({id, type: 'stage', stage: 'spare', spare: !!agentSession});
         if (!agentSession) {
           try { agentSession = await this.openSession(live, spec); }
-          catch (error) { if (error instanceof AcpClosed) throw new Transient('Gemini stopped.', STOPPED_NOTE); throw error; }
+          catch (error) { throw this.failure(live, error, 'opening a conversation', false); }
         }
         if (session) this.agentIds.set(session.id, agentSession); else this.dropped.add(agentSession);
       }
@@ -742,18 +760,8 @@ export class AntigravityProvider {
       try { result = await Promise.race([live.acp.request('session/prompt', {sessionId: agentSession, prompt: blocks}), idle]); }
       catch (error) {
         if (timedOut) throw error;
-        if (error instanceof AcpClosed) throw new Transient('Gemini stopped.', STOPPED_NOTE);
-        if (error instanceof AcpError && (error.code === -32000 || signedOut.test(error.message))) { this.statusCache = null; throw Error('Sign in to Gemini again in Settings → Models.'); }
         if (error instanceof AcpError && session?.resume && /session not found/i.test(error.message)) throw new SessionLost('Gemini no longer has this session.');
-        const raw = (error as Error).message || '';
-        const message = friendly(raw);
-        // The agent's own failure (JSON-RPC "Internal error"): a long-running agent can fail every prompt this way while a
-        // fresh one answers, so the next try starts a fresh agent; what it wrote last goes in the log, to see why.
-        const internal = error instanceof AcpError && (error.code === -32603 || /^internal error$/i.test(raw.trim()));
-        console.warn('[antigravity] prompt failed:', raw, internal && live.tail ? '\n[antigravity] agent output before it: ' + live.tail.trim().slice(-1500) : '');
-        if (internal && !wrote) { this.retire(live); throw new Transient(message, `Gemini hit an error (${shortReason(raw)}); restarting it and trying again…`); }
-        // Nothing shown yet: the step is tried again (main.ts steady) instead of ending the answer.
-        throw !wrote && !lasting(message) ? new Transient(message, `Gemini hit an error (${shortReason(raw)}); trying again…`) : Error(message);
+        throw this.failure(live, error, 'prompt', wrote);
       }
       if (result?.stopReason === 'cancelled') throw Error('Request cancelled');
       // A turn that ended on its tools without a word for the person (the model saw its work as done) is asked once for
