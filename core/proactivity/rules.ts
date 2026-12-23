@@ -22,7 +22,7 @@ export const dueAt = (due: string) => (/^\d{4}-\d{2}-\d{2}$/.test(due) ? cairoAt
 
 /** Deadline reminders due now: for each deadline, the tightest window `now` is in (48h, then 3h), keyed per window so
  *  each is sent once. A reminder whose window has passed (now inside 3h) is not sent late as the 48h one. */
-export function deadlineReminders(deadlines: Deadline[], now: number, hours = [48, 3]) {
+export function deadlineReminders(deadlines: Deadline[], now: number, hours = [48, 3], quietUntil?: number) {
   const sorted = [...hours].sort((a, b) => a - b), out: { key: string; hours: number; deadline: Deadline; left: number }[] = [];
   for (const d of deadlines) {
     // A quiz or exam with a day but no time is sat during the day, not at 23:59: its reminders count from the first
@@ -30,7 +30,9 @@ export function deadlineReminders(deadlines: Deadline[], now: number, hours = [4
     const dayOnly = /^\d{4}-\d{2}-\d{2}$/.test(d.due) && /^(quiz|exam|in-class|lab|presentation)$/.test(d.kind || "");
     const at = dayOnly ? cairoAt(d.due, "08:15") : dueAt(d.due), left = at - now;
     if (!(left > 0)) continue;
-    const h = (dayOnly ? [...new Set(sorted.map((x) => (x < 12 ? 14 : x)))].sort((a, b) => a - b) : sorted).find((x) => left <= x * 3600e3);
+    const all = dayOnly ? [...new Set(sorted.map((x) => (x < 12 ? 14 : x)))].sort((a, b) => a - b) : sorted;
+    // Over before the quiet hours about to start end: its last reminder comes now, not after it.
+    const h = quietUntil !== undefined && at <= quietUntil ? all[0] : all.find((x) => left <= x * 3600e3);
     if (h !== undefined) out.push({ key: `remind:${d.id}:${h}h`, hours: h, deadline: d, left });
   }
   return out.sort((a, b) => a.left - b.left);

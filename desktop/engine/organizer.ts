@@ -19,7 +19,7 @@ import { datedSlots, deadlineReminders, dueAt, timedItems, type Deadline } from 
 import { busyList, dayLabel, studySlots, whenOf } from "../../core/proactivity/calendar.ts";
 import { agendaText, clemAction, findSpace, muteKinds, prefsText, readClemArgs, remindersText, settingsText, type ReminderRow } from "../../core/proactivity/tools.ts";
 import { deadlineText, plainText, REMINDER_SYSTEM, reminderText, type SayContext } from "../../core/proactivity/say.ts";
-import { cairoAt, delivery, inQuiet, jobCron, JOB_KINDS, mergePro, proPatch, OUTWARD, quietEnd, readPro, type Channel, type JobKind, type ProPatch, type ProSettings } from "../../core/proactivity/settings.ts";
+import { beforeQuiet, cairoAt, delivery, inQuiet, jobCron, JOB_KINDS, mergePro, proPatch, OUTWARD, quietEnd, readPro, type Channel, type JobKind, type ProPatch, type ProSettings } from "../../core/proactivity/settings.ts";
 import { snapshotOf, type Snapshot } from "../../core/proactivity/snapshot.ts";
 import { grounded, planSweep, readReply, sweepMessages, type RatedChange, type SweepKind } from "../../core/proactivity/sweep.ts";
 import { parseModelJson } from "../../core/model-json.ts";
@@ -348,10 +348,11 @@ export class Organizer {
    *  judged nothing worth saying), or null when no AI could answer (the caller keeps the briefing for later). */
   async voice(key: string, brief: string, s?: ProSettings, o: { loud?: boolean } = {}): Promise<number | null> {
     if (!this.host.speak) { this.host.log("warn", "[organizer] no AI to speak with: kept for later"); return null; }
-    let said: { id: string; text: string }[];
-    try { said = (await this.host.speak({ key, brief })).messages; }
-    catch (e) { this.host.log("warn", "[organizer] the AI couldn't speak: " + (e as Error).message); return null; }
     s ||= await this.settings();
+    const now = this.clock(), held = !o.loud && inQuiet(s, now) && !(this.where && reach(this.where, now) === "app");
+    let said: { id: string; text: string }[];
+    try { said = (await this.host.speak({ key, brief: held ? heldNote(quietEnd(s, now)) + "\n" + brief : brief })).messages; }
+    catch (e) { this.host.log("warn", "[organizer] the AI couldn't speak: " + (e as Error).message); return null; }
     const main = (await this.workspace()).mainId || "main";
     for (const [i, m] of said.entries()) await this.push(`${key}:${i}`, "Clem", m.text, { chat: main, message: m.id }, s, { channels: ASKED, loud: o.loud });
     const line = said.map((m) => m.text).join(" / ") || "Nothing worth saying.";
@@ -451,7 +452,7 @@ export class Organizer {
     {
       const [snap, g] = await Promise.all([this.workspace(), this.guc().catch((): GucFacts => ({ slots: [], deadlines: [], links: [], now: null }))]);
       const name = (id?: string) => snap.spaces.find((x) => x.id === id)?.name;
-      const due = deadlineReminders(this.deadlines(g, snap), now, s.deadlineHours);
+      const due = deadlineReminders(this.deadlines(g, snap), now, s.deadlineHours, beforeQuiet(s, now));
       const said: (typeof due[number] & { text: string })[] = [];
       // In quiet hours a reminder that can wait is not written yet: one written at midnight and sent at 07:30 told the
       // person to do what they had finished in between (owner, 2026-12-23). It is written when quiet hours end, from what
@@ -465,7 +466,7 @@ export class Organizer {
           continue;
         }
         if (asleep && now + r.left > morning) continue;
-        said.push({ ...r, text: deadlineText(r.deadline, now, name, { left: r.left }) });
+        said.push({ ...r, text: deadlineText(r.deadline, now, name, asleep ? {} : { left: r.left }) });
       }
       // The AI tells them (owner, 2026-11-16 and 2026-11-21): what is coming up goes to it as a briefing with the item as
       // Coming up holds it, and it checks, corrects and says it in its own words, or says nothing when it already told
@@ -1011,6 +1012,9 @@ export function reminderBrief(now: number, due: { text: string; deadline: { id: 
     "If the conversation shows they already finished one, or don't want it, settle it quietly (guc.correct done or remove, and its task in their plan) and say nothing about it.",
     "Remind them of what still matters, in your own words: one message per item unless two belong together.", context ? "\nTheir next days:\n" + context : "", draftsLine(due.map((r) => r.text))].filter(Boolean).join("\n");
 }
+/** Said first in a briefing written in quiet hours: its messages are read when those end, so "in 3 hours", true at 5:00,
+ *  would be wrong at 7:00 (owner, 2026-12-23). */
+export const heldNote = (at: number) => `Quiet hours: they get what you write now at about ${cairo(at).ymd} ${cairo(at).time} (Cairo), not before. Word it for that moment: give times by the clock ("at 8:00 am today", with today and tomorrow counted from then), never as time left from now, and say so if something will be over by then.`;
 /** The drafts a briefing carries, last and machine-readable: facts for the AI, never sent as they are. */
 export const draftsLine = (drafts: string[]) => "Drafts (JSON, facts only): " + JSON.stringify(drafts);
 

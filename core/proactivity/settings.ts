@@ -82,6 +82,11 @@ export function quietEnd(s: ProSettings, t: number) {
   const wait = (minutes(s.quiet.to) - minutes(cairo(t).time) + 1440) % 1440;
   return Math.floor(t / 60_000) * 60_000 + wait * 60_000;
 }
+/** In the last hour before quiet hours: when those will end (else undefined). What is over by then is reminded now. */
+export function beforeQuiet(s: ProSettings, t: number) {
+  const soon = t + 3600e3;
+  return !inQuiet(s, t) && inQuiet(s, soon) ? quietEnd(s, soon) : undefined;
+}
 
 /** Wall-clock `hm` on Cairo day `ymd` as an instant (daylight saving included). */
 export function cairoAt(ymd: string, hm = "00:00") {
