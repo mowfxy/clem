@@ -4,6 +4,7 @@
 // it changes goes into the worker's copy of the workspace (WorkerWorkspace), from where the desktop picks it up. Due
 // routines run here too, as the window runs them. The model is the server's own (an API key, or the Claude Code or
 // Codex CLI Clem signed in there).
+import { toldApart } from "../../../core/file-tools.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { nextAutomationCairo } from "../../../core/automation-cairo.ts";
@@ -127,7 +128,7 @@ export class WorkerAgent {
     const hits = files.filter((f) => f.id === name || f.name.toLowerCase() === want);
     const near = hits.length ? hits : files.filter((f) => f.name.toLowerCase().includes(want));
     if (!near.length) return null;
-    if (near.length > 1) return { error: `"${name}" matches ${near.length} files: ${near.slice(0, 8).map((f) => f.name).join(", ")}. Use the exact name.` };
+    if (near.length > 1) return { error: `"${name}" matches ${near.length} files: ${toldApart(near, s.spaces)}. Give the id of the one they mean.` };
     return near[0];
   }
 

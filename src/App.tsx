@@ -104,6 +104,7 @@ import {createSetup,cardActions} from './guc/setup';
 import {editSubject} from './guc/subject';
 import {useGuc,gucPrefetch,gucCache,gucKey,gucAsk} from './guc/useGuc';
 import {parseHubRoute,type HubOverview,type HubHit} from '../core/guc/hub';
+import type {SubjectLink} from '../core/guc/settings';
 import {visibleConnectors} from '../core/connectors';
 import {WebhookKeys} from './settings/WebhookKeys';
 import {DriveAccess} from './drive/DriveAccess';
@@ -202,7 +203,7 @@ import { LimitNotice, resumeTime } from "./chat/LimitNotice";
 import { MessageTools, ReviewPanel, VerifyPanel, UserMessageTools, UserMessageEdit, parseClaims } from "./chat/MessageExtras";
 import { FOLDER_FILE_CHANGED, type EditBlock } from "./chat/EditProposal";
 import { answerInstructions, answerExtras, coreAnswerInstructions, figureLanguage, visualOnlyInstructions, reviewInstructions, verifyInstructions } from "../core/answer-format";
-import { matchSource, type Citation } from "../core/citations";
+import { findCited, matchSource, type Citation } from "../core/citations";
 import { weakConcepts } from "./SubjectStudy";
 import "./chat/chat.css";
 import "./chat/workspace.css";
@@ -220,6 +221,7 @@ import { FindBar } from "./chat/FindBar";
 import { SlashField, CommandChip, type MentionSpace } from "./chat/SlashField";
 import { pastedFiles, pasteTarget } from "./chat/paste";
 import { ComposerFiles } from "./chat/ComposerFiles";
+import { DraftKeeper, DraftProvider, DraftText, useDraftBox } from "./chat/draft";
 import { LiveWords, MicButton, SpeakingBar, useTranscribe } from "./chat/Transcribe";
 import { placeWords } from "../core/dictation";
 import { VisualSaveContext } from "./chat/visual-save";
@@ -382,7 +384,8 @@ const greeting = (hour: number) => hour < 5 ? "Late night" : hour < 12 ? "Mornin
 const MessageRow = memo(function MessageRow({ draw }: { live: boolean; deps: unknown[]; draw: () => ReactNode }) { return draw(); },
   (a, b) => !a.live && !b.live && a.deps.length === b.deps.length && a.deps.every((d, i) => Object.is(d, b.deps[i])));
 
-export default function App({offline=false}:{offline?:boolean}={}) {
+export default function App(props:{offline?:boolean}={}) { return <DraftProvider><Workspace {...props} /></DraftProvider>; }
+function Workspace({offline=false}:{offline?:boolean}) {
   const [state, setState] = useState<State>(emptyState);
   const [session, setSession] = useState<Session>(defaultSession);
   const [ready, setReady] = useState(false);
@@ -410,28 +413,18 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     set current(id: string) { draftIds.current.set(tabsRef.current.active, id); },
   }).current;
   useEffect(()=>{if(chatId)draftChatId.current=crypto.randomUUID();},[chatId]);
-  const [draft, setDraft] = useState("");
-  // The box's text as last drawn, for work that runs a frame later (the home → thread morph).
-  const draftNow = useRef(draft); draftNow.current = draft;
+  // The message box's text (src/chat/draft.tsx). `draftNow` is the text as last drawn; drawing the App never reads it,
+  // so typing does not draw the App again. What follows the text is in keepDraft and in composerUI's <DraftText>.
+  const { now: draftNow, set: setDraft } = useDraftBox();
   // Each conversation keeps its own unsent message: switching chats puts the other chat's draft back, and returning
   // brings this one back. Text set on purpose while moving (a cleared new chat, a suggested prompt) is kept as it is.
   const drafts = useRef(new Map<string, string>());
   // A chat that has not started keeps its draft with its tab.
   const draftKey = boxKey(activeTab(tabs));
   const draftKeyRef = useRef(draftKey); draftKeyRef.current = draftKey;
-  const shownDraft = useRef({ key: draftKey, text: draft });
+  const shownDraft = useRef({ key: draftKey, text: draftNow.current });
   // The draft last put back in the box: the person has not typed it now, so it gets no AI ready (below).
   const putBack = useRef("");
-  useEffect(() => {
-    const before = shownDraft.current;
-    if (before.key === draftKey) { drafts.current.set(draftKey, draft); shownDraft.current = { key: draftKey, text: draft }; return; }
-    // A cleared box on arrival is the new chat starting clean; an unsent draft waiting for this chat comes back then too.
-    const restored = draft === before.text || !draft ? drafts.current.get(draftKey) ?? "" : draft;
-    shownDraft.current = { key: draftKey, text: restored };
-    drafts.current.set(draftKey, restored);
-    putBack.current = restored;
-    if (restored !== draft) setDraft(restored);
-  }, [draftKey, draft]);
   const [long, setLong] = useState(false);
   const [models, setModels] = useState<Model[]>(modelPlaceholders);
   // Memoized message handlers read the latest models through this.
@@ -451,11 +444,6 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const model=inMain?organizerModel||defaultModel:savedSelection?.model ?? defaultModel;
   // Typing a message gets the chosen AI ready (its program started, its next session opened), so the answer starts sooner.
   const warmedAt=useRef(0);
-  useEffect(()=>{
-    if(!desktop||!draft.trim()||draft===putBack.current||Date.now()-warmedAt.current<60_000||!models.some(m=>m.id===model&&m.connected))return;
-    warmedAt.current=Date.now();
-    void desktop.invoke({action:"prepare",model,ahead:true}).catch(()=>{});
-  },[draft,model,models]);
   const reasoning=inMain?(organizerModel?state.organizer?.reasoning??(models.find(m=>m.id===model)?.defaultReasoningEffort||""):defaultReasoning):savedSelection?.reasoning ?? (savedSelection?.model ? models.find(m=>m.id===model)?.defaultReasoningEffort || "" : defaultReasoning);
   const [deleteChatId,setDeleteChatId]=useState<string|null>(null);
   // A chat being renamed in the sidebar (from its menu, or by double-clicking its title).
@@ -671,8 +659,27 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     setDraft(value);
     requestAnimationFrame(() => { const el = composer.current; if (!el || el.value !== value) return; el.focus({ preventScroll: true }); el.setSelectionRange(caret, caret); });
   } });
-  // Send pressed while speaking: the message goes once its last words are in the box, as if typed.
-  useEffect(() => { if (spokenToSend.current === null || spokenToSend.current !== draft) return; spokenToSend.current = null; void send(); }, [draft]);
+  /** Everything that follows the box's text, run by <DraftKeeper> whenever the text or the App changes. */
+  const keepDraft = (draft: string) => {
+    useEffect(() => {
+      const before = shownDraft.current;
+      if (before.key === draftKey) { drafts.current.set(draftKey, draft); shownDraft.current = { key: draftKey, text: draft }; return; }
+      // A cleared box on arrival is the new chat starting clean; an unsent draft waiting for this chat comes back then too.
+      const restored = draft === before.text || !draft ? drafts.current.get(draftKey) ?? "" : draft;
+      shownDraft.current = { key: draftKey, text: restored };
+      drafts.current.set(draftKey, restored);
+      putBack.current = restored;
+      if (restored !== draft) setDraft(restored);
+    }, [draftKey, draft]);
+    // Typing a message gets the chosen AI ready.
+    useEffect(()=>{
+      if(!desktop||!draft.trim()||draft===putBack.current||Date.now()-warmedAt.current<60_000||!models.some(m=>m.id===model&&m.connected))return;
+      warmedAt.current=Date.now();
+      void desktop.invoke({action:"prepare",model,ahead:true}).catch(()=>{});
+    },[draft,model,models]);
+    // Send pressed while speaking: the message goes once its last words are in the box, as if typed.
+    useEffect(() => { if (spokenToSend.current === null || spokenToSend.current !== draft) return; spokenToSend.current = null; void send(); }, [draft]);
+  };
   const fileQueue = useRef(Promise.resolve());
   const saveQueue = useRef(Promise.resolve());
   const ownerRef = useRef("guest");
@@ -1586,7 +1593,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
     const panelFile = into ? null : here.panelFile, panelEdit = into ? false : here.panelEdit, pointers = into ? [] : here.pointers;
     const temporaryNext = into ? false : here.temporaryNext, running = into ? into.id in runs : here.running, long = into ? false : here.long;
     // A command typed mid-message is read as if it came first (see core/commands.ts).
-    const typed = leadingCommand((override ?? draft).trim()).trim();
+    const typed = leadingCommand((override ?? draftNow.current).trim()).trim();
     // A picture (a file, a marked area) is a message on its own: it needs no words.
     const alone = !typed && !!((carry?.attachments ?? attachments).length || (carry?.drive ?? driveRefs).length || (!carry && pointers.some((p) => p.image)));
     if (!typed && !alone) return;
@@ -1855,7 +1862,7 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       const driveNotes: string[] = [];
       const linkable = new Map<string, DriveRef>();
       // The AI can find any of the person's files on its own and attach them to this answer (src/files/finder.ts).
-      const finder: Finder = { files: () => stateRef.current.files, spaces: () => stateRef.current.spaces, text: (file) => cachedFileText(file, ownerRef.current, controller.signal), opened: [], found: new Map(), signal: controller.signal,
+      const finder: Finder = { files: () => stateRef.current.files, spaces: () => stateRef.current.spaces, here: activeSpace?.id, text: (file) => cachedFileText(file, ownerRef.current, controller.signal), opened: [], found: new Map(), signal: controller.signal,
         // This chat's subject or project first, then every other one with a linked Drive folder.
         driveFolders: () => [...stateRef.current.spaces].sort((a, b) => Number(b.id === activeSpace?.id) - Number(a.id === activeSpace?.id))
           .flatMap((s) => [s.drive, ...(s.drives || [])].filter((d): d is NonNullable<typeof d> => !!d).map((d) => ({ id: d.folderId, name: d.folderName, where: `the ${s.kind} "${s.name}"` }))) };
@@ -2325,21 +2332,25 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
   /** A citation pressed in an answer opens its file beside the chat, at the cited page when there is one. */
   /** A source chip pressed: the file opens at the cited page. A file in the person's files opens beside the chat; one
    *  only on the GUC CMS (read by the AI there, never downloaded) is found by name and streamed into the viewer. */
-  const openCitation=async(c:Citation)=>{
-    const file=matchSource(stateRef.current.files,c.name);
-    if(file){
+  const openCitation=async(c:Citation,chat?:Chat)=>{
+    const all=stateRef.current.files,stem=c.name.replace(/\.[a-z0-9]{1,5}$/i,'').trim();
+    let failed='';
+    // The subject's own file of that name before another subject's (core/citations.ts findCited).
+    const found=await findCited(c,{own:chat?.spaceId?sourceFiles(chat):[...sourceFiles(chat),...all],all,cms:desktop?async()=>{
+      try{
+        const [hits,links]=await Promise.all([gucAsk<HubHit[]>({action:'gucSearch',query:stem.slice(0,120)}),chat?.spaceId?gucAsk<SubjectLink[]>({action:'gucLinks'}):Promise.resolve([])]);
+        return {hits:hits.filter(h=>h.type==='material').map(h=>({...h,name:h.name||h.title})),courseKey:links.find(l=>l.subjectId===chat?.spaceId)?.courseKey};
+      }catch(e){failed=cleanError(e);throw e;}
+    }:undefined});
+    if(found&&'file' in found){
+      const file=found.file;
       if(remoteFile(file.id)){setViewer(file);setViewerFocus(c.page?{page:c.page,key:Date.now()}:null);return;}
       if(panelFile?.id!==file.id)openInPanel(file);if(c.page)setPanelFocus({page:c.page,key:Date.now()});return;
     }
-    if(!desktop){setToast(`${c.name} is not in your files.`);return;}
-    try{
-      const stem=c.name.replace(/\.[a-z0-9]{1,5}$/i,'').trim();
-      const hits=await gucAsk<HubHit[]>({action:'gucSearch',query:stem.slice(0,120)});
-      const found=matchSource(hits.filter(h=>h.type==='material').map(h=>({...h,name:h.name||h.title})),c.name);
-      if(!found){setToast(`${c.name} is not in your files or on the CMS.`);return;}
-      setViewer({id:'guc_'+found.id,name:found.name,type:found.fileType||'',size:0,created:Date.now(),spaceId:null,remote:true});
-      setViewerFocus(c.page?{page:c.page,key:Date.now()}:null);
-    }catch(e){setToast(cleanError(e)||`${c.name} could not be opened.`);}
+    if(!found){setToast(failed||(desktop?`${c.name} is not in your files or on the CMS.`:`${c.name} is not in your files.`));return;}
+    const hit=found.hit;
+    setViewer({id:'guc_'+hit.id,name:hit.name,type:hit.fileType||'',size:0,created:Date.now(),spaceId:null,remote:true});
+    setViewerFocus(c.page?{page:c.page,key:Date.now()}:null);
   };
   function patchMessage(chat:string,message:string,fn:(m:Chat["messages"][number])=>Chat["messages"][number]){updateChat(chat,c=>({...c,messages:c.messages.map(m=>m.id===message?fn(m):m)}));}
   // ── Plans (core/plans.ts): one per subject or project, made and changed from any chat or the Plan tab's box ──
@@ -2585,7 +2596,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     return {
       guc:desktop?gucActions:undefined,chatSpace:chat.spaceId,pro:desktop?proActions:undefined,
       email:desktop&&chat.kind==="main"?key=>({id:message.id+':'+key,outcome:message.edits?.[key],mark:(outcome,card)=>patchMessage(chat.id,message.id,m=>({...m,...(card?{content:replaceCard(m.content,+key.split('-').at(-1)!,card)}:{}),...(outcome?{edits:{...m.edits,[key]:outcome}}:{})})),toast:setToast}):undefined,
-      scope:desktopScope,edits:message.edits,canCite,onCite:openCitation,
+      scope:desktopScope,edits:message.edits,canCite,onCite:c=>openCitation(c,chat),
       onOpenChat:(id,spaceId)=>{const c=stateRef.current.chats.find(x=>x.id===id);if(c){setChatId(c.id);setSpaceId(c.spaceId);navigate('/app');}else if(stateRef.current.spaces.some(x=>x.id===spaceId))openSpace(spaceId);else setToast('That chat isn’t here any more.');},
       spaceName:(id)=>stateRef.current.spaces.find(x=>x.id===id)?.name,
       driveFile:(driveId)=>message.drive?.find((d)=>d.id===driveId),onOpenDrive:openDrive,
@@ -3610,7 +3621,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         />
       )}
       {m.review && <ReviewPanel review={m.review} models={models}/>}
-      {m.verify && <VerifyPanel verify={m.verify} onCite={openCitation} canCite={canCite}/>}
+      {m.verify && <VerifyPanel verify={m.verify} onCite={c=>openCitation(c,chat)} canCite={canCite}/>}
       {assistantTools && (
         <MessageTools react={reactable && <ReactButton reactions={m.reactions} side="assistant" onToggle={react} />} content={m.content} title={chat.title} onExport={(format, content, title) => act.current.exportAnswer(format, content, title)} models={models} model={m.model || model} busy={chat.id in runs} canVerify={sources.length > 0 || gucConnected} at={m.at} bookmarked={!!m.bookmark} onBookmark={chat.kind === "main" ? undefined : () => act.current.toggleBookmark(chat.id, m.id)} onReview={chat.kind === "main" ? undefined : (reviewer) => void act.current.secondOpinion(nowChat(chat), m.id, reviewer)} onVerify={() => void act.current.verifySources(nowChat(chat), m.id)} />
       )}
@@ -3637,7 +3648,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         ...driveRefs.map((ref) => ({ key: "drive:" + ref.id, name: ref.name, type: ref.mimeType, note: "Drive", icon: <DriveIcon mime={ref.mimeType} name={ref.name} size={13} />, onRemove: () => setDriveRefs((all) => all.filter((x) => x.id !== ref.id)) })),
       ]} />
       {mentions.length > 0 && <div className="pointer-chips mention-chips">{mentions.map((sp) => <span className="pointer-chip mention-chip" key={sp.id}><Icon name={sp.kind === "project" ? "projects" : "subjects"} size={13} /><span>{sp.name}</span><button type="button" aria-label={`Remove ${sp.name}`} onClick={() => setMentions((all) => all.filter((x) => x.id !== sp.id))}><Icon name="close" size={12} /></button></span>)}</div>}
-      <SlashField
+      <DraftText>{(draft) => <SlashField
         inputRef={composer}
         spaces={mentionSpaces}
         onMention={(sp) => setMentions((all) => all.some((x) => x.id === sp.id) ? all : [...all, sp])}
@@ -3659,8 +3670,8 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         }
         value={draft}
         onChange={setDraft}
-      />
-      {transcribe.speaking && <LiveWords speech={transcribe} field={composer} value={draft} />}
+      />}</DraftText>
+      {transcribe.speaking && <DraftText>{(draft) => <LiveWords speech={transcribe} field={composer} value={draft} />}</DraftText>}
       <div className="composer-bottom">
         <div className="composer-tools live-keep">
           <div className="popover-wrap">
@@ -3714,7 +3725,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
           {/* The main thread runs on Clem's organizer model, chosen only in Settings → Proactivity. */}
           {!inMain && <ModelSelector models={models} value={model} effort={reasoning} onEffort={chooseReasoning} onChange={chooseModel} onConnect={()=>openSettings("Models")}/>}
           <MicButton speech={transcribe} />
-          {running && !draft.trim() && !hasFiles ? (
+          <DraftText>{(draft) => running && !draft.trim() && !hasFiles ? (
             <button
               type="button"
               className="send-button"
@@ -3733,7 +3744,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
             >
               <Icon name="up" size={22} />
             </button>
-          )}
+          )}</DraftText>
         </div>
         {transcribe.speaking && <SpeakingBar speech={transcribe} sendLabel={running ? "Interrupt and send" : undefined} />}
       </div>
@@ -3745,6 +3756,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   if(!ready&&!isLanding)return <main className="workspace-loading" role="status"><Logo size={48} opening/><p>{loadError||"Opening your workspace…"}</p>{loadError&&<button onClick={()=>void refreshSession()}>Try again</button>}</main>;
   return (
     <MailLibrary.Provider value={{ files: state.files, spaceId, Modal }}>
+      <DraftKeeper use={keepDraft} />
       {isLogin ? <Login onClose={()=>{location.hash="/"}}/> : isMarketing ? <Marketing route={route}/> : isLanding ? (
         route === "/" ? (
           <Landing />
@@ -3753,8 +3765,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         )
       ) : (
         <div className={`app-shell ${route === "/app" && !activeChat?.messages.length && !isMain ? "glass-clear" : ""}`}>
-          <HorizonField live={route === "/app" && !activeChat?.messages.length && !isMain} />
-          <div className="glass-pane" aria-hidden="true" />
+          <HorizonField live={route === "/app" && !activeChat?.messages.length && !isMain} pane />
           <button
             className="mobile-menu icon-button"
             aria-label="Open navigation"
