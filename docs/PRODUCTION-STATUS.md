@@ -1,16 +1,36 @@
 # Production status
 
-## Current release: Clem 0.3.94 for Windows
+## Current release: Clem 0.3.95 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.3.94**, released 23 December 2026 (commit `7411d40`) |
+| Version | **0.3.95**, released 23 December 2026 (commit `2026467`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.3.94.exe`, 247.6 MB, SHA-256 `dfb62d5921fea6ee13ec6be71cd4b9928261c0f90552619ddc6ff4b30d9b83d0` |
+| Installer | `Clem-Setup-0.3.95.exe`, 256.5 MB, SHA-256 `2fde3bf3a1646da04b05c1e7d1f36346d8c74f6e72798882429746f9d40e4818` |
 | Signing | Clem signs the update feed. The installer has no Windows publisher signature and SmartScreen may warn. |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
+
+**Changes in 0.3.95**
+
+- Transcribe: a microphone in the message box of the main thread, chats and projects. The words show live with a waveform; Stop keeps them in the box, Send or Enter sends them. Cohere Transcribe 2 runs on the PC, and its model (1.66 GB) downloads on the first press.
+- A picture, a file or a marked area can be sent with nothing typed.
+- From #251, #252 and #253: no reminders about coursework that is finished or removed, quiet hours worded when read, and final grades through evaluations (told when one opens, filled from the main thread, the grade read).
+
+**Release checks**
+
+PR #254 passed the Linux and Windows checks. All 1,123 unit tests and 520 desktop tests passed locally. Chromium checked Transcribe and pictures without words in the main thread, a chat and a project, with sample data. The packaged app took live sound from a pretend microphone, and the real model transcribed public recordings (word errors: 5.1% Arabic, 4.2% French, 3.3% English, 2.0% German, 10 clips each). Clem's signature on the feed was verified and the three GitHub asset hashes matched the local files. A real microphone and voice, a signed-in copy and installation over an existing copy were not tested.
+
+**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
+
+**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
+
+**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
+
+## History
+
+### 23 December 2026, version 0.3.94
 
 **Changes in 0.3.94**
 
@@ -21,14 +41,6 @@ Update this section in the same pull request as each release (see [MAINTAINING.m
 **Release checks**
 
 PR #249 passed the Linux and Windows checks. All 1,097 unit tests and 516 desktop tests passed locally before a last change to the list's header, which the pull request's checks cover. A test sends evaluations through the real worker endpoint, and Chromium checked the evaluations from filling to sending and the picker at four widths, in dark and light, with sample data. Clem's signature on the feed was verified and the three GitHub asset hashes matched the local files. GUC's live pages have not taken an evaluation from Clem yet, and a signed-in copy and installation over an existing copy were not tested.
-
-**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
-
-**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
-
-**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
-
-## History
 
 ### 23 December 2026, version 0.3.93
 
