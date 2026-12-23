@@ -227,6 +227,15 @@ body .tp-more{height:auto;padding:2px 0 0;background:none;font:400 12px/1.3 var(
 body .tp-next button{height:auto;padding:0;border-radius:4px;background:none;font:inherit;color:var(--muted)}
 .tp-next b{font-weight:500;color:var(--ink)}
 body .tp-next button:hover b{text-decoration:underline;text-underline-offset:3px}
+.tp-none{display:flex;align-items:center;gap:22px;padding:2px 4px 4px}
+.tp-art{flex:none;width:152px;height:112px;color:var(--ink)}
+.tp-art svg{display:block;width:100%;height:100%}
+.tp-none>div:last-child{min-width:0}
+body .tp-none p{margin:0;font:400 21px/1.2 var(--serif-display);letter-spacing:-.01em;color:var(--ink)}
+.tp-none small{display:block;margin-top:4px;font:400 13px/1.45 var(--sans);color:var(--muted)}
+.tp-none span{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:9px}
+body .tp-none button{height:auto;padding:0;border-radius:0;background:none;font:500 13px/1.4 var(--sans);color:var(--ink);text-decoration:underline;text-underline-offset:3px;text-decoration-color:color-mix(in srgb,var(--ink) 30%,transparent)}
+body .tp-none button:hover{text-decoration-color:currentColor}
 /* Home's greeting sits centred over the panels. */
 html:root body .new-chat-content:has(.study-home)>.greeting-row{width:100%;justify-content:center}
 html:root body .new-chat-content:has(.study-home)>.greeting-row h1{text-align:center}

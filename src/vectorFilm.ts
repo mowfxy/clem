@@ -9,9 +9,9 @@
  * something moves, and the thing it reaches takes the colour (the shackle clicks shut and the keyhole fills, the lens
  * finds the gem). Each loop starts on its finished pose, so a single painted frame is always the complete drawing.
  */
-export type Scene='balance'|'untangle'|'build'|'discover'|'learn'|'orchestrate'|'sprout'|'kite'|'telescope'|'pencil'|'bridge'|'conversation'|'envelope'|'key'|'door'|'swap'|'invite'|'keypad'|'shield'|'lock'|'unlock'|'link'|'unlink'|'plane'|'hourglass'|'box'|'jar'|'folder'|'plug'|'house'|'lifebuoy'|'profile'|'safe'|'expired'|'wave'|'cards'|'checklist'|'calendar'|'steps'|'bell'|'alarm'|'relay';
+export type Scene='balance'|'untangle'|'build'|'discover'|'learn'|'orchestrate'|'sprout'|'kite'|'telescope'|'pencil'|'bridge'|'conversation'|'envelope'|'key'|'door'|'swap'|'invite'|'keypad'|'shield'|'lock'|'unlock'|'link'|'unlink'|'plane'|'hourglass'|'box'|'jar'|'folder'|'plug'|'house'|'lifebuoy'|'profile'|'safe'|'expired'|'wave'|'cards'|'checklist'|'calendar'|'steps'|'bell'|'alarm'|'relay'|'week';
 /** How long each scene's loop runs, in seconds. A loop's first frame is its finished pose. */
-export const loopSeconds:Readonly<Record<Scene,number>>={balance:5,untangle:5,build:5.5,discover:6,learn:5,orchestrate:7,sprout:6,kite:6,telescope:6,pencil:5.5,bridge:5.5,conversation:5,envelope:5,key:5,door:5.5,swap:5,invite:5,keypad:4.5,shield:5,lock:5,unlock:5,link:5,unlink:5,plane:5,hourglass:7,box:5,jar:5.5,folder:5,plug:5,house:5.5,lifebuoy:5,profile:5,safe:5,expired:5.5,wave:4,cards:5,checklist:5,calendar:5.5,steps:5.5,bell:5,alarm:5,relay:7.2};
+export const loopSeconds:Readonly<Record<Scene,number>>={balance:5,untangle:5,build:5.5,discover:6,learn:5,orchestrate:7,sprout:6,kite:6,telescope:6,pencil:5.5,bridge:5.5,conversation:5,envelope:5,key:5,door:5.5,swap:5,invite:5,keypad:4.5,shield:5,lock:5,unlock:5,link:5,unlink:5,plane:5,hourglass:7,box:5,jar:5.5,folder:5,plug:5,house:5.5,lifebuoy:5,profile:5,safe:5,expired:5.5,wave:4,cards:5,checklist:5,calendar:5.5,steps:5.5,bell:5,alarm:5,relay:7.2,week:7};
 /** Scenes that move: all of them now, each on its own loop. */
 export const animated:ReadonlySet<Scene>=new Set(Object.keys(loopSeconds) as Scene[]);
 type P=[number,number];
@@ -543,6 +543,26 @@ function alarm(){
  const striker=a(rounded(230,128,20,14,4));
  return s+line(a([[240,142],[240,151]]),{w:FINE})+shape(striker,{fill:lit?CLAY:undefined,w:FINE});
 }
+function week(){
+ // An empty week fills up: blocks of work drop into their days, and the last one tries a full day, moves over to the
+ // day with room and takes the colour when it lands.
+ const x=(d:number)=>140+d*50,floor=280,top=164,out=2.4;
+ // day, height, what it stands on, when it drops
+ const work:[number,number,number,number][]=[[0,42,0,3.2],[1,64,0,3.5],[4,32,0,3.8],[2,26,0,4.1],[3,38,0,4.4],[3,28,40,4.7]];
+ const falls=(day:number,h:number,on:number,t0:number,s:Style={},dx=0,held=0)=>{
+  // Finished until the week is cleared; then it pops up at the top of its day, falls, and gives a little as it lands.
+  const gone=U<out?0:clamp((U-out-day*.05)/.22),here=U>=t0;
+  if(!here&&gone>=1)return '';
+  const drop=here?clamp((U-t0-held-.12)/.2):1,land=here?clamp((U-t0-held-.32)/.22):1,size=here?pop(U,t0,.16):1-gone;
+  const y=lerp(top,floor-on-h,drop*drop),give=1-.14*Math.sin(Math.PI*land);
+  return shape(X(rounded(x(day)-19+dx,y,38,h,7),{sx:here?size:1,sy:give*(here?size:size),ox:x(day)+dx,oy:here&&drop<1?y+h/2:floor-on}),{w:FINE,...s});
+ };
+ let s=shape(rounded(110,104,260,186,14))+line([[110,146],[370,146]],{w:FINE});
+ for(let d=0;d<5;d++)s+=shape(ellipse(x(d),126,3.6),{fill:INK,w:0});
+ for(const [d,h,on,t0] of work)s+=falls(d,h,on,t0);
+ const t0=5.2,over=U<t0?0:pose(U,[t0+.55],[50,0],.26),lit=U<out||U>=t0+1.2;
+ return s+falls(2,34,28,t0,{fill:lit?BLUE:undefined},over,.8);
+}
 function relay(){
  // A message, and the notepads of the people it is handed to. A folded note flies down to each pad in turn and sticks;
  // each pad types, ticks itself off, and a small note goes back up to the message, which ticks too. It starts over.
@@ -575,7 +595,7 @@ function relay(){
  if(ok>0)s+=shape(ellipse(306,90,13),{fill:SAND,w:FINE,k:ok})+line([[300,90],[305,95],[313,85]],{w:THIN,k:ok});
  return s;
 }
-const scenes:Record<Scene,()=>string>={balance,untangle,build,discover,learn,orchestrate,sprout,kite,telescope,pencil,bridge,conversation,envelope,key,door,swap,invite,keypad,shield,lock,unlock,link,unlink,plane,hourglass,box,jar,folder,plug,house,lifebuoy,profile,safe,expired,wave,cards,checklist,calendar,steps,bell,alarm,relay};
+const scenes:Record<Scene,()=>string>={balance,untangle,build,discover,learn,orchestrate,sprout,kite,telescope,pencil,bridge,conversation,envelope,key,door,swap,invite,keypad,shield,lock,unlock,link,unlink,plane,hourglass,box,jar,folder,plug,house,lifebuoy,profile,safe,expired,wave,cards,checklist,calendar,steps,bell,alarm,relay,week};
 /** The pen itself, for longer films drawn in the same hand (the profile pictures in src/avatarFilms.ts). */
 export const pen={line,curve,shape,blob,arc,ellipse,rounded,X,pill,ring,wavy,stripes,behind,leaf,along,spline,pose,pop,back,clamp,lerp};
 export const inks={INK,BLUE,GREEN,LILAC,PINK,SAND,CLAY,LINE,FINE,THIN};

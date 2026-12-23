@@ -8,13 +8,17 @@
 import { documentIntent } from "./document-standard.ts";
 import { driveIntent } from "./drive-search.ts";
 import { figureRecipeText, figureVocabulary } from "./figure-recipes.ts";
-import { GUC_GUIDE } from "./guc/ai-tools.ts";
+import { EMAIL_GUIDE, GUC_GUIDE } from "./guc/ai-tools.ts";
+import { WATCH_GUIDE } from "./proactivity/watches.ts";
+import { TELEGRAM_GUIDE } from "./telegram/guide.ts";
 import { EDIT_GUIDE, SKILL_EDIT } from "./workspace-edit.ts";
 import { VPS_GUIDE } from "./vps/tools.ts";
 
 export type ClemSkill = { id: string; name: string; description: string; when: RegExp; steps: string[] };
 
 export type SkillContext = {
+  /** The main thread: what its standing guide says already (core/main-thread/guide.ts; the email box, src/App.tsx) is not said again. */
+  main?: boolean;
   /** Playbooks a slash command asked for (core/commands.ts): always included, first. */
   force?: string[];
   /** Google Drive files are attached to this request (picked for the chat, from a linked Drive folder or a Drive search). */
@@ -450,6 +454,8 @@ export const capabilityIndex = `CLEM FEATURES YOU CAN USE (they work; use them i
 function fits(skill: ClemSkill, request: string, context: SkillContext) {
   if (context.cli && CLI_GUIDED.has(skill.id)) return false;
   switch (skill.id) {
+    // EDIT_GUIDE is in the main thread's standing guide.
+    case "edits": return !context.main && skill.when.test(request);
     // Only meaningful when the conversation has a Clem-made document to change.
     case "revise": return !!context.documents && skill.when.test(request);
     // Flashcard words alone ("revision", "exam") only matter inside a subject.
@@ -487,7 +493,9 @@ export function clemPlaybooks(request: string, context: SkillContext = {}) {
   return clemPlaybookParts(request, context).map((p) => p.text).join("\n\n");
 }
 /** The same, one part per playbook (core/message-parts.ts). */
-export const clemPlaybookParts = (request: string, context: SkillContext = {}) => clemSkillsFor(request, context).map((s) => ({ part: s.name.toUpperCase(), text: guide(s) }));
+export const clemPlaybookParts = (request: string, context: SkillContext = {}) => clemSkillsFor(request, context).map((s) => ({ part: s.name.toUpperCase(), text: guide(context.main && s.id === "guc" ? { ...s, steps: gucMainSteps } : s) }));
+/** GUC's guide without the three parts the main thread's standing instructions hold word for word. */
+const gucMainSteps = ["\n- " + EMAIL_GUIDE, "\n" + WATCH_GUIDE, "\n" + TELEGRAM_GUIDE].reduce((text, part) => text.replace(part, () => ""), GUC_GUIDE).split("\n").map((l) => l.replace(/^- /, ""));
 
 /** The linked-folders playbook. The desktop adds it with FILE CHANGES, since only it knows whether a folder is linked. */
 /** The plans playbook alone, for the Plan tab's box (src/App.tsx askPlan). */

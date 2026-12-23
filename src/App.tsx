@@ -1229,14 +1229,14 @@ function Workspace({offline=false}:{offline?:boolean}) {
     setTemporaryNext(false); setChatId(main.id); setSpaceId(null); navigate("/app");
     if (carry) requestAnimationFrame(() => { const el = composer.current; if (!el) return; el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); });
   }
-  /** Settings → Skills → New skill: the main thread, with /skill ready in its box after any words already waiting there
-   *  (Home has no box to write in). */
-  function newSkill() {
-    setSettingsOpen(false);
+  /** Settings → Skills → New skill: the main thread, with /skill ready in its box. */
+  function newSkill() { setSettingsOpen(false); commandInMain("/skill "); }
+  /** The main thread with a command ready in its box, after any words already waiting there (Home has no box to write in). */
+  function commandInMain(command: string) {
     const main = mainThreadOf(stateRef.current.chats);
-    if (!main) { newChat(); setDraft("/skill "); return; }
+    if (!main) { newChat(); setDraft(command); return; }
     const here = draftKeyRef.current === main.id, waiting = ((here ? draftNow.current : drafts.current.get(main.id)) || "").trimEnd();
-    const text = /(^|\s)\/skill$/i.test(waiting) ? waiting + " " : waiting ? waiting + "\n/skill " : "/skill ";
+    const text = waiting.split(/\s/).at(-1) === command.trim() ? waiting + " " : waiting ? waiting + "\n" + command : command;
     if (here) setDraft(text); else drafts.current.set(main.id, text);
     openMain(false);
     setTimeout(() => { const el = composer.current; if (!el) return; el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); }, 60);
@@ -1417,7 +1417,7 @@ function Workspace({offline=false}:{offline?:boolean}) {
     if (gucNowAt.current && Date.now() - gucNowAt.current < GUC_NOW_FRESH_MS) return lastGucNow.current;
     return Promise.race([asked, new Promise<GucNow | null>((r) => setTimeout(() => r(lastGucNow.current), GUC_NOW_WAIT_MS))]);
   }
-  async function mainRequest(chat: Chat, current: string, { prefix, instructions, memory, guc }: { prefix: (string | Part)[]; instructions: Part[]; memory: string; guc?: GucNow | null }) {
+  async function mainRequest(chat: Chat, current: string, { prefix, guides, instructions, memory, guc }: { prefix: (string | Part)[]; guides: Part[]; instructions: Part[]; memory: string; guc?: GucNow | null }) {
     const s = stateRef.current, earlier = chat.messages.slice(0, -1).filter((m) => !m.trim && !m.failed).map((m) => wordless(m) ? { ...m, content: WORDLESS + filesNote(m.attachments, (fid) => s.files.find((f) => f.id === fid)?.name) } : m).map((m) => m.reactions?.length ? { ...m, content: m.content + turnNote(m) } : m);
     const docs = [
       ...earlier.filter((m) => m.content.trim() && !m.content.includes("```clem-card") && (!m.digest || m.digest.into)).map((m) => ({ id: m.id, text: m.content, source: m.digest ? `Notes (${m.digest.level})` : "Main thread", at: m.at })),
@@ -1425,7 +1425,7 @@ function Workspace({offline=false}:{offline?:boolean}) {
     ];
     const { recallIndex, recall } = await import("../core/main-thread/recall");
     const snippets = recall(recallIndex(docs), current, { k: 4 });
-    return buildContext({ prefix, profile: memory, now: withGuc(nowCard(), guc), instructions, messages: earlier, current, recall: snippets }).messages;
+    return buildContext({ prefix, profile: memory, now: withGuc(nowCard(), guc), guides, instructions, messages: earlier, current, recall: snippets }).messages;
   }
   // GUC subject setup (src/guc/setup.ts): the setup thread, card answers, the AI's setting changes, new-term courses.
   const gucAskRef = useRef<(messages: { role: string; content: string }[], subjectId: string) => Promise<string>>(async () => "");
@@ -2063,7 +2063,8 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
         // the desktop app sends only the first one ahead of the conversation (desktop/prompt.ts composePrompt), where the
         // CLIs' prompt caches keep it; as separate messages the guide's ~3.5k tokens followed the conversation, uncached.
         prefix: [[systems[0]?.content || "", MAIN_THREAD_NOTE, REACT_NOTE].filter(Boolean).join("\n\n"), ...partOf("the user's own workflows", ownWorkflows()), ...partOf("reactions to earlier answers", reactionFeedback(next.messages))],
-        instructions: [...partOf("visuals and videos", desktop ? answerExtras([expandCommand(prompt), ...next.messages.slice(-5).map((m) => m.content || "")]) : ""), ...workflowParts(prompt,{cli:!!desktop,openFile:panelFile?.name,videos:/VIDEO TRANSCRIPTS:|VIDEOS GEMINI WATCHES:/.test(driveNote),drive:linkable.size>0||!!activeSpace?.drive,documents:documentsIn(next).length>0,subject:activeSpace?.kind==="subject",plans:plansHere,variable,guc:gucConnected,vps:vpsConnected}), ...partOf("plans", planNote),
+        guides: [...partOf("visuals and videos", desktop ? answerExtras([expandCommand(prompt), ...next.messages.slice(-5).map((m) => m.content || "")]) : ""), ...workflowParts(prompt,{cli:!!desktop,openFile:panelFile?.name,videos:/VIDEO TRANSCRIPTS:|VIDEOS GEMINI WATCHES:/.test(driveNote),drive:linkable.size>0||!!activeSpace?.drive,documents:documentsIn(next).length>0,subject:activeSpace?.kind==="subject",plans:plansHere,variable,main:true,guc:gucConnected,vps:vpsConnected})],
+        instructions: [...partOf("plans", planNote),
           // Which spaces this message may be about, and the ones the person @mentioned: context for the AI's own hand-off call.
           ...partOf("the spaces this may be about", spaceHints(prompt, stateRef.current.spaces.map(({ id, name, kind, description }) => ({ id, name, kind, description })), mentionIds, (spaceId) => threadsOf(spaceId))),
           ...partOf("the file open beside the chat", desktop && editable ? editOpenGuide(editable.name) : "")],
@@ -4004,7 +4005,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                         </button>
                       ))}
                     </div>}
-                    {!activeSpace && !temporaryNext && <StudyHome chats={spaceChats} spaces={state.spaces} studySets={state.studySets} plans={state.plans || []} onChat={(c) => { setChatId(c.id); setSpaceId(c.spaceId); navigate("/app"); }} onSpace={openSpace} onSubjects={() => navigate("/app/subjects")} onSearch={() => setEverything("")}  onGuc={navigate} onConnectGuc={() => setModal("guc")} onPlanTask={(planId, taskId) => setPlans(all => all.map(p => p.id === planId ? toggleTask(p, taskId) : p))} />}
+                    {!activeSpace && !temporaryNext && <StudyHome chats={spaceChats} spaces={state.spaces} studySets={state.studySets} plans={state.plans || []} onChat={(c) => { setChatId(c.id); setSpaceId(c.spaceId); navigate("/app"); }} onSpace={openSpace} onSubjects={() => navigate("/app/subjects")} onSearch={() => setEverything("")}  onGuc={navigate} onConnectGuc={() => setModal("guc")} onMakePlan={commandInMain} onPlanTask={(planId, taskId) => setPlans(all => all.map(p => p.id === planId ? toggleTask(p, taskId) : p))} />}
                   </div>
                 ) : (
                   <>

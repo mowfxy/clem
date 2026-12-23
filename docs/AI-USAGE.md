@@ -80,6 +80,13 @@ This counts what Clem sends and a 500-token answer, not files the AI opens or it
 share; the ledger will show it. The number of calls does not change. No live model has been run on it: tests show a session
 has been sent every line a new one would be, not that every model uses an earlier guide as well as a repeated one.
 
+**The main thread's playbooks are whole** (2026-12-24). They shared a 7,200-character cap with the plan notes, so GUC's guide
+lost more than half and whatever followed it (the plans, which subject a message is about, the open file) was dropped. Now
+`buildContext` takes them as `guides`, never cut; only the notes keep the cap, and neither takes more of the conversation's room
+than before. What the main thread's standing guide already says word for word (files and plans, the email box, watches, Telegram)
+is not said again (`SkillContext.main`). The first GUC message of a session is ~1,700 tokens longer, later ones shorter:
+the whole scripted chat went from 22,580 to 21,335.
+
 Left alone, because the effect on answers is not shown to be neutral:
 - **Gemini sessions after a break.** Starting a new, shorter session (or ending one below 180k) would avoid the largest re-reads,
   but loses the files and results the AI had read. Keeping the cache warm with calls would spend on chats nobody returns to.

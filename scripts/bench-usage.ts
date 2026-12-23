@@ -1,5 +1,5 @@
 // What Clem itself sends in a chat, message by message, with the real guides and the real prompt code (desktop/turn-prompt.ts)
-// and no model call: `before` sends each message's guides as one text and its context in four, as Clem 0.3.97 did; `after` in
+// and no model call: `before` sends each message's guides as one text and its context in four, as Clem 0.3.97 did (the main thread's whole, where it cut them); `after` in
 // named parts. Tokens are characters / 4. Run:
 //   node --no-warnings --experimental-strip-types --import ./vendor/kinetra/scripts/_register.mjs scripts/bench-usage.ts
 import { capabilityIndex, clemPlaybookParts } from "../core/clem-skills.ts";
@@ -37,12 +37,12 @@ export function runChat(chat: Chat, separate: boolean) {
   for (const [i, say] of chat.says.entries()) {
     turns.push({ role: "user", content: say });
     const recent = turns.slice(-5).map((t) => t.content);
-    const playbooks = clemPlaybookParts(say, { cli: true, subject: !!chat.subject, guc: !!chat.guc, documents: !!chat.made && i > 0 });
+    const playbooks = clemPlaybookParts(say, { cli: true, subject: !!chat.subject, guc: !!chat.guc, main: !!chat.main, documents: !!chat.made && i > 0 });
     const extras = partOf("visuals and videos", answerExtras([say, ...recent]));
     let messages: Turn[];
     if (chat.main) {
       const instructions = [...extras, ...playbooks];
-      messages = buildContext({ prefix: [PREFIX + "\n\n" + MAIN_THREAD_NOTE + "\n\n" + REACT_NOTE], profile: "Studies engineering at GUC, tutorial T14. Likes short answers.", now: `Today: 2026-12-20\nUnread: ${3 + (i >> 1)}`, instructions: separate ? instructions : joinParts(instructions), messages: turns.slice(0, -1).map((t, n) => ({ id: "m" + n, at: n, role: t.role as "user", content: t.content })), current: say, recall: i % 2 ? [{ id: "x" + i, source: "Main thread", text: `Something said about this before, number ${i}.` }] : [] }).messages;
+      messages = buildContext({ prefix: [PREFIX + "\n\n" + MAIN_THREAD_NOTE + "\n\n" + REACT_NOTE], profile: "Studies engineering at GUC, tutorial T14. Likes short answers.", now: `Today: 2026-12-20\nUnread: ${3 + (i >> 1)}`, guides: separate ? instructions : partOf("guides", joinParts(instructions)), messages: turns.slice(0, -1).map((t, n) => ({ id: "m" + n, at: n, role: t.role as "user", content: t.content })), current: say, recall: i % 2 ? [{ id: "x" + i, source: "Main thread", text: `Something said about this before, number ${i}.` }] : [] }).messages;
       if (!separate) messages = messages.map(({ role, content }) => ({ role, content }));
     } else {
       const parts: Part[] = [...extras, ...playbooks, ...partOf("the user's memory", "User-authorized memory for this scope: tutorial T14; likes worked examples."), ...(chat.subject ? [...partOf("saving study sets", STUDY_SET_GUIDE), ...partOf("passing things to the main thread", TO_MAIN_GUIDE)] : []), ...partOf("the title and summary markers", titleInstruction(i ? "Circuits" : null, undefined, i ? ["Start"] : []))];
