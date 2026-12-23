@@ -220,6 +220,8 @@ import { FindBar } from "./chat/FindBar";
 import { SlashField, CommandChip, type MentionSpace } from "./chat/SlashField";
 import { pastedFiles, pasteTarget } from "./chat/paste";
 import { ComposerFiles } from "./chat/ComposerFiles";
+import { LiveWords, MicButton, SpeakingBar, useTranscribe } from "./chat/Transcribe";
+import { placeWords } from "../core/dictation";
 import { VisualSaveContext } from "./chat/visual-save";
 import { driveIntent, driveContext, linkedDriveIds, viewFormat, type DriveRef } from "../core/drive-search";
 import { smallTalk, asksToKeepInSpace } from "../core/chat-intent";
@@ -655,6 +657,22 @@ export default function App({offline=false}:{offline?:boolean}={}) {
   const archiveUploader=useRef<HTMLInputElement>(null);
   const uploader = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  /** Spoken words go where the caret was; when the person has moved to another chat, into the draft they were spoken for. */
+  const spokenToSend = useRef<string | null>(null);
+  const transcribe = useTranscribe({ box: draftKey, field: composer, onNotice: (message) => setToast(message), onSpoken: ({ words, at, box, send: go }) => {
+    if (box !== draftKeyRef.current) {
+      const kept = drafts.current.get(box!) ?? "";
+      drafts.current.set(box!, placeWords(kept, kept.length, kept.length, words).value);
+      setToast("Your words are in the message box of the chat you spoke them in.");
+      return;
+    }
+    const { value, caret } = placeWords(draftNow.current, ...at, words);
+    spokenToSend.current = go ? value : null;
+    setDraft(value);
+    requestAnimationFrame(() => { const el = composer.current; if (!el || el.value !== value) return; el.focus({ preventScroll: true }); el.setSelectionRange(caret, caret); });
+  } });
+  // Send pressed while speaking: the message goes once its last words are in the box, as if typed.
+  useEffect(() => { if (spokenToSend.current === null || spokenToSend.current !== draft) return; spokenToSend.current = null; void send(); }, [draft]);
   const fileQueue = useRef(Promise.resolve());
   const saveQueue = useRef(Promise.resolve());
   const ownerRef = useRef("guest");
@@ -3599,7 +3617,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     return <MessageRow key={m.id} live={live} draw={() => drawMessage(chat, m, index)} deps={[m, chat.id, chat.archived, chat.kind, chat.title, chat.spaceId, last, busy, day, models, model, gucConnected, openChatFiles.length > 0, desktopScope, planStampOf(chat, m), m.mentions && state.spaces, m.attachments && state.files]} />;
   };
   const composerUI = (
-    <form className="composer" onSubmit={send}>
+    <form className={`composer ${transcribe.speaking ? "speaking" : ""}`} onSubmit={send}>
       {pointers.length > 0 && <div className="pointer-chips">{pointers.map((p) => <span className="pointer-chip" key={p.id} aria-description={p.text || "Selected area"}>{(() => { const inner = <>{p.image && <img src={"data:image/png;base64," + p.image} alt="" />}{p.text && !p.image && <span className="pc-quote">“{p.text.slice(0, 60)}{p.text.length > 60 ? "…" : ""}”</span>}{p.page && <small>p. {p.page}</small>}</>; return p.file === REPLY_SOURCE ? <button type="button" className="pc-go" aria-label="Show where this was quoted from" onClick={() => activeChat && showQuote(activeChat, p)}>{inner}</button> : p.page ? <button type="button" className="pc-go" aria-label={`Show in ${p.file}, page ${p.page}`} onClick={() => showPointer(p)}>{inner}</button> : inner; })()}<button type="button" aria-label="Remove" onClick={() => setPointers((all) => all.filter((x) => x.id !== p.id))}><Icon name="close" size={12} /></button></span>)}</div>}
       <ComposerFiles items={[
         ...attachments.map((id) => { const file = state.files.find((f) => f.id === id) || pendingFiles.find((f) => f.id === id); return { key: id, fileId: id, name: file?.name || "Attachment", type: file?.type, size: file?.size, onRemove: () => setAttachments((a) => a.filter((x) => x !== id)) }; }),
@@ -3629,8 +3647,9 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         value={draft}
         onChange={setDraft}
       />
+      {transcribe.speaking && <LiveWords speech={transcribe} field={composer} value={draft} />}
       <div className="composer-bottom">
-        <div className="composer-tools">
+        <div className="composer-tools live-keep">
           <div className="popover-wrap">
             <button
               type="button"
@@ -3681,6 +3700,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
         <div className="composer-tools">
           {/* The main thread runs on Clem's organizer model, chosen only in Settings → Proactivity. */}
           {!inMain && <ModelSelector models={models} value={model} effort={reasoning} onEffort={chooseReasoning} onChange={chooseModel} onConnect={()=>openSettings("Models")}/>}
+          <MicButton speech={transcribe} />
           {running && !draft.trim() ? (
             <button
               type="button"
@@ -3702,6 +3722,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
             </button>
           )}
         </div>
+        {transcribe.speaking && <SpeakingBar speech={transcribe} sendLabel={running ? "Interrupt and send" : undefined} />}
       </div>
     </form>
   );
@@ -3991,7 +4012,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
             ) : pageSpace ? (
               pageSpace.kind === "project" ? <Suspense fallback={<div className="page"/>}><ProjectPage key={pageSpace.id} space={pageSpace} room={projects.roomOf(pageSpace.id)} memory={projects.memoryOf(pageSpace.id)} models={models} fallbackModel={defaultModel} busy={projects.busy}
                 chats={savedChats.filter(c=>c.spaceId===pageSpace.id)} files={state.files.filter(f=>f.spaceId===pageSpace.id)} driveSync={driveSync} plan={(state.plans||[]).find(p=>p.spaceId===pageSpace.id)} planDraft={planDrafts[pageSpace.id]||null} planActions={planActionsFor(pageSpace)} canAsk={models.some(m=>m.connected)&&!offline} section={projectSection} onSection={setProjectSection} actions={spaceActions(pageSpace)}
-                project={{send:(text,files)=>sendInProject(pageSpace.id,files,(kept)=>void projects.send(pageSpace,text,kept)),reply:(thread,text,files)=>sendInProject(pageSpace.id,files,(kept)=>void projects.reply(pageSpace,thread,text,kept)),inbox:projectInbox,stop:projects.stop,react:(ref,emoji)=>projects.react(pageSpace.id,ref,emoji),
+                project={{send:(text,files)=>sendInProject(pageSpace.id,files,(kept)=>void projects.send(pageSpace,text,kept)),reply:(thread,text,files)=>sendInProject(pageSpace.id,files,(kept)=>void projects.reply(pageSpace,thread,text,kept)),inbox:projectInbox,notice:setToast,stop:projects.stop,react:(ref,emoji)=>projects.react(pageSpace.id,ref,emoji),
                   clear:()=>void confirmDialog({title:"Clear the conversation?",message:"The coordinator chat and its threads are removed. The memory file and files stay.",confirm:"Clear",danger:true}).then(ok=>{if(ok)projects.clearRoom(pageSpace.id);}),
                   memory:projects.memoryActions(pageSpace),onConnect:()=>openSettings("Models")}}/></Suspense> :
               <Suspense fallback={<div className="page"/>}><SpacePage key={pageSpace.id} space={pageSpace} tab={spaceTab} onTab={setSpaceTab} reviewNow={reviewFor===pageSpace.id} onReviewStarted={()=>setReviewFor(null)}

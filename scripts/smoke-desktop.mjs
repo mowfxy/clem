@@ -50,6 +50,22 @@ try {
     });
   });
   assert.ok(Math.abs(toolResult.result-1/3)<1e-8,'Packaged Kinetra worker executes');
+  // Transcribe's worker finds its libraries: with no model it answers with an error instead of failing to start.
+  if(process.platform==='win32'){
+    const speech=await app.evaluate(async({app})=>{
+      const {fork}=process.getBuiltinModule('child_process'),{join}=process.getBuiltinModule('path');
+      const worker=app.isPackaged?join(process.resourcesPath,'speech','speech-worker.mjs'):join(app.getAppPath(),'speech-worker.mjs');
+      return new Promise(resolve=>{
+        const child=fork(worker,[join(app.getPath('userData'),'no-model.gguf'),'auto'],{serialization:'advanced',stdio:['ignore','ignore','pipe','ipc'],env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});
+        let log='';child.stderr.on('data',d=>{log+=d;});
+        const timer=setTimeout(()=>{child.kill();resolve('timeout '+log);},20000);
+        child.once('message',reply=>{clearTimeout(timer);child.kill();resolve(reply);});child.once('exit',code=>{clearTimeout(timer);resolve('exit '+code+' '+log);});
+        child.send({id:1,op:'load'});
+      });
+    });
+    assert.equal(speech?.ok,false,'Speech worker starts: '+JSON.stringify(speech));
+    assert.doesNotMatch(speech.error,/native library|provider|koffi/i,'Speech library loads: '+speech.error);
+  }
   assert.ok(
     await page.evaluate(() =>
       window.clemDesktop.invoke({ action: "shell", command: "whoami" }).then(
