@@ -4,7 +4,7 @@
 // its mirror and queues it as a workspace op (core/workspace-ops.ts "edit") that the window applies when it opens.
 // Coming up is GUC's (guc.fix, guc.add, guc.remove); the schedule's reminders are clem.*.
 import { z } from "zod";
-import { applyUpdate, newPlan, type PlanChange, type PlanTask } from "./plans.ts";
+import { applyUpdate, cleanMinutes, newPlan, readVariable, type PlanChange, type PlanTask } from "./plans.ts";
 import type { Skill, Space, SpaceFolder, StoredFile } from "./types.ts";
 import type { SpacePlan } from "./plans.ts";
 
@@ -24,20 +24,20 @@ export const EDIT_GUIDE = `Changing the person's workspace (only when they ask; 
 - {"kinetra":{"action":"edit.file","file":"<file name or id>","rename":"New name.pdf","move":"<subject or project name, or \\"none\\" for loose files>","folder":"Folder/Sub folder","delete":true}}: renames a file, moves it into a subject, project or folder (a missing folder is made), or deletes it with its versions (only when they plainly ask to delete that file). Send only what changes.
 - {"kinetra":{"action":"edit.folder","space":"<subject or project>","path":"Week 1/Notes","rename":"New name","delete":true}}: makes a folder (with neither rename nor delete), renames one, or removes one (its files move up a level, nothing is deleted).
 - {"kinetra":{"action":"edit.space","space":"<subject or project>","rename":"…","description":"…","examDate":"YYYY-MM-DD"|""}} changes a subject or project; {"kinetra":{"action":"edit.space","create":"subject"|"project","rename":"Its name"}} makes a new one.
-- {"kinetra":{"action":"edit.plan","space":"<subject or project>","changes":[{"op":"add","title":"…","due":"YYYY-MM-DD","time":"HH:MM","kind":"task"|"milestone"},{"op":"done","task":"<task id or title>"},{"op":"undo","task":"…"},{"op":"edit","task":"…","due":"YYYY-MM-DD","time":"HH:MM","title":"…"},{"op":"remove","task":"…"}]}}: changes plan tasks at once (a plan is made when the space has none).
+- {"kinetra":{"action":"edit.plan","space":"<subject or project>","changes":[{"op":"add","title":"…","due":"YYYY-MM-DD","time":"HH:MM","kind":"task"|"milestone"},{"op":"done","task":"<task id or title>"},{"op":"undo","task":"…"},{"op":"edit","task":"…","due":"YYYY-MM-DD","time":"HH:MM","title":"…"},{"op":"remove","task":"…"},{"op":"skip","task":"<a quiz, deadline or topic they are not doing: it goes with every open task that prepares for it>"}],"summary":"what changed, a few words"}}: changes plan tasks at once (a plan is made when the space has none). On a VARIABLE plan add "minutes" to an added task and "for" (the milestone it prepares for), and "variable":{…only what changed: "minutes","days","total","aim","notes","skipped","paused"} (changes may then be left out) changes what it goes by.
 - ${SKILL_EDIT}
 Something changed only when the result says so: never say a file, folder, subject, plan, skill or Coming up item was changed unless that request's result says it was. When the result is an error, say plainly what couldn't be done.`;
 
 const name = z.string().trim().min(1).max(200);
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "is YYYY-MM-DD");
 const hm = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/, "is HH:MM");
-const planChange = z.object({ op: z.enum(["add", "done", "undo", "edit", "remove"]), task: z.string().trim().max(200).optional(), id: z.string().trim().max(200).optional(), title: z.string().trim().max(200).optional(),
-  due: z.union([ymd, z.literal("")]).optional(), time: z.union([hm, z.literal("")]).optional(), kind: z.enum(["task", "milestone"]).optional(), group: z.string().trim().max(80).optional(), notes: z.string().max(400).optional() });
+const planChange = z.object({ op: z.enum(["add", "done", "undo", "edit", "remove", "skip"]), task: z.string().trim().max(200).optional(), id: z.string().trim().max(200).optional(), title: z.string().trim().max(200).optional(),
+  due: z.union([ymd, z.literal("")]).optional(), time: z.union([hm, z.literal("")]).optional(), kind: z.enum(["task", "milestone"]).optional(), group: z.string().trim().max(80).optional(), notes: z.string().max(400).optional(), minutes: z.union([z.number(), z.string().max(20)]).optional(), for: z.string().trim().max(160).optional() });
 export const editArgs = {
   "edit.file": z.object({ file: name, rename: name.optional(), move: name.optional(), folder: z.string().trim().max(300).optional(), delete: z.boolean().optional() }),
   "edit.folder": z.object({ space: name.optional(), path: z.string().trim().min(1).max(300), rename: name.optional(), delete: z.boolean().optional() }),
   "edit.space": z.object({ space: name.optional(), create: z.enum(["subject", "project"]).optional(), rename: z.string().trim().min(1).max(100).optional(), description: z.string().max(400).optional(), examDate: z.union([ymd, z.literal("")]).optional() }),
-  "edit.plan": z.object({ space: name.optional(), title: z.string().trim().max(120).optional(), changes: z.array(planChange).min(1).max(60) }),
+  "edit.plan": z.object({ space: name.optional(), title: z.string().trim().max(120).optional(), changes: z.array(planChange).max(60).default([]), summary: z.string().trim().max(200).optional(), variable: z.union([z.boolean(), z.record(z.string(), z.unknown())]).optional() }).refine((a) => a.changes.length || a.title || a.variable !== undefined, 'needs "changes"'),
   // The limits of the account's sync (core/sync.ts): a larger skill would stop skills and memory syncing.
   "edit.skill": z.object({ skill: name.optional(), name: z.string().trim().min(1).max(100).optional(), description: z.string().trim().max(500).optional(), steps: z.array(z.string().trim().min(1).max(12_000)).min(2).max(30).optional(), delete: z.boolean().optional() }),
 } satisfies Record<EditAction, z.ZodType>;
@@ -244,21 +244,28 @@ function editPlan<W extends EditWorkspace>(w: W, a: Record<string, any>, here: s
   for (const c of a.changes) {
     if (c.op === "add") {
       if (!c.title) { missing.push("an added task with no title"); continue; }
-      changes.push({ op: "add", task: { id: "", title: c.title, ...(c.due ? { due: c.due } : {}), ...(c.due && c.time ? { time: c.time } : {}), ...(c.kind ? { kind: c.kind } : {}), ...(c.group ? { group: c.group } : {}), ...(c.notes ? { notes: c.notes } : {}) } });
+      changes.push({ op: "add", task: { id: "", title: c.title, ...(c.due ? { due: c.due } : {}), ...(c.due && c.time ? { time: c.time } : {}), ...(c.kind ? { kind: c.kind } : {}), ...(c.group ? { group: c.group } : {}), ...(c.notes ? { notes: c.notes } : {}), ...(cleanMinutes(c.minutes) && c.kind !== "milestone" ? { minutes: cleanMinutes(c.minutes) } : {}), ...(c.for ? { for: task(c.for)?.id || c.for } : {}), ...(plan.variable ? { own: true as const } : {}) } });
       continue;
     }
     const t = task(c.task || c.id || (c.op !== "edit" ? c.title : undefined));
+    // A quiz that isn't in the plan yet can still be skipped in a variable plan: it is never planned for.
+    if (!t && c.op === "skip" && (plan.variable || plan.tasks.some((x) => x.for && norm(x.for) === norm(c.task || c.id || c.title || "")))) { changes.push({ op: "skip", id: c.task || c.id || c.title }); continue; }
     if (!t) { missing.push(`"${c.task || c.id || c.title || "?"}"`); continue; }
     if (c.op === "edit") {
-      const fields: Record<string, string> = {};
+      const fields: Record<string, string | number | undefined> = {};
       for (const k of ["title", "due", "time", "kind", "group", "notes"] as const) if (c[k] !== undefined && !(k === "title" && (c[k] === t.title || !c[k]))) fields[k] = c[k];
+      if (c.minutes !== undefined) fields.minutes = cleanMinutes(c.minutes);
+      if (c.for !== undefined) fields.for = c.for && (task(c.for)?.id || c.for);
       if (!Object.keys(fields).length) { missing.push(`nothing to change on "${t.title}"`); continue; }
       changes.push({ op: "edit", id: t.id, fields });
     } else changes.push({ op: c.op, id: t.id });
   }
-  if (!changes.length) return { error: `Nothing in ${s.name}'s plan changed: no task matches ${missing.join(", ")}.${plan.tasks.length ? " Its tasks: " + plan.tasks.slice(0, 30).map((t) => `${t.id} ${t.title}`).join("; ") + "." : ""}` };
-  const r = applyUpdate(plan, { action: "update", summary: "Changed in chat", ...(a.title ? { title: a.title } : {}), changes }, now, uid());
+  const variable = a.variable === undefined ? undefined : readVariable(a.variable);
+  if (!changes.length && !a.title && variable === undefined) return { error: `Nothing in ${s.name}'s plan changed: no task matches ${missing.join(", ")}.${plan.tasks.length ? " Its tasks: " + plan.tasks.slice(0, 30).map((t) => `${t.id} ${t.title}`).join("; ") + "." : ""}` };
+  const r = applyUpdate(plan, { action: "update", summary: a.summary || "Changed in chat", ...(a.title ? { title: a.title } : {}), ...(variable !== undefined ? { variable } : {}), changes }, now, uid());
   const nextPlans = made ? [...plans, r.plan] : plans.map((p) => (p.id === plan!.id ? r.plan : p));
-  const done = changes.map((c) => c.op === "add" ? `added "${c.task.title}"${c.task.due ? ` (${c.task.due}${c.task.time ? " " + c.task.time : ""})` : ""}` : `${c.op === "done" ? "marked done" : c.op === "undo" ? "marked not done" : c.op === "remove" ? "removed" : "changed"} "${plan!.tasks.find((t) => t.id === c.id)?.title}"`);
+  const done = changes.map((c) => c.op === "add" ? `added "${c.task.title}"${c.task.due ? ` (${c.task.due}${c.task.time ? " " + c.task.time : ""})` : ""}` : `${c.op === "done" ? "marked done" : c.op === "undo" ? "marked not done" : c.op === "remove" ? "removed" : c.op === "skip" ? "skipping (with its open work)" : "changed"} "${plan!.tasks.find((t) => t.id === c.id)?.title || c.id}"`);
+  if (a.title && !made) done.push(`renamed to "${a.title}"`);
+  if (variable !== undefined) done.push(variable ? "variable plan settings saved" : "no longer a variable plan (its tasks stay)");
   return { state: { ...w, plans: nextPlans }, said: `${s.name}'s plan: ${done.join("; ")}.${missing.length ? ` Not found: ${missing.join(", ")}.` : ""}` };
 }

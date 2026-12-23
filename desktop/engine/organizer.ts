@@ -27,6 +27,7 @@ import { live, parseWatch, type Watch } from "../../core/proactivity/watches.ts"
 import { cronTooOften, describeTrigger, matchChange, pageText, readRoutineReply, ROUTINE_SYSTEM, routineInput, routineLive, type Routine, type RoutineChange, type RoutineInput, type Trigger } from "../../core/proactivity/routines.ts";
 import { requestKey, sameText } from "../../core/main-thread/once.ts";
 import { reach, reaches, type Presence } from "../../core/presence.ts";
+import { newsNow, readReviews, reviewAsk, upcomingChange, upcomingSeen, variablePlans, type CourseNews, type ReviewPlan } from "../../core/variable-plan.ts";
 import type { Db } from "./db.ts";
 import type { EngineHost } from "./host.ts";
 import type { Jobs } from "./jobs.ts";
@@ -45,6 +46,14 @@ export const EVENT_DEBOUNCE_S = 60, EVENT_GAP_S = 600;
  *  comes with it: what it left alone (a proposal, an unfiled file, a post it judged silent) used to go back to it on
  *  every sweep, about every 10 minutes for hours. */
 export const ASKED_FOR_MS = 24 * 3600_000;
+/** Variable plans (core/variable-plan.ts): the day's review comes after this Cairo time; at most this many requests a day
+ *  for all of them together (one covers every plan that is due), and one that failed waits this long. What isn't sent
+ *  waits and goes with the next one. */
+const REVIEW_FROM = "05:00", REVIEWS_A_DAY = 8, REVIEW_RETRY_MS = 3600_000;
+/** What a variable plan's review last saw: the course news by key, and what was coming up. */
+type ReviewState = { seen?: string[]; up?: Record<string, string>; failed?: number };
+/** What a review did, for the sweep that ran it: the AI's own message about it, and what it changed. */
+export type Reviewed = { key: string; spaceId: string; say?: string; summary?: string };
 const ms = (t: Date | string | null | undefined) => (t ? new Date(t).getTime() : 0);
 /** Channels that reach the person away from the window. */
 export type Outward = Exclude<Channel, "app">;
@@ -230,17 +239,18 @@ export class Organizer {
   /** Coming up's open items and the plans' open milestones, each thing once: a milestone for something Coming up holds
    *  (the same day and name in that subject) is that item, and what is finished or removed on either side is over on both
    *  (owner, 2026-12-23: a submitted assignment was reminded again from the plan's own copy of it). */
+  /** Which GUC courses a subject is: its link, or by its name when none is saved ("Electric Circuits" is Electrical
+   *  Circuits I; "Physics 3" is both Physics III courses). A subject that could be several others is none. */
+  private coursesOf(g: GucFacts, snap: Snapshot, id: string): string[] {
+    const linked = g.links.filter((l) => l.subjectId === id).map((l) => l.courseKey), name = snap.spaces.find((x) => x.id === id)?.name;
+    if (linked.length || !name) return linked;
+    const r = resolveSubject(name, { links: [], courses: (g.courses || []).filter((c) => c.active), subjects: [] });
+    return !r ? [] : "error" in r ? (courseFamily(r.options) || []).map((c) => c.courseKey) : [r.courseKey];
+  }
   private deadlines(g: GucFacts, snap: Snapshot): Deadline[] {
     const subject = new Map(g.links.map((l) => [l.courseKey, l.subjectId]));
     const marks = snap.plans.flatMap((p) => p.tasks.filter((t) => t.milestone && t.due).map((t) => ({ spaceId: p.spaceId, t })));
-    // Which course a plan's subject is: its link, or by its name when none is saved ("Electric Circuits" is Electrical
-    // Circuits I; "Physics 3" is both Physics III courses). A subject that could be several others is none.
-    const coursesOf = new Map([...new Set(marks.map((m) => m.spaceId))].map((id): [string, string[]] => {
-      const linked = g.links.filter((l) => l.subjectId === id).map((l) => l.courseKey), name = snap.spaces.find((x) => x.id === id)?.name;
-      if (linked.length || !name) return [id, linked];
-      const r = resolveSubject(name, { links: [], courses: (g.courses || []).filter((c) => c.active), subjects: [] });
-      return [id, !r ? [] : "error" in r ? (courseFamily(r.options) || []).map((c) => c.courseKey) : [r.courseKey]];
-    }));
+    const coursesOf = new Map([...new Set(marks.map((m) => m.spaceId))].map((id): [string, string[]] => [id, this.coursesOf(g, snap, id)]));
     const same = (m: (typeof marks)[number], d: { title: string; due: string; courseKey: string }) => !!coursesOf.get(m.spaceId)?.includes(d.courseKey) && cairo(Date.parse(d.due)).ymd === m.t.due && sameName(d.title, m.t.title);
     const held = [...g.deadlines, ...(g.settled || [])];
     // A sitting whose time GUC didn't give is a day, not 23:59; what is already done is never reminded.
@@ -290,17 +300,109 @@ export class Organizer {
       on conflict (owner_id, kind) do update set snapshot = excluded.snapshot, slots = case when jsonb_array_length(excluded.slots) > 0 then excluded.slots else organizer_sweeps.slots end, events_after = coalesce(excluded.events_after, organizer_sweeps.events_after), last_at = now()`,
       [this.owner, snap, JSON.stringify(g.slots), ev.last || state?.events_after || null]);
     await this.db.query("insert into organizer_sweeps (owner_id, kind, last_day, last_at) values ($1, $2, $3, now()) on conflict (owner_id, kind) do update set last_day = excluded.last_day, last_at = now()", [this.owner, kind, today]);
+    // The variable plans whose course changed (or whose day's check is due) are brought up to date first, so what Clem
+    // tells about a quiz and what it planned for it is one message.
+    const reviews = await this.reviewPlans(snap, g).catch((e): Reviewed[] => { this.host.log("warn", "[organizer] plans: " + (e as Error).message); return []; });
     let posted = false;
-    if (plan.changed) posted = await this.deliverSweep(kind, plan, s, snap, facts.deadlines);
+    if (plan.changed || reviews.some((r) => r.say)) posted = await this.deliverSweep(kind, plan, s, snap, facts.deadlines, reviews);
     await this.db.query("insert into organizer_runs (owner_id, kind, changed, model, actions, ms) values ($1, $2, $3, $4, $5, $6)", [this.owner, kind, plan.changed, called, plan.actions.length, this.clock() - started]);
     await this.db.query("delete from organizer_runs where owner_id = $1 and id not in (select id from organizer_runs where owner_id = $1 order by id desc limit 300)", [this.owner]);
     return { changed: plan.changed, called, actions: plan.actions.length, posted };
   }
 
+  // ---------- Variable plans (core/variable-plan.ts) ----------
+  /** Brings the variable plans that are due up to date with one AI request for all of them: a plan is due when something
+   *  happened in its course (a post, a mail, a mark, a quiz added, moved, finished or taken off), and once a day. The AI
+   *  gets everything since its last look in full, nothing picked out for it; it counts as seen only once the AI has
+   *  answered. Its changes wait for the window (or the VPS worker) like any other, undone in words. */
+  private async reviewPlans(snap: Snapshot, g: GucFacts, o: { daily?: boolean } = {}): Promise<Reviewed[]> {
+    const plans = variablePlans(snap);
+    if (!plans.length || !this.host.complete) return [];
+    const now = this.clock(), c = cairo(now), out: (ReviewPlan & { state: ReviewState; rowKeys: string[]; last?: Date })[] = [];
+    const rows = await this.db.query<{ kind: string; last_day: string | null; events_after: Date | null; snapshot: ReviewState | { day?: string; n?: number } | null }>("select kind, last_day, events_after, snapshot from organizer_sweeps where owner_id = $1 and (kind = 'plans' or kind like 'plan:%')", [this.owner]);
+    const spent = rows.find((r) => r.kind === "plans")?.snapshot as { day?: string; n?: number } | undefined, used = spent?.day === c.ymd ? spent.n || 0 : 0;
+    if (used >= REVIEWS_A_DAY) return [];
+    // One whose last changes are still waiting to be applied is looked at after that, as it then is.
+    const waiting = new Set((await this.db.query<{ id: string }>("select action->>'planId' as id from organizer_actions where owner_id = $1 and status in ('apply', 'revert') and action->>'type' = 'plan_review'", [this.owner])).map((r) => r.id));
+    // GUC not read just now (starting, signed out): nothing is taken as gone.
+    const known = !!g.now || g.deadlines.length > 0;
+    for (const plan of plans) {
+      if (waiting.has(plan.id)) continue;
+      const row = rows.find((r) => r.kind === "plan:" + plan.id), state = (row?.snapshot || {}) as ReviewState;
+      if (state.failed && now - state.failed < REVIEW_RETRY_MS) continue;
+      const courses = this.coursesOf(g, snap, plan.spaceId), since = plan.variable.since || 0;
+      // Made just now, it was made from what GUC had then. Without a record of the last look (another computer took over),
+      // the news from around Clem's last change is shown again rather than missed.
+      const from = row?.events_after ? Math.max(since, ms(row.events_after) - 864e5) : Math.max(since, (plan.variable.reviewed || 0) - 2 * 864e5);
+      const got = courses.length ? await this.db.query<{ event_key: string; kind: string; title: string; detail: string; created_at: Date; body: string | null }>(
+        `select e.event_key, e.kind, e.title, e.detail, e.created_at, a.body from guc_events e left join guc_announcements a on a.owner_id = e.owner_id and e.event_key = 'ann:' || a.announcement_id
+         where e.owner_id = $1 and e.course_key = any($2::text[]) and e.created_at > $3 order by e.created_at limit 400`, [this.owner, courses, new Date(from)]) : [];
+      const seen = new Set(state.seen || []), news = got.filter((e) => !seen.has(e.event_key)).slice(0, 40)
+        .map((e): CourseNews => ({ key: e.event_key, kind: e.kind, title: e.title, detail: e.kind === "file_saved" ? "" : e.body || e.detail, at: ms(e.created_at) }));
+      const mine = <T extends { courseKey: string }>(xs: T[]) => xs.filter((d) => courses.includes(d.courseKey));
+      const upcoming = mine(g.deadlines).filter((d) => Date.parse(d.due) > now), up = upcomingSeen(upcoming, now), moved = known ? upcomingChange(state.up, up, now) : { changed: false, gone: [] };
+      const lastDay = row?.last_day || cairo(since || now).ymd, daily = c.time >= REVIEW_FROM && lastDay < c.ymd;
+      // A course that is over (nothing open, ahead or new) has nothing to look at.
+      const alive = news.length > 0 || moved.changed || upcoming.length > 0 || plan.tasks.some((t) => !t.done && !t.milestone);
+      if (!(alive && (daily || (!o.daily && (moved.changed || news.some((n) => newsNow(n.kind))))))) { if (!row && known) await this.saveReview(plan.id, { state: { seen: [], up }, day: lastDay }); continue; }
+      const keys = new Set(news.map((n) => n.key));
+      const [posts, materials] = courses.length ? await Promise.all([
+        this.db.query<{ announcement_id: string; body: string; first_seen: Date }>("select announcement_id, body, first_seen from guc_announcements where owner_id = $1 and course_key = any($2::text[]) order by first_seen desc limit 12", [this.owner, courses]),
+        this.db.query<{ material_id: string; week: string; title: string; kind: string }>("select material_id, week, title, kind from guc_materials where owner_id = $1 and course_key = any($2::text[]) order by first_seen desc limit 120", [this.owner, courses])]) : [[], []];
+      out.push({ plan, news, upcoming, gone: moved.gone, settled: mine(g.settled || []).slice(-15),
+        posts: posts.filter((p) => !keys.has("ann:" + p.announcement_id)).slice(0, 6).map((p) => ({ body: p.body, at: ms(p.first_seen) })),
+        materials: materials.reverse().map((m) => ({ week: m.week, title: m.title, kind: m.kind, ...(keys.has("mat:" + m.material_id) ? { fresh: true } : {}) })),
+        // Kept: the keys of the last day's news, which the next look reads again (a sync may land out of order).
+        state: { seen: [...got.filter((e) => seen.has(e.event_key) || keys.has(e.event_key)).map((e) => e.event_key)].slice(-400), up: known ? up : state.up }, rowKeys: [...keys], last: got.filter((e) => keys.has(e.event_key)).at(-1)?.created_at });
+    }
+    if (!out.length) return [];
+    const today = c.ymd, ask = reviewAsk({ now, plans: out, snap, classes: datedSlots(g.slots, today, 14) });
+    await this.db.query("insert into organizer_sweeps (owner_id, kind, snapshot, last_at) values ($1, 'plans', $2, now()) on conflict (owner_id, kind) do update set snapshot = excluded.snapshot, last_at = now()", [this.owner, { day: today, n: used + 1 }]);
+    let reviews: ReturnType<typeof readReviews> = null;
+    try { reviews = readReviews(await this.host.complete({ ...ask, model: snap.organizer?.model, reasoning: snap.organizer?.reasoning, source: "sweep" }), out.map((x) => x.plan), today); if (!reviews) this.host.log("warn", "[organizer] plan review: unreadable answer"); }
+    catch (e) { this.host.log("warn", "[organizer] plan review: " + (e as Error).message); }
+    // No answer: nothing counts as seen, and the same news goes to the AI again.
+    if (!reviews) { for (const x of out) await this.saveReview(x.plan.id, { failed: now }); return []; }
+    const done: Reviewed[] = [];
+    for (const r of reviews) {
+      const action: ProAction = { type: "plan_review", spaceId: r.plan.spaceId, planId: r.plan.id, at: now, summary: r.summary, changes: r.changes }, key = actionKey(action);
+      const changed = r.changes.length > 0 && await this.record(key, "plan", action, describe(action, (id) => snap.spaces.find((s) => s.id === id)?.name), "apply");
+      done.push({ key, spaceId: r.plan.spaceId, ...(r.say ? { say: r.say } : {}), ...(changed ? { summary: r.summary } : {}) });
+    }
+    for (const x of out) await this.saveReview(x.plan.id, { state: x.state, after: x.last, day: c.time >= REVIEW_FROM ? today : undefined });
+    if (done.some((d) => d.summary)) this.host.changed?.();
+    return done;
+  }
+  private async saveReview(planId: string, o: { state?: ReviewState; after?: Date; day?: string; failed?: number }) {
+    await this.db.query(`insert into organizer_sweeps (owner_id, kind, snapshot, events_after, last_day, last_at) values ($1, $2, $3, $4, $5, now())
+      on conflict (owner_id, kind) do update set snapshot = case when $6 then coalesce(organizer_sweeps.snapshot, '{}'::jsonb) || excluded.snapshot else excluded.snapshot end,
+        events_after = coalesce(excluded.events_after, organizer_sweeps.events_after), last_day = coalesce(excluded.last_day, organizer_sweeps.last_day), last_at = now()`,
+      [this.owner, "plan:" + planId, o.failed ? { failed: o.failed } : o.state || {}, o.after || null, o.day || null, !!o.failed]);
+  }
+  /** The day's check, from the tick: only when a plan's is due. What it has to say is the AI's own words already, so it
+   *  is posted as it is rather than paying a second AI to say it. */
+  private async dailyPlans() {
+    if (cairo(this.clock()).time < REVIEW_FROM) return;
+    const snap = await this.workspace();
+    if (!variablePlans(snap).length) return;
+    const g = await this.guc().catch((): GucFacts => ({ slots: [], deadlines: [], links: [], now: null }));
+    await this.sayReviews(await this.reviewPlans(snap, g, { daily: true }), await this.settings());
+  }
+  private async sayReviews(reviews: Reviewed[], s: ProSettings) {
+    let said = 0;
+    if (delivery(s, { news: true, urgent: false }).post) for (const r of reviews) if (r.say) {
+      const id = await this.post(r.say, "said:" + r.key);
+      if (!id) continue;
+      await this.push("said:" + r.key, "Clem", r.say, { chat: (await this.workspace()).mainId || "main", message: id }, s, { channels: ASKED });
+      said++;
+    }
+    return said;
+  }
+
   /** A sweep said as plain messages, one per thing (core/proactivity/sweep.ts sweepMessages): each its own post, its own
    *  notification and Telegram message. Nothing waits on a tap: what Clem did is applied by the window (undone in
    *  words, clem.undo), and what it asks is a question the person answers in the thread. */
-  private async deliverSweep(kind: SweepKind, plan: ReturnType<typeof planSweep>, s: ProSettings, snap: Snapshot, deadlines: Deadline[]) {
+  private async deliverSweep(kind: SweepKind, plan: ReturnType<typeof planSweep>, s: ProSettings, snap: Snapshot, deadlines: Deadline[], reviews: Reviewed[] = []) {
     const name = (id?: string) => snap.spaces.find((x) => x.id === id)?.name, now = this.clock();
     const fresh = async (key: string) => !(await this.db.query("select 1 from organizer_actions where owner_id = $1 and key = $2", [this.owner, key])).length;
     // Actions: changes wait for the window to apply them. Notes are recorded as said only once an AI has said them
@@ -337,11 +439,14 @@ export class Organizer {
     // is held and goes with the next briefing. Quiet speaks only for what is urgent (delivery above).
     const wanted = msgs.length > 0 && say.post;
     const textOf = new Map(msgs.flatMap((m) => m.tells.map((k) => [k, m.text] as const)));
-    const spoken = wanted ? await this.voice(`sweep:${kind}:${now}`, sweepBrief(kind, now, msgs, [...told, ...held], x), s) : null;
+    const spoken = wanted ? await this.voice(`sweep:${kind}:${now}`, sweepBrief(kind, now, msgs, [...told, ...held], x, reviews.map((r) => ({ ...r, space: name(r.spaceId) }))), s) : null;
+    // A review's message is part of the briefing, so a quiz and what was planned for it are told together. With nothing
+    // else to tell (or no AI to tell it), it goes out as the AI already wrote it.
+    const own = spoken === null ? await this.sayReviews(reviews, s) : 0;
     for (const r of told) { const text = textOf.get(r.change.key) || r.say || plainText(r.change, x); await this.record("change:" + r.change.key, kind, { type: "note", kind: "info", text: text.slice(0, 300) }, text, spoken !== null ? "said" : "held", { change: r.change, level: r.level, ...(r.say ? { say: r.say } : {}) }); }
     if (spoken !== null) for (const a of taken) if (a.type === "note") await this.record(actionKey(a), kind, a, describe(a, name), "said");
     if (spoken !== null && heldRows.length) await this.db.query("update organizer_actions set status = 'said', updated_at = now() where owner_id = $1 and key = any($2::text[]) and status = 'held'", [this.owner, heldRows.map((r) => r.key)]);
-    return !!spoken;
+    return !!spoken || own > 0;
   }
   /** A briefing for the main thread's AI (EngineHost.speak): it writes what to tell the person, each message its own
    *  post in the main thread, and every message is notified on the desktop and Telegram. The number of messages (0: it
@@ -449,6 +554,12 @@ export class Organizer {
   async tick() {
     const s = await this.settings(), now = this.clock();
     await this.ring().catch((e) => this.host.log("warn", "[organizer] reminders: " + (e as Error).message));
+    {
+      // After any sweep that is running, never beside it.
+      const job = (this.running || Promise.resolve()).catch(() => {}).then(() => this.dailyPlans()).catch((e) => this.host.log("warn", "[organizer] plans: " + (e as Error).message));
+      this.running = job;
+      await job;
+    }
     {
       const [snap, g] = await Promise.all([this.workspace(), this.guc().catch((): GucFacts => ({ slots: [], deadlines: [], links: [], now: null }))]);
       const name = (id?: string) => snap.spaces.find((x) => x.id === id)?.name;
@@ -996,10 +1107,11 @@ function groupBy<T>(xs: T[], key: (x: T) => string) { const out: Record<string, 
 
 /** A sweep's briefing for the AI (Organizer.voice): what it would say, as drafts, and every item it is about in full,
  *  so the AI reads the post itself (their group's row, the room, what it covers) and writes its own messages. */
-export function sweepBrief(kind: SweepKind, now: number, msgs: { text: string; level: string }[], told: RatedChange[], x: SayContext) {
+export function sweepBrief(kind: SweepKind, now: number, msgs: { text: string; level: string }[], told: RatedChange[], x: SayContext, reviews: { say?: string; summary?: string; space?: string }[] = []) {
   const c = cairo(now), what = kind === "event" ? "a check after something changed" : `the ${kind} run`;
   const out = [`Now: ${c.ymd} ${c.time} (Cairo). Clem's background engine just did ${what}.`, "", "What it would tell them (drafts: facts to go by, not words to copy; most urgent first):", ...msgs.map((m) => `- [${m.level}] ${m.text}`)];
   if (told.length) out.push("", "Each item in full (data):", ...told.map((r) => `- ${r.change.kind}${r.level === "urgent" ? " (urgent)" : ""}${r.held ? " (held from earlier)" : ""}: ${plainText(r.change, x)}\n  ${String(r.change.detail || "").replace(/\s+/g, " ").slice(0, 1500)}`));
+  if (reviews.length) out.push("", "Their variable plans, already brought up to date from this same news (don't plan it again; tell what is said here together with the news it belongs to):", ...reviews.map((r) => `- ${r.space || "A plan"}: ${[r.summary && `changed: ${r.summary}`, r.say && `to tell them: ${r.say}`].filter(Boolean).join(". ")}`));
   out.push("", "Tell them what matters to them, one message per thing (a timed brief is one message). If something here shows Coming up or their plan is wrong, fix it first.");
   return out.join("\n").slice(0, 17_000) + "\n" + draftsLine(msgs.map((m) => m.text));
 }

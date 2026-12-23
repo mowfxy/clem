@@ -7,7 +7,7 @@ import { collectDiagnostics, noteEvent, startMainLog } from "./diagnostics";
 import {illustratedPdf} from "./illustrated-pdf";
 import { pageCount } from "./pdf-structure";
 import { makeFile, FILE_ACTIONS, partsKey, patchParts, sameFormat, MIME } from "./file-maker";
-import { DRAFTS, LIBRARY, TEXT, laneFolders, mirrorFor, mirroredId, newOutputs, removeOldFolders, spaceFolders, syncMirror, workspaceLane, workspaceNote, workspacePath, workspaceRelative, type MirrorFile } from "./ai-workspace";
+import { DRAFTS, LIBRARY, TEXT, laneFolders, mirrorFor, mirroredId, newOutputs, removeOldFolders, spaceFolders, syncMirror, workspaceLane, workspaceParts, workspacePath, workspaceRelative, type MirrorFile } from "./ai-workspace";
 import { officeText } from "./office-text";
 import { withMarkdownSource, uncheckedExamples } from "./markdown-source";
 import { answerReview, calculationIntent, editReview, figureDrawReview, retractedStatus } from "./answer-review";
@@ -65,10 +65,13 @@ import { requestSchema, type DesktopStatus } from "./contracts";
 import { Vault } from "./vault";
 import { DesktopAuth } from "./auth";
 import { Codex, codexFailureMessage } from "./codex";
-import { attachedSources, cliSystemPrompt, composePrompt, systemPrompt } from "./prompt";
+import { attachedSources, cliSystemPrompt, systemPrompt } from "./prompt";
+import { turnPrompt } from "./turn-prompt";
+import { renderBlocks, type Block } from "./context-blocks";
+import { partOf, type Part } from "../core/message-parts";
 import { historyPrints, spokenTurns } from "./kept-history";
-import { ChatSessions, type KeptSession, type SavedSession, type SessionWant, COMPACT_AT_TOKENS, END_AT_TOKENS, HARD_COMPACT_AT_TOKENS, IDLE_COMPACT_MS, blockPrint, instructionsPrint, memoryPrints, sentAfter, sourcePrint } from "./chat-sessions";
-import { kinetraInstructionsFor, kinetraInstructions, kinetraCompact, kinetraCli, kinetraFiles, kinetraBrief, kinetraCliBrief, kinetraFilesBrief, kinetraExtrasFor, needsKinetra, kinetraCall } from "./kinetra-runtime";
+import { ChatSessions, type KeptSession, type SavedSession, type SessionWant, COMPACT_AT_TOKENS, END_AT_TOKENS, HARD_COMPACT_AT_TOKENS, IDLE_COMPACT_MS, sentAfter } from "./chat-sessions";
+import { kinetraInstructionsFor, kinetraInstructions, kinetraCompact, kinetraCli, kinetraFiles, kinetraBrief, kinetraCliBrief, kinetraFilesBrief, kinetraExtraBlocks, needsKinetra, kinetraCall } from "./kinetra-runtime";
 import { unsafeSvg } from "./svg-safety";
 import { ProviderAccounts } from "./provider-accounts";
 import { ProviderLink, CLAUDE_LINK_ID } from "./provider-link";
@@ -543,7 +546,7 @@ void app.whenReady().then(async () => {
   /** A chat's answer that may go on, and is kept as, the chat's CLI session (desktop/chat-sessions.ts): `history` is the
    *  conversation before this message, `after` the one after its answer, `continuation(sent)` this message alone for a
    *  session that has already been sent the given context blocks. */
-  type KeepChat = { key: string; history: string; after: string; blocks: string[]; prints?: string[]; continuation: (sent: Set<string>) => string };
+  type KeepChat = { key: string; history: string; after: string; prints: string[]; continuation: (sent: Set<string>) => string };
   /** Each provider account's own name for the session store (an account switch never continues another's session). */
   const accountIds = new WeakMap<object, string>();
   const accountOf = (provider: object) => { let id = accountIds.get(provider); if (!id) { id = randomUUID(); accountIds.set(provider, id); } return id; };
@@ -696,7 +699,7 @@ void app.whenReady().then(async () => {
       // The session that wrote the answer stays for the chat's next message; the context it was sent is remembered.
       const all = [...sessions], last = sessions.at(-1);
       if (keep && last && !cancelled()) {
-        const sent = sentAfter(stats.continued && kept ? kept.sent : [], [...keep.blocks.map(blockPrint), ...(keep.prints || [])]);
+        const sent = sentAfter(stats.continued && kept ? kept.sent : [], keep.prints);
         chatSessions.keep(keep.key, { provider: kind, account: accountOf(last.provider), model: model!, session: last.id, history: keep.after, sent, context, native: last.provider instanceof AntigravityProvider ? last.provider.agentId(last.id) : undefined, end: () => void last.provider.endSession(last.id).catch(() => {}) });
         if (claude && (context ?? 0) > COMPACT_AT_TOKENS) compactWhenIdle(keep.key, (session) => (last.provider as ClaudeProvider).compact(session.session, session.model, workspace?.root), { provider: kind, account: accountOf(last.provider), model: model!, history: keep.after });
         sessions.pop();
@@ -2674,7 +2677,7 @@ void app.whenReady().then(async () => {
       // subject's and project's files under their real names and folders, the chat's attachments, and the files Clem made.
       // Only what changed since the last answer is copied. A plain request (no tools) needs none.
       const started = Date.now();
-      let work: { root: string; lane: string; note: string; once: boolean; files: MirrorFile[] } | undefined;
+      let work: { root: string; lane: string; note: Part[]; once: boolean; files: MirrorFile[] } | undefined;
       if (!request.plain) {
         send({ id: request.id, type: "status", text: "Getting your files ready…" });
         // One folder of all the person's files for every chat (desktop/ai-workspace.ts); each chat has its own lane in it.
@@ -2699,7 +2702,7 @@ void app.whenReady().then(async () => {
         const spaceId = /^(subject|project):/.test(request.scope) ? request.scope.split(":")[1] : "";
         const scopeName = (scope: string) => { const id = scope.split(":")[1]; const s = state?.spaces?.find((x: { id: string }) => x.id === id) as { kind?: string; name?: string } | undefined; return s ? `${s.kind === "project" ? "project" : "subject"} ${s.name}` : "the workspace"; };
         const otherFolders = linked.filter((f) => f.scope !== request.scope).map((f) => ({ name: basename(f.path), path: f.path, of: scopeName(f.scope) }));
-        work = { root, lane, once: !chatId, files: plan.files, note: workspaceNote(root, paths, sources, { folders: folders.map((f) => ({ name: basename(f.path), path: f.path })), otherFolders, lane, here: places.get(spaceId) || "", nativePdf }) };
+        work = { root, lane, once: !chatId, files: plan.files, note: workspaceParts(root, paths, sources, { folders: folders.map((f) => ({ name: basename(f.path), path: f.path })), otherFolders, lane, here: places.get(spaceId) || "", nativePdf }) };
       }
       prep.mark("files");
       // The model is told what each picture is (which file, which page), in the order they are attached.
@@ -2723,34 +2726,21 @@ void app.whenReady().then(async () => {
       const cli = !!request.model?.startsWith("claude:") || !!request.model?.startsWith(GROK_PREFIX) || agTurn;
       // This message's context, block by block: each one goes once on a chat's kept CLI session (desktop/chat-sessions.ts)
       // and again only when it changes. The file notes and topic guides join them once they are known (below).
-      const contextBlocks = [
-        work?.note || "",
-        folders.length ? editLanguage + "\n\n" + foldersPlaybook : "",
-        folderMatches.length ? `LINKED-FOLDER FILES THAT MATCH THIS REQUEST (listed, not loaded: open the ones it needs by their path, or read them with Kinetra's read by the name before the colon):\n${folderMatches.slice(0, 20).join("\n")}` : "",
-        unavailable.length ? "These linked folders could not be read right now, so nothing from them is included: " + JSON.stringify(unavailable) + ". Say so if the answer depends on them." : "",
-        pictureNote.trim(),
-        pdfNote.trim(),
-      ].filter(Boolean);
-      // On a chat's kept session the memory and each source excerpt also go once, and again only when they change: the
-      // session already holds them from an earlier message (`sent`, desktop/chat-sessions.ts).
-      const shownName = memoryState.enabled ? setup.displayName : undefined;
-      const memorySent = memoryPrints(shownName, memories);
-      // The window's own system text for this request (a command's playbook, plan, title or space instructions) changes
-      // from message to message: a kept session gets it again whenever it differs from what it last received.
-      // Each part (the same text on every message, then this message's own) is fingerprinted alone, so only the part that changed goes again.
-      const instructionsSent = messages.filter((m) => m.role === "system").map((m) => m.content.trim()).filter(Boolean).map(instructionsPrint);
-      const promptWith = (blocks: string[], continued = false, sent?: Set<string>) => composePrompt({
-        messages,
-        sources,
-        unsent: sent && ((s) => !sent.has(sourcePrint(s))),
-        memories: sent ? memories.filter((_, i) => !sent.has(memorySent.items[i])) : memories,
-        memoryScope: request.scope,
-        name: sent?.has(memorySent.name) ? undefined : shownName,
+      // Each block has a name, so a new version of one replaces it and the rest is not repeated (desktop/context-blocks.ts).
+      const contextBlocks: Block[] = [
+        ...(work?.note || []),
+        ...partOf("changing linked files", folders.length ? editLanguage + "\n\n" + foldersPlaybook : ""),
+        ...partOf("matching linked files", folderMatches.length ? `LINKED-FOLDER FILES THAT MATCH THIS REQUEST (listed, not loaded: open the ones it needs by their path, or read them with Kinetra's read by the name before the colon):\n${folderMatches.slice(0, 20).join("\n")}` : ""),
+        ...partOf("unreadable folders", unavailable.length ? "These linked folders could not be read right now, so nothing from them is included: " + JSON.stringify(unavailable) + ". Say so if the answer depends on them." : ""),
+        ...partOf("pictures", pictureNote.trim()),
+        ...partOf("the conversation's PDFs", pdfNote.trim()),
+      ];
+      // On a chat's kept session the instructions, memory and each source excerpt also go once, part by part, and again only
+      // when they change: the session already holds them from an earlier message (desktop/turn-prompt.ts).
+      const promptWith = (blocks: Block[]) => turnPrompt({
+        messages, sources, memories, memoryScope: request.scope, name: memoryState.enabled ? setup.displayName : undefined, blocks,
         // Claude and Grok have coreRules in their system prompt (answerWith).
         rulesInSystem: cli || !!work,
-        extra: blocks.join("\n\n"),
-        continued,
-        resendInstructions: continued ? instructionsSent.flatMap((p, i) => sent?.has(p) ? [] : [i]) : false,
       });
       // Files reach the chat once, finished, when the answer ends: the model may draft, check and correct a file several
       // times on the way, and the person should get the final file, not every draft (and not one card per tool call).
@@ -3232,7 +3222,7 @@ void app.whenReady().then(async () => {
       // A plain request (a document edit that answers in JSON) runs without tools, so it can never make another file.
       // What this request adds to the tool guide (recipes, a file design guide) and this conversation's files change from
       // turn to turn, so they go in the message.
-      const fileNotes = documentsNote([...documents].map(([id, name]) => ({ id, name, draft: drafts.get(id) }))) + (work ? cliFileToolsGuide() : fileToolsGuide(library, pictures.length > 0));
+      const madeFiles = documentsNote([...documents].map(([id, name]) => ({ id, name, draft: drafts.get(id) }))), fileTools = work ? cliFileToolsGuide() : fileToolsGuide(library, pictures.length > 0), fileNotes = madeFiles + fileTools;
       // The topic is what the person said and this answer's own sources, never Clem's rules (which name pulleys, inclines and
       // charges) or the working folder's list of every file the person keeps: with those, a Math chat carried the circuit,
       // mechanics and optics recipes (~7k tokens re-read at every step). Recipes left out stay one {"action":"recipes"} away.
@@ -3246,15 +3236,15 @@ void app.whenReady().then(async () => {
       const instructions = request.plain ? "Answer with text only; no tools are available for this request." : work ? (cli ? (grokTurn ? kinetraFilesBrief : kinetraCliBrief) : needsTools ? kinetraCli : kinetraBrief) : cli ? kinetraCompact : kinetraInstructionsFor(query, documents.size > 0, { ...topic, notes: fileNotes });
       const guide = work && cli && needsTools && !request.plain ? (grokTurn ? kinetraFiles : kinetraCli) : "";
       // This conversation's files come before what this message chose (recipes, a design guide), so the prompt cache keeps more.
-      const extras = request.plain ? "" : kinetraExtrasFor(query, documents.size > 0, topic);
+      const extraBlocks = request.plain ? [] : kinetraExtraBlocks(query, documents.size > 0, topic), extras = renderBlocks(extraBlocks);
       // They join this message's context, after the conversation, so the prompt starts the same way on every message.
-      const blocks = request.plain || !cli && !work ? contextBlocks : [...contextBlocks, guide, fileNotes.trim(), extras].filter(Boolean);
-      const fresh = promptWith(blocks);
+      const blocks = request.plain || !cli && !work ? contextBlocks : [...contextBlocks, ...partOf("Kinetra guide", guide), ...partOf("files made in this conversation", madeFiles.trim()), ...partOf("file tools", fileTools.trim()), ...extraBlocks];
+      const turn = promptWith(blocks), fresh = turn.fresh;
       // A chat's answers go on one CLI session (desktop/chat-sessions.ts), whichever AI answers: the next message continues it
       // when the conversation is as the session left it. Its fingerprints leave out the files attached as source material.
       // A temporary chat's files are in a lane removed after each answer, so each of its messages starts a new session.
       const keep: KeepChat | undefined = request.chat && !request.temporary && work && !request.plain && (!request.side || ownSide)
-        ? { key: `${user.id}:${request.chat}`, history: prints.history, after: prints.after, blocks, prints: [memorySent.name, ...memorySent.items, ...instructionsSent, ...[...attachedSources(messages), ...sources].map(sourcePrint)], continuation: (sent) => promptWith(blocks.filter((b) => !sent.has(blockPrint(b))), true, sent) }
+        ? { key: `${user.id}:${request.chat}`, history: prints.history, after: prints.after, prints: turn.prints, continuation: turn.continuation }
         : undefined;
       // Every model runs at the level the person chose, or its default: document quality is guarded by makeOrReviseNow
       // (a plan every section must meet, checks recomputed before a file is made, a failure never sent twice), not by more thinking.

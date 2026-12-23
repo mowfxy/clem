@@ -103,3 +103,19 @@ test("recall finds the right passages, quotes a window and skips what is already
   assert.deepEqual(recall(index, "   "), []);
   assert.equal(windowOf("short text", ["x"], 100), "short text");
 });
+
+test("a playbook reaches the main thread whole, with the plan notes after it, and takes no more of the conversation's room", async () => {
+  const { clemPlaybookParts } = await import("../core/clem-skills.ts");
+  const { MAIN_THREAD_NOTE } = await import("../core/main-thread/guide.ts");
+  const { EMAIL_GUIDE, GUC_GUIDE } = await import("../core/guc/ai-tools.ts");
+  const guides = clemPlaybookParts("what do I need on the final for a B in Circuits? and move quiz 2 to friday", { cli: true, guc: true, main: true });
+  const built = buildContext(base({ guides, instructions: [{ part: "plans", text: "PLAN NOTES" }] }));
+  const sent = built.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
+  assert.ok(sent.includes("PLAN NOTES"), "notes after a long guide still arrive");
+  // Every line of GUC's guide is sent: in the playbook, or word for word in what the main thread always carries.
+  const all = sent + "\n" + MAIN_THREAD_NOTE + "\n" + EMAIL_GUIDE;
+  for (const line of GUC_GUIDE.split("\n")) assert.ok(all.includes(line.replace(/^- /, "")), line.slice(0, 80));
+  assert.ok(!guides.some((g) => g.text.includes(EMAIL_GUIDE) || g.part.startsWith("CHANGING FILES")), "what it always carries is not said twice");
+  const cut = buildContext(base({ instructions: "x".repeat(40_000) }));
+  assert.ok(built.turns >= cut.turns, "the conversation keeps the room it had");
+});

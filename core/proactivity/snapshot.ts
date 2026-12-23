@@ -2,13 +2,15 @@
 // state.json, read by the engine's host), and the diff between two of them. The engine keeps the last snapshot per
 // sweep, so a sweep sees what changed, never history. Pure.
 import { isDue, isWeak } from "../srs.ts";
+import type { VariablePlan } from "../plans.ts";
 
-export type SnapTask = { id: string; title: string; due?: string; time?: string; milestone?: true; done?: true; group?: string };
+export type SnapTask = { id: string; title: string; due?: string; time?: string; milestone?: true; done?: true; group?: string; /** A variable plan's tasks in full, for its reviews (core/variable-plan.ts). */ notes?: string; minutes?: number; for?: string; own?: true };
 export type Snapshot = {
   /** Clem's organizer (Settings → Proactivity), or nothing for the default model. */
   organizer?: { model?: string; reasoning?: string };
   spaces: { id: string; name: string; kind: "subject" | "project"; code?: string; examDate?: string }[];
-  plans: { spaceId: string; rev: number; tasks: SnapTask[] }[];
+  /** `variable`: a plan Clem keeps up to date by itself, with its id, name and goal. */
+  plans: { spaceId: string; rev: number; tasks: SnapTask[]; id?: string; title?: string; goal?: string; variable?: VariablePlan }[];
   /** Flashcards due now per subject, and the questions it keeps missing (core/srs.ts isWeak). */
   study: { spaceId: string; due: number; weak: string[] }[];
   /** Uploads that belong to no subject or project yet. */
@@ -32,7 +34,8 @@ export function snapshotOf(state: unknown, now = Date.now()): Snapshot {
   if (s.__snapshot === true) { const { __snapshot: _, ...snap } = s; return snap as Snapshot; }
   const spaces = arr(s.spaces).filter((x) => x?.id && (x.kind === "subject" || x.kind === "project"))
     .map((x) => ({ id: str(x.id, 80), name: str(x.name, 120) || "Untitled", kind: x.kind, ...(/^[A-Z]{2,5} ?\d{3}/.test(str(x.description)) ? { code: str(x.description).match(/^[A-Z]{2,5} ?\d{3}/)![0] } : {}), ...(str(x.examDate, 10) ? { examDate: str(x.examDate, 10) } : {}) }));
-  const plans = arr(s.plans).map((p) => ({ spaceId: str(p.spaceId, 80), rev: Number(p.rev) || 0, tasks: arr(p.tasks).slice(0, 200).map((t): SnapTask => ({ id: str(t.id, 40), title: str(t.title, 160), ...(t.due ? { due: str(t.due, 10) } : {}), ...(t.time ? { time: str(t.time, 5) } : {}), ...(t.kind === "milestone" ? { milestone: true } : {}), ...(t.done ? { done: true } : {}), ...(t.group ? { group: str(t.group, 60) } : {}) })) }));
+  const plans = arr(s.plans).map((p) => ({ spaceId: str(p.spaceId, 80), rev: Number(p.rev) || 0, ...(p.variable && typeof p.variable === "object" ? { id: str(p.id, 80), title: str(p.title, 120), ...(p.goal ? { goal: str(p.goal, 400) } : {}), variable: p.variable as VariablePlan } : {}), tasks: arr(p.tasks).slice(0, 200).map((t): SnapTask => ({ id: str(t.id, 40), title: str(t.title, 160), ...(t.due ? { due: str(t.due, 10) } : {}), ...(t.time ? { time: str(t.time, 5) } : {}), ...(t.kind === "milestone" ? { milestone: true } : {}), ...(t.done ? { done: true } : {}), ...(t.group ? { group: str(t.group, 60) } : {}), ...(Number(t.minutes) > 0 ? { minutes: Number(t.minutes) } : {}),
+    ...(p.variable ? { ...(t.notes ? { notes: str(t.notes, 200) } : {}), ...(t.for ? { for: str(t.for, 160) } : {}), ...(t.own ? { own: true as const } : {}) } : {}) })) }));
   const study = new Map<string, { spaceId: string; due: number; weak: string[] }>();
   for (const set of arr(s.studySets)) {
     if (set.kind !== "flashcards" && set.kind !== "quiz") continue;

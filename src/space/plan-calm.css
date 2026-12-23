@@ -29,6 +29,8 @@
 /* ---------- Facts ---------- */
 .pl-facts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;margin:12px 0 0;font-size:13.5px;color:var(--pl-muted)}
 .pl-facts em{font-style:normal;color:var(--pl-soft)}
+.pl-variable{display:flex;flex-wrap:wrap;gap:4px 16px;margin:10px 0 0;font-size:13px;line-height:1.5;color:var(--pl-muted)}
+.pl-variable b{font-weight:500;color:var(--pl-soft)}
 .pl-state{display:inline-flex;align-items:center;gap:7px;height:auto;padding:0;border:0;border-radius:0;font:400 13.5px/1.2 var(--sans);color:var(--pl-soft);white-space:nowrap}
 .pl-state .ink-icon,.pl-state .drawn-icon{flex:none;color:var(--pl-muted)}
 .pl-state.behind{color:#e9b9a5}

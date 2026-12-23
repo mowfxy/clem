@@ -49,10 +49,10 @@ function classDay(slots: GucSlot[], now: number) {
 
 type Due = { id: string; title: string; due: string; tag?: string; where: string; open: () => void };
 
-export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, onSubjects, onSearch, onGuc, onConnectGuc, onPlanTask }: {
+export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, onSubjects, onSearch, onGuc, onConnectGuc, onPlanTask, onMakePlan }: {
   chats: Chat[]; spaces: Space[]; studySets: StudySet[]; plans: SpacePlan[];
   onChat: (chat: Chat) => void; onSpace: (id: string, tab?: SpaceTab) => void; onSubjects: () => void; onSearch: () => void;
-  onGuc: (path: string) => void; onConnectGuc: () => void; onPlanTask: (planId: string, taskId: string) => void;
+  onGuc: (path: string) => void; onConnectGuc: () => void; onPlanTask: (planId: string, taskId: string) => void; onMakePlan: (command: string) => void;
 }) {
   const now = useNow();
   const [intro] = useState(() => !opened && !matchMedia('(prefers-reduced-motion: reduce)').matches && document.documentElement.dataset.quiet !== 'true');
@@ -102,7 +102,7 @@ export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, on
   const gucMissing = !linked && <p className="sw-empty">{desktop ? <>Connect GUC to see this here. <button type="button" onClick={onConnectGuc}>Connect</button></> : 'GUC works in the Clem desktop app.'}</p>;
 
   return <div className="study-home" data-intro={intro || undefined}>
-    <TodayPlan plans={plans} spaces={spaces} today={localDay(now)} onOpen={(id) => onSpace(id, 'plan')} onToggle={onPlanTask} />
+    <TodayPlan plans={plans} spaces={spaces} today={localDay(now)} onOpen={(id) => onSpace(id, 'plan')} onToggle={onPlanTask} onMake={onMakePlan} />
     <Panel title={classes.label} icon="clock" className="sw-today" action={linked ? <button type="button" className="sw-link" onClick={() => onGuc(hubPath('schedule'))}>Week</button> : undefined}>
       {!linked ? gucMissing : classes.slots.length ? <ul className="sw-rows">
         {classes.slots.slice(0, 4).map((s) => <li key={s.id} data-live={s.id === classes.live || undefined}>

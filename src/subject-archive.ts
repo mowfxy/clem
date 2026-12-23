@@ -124,7 +124,7 @@ export async function importSubject(file: File, owner: string) {
 /** A plan as the archive keeps it: the same shape the model writes, with when each task was done. */
 function planForArchive(plan: SpacePlan | undefined) {
   if (!plan) return undefined;
-  return { action: "create", title: plan.title, goal: plan.goal, start: plan.start, tasks: plan.tasks.map(({ done, ...t }) => ({ ...t, ...(done ? { done: true, doneAt: done } : {}) })) };
+  return { action: "create", title: plan.title, goal: plan.goal, start: plan.start, ...(plan.variable ? { variable: plan.variable } : {}), tasks: plan.tasks.map(({ done, ...t }) => ({ ...t, ...(done ? { done: true, doneAt: done } : {}) })) };
 }
 function planFromArchive(raw: unknown, spaceId: string): SpacePlan | undefined {
   if (!raw) return undefined;

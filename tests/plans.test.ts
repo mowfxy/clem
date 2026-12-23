@@ -246,5 +246,8 @@ test("a plan's day: today's work, then what is late, with what was ticked today 
   ] };
   const day = dayOfPlans(plan, today);
   assert.deepEqual(day.tasks.map((t) => t.id), ["timed", "untimed", "late", "lateDoneToday"]);
+  // Quizzes and deadlines are Coming up's (owner, 2026-12-24: a finished assignment's deadline stayed on the card).
+  const withQuiz = dayOfPlans({ ...plan, tasks: [{ id: "quiz", title: "Quiz", due: today, kind: "milestone" as const }, { id: "soon", title: "Exam", due: "2026-12-24", kind: "milestone" as const }, ...plan.tasks] }, today);
+  assert.deepEqual([withQuiz.tasks.length, withQuiz.next?.id], [4, "next"]);
   assert.equal(day.next?.id, "next");
 });

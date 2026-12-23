@@ -1,9 +1,10 @@
 import { Worker } from "node:worker_threads";
 import { join } from "node:path";
 import reference from "./generated/kinetra.json" with { type: "json" };
+import { renderBlocks, type Block } from "./context-blocks.ts";
 import { composeIndex, illustrationGuide, recipeText, recipesFor, recipesNamed } from "./kinetra-recipes.ts";
 import { documentStandard, documentIntent } from "../core/document-standard.ts";
-import { FILE_ACTIONS, fileCatalog, fileGuides, fileGuidesFor, fileIntent } from "./file-guides.ts";
+import { FILE_ACTIONS, fileCatalog, fileGuides, fileGuideParts, fileGuidesFor, fileIntent } from "./file-guides.ts";
 import { MAX_CALLS, MAX_PARALLEL } from "./kinetra-turn.ts";
 
 /** How requests are sent: as {"kinetra":…} replies (every provider can), or as calls to the native tool. */
@@ -87,11 +88,12 @@ const quantity = /\d\s*(?:m\/s²?|km\/h|kg|N|Pa|Hz|V|mA|A|Ω|kΩ|ohms?|µF|uF|nF
 export function needsKinetra(request: string, hasDocuments = false) {
   return hasDocuments || /^\/pdf\b/i.test(request.trim()) || kinetraIntent.test(request) || quantity.test(request) || documentIntent(request) || fileIntent.test(request);
 }
+const leftOut = (omitted: number) => omitted ? `(Recipes for ${omitted} other science figures — mechanics, optics, electrostatics, circuits, logic, fluids or oscillations not mentioned here — are left out: {"action":"recipes"} returns every recipe.)` : "";
 /** The figure recipes for the topic in the request and its context (every one with pictures attached), noting any left out. */
 function topicalRecipes(request: string, context: string, pictures: boolean) {
   const { recipes, omitted, composed } = recipesFor(request + "\n" + context, { pictures });
   if (!omitted && !composed) return allRecipes;
-  return recipeText(recipes) + (omitted ? `\n(Recipes for ${omitted} other science figures — mechanics, optics, electrostatics, circuits, logic, fluids or oscillations not mentioned here — are left out: {"action":"recipes"} returns every recipe.)` : "");
+  return recipeText(recipes) + (omitted ? "\n" + leftOut(omitted) : "");
 }
 /**
  * Claude's and Grok's tool guide, in every system prompt: every action, the file catalog and the document standard,
@@ -121,9 +123,18 @@ export const kinetraFilesBrief = workBrief(false);
  * design guide for the kind of file asked for. `context` and `pictures` choose the recipes as in kinetraInstructionsFor.
  */
 export function kinetraExtrasFor(request: string, hasDocuments = false, { context = "", pictures = false }: { context?: string; pictures?: boolean } = {}) {
-  const guides = fileGuidesFor(request);
-  const recipes = needsKinetra(request, hasDocuments) ? `KINETRA FIGURE RECIPES (verified; each renders as-is; adapt the values, keep the structure):\n${topicalRecipes(request, context, pictures)}` : "";
-  return [recipes, guides].filter(Boolean).join("\n\n");
+  return renderBlocks(kinetraExtraBlocks(request, hasDocuments, { context, pictures }));
+}
+const RECIPES_HEAD = "KINETRA FIGURE RECIPES (verified; each renders as-is; adapt the values, keep the structure):";
+/** The same, one block per recipe and per guide: a chat whose topic widens gets the new recipes, not all of them again. */
+export function kinetraExtraBlocks(request: string, hasDocuments = false, { context = "", pictures = false }: { context?: string; pictures?: boolean } = {}): Block[] {
+  const blocks: Block[] = [];
+  if (needsKinetra(request, hasDocuments)) {
+    const { recipes, omitted } = recipesFor(request + "\n" + context, { pictures });
+    for (const r of recipes) blocks.push({ part: "recipe " + r.name, text: recipeText([r]), group: RECIPES_HEAD });
+    if (omitted) blocks.push({ part: "recipes left out", text: leftOut(omitted), group: RECIPES_HEAD });
+  }
+  return [...blocks, ...fileGuideParts(request)];
 }
 /**
  * The tool guide when the request may need it (or a document it could change exists); otherwise one line. The guide

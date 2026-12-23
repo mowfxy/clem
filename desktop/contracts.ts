@@ -302,6 +302,8 @@ export const requestSchema = z.discriminatedUnion("action", [
         z.object({
           role: z.enum(["user", "assistant", "system"]),
           content: z.string().max(1_000_000),
+          /** What a system message is (core/message-parts.ts): a kept session gets it again only when it changed. */
+          part: z.string().max(200).optional(),
         }),
       )
       .min(1)

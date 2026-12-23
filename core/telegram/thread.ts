@@ -12,7 +12,9 @@ import { isVpsAction, VPS_GUIDE } from "../vps/tools.ts";
 import { EDIT_GUIDE, isEditAction } from "../workspace-edit.ts";
 import { localNowCard, renderNow, withGuc, type NowCard, type Snippet } from "../main-thread/context.ts";
 import { MAIN_THREAD_BASE, ORGANIZER_GUIDES, OWN_POSTS } from "../main-thread/guide.ts";
-import { plansPlaybook } from "../clem-skills.ts";
+import { plansPlaybook, variableIntent, variablePlaybook } from "../clem-skills.ts";
+import { expandCommand } from "../commands.ts";
+import { variablePlanOpen } from "../variable-plan.ts";
 import { WATCH_GUIDE } from "../proactivity/watches.ts";
 import { TELEGRAM_GUIDE } from "./guide.ts";
 import { planContext, type SpacePlan } from "../plans.ts";
@@ -136,14 +138,16 @@ const earlier = (xs: Snippet[]) => "From earlier in this thread, possibly about 
 export function telegramPrompt(o: { spaces: ThreadSpace[]; plans: SpacePlan[]; memory?: string; learned?: string; history: ThreadMessage[]; guc?: Pick<NowCard, "schedule" | "deadlines" | "unread"> | null; now: number; text: string; waiting?: string; recalled?: Snippet[] }) {
   const today = cairoDay(o.now);
   const card = renderNow(withGuc(localNowCard({ spaces: o.spaces, plans: o.plans, today }), o.guc));
-  const plans = planContext(o.spaces, o.plans, null, o.now);
+  // Setting up a variable plan: its instructions come with the message, so the guide above stays the same for all others.
+  const command = /(^|\s)\/variable(-plan)?(?=\s|$)/i.test(o.text), variable = command || variableIntent.test(o.text) || variablePlanOpen(o.history);
+  const plans = planContext(o.spaces, o.plans, null, o.now, 14000, variable) + (variable ? "\n\n" + variablePlaybook() : "");
   const recent = recentTurns(o.history);
   return [`Today is ${cairoWeekday(o.now)} ${today} (Cairo).`, card, plans, o.memory?.trim() ? "What the person told Clem to remember:\n" + o.memory.trim().slice(0, 4000) : "",
     o.learned?.trim() ? LEARNED_HEAD + "\n" + o.learned.trim().slice(0, 4000) : "",
     o.recalled?.length ? earlier(o.recalled) : "",
     recent ? "The conversation so far (newest last):\n" + recent : "",
     o.waiting ? `A server change is waiting for their answer. You asked:\n${o.waiting.slice(0, 2000)}\nIf their message says yes to it, request {"kinetra":{"action":"${APPROVE_ACTION}"}}; otherwise don't.` : "",
-    "[From Telegram] " + o.text].filter(Boolean).join("\n\n");
+    "[From Telegram] " + (command ? expandCommand(o.text) : o.text)].filter(Boolean).join("\n\n");
 }
 /** The heading of what Clem learned about the person (desktop/memory.ts memoryLines). */
 export const LEARNED_HEAD = "What Clem knows about the person (tailor answers to it without announcing it; follow how they want answers every time):";

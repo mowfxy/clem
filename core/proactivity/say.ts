@@ -147,6 +147,7 @@ export function didPhrase(a: ProAction, name: (id?: string) => string | undefine
     case "time_block": return `set ${a.time} ${dayText(a.day)} aside for “${a.title}”`;
     case "plan_move": return `moved “${a.title}” to ${dayText(a.due)}${a.time ? " at " + a.time : ""}`;
     case "revision_plan": return `planned ${count(a.sessions.length, "revision session", "revision sessions")} before the ${name(a.spaceId) || ""} exam on ${dayText(a.examDate)}`.replace(/the {2}exam/, "the exam");
+    case "plan_review": return `updated ${plan(a.spaceId)} (${a.summary})`;
     case "file_move": return `filed ${a.name} in ${name(a.spaceId) || "its subject"}`;
     case "memory": return `noted that ${a.text.replace(/\.$/, "")}`;
     case "automation": return `can make “${a.name}” a ${a.schedule} routine at ${a.time}`;

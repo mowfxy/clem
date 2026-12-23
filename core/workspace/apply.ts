@@ -1,7 +1,7 @@
 // The workspace changes Clem's AI makes, as pure functions on the saved workspace (src/store.ts State), so the window
 // and the VPS worker run the same code (docs/GUC-VPS-ENGINE.md "Workspace on the VPS"). Each returns the next
 // workspace and what happened, never touching the one it was given.
-import { applyUpdate, newPlan, resolveSpace, type PlanBlock, type SpacePlan } from "../plans.ts";
+import { applyUpdate, mergeVariable, newPlan, resolveSpace, type PlanBlock, type SpacePlan } from "../plans.ts";
 import type { Chat, Message, Space, StoredFile, StudyItem, StudySet } from "../types.ts";
 
 /** The part of the workspace these functions touch. */
@@ -23,7 +23,9 @@ export function commitPlanBlock<W extends Ws>(w: W, block: PlanBlock, here: stri
       spaceId = space.id;
     }
     if (!spaceId) return done({ ok: false, error: missing() });
-    const plan = newPlan(spaceId, block, now, uid()), target = spaceId;
+    // Replacing a variable plan keeps it one, with what the person told it, unless the new one plainly isn't.
+    const was = plans.find((p) => p.spaceId === spaceId)?.variable, variable = block.variable === undefined ? was : mergeVariable(was, block.variable, now);
+    const plan = newPlan(spaceId, { ...block, variable }, now, uid()), target = spaceId;
     return done({ ok: true, spaceId, changeId: plan.id }, { spaces, plans: [...plans.filter((p) => p.spaceId !== target), plan] });
   }
   if (!spaceId) return done({ ok: false, error: missing() });

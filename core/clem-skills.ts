@@ -8,13 +8,17 @@
 import { documentIntent } from "./document-standard.ts";
 import { driveIntent } from "./drive-search.ts";
 import { figureRecipeText, figureVocabulary } from "./figure-recipes.ts";
-import { GUC_GUIDE } from "./guc/ai-tools.ts";
+import { EMAIL_GUIDE, GUC_GUIDE } from "./guc/ai-tools.ts";
+import { WATCH_GUIDE } from "./proactivity/watches.ts";
+import { TELEGRAM_GUIDE } from "./telegram/guide.ts";
 import { EDIT_GUIDE, SKILL_EDIT } from "./workspace-edit.ts";
 import { VPS_GUIDE } from "./vps/tools.ts";
 
 export type ClemSkill = { id: string; name: string; description: string; when: RegExp; steps: string[] };
 
 export type SkillContext = {
+  /** The main thread: what its standing guide says already (core/main-thread/guide.ts; the email box, src/App.tsx) is not said again. */
+  main?: boolean;
   /** Playbooks a slash command asked for (core/commands.ts): always included, first. */
   force?: string[];
   /** Google Drive files are attached to this request (picked for the chat, from a linked Drive folder or a Drive search). */
@@ -31,6 +35,8 @@ export type SkillContext = {
   folders?: boolean;
   /** Plans are in play: the chat's space has one, or plan blocks were sent earlier in this chat. */
   plans?: boolean;
+  /** Clem is setting up a variable plan in this chat (core/variable-plan.ts variablePlanOpen). */
+  variable?: boolean;
   /** GUC is connected (desktop): its tools are there for study questions, and always in a subject's chat. */
   guc?: boolean;
   /** A VPS is connected (desktop): the vps.* tools, only when the message is about the server. */
@@ -123,8 +129,23 @@ export const clemSkills: ClemSkill[] = [
       "When the person has several subjects or projects (\"plan my week before the midterms\"), make one block per space so each plan lives in its own subject or project, and make the dates fit together across them. If a plan belongs to something that has no subject or project yet, use \"new\":{\"kind\":\"subject\" or \"project\",\"name\":\"…\"} instead of \"space\"; it is created when the person saves the plan. Ask first only when the dates or what must be done are truly unknown; otherwise make reasonable assumptions and state them in one line.",
       "A create or replace block is a draft: it appears as a card the person opens, checks and saves. Never say a plan is saved or created; say it is ready to review, and that they can ask for changes. If they ask for changes before saving, send a new create (or replace) block with the whole revised plan.",
       "When the person reports progress or a change to a saved plan (\"I finished lecture 3\", \"the quiz moved to Friday\", \"add a revision day\", \"I'm sick, push everything back two days\"), send ONE ```plan block per affected plan: {\"action\":\"update\",\"space\":\"<space id>\",\"summary\":\"Marked lecture 3 done\",\"changes\":[{\"op\":\"done\",\"id\":\"t3\"},{\"op\":\"undo\",\"id\":\"t4\"},{\"op\":\"edit\",\"id\":\"t5\",\"due\":\"YYYY-MM-DD\",\"title\":\"…\"},{\"op\":\"add\",\"title\":\"…\",\"due\":\"YYYY-MM-DD\",\"after\":\"t5\"},{\"op\":\"remove\",\"id\":\"t6\"}]}. Use the task ids exactly as listed under PLANS. An edit sends only the fields that change (\"due\":\"\" clears a date). Updates apply at once, with Undo on the card, so say plainly what changed.",
+      "A plan marked VARIABLE under PLANS is one you keep up to date yourself for the whole course (/variable-plan makes one). It is changed like any plan, from any chat, and it follows what they say: when they aren't sitting a quiz, or it or a topic is dropped (\"I'm skipping quiz 3\"), use the change {\"op\":\"skip\",\"id\":\"<the milestone's id, or its name>\"}: it goes with every open task for it and is never planned again; if it is on their GUC Coming up list, take it off there too. When they say how they want to study from now on (\"only 1 hour on Mondays\", \"no lecture reviews\", \"pause it\"), send \"variable\":{…} with only what changed (minutes, days, total, aim, notes, skipped, paused) in the same update, and change the coming tasks to match. Give every task you add \"minutes\", and \"for\" with the milestone it prepares for; add \"own\":true to a task they asked for themselves. A midterm or quiz they want to plan by hand in that subject is added to this plan with an update (tasks with \"own\":true), never a replacement of it. \"variable\":false turns it into an ordinary plan.",
       "To delete a plan, send {\"action\":\"delete\",\"space\":\"<space id>\"}: the person confirms on the card before anything is removed. Only do this when they ask to delete or remove the plan.",
       "When asked what to do today or whether they are on track, answer from PLANS: what is overdue, what is due today, the next milestone, and a realistic suggestion. Never invent tasks or dates that are not in the plan, and never send a plan block when the person is only asking.",
+    ],
+  },
+  {
+    // core/variable-plan.ts (its own reviews), core/plans.ts VariablePlan; made here, changed with the plans playbook.
+    id: "variable-plan", name: "Variable plans", description: "A plan for a whole course that Clem makes from the person's answers and keeps up to date by itself.",
+    when: /\bvariable[- ]?plans?\b|\bplan\b.{0,60}\b(?:whole|entire|all) (?:the )?(?:semester|term|course)\b|\bplan\b.{0,60}\b(?:updates? itself|keeps? itself|by itself)\b/i,
+    steps: [
+      "A variable plan is a subject's plan for the whole course: you make it from the course and the person's answers, and afterwards you keep it right by yourself in the background (new announcements, quizzes, files, moved dates, work left undone). It is for one subject. If you can't tell which, ask. If the subject isn't linked to its GUC course, find the course and link it (guc.link); without GUC, plan from what they tell you and their files.",
+      "Look before you ask: read the course with the GUC tools when they are there (guc.deadlines, guc.announcements, guc.materials for that subject, and guc.schedule), and PLANS with WORK ALREADY PLANNED: every other subject's plan. Never ask what is already there, or what they already said in this chat or you remember.",
+      "Then ask, once, in one short plain message with at most five questions, only those still open: how much they want to study or review this subject (every lecture, or only before quizzes; how long, on which days); how much they can study a day over all their subjects; how they like to study it (lectures, sheets, past exams, flashcards); where they are now (what they already know or are behind on); anything to leave out or plan around. Offer a sensible default they can just say yes to. Do not make the plan in that message. If they already told you enough, or say \"you decide\", don't ask: make it and say in a line what you assumed.",
+      "Then make it with one ```plan block, \"create\" with \"variable\":{\"minutes\":60,\"days\":[\"sat\",\"mon\",\"wed\"],\"total\":120,\"aim\":\"how they study it\",\"notes\":\"what else to keep in mind\",\"skipped\":[\"what they are not doing\"]}: minutes is for this subject on a study day, total is the most over all subjects in a day; leave out what they did not say (no \"days\": any day). When the subject already has a plan, keep it: send an \"update\" with \"variable\" and the changes (what they planned themselves stays); never replace it unless they ask.",
+      "Plan by content, not by the clock. Give every task honest \"minutes\" for a student doing it properly, name exactly what to study (\"Lecture 4: Thévenin equivalents, notes and 3 problems\"), and put it on a day with room: within their minutes and days for this subject, and with the other plans' work, the day's classes and other subjects' quizzes, within their total. A chapter a day in every subject is never realistic. If it can't all fit, plan what matters most and say what you left out. No clock times unless they want them.",
+      "Put what is coming up in the course in as milestones on their real days, and for each one the study and review of exactly what it covers before it, linked with \"for\":\"<the milestone's id>\". Plan the days ahead in detail as far as the course has given something to study (about two to three weeks), each study day of the week having its task; do not invent lectures that aren't out yet: you will add them as they come.",
+      "Afterwards say in two or three plain sentences what their week looks like, what is planned for the next quiz, and that you update it yourself and they can change anything by telling you in any chat.",
     ],
   },
   {
@@ -413,7 +434,7 @@ export const clemSkills: ClemSkill[] = [
 
 /** Always sent: one line per feature, so a model knows what exists and never tells the person it “can't” do these. */
 export const capabilityIndex = `CLEM FEATURES YOU CAN USE (they work; use them instead of describing workarounds):
-- Commands, typed anywhere: /visual /figure /pdf /research /explain /solve /summarize /notes /videos /slides /outline /feedback /compare /plan /translate /routine /remember /skill (typing / lists all). /compact or /handoff continue a long chat from a brief. Suggest one when it fits.
+- Commands, anywhere: /visual /figure /pdf /research /explain /solve /summarize /notes /videos /slides /outline /feedback /compare /plan /variable-plan /translate /routine /remember /skill (/ lists all). /compact or /handoff continue a long chat from a brief. Suggest one when it fits.
 - Web search: current facts and real links (YouTube too); cite them as links.
 - Videos: a full https://www.youtube.com/watch?v=… link in a sentence or bullet becomes a player, as does a Drive video linked [name](drive:ID); Clem reads captions of videos asked about.
 - Google Drive: when Drive files are supplied, link them as [name](drive:ID) with their listed id; documents open in Clem's viewer.
@@ -433,6 +454,8 @@ export const capabilityIndex = `CLEM FEATURES YOU CAN USE (they work; use them i
 function fits(skill: ClemSkill, request: string, context: SkillContext) {
   if (context.cli && CLI_GUIDED.has(skill.id)) return false;
   switch (skill.id) {
+    // EDIT_GUIDE is in the main thread's standing guide.
+    case "edits": return !context.main && skill.when.test(request);
     // Only meaningful when the conversation has a Clem-made document to change.
     case "revise": return !!context.documents && skill.when.test(request);
     // Flashcard words alone ("revision", "exam") only matter inside a subject.
@@ -445,7 +468,8 @@ function fits(skill: ClemSkill, request: string, context: SkillContext) {
     // Asked for a document file, not merely mentioning notes or a paper.
     case "documents": return documentIntent(request) || (skill.when.test(request) && MAKE.test(request));
     case "files": return !!context.openFile || skill.when.test(request);
-    case "plans": return !!context.plans || skill.when.test(request);
+    case "plans": return !!context.plans || !!context.variable || skill.when.test(request);
+    case "variable-plan": return !!context.variable || skill.when.test(request);
     // Only with GUC connected; a subject's chat is study by definition.
     case "guc": return !!context.guc && (!!context.subject || skill.when.test(request));
     case "vps": return !!context.vps && skill.when.test(request);
@@ -466,12 +490,19 @@ export function clemSkillText(request: string, context: SkillContext = {}) {
 }
 /** This request's playbooks alone, without the capability index (which is the same for every request). */
 export function clemPlaybooks(request: string, context: SkillContext = {}) {
-  return clemSkillsFor(request, context).map(guide).join("\n\n");
+  return clemPlaybookParts(request, context).map((p) => p.text).join("\n\n");
 }
+/** The same, one part per playbook (core/message-parts.ts). */
+export const clemPlaybookParts = (request: string, context: SkillContext = {}) => clemSkillsFor(request, context).map((s) => ({ part: s.name.toUpperCase(), text: guide(context.main && s.id === "guc" ? { ...s, steps: gucMainSteps } : s) }));
+/** GUC's guide without the three parts the main thread's standing instructions hold word for word. */
+const gucMainSteps = ["\n- " + EMAIL_GUIDE, "\n" + WATCH_GUIDE, "\n" + TELEGRAM_GUIDE].reduce((text, part) => text.replace(part, () => ""), GUC_GUIDE).split("\n").map((l) => l.replace(/^- /, ""));
 
 /** The linked-folders playbook. The desktop adds it with FILE CHANGES, since only it knows whether a folder is linked. */
 /** The plans playbook alone, for the Plan tab's box (src/App.tsx askPlan). */
 export const plansPlaybook = () => guide(clemSkills.find((s) => s.id === "plans")!);
+/** The variable plans playbook alone, for the Plan tab's box and Telegram when one is being made. */
+export const variablePlaybook = () => guide(clemSkills.find((s) => s.id === "variable-plan")!);
+export const variableIntent = clemSkills.find((s) => s.id === "variable-plan")!.when;
 export const foldersPlaybook = guide(clemSkills.find((s) => s.id === "folders")!);
 
 /** Tells the model which documents it made in this conversation and how to change them in place. `draft`: the Markdown

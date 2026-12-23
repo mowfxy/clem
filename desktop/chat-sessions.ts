@@ -92,8 +92,15 @@ export const sourcePrint = (s: { source: string; text: string }) => blockPrint("
 /** The fingerprint of one part of a conversation's own instructions (the window sends the part that is the same on every
  *  message first, then this message's own): on a kept session each part goes again whenever it differs from the one it
  *  last received. */
-export const instructionsPrint = (text: string, part = 0) => `instructions:${part}:` + blockPrint(text);
-const instructionsPart = (print: string) => print.match(/^instructions:\d+:/)?.[0];
+export const instructionsPrint = (text: string, part: number | string = 0) => `instructions:${String(part).replace(/:/g, ";")}:` + blockPrint(text);
+/** The part a print is of: one of the instructions, or one block of a message's context (desktop/context-blocks.ts). */
+const instructionsPart = (print: string) => print.match(/^(?:instructions|context):[^:]*:/)?.[0];
+/** Of these parts, the ones a session still holds a version of (a file was open, a folder was linked) that this message no
+ *  longer has: it is told once, instead of taking the last version for current. A part told gone is kept as its empty print. */
+export function goneParts(sent: Iterable<string>, prefix: "instructions" | "context", names: string[], now: string[]) {
+  const last = new Map([...sent].map((p) => [instructionsPart(p), p]));
+  return names.filter((name) => { const head = `${prefix}:${name}:`, had = last.get(head); return !now.includes(name) && had !== undefined && had !== head + blockPrint(""); });
+}
 /** What a session has been sent after this message: what it had, with each part of the instructions it last received
  *  replaced by the one sent now. */
 export function sentAfter(before: Iterable<string>, now: string[]) {
