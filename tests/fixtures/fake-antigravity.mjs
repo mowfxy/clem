@@ -1,14 +1,15 @@
 // Stands in for Google's Antigravity agent (antigravity-acp) in tests, matching its wire format: ACP over stdin and
 // stdout, its sign-in link printed to stderr, the model and thinking-level session settings, failed turns reported as
 // message text, and the /usage report its server writes itself.
-// FAKE_AGY = ok (default) | signed-out | limit | native | tools | permission | internal
+// FAKE_AGY = ok (default) | signed-out | limit | native | tools | permission | internal | stuck
 // internal: the first agent started for this home fails every prompt with JSON-RPC "Internal error"; later ones answer.
+// stuck: the first agent opens one conversation (Clem's own check), then fails every session/new the same way; later ones answer.
 import {stdin, stdout, stderr, env, exit} from 'node:process';
 import {existsSync, writeFileSync} from 'node:fs';
 const mode = env.FAKE_AGY || 'ok';
 for (const key of ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS']) if (env[key]) { stderr.write(`Clem must not pass ${key}\n`); exit(9); }
 if (!env.GEMINI_HOME || !env.ANTIGRAVITY_HARNESS_PATH) { stderr.write('GEMINI_HOME and ANTIGRAVITY_HARNESS_PATH are needed\n'); exit(9); }
-const broken = mode === 'internal' && !existsSync(env.GEMINI_HOME + '/.fake-broken');
+const broken = (mode === 'internal' || mode === 'stuck') && !existsSync(env.GEMINI_HOME + '/.fake-broken');
 if (broken) writeFileSync(env.GEMINI_HOME + '/.fake-broken', '1');
 const send = (m) => stdout.write(JSON.stringify({jsonrpc: '2.0', ...m}) + '\n');
 const update = (sessionId, u) => send({method: 'session/update', params: {sessionId, update: u}});
@@ -80,6 +81,7 @@ stdin.on('data', (part) => {
       else send({id, result: {_meta: {antigravity: {tier: {name: 'Google AI Pro', id: 'g1-pro-tier'}}}}});
     }
     else if (method === 'session/new' || method === 'session/resume') {
+      if (broken && mode === 'stuck' && n) { stderr.write('harness: could not open a conversation\n', () => setTimeout(() => send({id, error: {code: -32603, message: 'Internal error'}}), 100)); continue; }
       const sessionId = method === 'session/new' ? '00000000-0000-4000-8000-' + String(++n).padStart(12, '0') : params.sessionId;
       const s = sessions.get(sessionId) || {cwd: params.cwd, model: 'gemini-3.1-pro', level: undefined, prompts: []};
       Object.assign(s, {cwd: params.cwd, mcp: params.mcpServers || [], system: params._meta?.antigravity?.systemPrompt?.append, tools: params._meta?.antigravity?.enabledTools, resumed: method === 'session/resume'});
