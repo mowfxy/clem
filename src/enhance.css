@@ -111,9 +111,6 @@ html.clem-finding ::highlight(clem-find-current){background-color:#f2b84b;color:
 @media(max-width:760px){
   /* The drawer starts below the title bar, so its logo is never hidden behind it. */
   .desktop-content .sidebar{padding-top:calc(var(--tb,38px) + 12px)}
-  /* Answer tools keep their words on one line; the row scrolls sideways if it must. */
-  .message-tools{overflow-x:auto;scrollbar-width:none;max-width:100%}
-  .message-tools>button{white-space:nowrap;flex:none}
   /* Section tabs fade at the edge to show there are more to scroll to. */
   .sp-tabs{mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
   .sp-tabs button{flex:none}

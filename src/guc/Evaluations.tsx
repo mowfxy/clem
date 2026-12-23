@@ -1,4 +1,4 @@
-// GUC's course and staff evaluations on the Transcript page: the portal keeps the transcript closed until they are in.
+// GUC's course and staff evaluations, a page of the GUC hub: the portal keeps the transcript closed until they are in.
 // One rating fills every statement, or the student says how it went and the AI drafts the answers; each can be opened and
 // changed. Nothing is sent before the student presses Send, and a sent one is checked with GUC (desktop/engine/evaluate.ts).
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -10,17 +10,16 @@ import { gucAsk, gucCache } from "./useGuc";
 type Row = EvalItem & { form?: EvalForm; error?: string; sending?: boolean };
 /** What was filled in and not sent yet, kept while Clem is open, so another page and back loses nothing. */
 const drafts = new Map<string, Record<string, EvalFill>>();
-const said = (e: unknown) => { const m = String((e as Error)?.message || ""); return /^Not allowed|No such method/.test(m) ? "Clem on your VPS is still updating. Try again in a few minutes." : m || "That didn't go through. Try again."; };
+const said = (e: unknown) => { const m = String((e as Error)?.message || "").replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, ""); return /^Not allowed|No such method/.test(m) ? "Clem on your VPS is still updating. Try again in a few minutes." : m || "That didn't go through. Try again."; };
 
 export function Evaluations({ closed }: { closed?: { at: number; said: string } }) {
   const owner = storageNamespace();
-  const [open, setOpen] = useState(!!closed), [rows, setRows] = useState<Row[] | null>(null), [missed, setMissed] = useState<EvalList["missed"]>([]), [error, setError] = useState("");
+  const [rows, setRows] = useState<Row[] | null>(null), [missed, setMissed] = useState<EvalList["missed"]>([]), [error, setError] = useState("");
   const [fills, setFills] = useState<Record<string, EvalFill>>(() => drafts.get(owner) || {}), [shown, setShown] = useState("");
   const [say, setSay] = useState(""), [busy, setBusy] = useState<"" | "ai" | "send" | "transcript">(""), [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const live = useRef(true), run = useRef(0);
   useEffect(() => { live.current = true; return () => { live.current = false; run.current++; }; }, []);
   useEffect(() => { drafts.set(owner, fills); }, [fills, owner]);
-  useEffect(() => { if (closed) setOpen(true); }, [!!closed]);
   const patch = (key: string, p: Partial<Row>) => { if (live.current) setRows((l) => l && l.map((r) => (evalKey(r) === key ? { ...r, ...p } : r))); };
   const read = async (r: Row) => {
     patch(evalKey(r), { error: undefined });
@@ -37,9 +36,8 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
       await Promise.all([0, 1].map(async () => { for (let r = queue.shift(); r && mine === run.current; r = queue.shift()) await read(r); }));
     } catch (e) { if (mine === run.current) setError(said(e)); }
   };
-  useEffect(() => { if (open) void load(); }, [open]);
+  useEffect(() => { void load(); }, []);
 
-  if (!open) return <div className="ev-start"><button type="button" className="lib-btn" onClick={() => setOpen(true)}>Evaluate your courses and staff</button></div>;
   const list = rows || [], reading = list.filter((r) => !r.form && !r.error).length;
   const todo = list.filter((r): r is Row & { form: EvalForm } => !!r.form && !r.form.done), done = list.filter((r) => r.form?.done).length;
   const ready = todo.filter((r) => !unanswered(r.form, fills[evalKey(r)]?.answers).length);
@@ -97,8 +95,7 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
 
   const line = !rows ? "Asking GUC…" : reading ? `Reading ${list.length - reading + 1} of ${list.length}…` : todo.length ? `${todo.length} to do${done ? `, ${done} done` : ""}` : list.length && done === list.length ? "All done" : "";
   return <section className="ev" aria-label="Evaluations">
-    <h2>Evaluations<span role="status">{error ? "" : line}</span></h2>
-    {closed && (todo.length > 0 || !rows || reading > 0) && <p className="ev-lead">GUC keeps your transcript closed until you evaluate your courses. Your saved grades stay here.</p>}
+    {closed && (todo.length > 0 || !rows || reading > 0) && <p className="ev-lead">GUC keeps your transcript closed until you evaluate your courses.</p>}
     {error && <p className="gp-reply error"><span>{error}</span><button type="button" className="lib-btn" onClick={() => void load()}>Try again</button></p>}
     {rows && missed.length > 0 && <p className="ev-lead">{missed.length === 2 ? "GUC's evaluation pages aren't open right now." : `GUC's ${missed[0]} evaluations aren't open right now.`} <button type="button" className="gt-link ev-again" onClick={() => void load()}>Check again</button></p>}
     {rows && !missed.length && !rows.length && <p className="ev-lead">There is nothing to evaluate right now.</p>}
@@ -112,6 +109,7 @@ export function Evaluations({ closed }: { closed?: { at: number; said: string } 
       {about && rated >= 0 && <p className="gc-note">The questions about you, like attendance and study time, start in the middle. Open a course to change them.</p>}
     </div>}
 
+    {!error && (!rows || list.length > 0) && <h2>Courses and staff<span role="status">{line}</span></h2>}
     {list.length > 0 && <ul className="ev-list">{list.map((r) => {
       const key = evalKey(r), form = r.form, fill = fills[key], left = form && !form.done ? unanswered(form, fill?.answers).length : 0, on = shown === key && !!form && !form.done;
       const state = r.sending ? "Sending…" : r.error ? "Didn't work" : !form ? "Reading…" : form.done ? "Done" : !left ? "Ready" : left === form.questions.length ? "Not filled in" : `${left} left`;

@@ -25,6 +25,7 @@ import { freshMarks } from "./CourseGrades";
 import { HubFind } from "./HubFind";
 import { dayLine, Overview, useHubDay } from "./Overview";
 import { Transcript } from "./Transcript";
+import { Evaluations } from "./Evaluations";
 import "../library.css";
 import "./guc.css";
 import "./hub.css";
@@ -33,8 +34,8 @@ import "./hub.css";
 // old `exams` route opens it too). A subject's marks, planner and attendance are on the subject's own page; final grades are
 // on the transcript.
 type HubPage = { tab: HubTab; label: string; icon: string };
-const PAGES: HubPage[] = [{ tab: "overview", label: "Overview", icon: "overview" }, { tab: "schedule", label: "Schedule", icon: "clock" }, { tab: "announcements", label: "Announcements", icon: "megaphone" }, { tab: "deadlines", label: "Coming up", icon: "bell" }, { tab: "transcript", label: "Transcript", icon: "list" }, { tab: "mail", label: "Mail", icon: "mail" }];
-const LINES: Partial<Record<HubTab, string>> = { schedule: "Your week, Saturday to Thursday.", announcements: "Everything your courses posted, newest first.", deadlines: "Quizzes, assignments and exams from your courses, your mail and the portal.", transcript: "Your grade in every subject, semester by semester.", mail: "Your GUC inbox, live." };
+const PAGES: HubPage[] = [{ tab: "overview", label: "Overview", icon: "overview" }, { tab: "schedule", label: "Schedule", icon: "clock" }, { tab: "announcements", label: "Announcements", icon: "megaphone" }, { tab: "deadlines", label: "Coming up", icon: "bell" }, { tab: "transcript", label: "Transcript", icon: "list" }, { tab: "evaluations", label: "Evaluations", icon: "cmd-feedback" }, { tab: "mail", label: "Mail", icon: "mail" }];
+const LINES: Partial<Record<HubTab, string>> = { schedule: "Your week, Saturday to Thursday.", announcements: "Everything your courses posted, newest first.", deadlines: "Quizzes, assignments and exams from your courses, your mail and the portal.", transcript: "Your grade in every subject, semester by semester.", evaluations: "Rate your courses and staff for GUC. Nothing is sent until you press Send.", mail: "Your GUC inbox, live." };
 /** The page a route belongs to in the hub's navigation. */
 const pageOf = (tab: HubTab): HubTab => tab === "exams" ? "deadlines" : tab === "planner" || tab === "attendance" || tab === "grades" || tab === "subject" ? "cms" : tab;
 /** The subject last looked at, so a link to the subjects without one opens it again. */
@@ -170,7 +171,8 @@ export function GucHub({ route, go, onOpenFile, onConnect, onToast, actions, sub
           : here === "overview" ? <Overview go={go} onConnect={onConnect} />
           : here === "schedule" ? <Schedule week={route.id} go={go} onConnect={onConnect} />
           : here === "announcements" ? <Announcements focus={route.id} onConnect={onConnect} />
-          : here === "transcript" ? <Transcript onConnect={onConnect} onCourse={(key) => go(coursePath(key, "grades"))} actions={actions} />
+          : here === "transcript" ? <Transcript onConnect={onConnect} onCourse={(key) => go(coursePath(key, "grades"))} onEvaluate={() => go(hubPath("evaluations"))} actions={actions} />
+          : here === "evaluations" ? <Evaluations closed={term?.evaluate} />
           : here === "mail" ? <Mail onConnect={onConnect} onOpenFile={onOpenFile} onToast={onToast} />
           : <Deadlines focus={route.tab === "deadlines" ? route.id : undefined} onConnect={onConnect} />}
       </PanelGuard></section>
@@ -193,7 +195,7 @@ function prefetchTab(tab: HubTab) {
   else if (tab === "cms") gucPrefetch({ action: "gucCourses" });
   else if (tab === "transcript") gucPrefetch({ action: "gucGrades" });
   else if (tab === "exams") gucPrefetch({ action: "gucDeadlines" });
-  else if (tab === "mail") return; // read live when opened (src/guc/Mailbox.tsx)
+  else if (tab === "mail" || tab === "evaluations") return; // read live when opened (Mailbox.tsx, Evaluations.tsx)
   else gucPrefetch({ action: "gucDeadlines" });
 }
 

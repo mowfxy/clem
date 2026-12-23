@@ -7,7 +7,7 @@ import { fillPrompt, fillRating, readFill, staffAbout, unanswered, type EvalForm
 import { STAFF_URL } from "../core/guc/people.ts";
 import { evaluationsNeeded, urls } from "../core/guc/parse.ts";
 import { Engine } from "../desktop/engine/index.ts";
-import { callPath } from "../desktop/engine/vps/rpc.ts";
+import { callPath, serveWorker, WorkerClient } from "../desktop/engine/vps/rpc.ts";
 import { VpsManager } from "../desktop/engine/vps/manager.ts";
 import { fakeEvaluations, fakeGuc, fixture, host, noWait, site, type FakePage } from "./guc-fake.ts";
 
@@ -137,6 +137,24 @@ test("sending: the page's own fields go with the answers, GUC is asked if it too
     assert.equal((await engine.grades()).length, 4);
     assert.equal(await news(engine), 0, "the years read again are no news");
   } finally { await engine.close(); }
+});
+
+test("sending through the VPS with no comment: the one left out is not a null there, and GUC takes it", async () => {
+  const { engine, ev } = await opened("ev-vps");
+  const token = "t".repeat(32), args: unknown[][] = [];
+  const server = await serveWorker({ token, port: 0, handlers: { call: (path, a) => { args.push(a); return callPath(engine, path, a); }, workspace: async () => {}, lease: async () => ({}) as never, health: async () => ({}), notices: () => [] } });
+  try {
+    const c = new WorkerClient(`http://127.0.0.1:${(server.address() as { port: number }).port}`, token);
+    for (const [kind, id] of [["course", "501"], ["staff", "9001"]] as const) {
+      const f = await c.call<EvalForm>("evaluation", [kind, id]);
+      assert.equal(await c.call("sendEvaluation", [kind, id, fillRating(f, 1, 6), undefined]), "sent");
+      assert.equal(args.at(-1)!.length, 3);
+    }
+    // A Clem not updated yet still sends the null.
+    const f = await engine.evaluation("course", "502");
+    assert.equal(await callPath(engine, "sendEvaluation", ["course", "502", fillRating(f, 1, 6), null]), "sent");
+    assert.deepEqual(ev.posts.map((p) => [p.key, Object.entries(p.form).find(([k]) => k.endsWith("rmrk"))![1]]), [["course:501", ""], ["staff:9001", ""], ["course:502", ""]]);
+  } finally { server.closeAllConnections(); server.close(); await engine.close(); }
 });
 
 test("an evaluation is posted once: not again when it is done, not when the answer is lost, and never said to be sent when GUC took nothing", async () => {
