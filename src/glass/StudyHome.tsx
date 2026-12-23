@@ -66,15 +66,10 @@ export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, on
 
   const data = useMemo(() => {
     const today = localDay(now);
-    const due: Due[] = [
-      ...(deadlines || []).filter((d) => !d.done && Date.parse(d.ends || d.due) > now)
-        .map((d) => ({ id: 'g' + d.id, title: d.title, due: d.due, tag: d.kind ? KIND[d.kind] : undefined, where: [d.code, d.place].filter(Boolean).join(' · '), open: () => onGuc(hubPath('deadlines', d.id)) })),
-      ...plans.flatMap((plan) => {
-        const space = spaces.find((s) => s.id === plan.spaceId);
-        return space ? plan.tasks.filter((t) => !t.done && t.kind !== 'milestone' && t.due && t.due > today) // today's are in Today's plan
-          .map((t) => ({ id: 'p' + t.id, title: t.title, due: t.due + 'T23:59', tag: 'Plan', where: space.name, open: () => onSpace(space.id, 'plan') })) : [];
-      }),
-    ].sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
+    // GUC only: plan tasks have their own panel (TodayPlan) and never mix in here.
+    const due: Due[] = (deadlines || []).filter((d) => !d.done && Date.parse(d.ends || d.due) > now)
+        .map((d) => ({ id: d.id, title: d.title, due: d.due, tag: d.kind ? KIND[d.kind] : undefined, where: [d.code, d.place].filter(Boolean).join(' · '), open: () => onGuc(hubPath('deadlines', d.id)) }))
+        .sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
     // The next exam: a sitting GUC posted, else an exam date set on a subject.
     const gucExam = (deadlines || []).filter((d) => d.kind === 'exam' && Date.parse(d.due) > now).sort((a, b) => Date.parse(a.due) - Date.parse(b.due))[0];
     const subjectExam = spaces.filter((s) => s.kind === 'subject' && s.examDate && s.examDate >= today).sort((a, b) => a.examDate!.localeCompare(b.examDate!))[0];
@@ -85,7 +80,7 @@ export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, on
     const examDays = exam ? Math.round((Date.parse(localDay(exam.at) + 'T12:00') - Date.parse(today + 'T12:00')) / 864e5) : 0;
     const cards = dueBySubject({ spaces, studySets }, now);
     return { due, exam, examDays, cards, cardsTotal: cards.reduce((n, d) => n + d.due, 0), recent: [...chats].sort((a, b) => b.updated - a.updated) };
-  }, [now, deadlines, plans, spaces, studySets, chats]);
+  }, [now, deadlines, spaces, studySets, chats]);
 
   const classes = useMemo(() => classDay(week?.slots || [], now), [week, now]);
   const news = useMemo(() => {
@@ -99,9 +94,9 @@ export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, on
     return rows;
   }, [overview, grades, term]);
 
-  // Short enough for the column: "Tomorrow 00:25", "Fri 09:25", "In 9 days" (a plan task has no time).
+  // Short enough for the column: "Tomorrow 00:25", "Fri 09:25", "In 9 days".
   const when = (d: Due) => {
-    const r = relativeDue(d.due, now), label = (d.due.endsWith('T23:59') ? r.label.replace(/ at 23:59$/, '') : r.label).replace(' at ', ' ');
+    const r = relativeDue(d.due, now), label = r.label.replace(' at ', ' ');
     return { ...r, label: label.charAt(0).toUpperCase() + label.slice(1) };
   };
   const gucMissing = !linked && <p className="sw-empty">{desktop ? <>Connect GUC to see this here. <button type="button" onClick={onConnectGuc}>Connect</button></> : 'GUC works in the Clem desktop app.'}</p>;
@@ -124,7 +119,7 @@ export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, on
           <time data-tone={w.tone}>{w.label}</time>
           <span><b>{d.title}</b><small>{[d.tag, d.where].filter(Boolean).join(' · ')}</small></span>
         </button></li>; })}
-      </ul> : linked || plans.length ? <p className="sw-empty">Nothing due. Quizzes and assignments from GUC and your plans show up here.</p> : gucMissing}
+      </ul> : linked ? <p className="sw-empty">Nothing due. Quizzes, assignments and exams from GUC show up here.</p> : gucMissing}
     </Panel>
 
     <Panel title="Next exam" icon="hourglass" className="sw-exam">

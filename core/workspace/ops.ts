@@ -9,7 +9,7 @@
 // it, and a message Clem said by itself on both sides (the same briefing, the same words) is kept once. Deletions are operations too
 // (tombstones with a time), applied only when nothing changed the item after them.
 
-export type WsKind = "space" | "file" | "plan" | "studySet" | "automation";
+export type WsKind = "space" | "file" | "plan" | "studySet" | "automation" | "skill";
 export type WsOp = { at: number; by: "worker" | "desktop" } & (
   | { t: "put"; kind: WsKind; item: Record<string, any> }
   | { t: "del"; kind: WsKind | "chat"; id: string }
@@ -26,7 +26,7 @@ export type WsBatch = { id: string; ops: (WsOp & { seq: number })[]; last: numbe
 export type WsCursor = { id: string; seq: number };
 
 type Any = Record<string, any>;
-const LISTS: Record<WsKind, string> = { space: "spaces", file: "files", plan: "plans", studySet: "studySets", automation: "automations" };
+const LISTS: Record<WsKind, string> = { space: "spaces", file: "files", plan: "plans", studySet: "studySets", automation: "automations", skill: "skills" };
 /** The key an item is found by: a plan by its subject or project (one plan each), everything else by id. */
 const keyOf = (kind: WsKind, item: Any) => String(kind === "plan" ? item.spaceId : item.id);
 /** When an item last changed, as far as it says. Subjects and projects carry no time, so a later operation wins. */
@@ -148,7 +148,7 @@ export function leanState(state: unknown) {
   const s: Any = state && typeof state === "object" ? state : {};
   const pick = (k: string) => (Array.isArray(s[k]) ? s[k] : []);
   return {
-    name: s.name, memory: s.memory ?? "", organizer: s.organizer, spaces: pick("spaces"), files: pick("files"), plans: pick("plans"), studySets: pick("studySets"), automations: pick("automations"),
+    name: s.name, memory: s.memory ?? "", organizer: s.organizer, spaces: pick("spaces"), files: pick("files"), plans: pick("plans"), studySets: pick("studySets"), automations: pick("automations"), skills: (pick("skills") as Any[]).filter((x) => !x.builtin),
     chats: (pick("chats") as Any[]).filter((c) => !c.temporary).map((c) => ({ ...c, messages: (c.messages || []).slice(c.kind === "main" ? -LEAN_MAIN : -LEAN_CHAT) })),
     ...(s.vpsSync ? { vpsSync: s.vpsSync } : {}),
   };

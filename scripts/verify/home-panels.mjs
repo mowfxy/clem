@@ -82,6 +82,7 @@ try {
       const titles = await page.locator(".study-home .sw-title span").allTextContents();
       check(titles.length >= 5, `${theme}: the panels (${titles.join(", ")})`);
       check(await page.locator(".sw-due li").count() === 4, `${theme}: four things due`);
+      check(!/Plan ·|Chapter 4 summary|Assignment 4 first draft/.test(await page.locator(".sw-due").textContent()), `${theme}: Due soon holds GUC's items only, no plan tasks`);
       check((await page.locator(".sw-news li").allTextContents()).join("|").includes("3 new announcements"), `${theme}: GUC news counts`);
       check(await page.locator(".tp-col").count() === 3 && (await page.locator(".tp-next").textContent()).includes("Math 301"), `${theme}: a column per plan with work today, the rest underneath`);
       check((await page.locator(".sw-plan .sw-note").textContent()) === "1 of 6 done", `${theme}: today's count`);
