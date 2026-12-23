@@ -105,9 +105,11 @@ const wants = {
 /** Requests that are about making a file of some kind. */
 export const fileIntent = new RegExp([wants.slides, wants.word, wants.spreadsheets, wants.files].map((r) => r.source).join("|"), "i");
 /** The design skills the request needs, in full. */
-export function fileGuidesFor(request: string) {
+export const fileGuidesFor = (request: string) => fileGuideParts(request).map((p) => p.text).join("\n\n");
+/** The same, one part per guide. */
+export function fileGuideParts(request: string) {
   const look = describedLook.test(request) && lookFor.test(request);
-  return [...(Object.keys(wants) as (keyof typeof wants)[]).filter((k) => wants[k].test(request)).map((k) => fileGuides[k]), ...(look ? [design] : [])].join("\n\n");
+  return [...(Object.keys(wants) as (keyof typeof wants)[]).filter((k) => wants[k].test(request)).map((k) => ({ part: k + " guide", text: fileGuides[k] })), ...(look ? [{ part: "design guide", text: design }] : [])];
 }
 /** A described look ("in Garamond", "two columns", "a navy accent", "like an IEEE paper")… */
 const describedLook = /\b(fonts?|typefaces?|serif|sans[- ]serif|garamond|times new roman|georgia|palatino|cambria|calibri|arial|helvetica|colou?rs?|accent|navy|columns?|margins?|spacing|line height|page size|a4|a5|letter size|us letter|landscape|title page|running head|header|footer|numbered headings|modern|minimal(?:ist)?|elegant|classic|magazine|ieee|apa style|like an? [a-z]+ (?:paper|journal|report|magazine|book|textbook)|look(?:s)? like|styled? (?:like|as))\b/i;

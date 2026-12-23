@@ -12,7 +12,7 @@ import {addTokens,type TurnStats} from "./turn-timing.ts";
 import {StepCounter} from "./tool-status.ts";
 import {kinetraMcp,codexMcpConfig,inlinePictures,keepingAlive,NATIVE_NOTE,type NativeEndpoint,type NativeCall} from "./kinetra-mcp.ts";
 /** A chat answer that may go on, and is kept as, the chat's thread (desktop/main.ts KeepChat, with the store and account). */
-export type KeepCodex={key:string;history:string;after:string;blocks:string[];prints?:string[];continuation:(sent:Set<string>)=>string;store:ChatSessions;account:string;/** Asks for the kept thread to be compacted once the chat has been idle a while. */idle?:(model:string)=>void};
+export type KeepCodex={key:string;history:string;after:string;prints:string[];continuation:(sent:Set<string>)=>string;store:ChatSessions;account:string;/** Asks for the kept thread to be compacted once the chat has been idle a while. */idle?:(model:string)=>void};
 
 /** While a reply might still turn out to be a tool envelope, hold it instead of streaming it. */
 export function mayBeTool(text: string) {
@@ -619,7 +619,7 @@ export class Codex {
       // The thread that wrote the answer stays for the chat's next message, with its endpoint (routed to nothing between answers).
       const threadId=session.threadId,server=this.server;
       if(keep&&threadId&&server&&!turn.cancelled){
-        const sent=sentAfter(stats?.continued&&kept?kept.sent:[],[...keep.blocks.map(blockPrint),...(keep.prints||[]),blockPrint(instructions)]);
+        const sent=sentAfter(stats?.continued&&kept?kept.sent:[],[...keep.prints,blockPrint(instructions)]);
         const ep=endpoint,mcp=session.mcp;
         this.threads.set(threadId,{server,endpoint:ep,route,mcp,folder});
         keep.store.keep(keep.key,{provider:"codex",account:keep.account,model:selection?.model||"",session:threadId,history:keep.after,sent,context:session.context??kept?.context,end:()=>void this.endSession(threadId)});

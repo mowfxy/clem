@@ -466,8 +466,10 @@ export function clemSkillText(request: string, context: SkillContext = {}) {
 }
 /** This request's playbooks alone, without the capability index (which is the same for every request). */
 export function clemPlaybooks(request: string, context: SkillContext = {}) {
-  return clemSkillsFor(request, context).map(guide).join("\n\n");
+  return clemPlaybookParts(request, context).map((p) => p.text).join("\n\n");
 }
+/** The same, one part per playbook (core/message-parts.ts). */
+export const clemPlaybookParts = (request: string, context: SkillContext = {}) => clemSkillsFor(request, context).map((s) => ({ part: s.name.toUpperCase(), text: guide(s) }));
 
 /** The linked-folders playbook. The desktop adds it with FILE CHANGES, since only it knows whether a folder is linked. */
 /** The plans playbook alone, for the Plan tab's box (src/App.tsx askPlan). */
