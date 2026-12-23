@@ -12,12 +12,13 @@ import { slotCourse } from "../../core/guc/match.ts";
 import { stableId } from "../../core/guc/parse.ts";
 import { parseModelJson } from "../../core/model-json.ts";
 import { sameCode } from "../../core/guc/codes.ts";
-import { ANNOUNCEMENT_VERSION, TRANSCRIPT_BLANKS, TRANSCRIPT_VERSION, SiteChanged, attendanceOptions, courseworkOptions, formFields, nextTranscriptYear, parseAbsenceReport, parseCourseAttendance, parseCourseList, parseCoursePage, parseCoursework, parseExamSeats, parseMidterms, parseSchedule, parseTranscript, parseTranscriptGpa, portalBounce, portalUrls, postbackForm, reportOnly, studyYear, transcriptYears, urls } from "../../core/guc/parse.ts";
+import { ANNOUNCEMENT_VERSION, TRANSCRIPT_BLANKS, TRANSCRIPT_VERSION, SiteChanged, attendanceOptions, courseworkOptions, evaluationsNeeded, formFields, nextTranscriptYear, parseAbsenceReport, parseCourseAttendance, parseCourseList, parseCoursePage, parseCoursework, parseExamSeats, parseMidterms, parseSchedule, parseTranscript, parseTranscriptGpa, portalBounce, portalUrls, postbackForm, reportOnly, studyYear, transcriptYears, urls } from "../../core/guc/parse.ts";
 import { readMail } from "./guc-mail.ts";
 import { withOpened } from "./guc-read.ts";
 import { emptySnapshot, type GucCourse, type GucDeadline, type GucEvent, type GucProgress, type GucSnapshot, type GucSyncStats } from "../../core/guc/types.ts";
 import type { Db } from "./db.ts";
 import { GucError } from "./errors.ts";
+import { keepYears, keptYears, saveGrades, withKeptYears } from "./transcript-kept.ts";
 import { fetchFile, fileSize, type Fetched, type GucClient, type PageMemo } from "./guc-client.ts";
 
 type Previous = { data: GucSnapshot; pages: Record<string, PageMemo>; seen: Seen };
@@ -34,7 +35,7 @@ export async function linkedCourses(db: Db, owner: string) {
 
 /** `only`: a light sync of one course's page (just linked, or "Check now"), leaving the course list and portal as they are. */
 /** A portal page, followed through its `sTo(…)` bounce when it answers with one (CheckGrade, the schedule, exams). */
-async function portalPage(client: GucClient, url: string, memo?: PageMemo): Promise<Fetched> {
+export async function portalPage(client: GucClient, url: string, memo?: PageMemo): Promise<Fetched> {
   let page = await client.page(url, memo);
   const bounce = !page.unchanged && portalBounce(page.body, page.url);
   if (bounce) page = await client.page(bounce, memo);
@@ -48,6 +49,8 @@ export type Part = (typeof PARTS)[number];
 /** Minutes between reads of each part, daytime (Cairo). At night (01:00–07:00) they are four times as far apart.
  *  "pages" is linked courses; "catalog" is every current course (announcements and the file list, never the files). */
 export const PACE: Record<Part, number> = { mail: 3, pages: 5, catalog: 20, grades: 15, exams: 30, attendance: 60, courses: 60, schedule: 180, transcript: 360 };
+/** Minutes until a transcript closed for the evaluations is asked for again. */
+export const BLOCKED_MIN = 30;
 /** The parts due at `now`, given when each was last read. */
 export function dueParts(lastRead: Record<string, number> | undefined, now: number, cairoHour: number): Part[] {
   const night = cairoHour >= 1 && cairoHour < 7 ? 4 : 1;
@@ -77,11 +80,15 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
   const next: GucSnapshot = structuredClone(prev.data);
   const seen: Seen = { ...prev.seen, courses: [...prev.seen.courses] };
   const missed: string[] = [];
+  // A transcript year read once is never lost: one the last sync misses is put back first, on both sides of the diff, so
+  // it isn't news.
+  const kept = await keptYears(db, owner, client.username), back = withKeptYears(prev.data.grades, kept);
+  if (back) { prev.data.grades = back; next.grades = structuredClone(back); }
   let homeBroken = false;
   const want = (p: Part) => !o.parts || o.parts.includes(p);
   const lastRead: Record<string, number> = { ...(prev.seen.lastRead || {}) };
   const readAt = (p: Part) => { lastRead[p] = Date.now(); };
-  let skipped = 0, changed = 0;
+  let skipped = 0, changed = back ? 1 : 0;
   const say = (phase: GucProgress["phase"], done: number, total: number, label: string) => o.progress?.({ phase, done, total, label });
 
   if (!o.only) {
@@ -176,6 +183,16 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
       const challenge = !page.unavailable && portalBounce(page.body, page.url);
       if (challenge) page = await client.page(challenge);
       if (page.unavailable) return undefined;
+      // Closed until the student's evaluations are in: nothing here is about their grades, so nothing read before
+      // changes. Asked again in BLOCKED_MIN, or at once when the evaluations are sent from Clem (Engine.transcriptNow).
+      const closed = (html: string) => {
+        const need = evaluationsNeeded(html);
+        if (!need) return false;
+        seen.evaluate = { at: seen.evaluate?.at || now.getTime(), said: need };
+        lastRead.transcript = now.getTime() - (PACE.transcript - BLOCKED_MIN) * 60_000;
+        return true;
+      };
+      if (closed(page.body)) return undefined;
       const years = transcriptYears(page.body);
       const before = sameJson([next.grades, next.gpa]);
       // `newest`: no later year has grades; an older year's page never replaces the cumulative GPA.
@@ -187,15 +204,18 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
         const grades = parseTranscript(page.body);
         // No years and no grades: not the transcript. What was read before stays, and the part stays due.
         if (!grades.length && next.grades.length) return undefined;
+        delete seen.evaluate;
         next.grades = grades; readGpa(page.body); return sameJson([next.grades, next.gpa]) !== before;
       }
       // Read by an older version: every year again, whatever it took for the oldest one.
-      const known = seen.transcript?.read?.v === TRANSCRIPT_VERSION ? seen.transcript : undefined, readYears = known?.read?.years || [];
+      // The same after it was closed: a year that came empty then said nothing.
+      const known = !seen.evaluate && seen.transcript?.read?.v === TRANSCRIPT_VERSION ? seen.transcript : undefined, readYears = known?.read?.years || [];
       const pick = nextTranscriptYear(years.options, { at: Object.fromEntries(Object.entries(seen.transcript?.at || {}).filter(([y]) => readYears.includes(y))), end: known?.end }, now);
       if (!pick) return false;
       const { year } = pick;
       if (year.text !== years.options.find((o) => o.selected)?.text) page = await client.page(page.url, {}, { method: "POST", form: { ...formFields(page.body), [years.field]: year.value, __EVENTTARGET: years.field, __EVENTARGUMENT: "" } });
-      if (page.unavailable) return undefined;
+      if (page.unavailable || closed(page.body)) return undefined;
+      delete seen.evaluate;
       const grades = parseTranscript(page.body, year.text);
       const state: NonNullable<Seen["transcript"]> = { at: { ...seen.transcript?.at, [year.text]: Date.now() }, read: { v: TRANSCRIPT_VERSION, years: [...new Set([...readYears, year.text])] }, ...(known?.end ? { end: known.end } : {}) };
       transcriptMore = pick.more;
@@ -313,6 +333,7 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
     const [cur] = await t.query<{ seen: Seen }>("select seen from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
     if (cur?.seen?.mailRead?.length) seen.mailRead = [...new Set([...(seen.mailRead || []), ...cur.seen.mailRead])].slice(-500);
     if (next.mail) next.mail = withOpened(next.mail, seen.mailRead);
+    await keepYears(t, owner, client.username, next.grades, kept, now);
     if (changed) await save(t, owner, next, { switched, edits: announcementEdits(prev.data.announcements, next.announcements) });
     await events(t, owner, eventList);
     // A pulse that found nothing new only moves the latest snapshot's memos and read times (no new row every few minutes).
@@ -467,9 +488,7 @@ async function save(t: Db, owner: string, s: GucSnapshot, o: { switched: Set<str
   await t.query("delete from guc_schedule_slots where owner_id = $1", [owner]);
   await t.query("insert into guc_schedule_slots select $1::text, * from unnest($2::text[], $3::text[], $4::int[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[]) on conflict do nothing",
     [owner, ...columns(s.slots, (x) => x.id, (x) => x.day, (x) => x.period, (x) => x.start, (x) => x.end, (x) => x.code, (x) => x.name, (x) => x.type, (x) => x.group, (x) => x.location)]);
-  await t.query("delete from guc_grades where owner_id = $1", [owner]);
-  await t.query("insert into guc_grades select $1::text, * from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::int[], $7::real[], $8::text[]) on conflict do nothing",
-    [owner, ...columns(s.grades, (g) => g.id, (g) => g.semester, (g) => g.code, (g) => g.name, (g) => g.hours, (g) => g.numeric, (g) => g.letter)]);
+  await saveGrades(t, owner, s.grades);
   // Announcements keep when they were first seen and read. A post new to the table takes them from what it replaces:
   // an edit that changed nothing material (spacing, punctuation) keeps the old post's; a course read again by a new
   // reader (`switched`) gets them from the old rows it is made of (inherited, below). Anything else is new: now, unread.

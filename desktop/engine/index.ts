@@ -23,6 +23,8 @@ import type { GucErrorKind, GucProgress, GucStatus, GucSyncStats } from "../../c
 import { migrate, openPglite, openPgliteRepairing, snapshotPglite, type Db } from "./db.ts";
 import { GucError, asGucError } from "./errors.ts";
 import { buildPlan, changeItem, planInput, type GradePlan, type ItemChange, type PlanInput } from "../../core/guc/grade-plan.ts";
+import { evalKey, fillPrompt, readFill, staffAbout, type EvalAnswers, type EvalFill, type EvalForm, type EvalKind } from "../../core/guc/evaluate.ts";
+import { listEvaluations, readEvaluation, sendEvaluation } from "./evaluate.ts";
 import { normCode } from "../../core/guc/codes.ts";
 import { GucClient, fetchFile, login, type Credentials, type Http } from "./guc-client.ts";
 import * as read from "./guc-read.ts";
@@ -31,6 +33,7 @@ import { addCorrection, dropItems, forgetRead, loadCorrections, putItem, storedI
 import type { Correction } from "../../core/guc/corrections.ts";
 import type { GucDeadline } from "../../core/guc/types.ts";
 import { dueParts, previousSnapshot, syncGuc, type Part } from "./guc-sync.ts";
+import { keptYears, mergeYears, type KeptYear } from "./transcript-kept.ts";
 import type { EngineHost } from "./host.ts";
 import { Jobs } from "./jobs.ts";
 import { Organizer } from "./organizer.ts";
@@ -38,7 +41,7 @@ import { TelegramRelay } from "./telegram.ts";
 import type { Backend } from "./db.ts";
 
 const SNAPSHOT_FIRST_MS = 3 * 60_000, SNAPSHOT_EVERY_MS = 6 * 3_600_000;
-const GUC_TABLES = ["guc_courses", "guc_schedule_slots", "guc_announcements", "guc_materials", "guc_grades", "guc_deadlines", "guc_snapshots", "guc_events", "subject_links", "guc_account", "guc_checks", "subject_drive", "guc_corrections", "guc_too_big"];
+const GUC_TABLES = ["guc_courses", "guc_schedule_slots", "guc_announcements", "guc_materials", "guc_grades", "guc_deadlines", "guc_snapshots", "guc_events", "subject_links", "guc_account", "guc_checks", "subject_drive", "guc_corrections", "guc_too_big", "guc_transcript_kept"];
 /** The GUC pulse: every 2 minutes it reads only the parts whose pace has come round (guc-sync.ts PACE): mail and
  *  course pages every few minutes, grades every 15, heavy pages rarely. Runs where the engine runs (this PC or the VPS). */
 export const GUC_SYNC_CRON = "*/2 * * * *";
@@ -341,7 +344,7 @@ export class Engine {
     const prev = await previousSnapshot(this.db, this.owner), now = this.clock();
     const parts = dueParts(prev.seen.lastRead, now, Number(cairo(now).time.slice(0, 2)));
     // This version reads more of the transcript than the one that read it last: now, not when its turn comes.
-    if (!parts.includes("transcript") && prev.seen.grades && prev.seen.transcript?.read?.v !== TRANSCRIPT_VERSION) parts.push("transcript");
+    if (!parts.includes("transcript") && prev.seen.grades && !prev.seen.evaluate && prev.seen.transcript?.read?.v !== TRANSCRIPT_VERSION) parts.push("transcript");
     if (!parts.length) return null;
     const job: Promise<GucStatus> = this.run(undefined, false, undefined, undefined, undefined, parts).finally(() => { if (this.running === job) this.running = undefined; });
     this.running = job;
@@ -444,6 +447,67 @@ export class Engine {
     }
     if (put) this.version++;
     return put;
+  }
+  // ---------- Evaluations (desktop/engine/evaluate.ts) ----------
+  /** What the portal lists to evaluate; `evaluation` opens one (its questions, or that it is done). */
+  async evaluations() {
+    const [list, about] = await Promise.all([this.withReader((c) => listEvaluations(c)), this.staffAbout()]);
+    return { ...list, items: list.items.map((i) => { const what = i.kind === "staff" ? about(i.name) : undefined; return what ? { ...i, about: what } : i; }) };
+  }
+  /** What a member of staff teaches the student; nothing when the portal's schedule doesn't answer soon. */
+  private async staffAbout(): Promise<(name: string) => string | undefined> {
+    const people = (async () => {
+      const courses = (await this.courses()).filter((c) => c.active), [week, term] = await Promise.all([read.schedule(this.db, this.owner, cairo(this.clock()).ymd), this.term()]);
+      const got = await this.people.teaching({ courses: courses.map(({ key, code }) => ({ key, code })), slots: week.slots, coursework: term.coursework });
+      return (name: string) => staffAbout(name, got.people, (key) => courses.find((c) => c.key === key)?.name || "");
+    })().catch(() => () => undefined);
+    let timer: NodeJS.Timeout | undefined;
+    try { return await Promise.race([people, new Promise<() => undefined>((done) => { timer = setTimeout(() => done(() => undefined), 12_000); })]); } finally { clearTimeout(timer); }
+  }
+  async evaluation(kind: EvalKind, id: string) {
+    const form = await this.withReader((c) => readEvaluation(c, kind, id));
+    this.evalForms.set(evalKey(form), form);
+    return form;
+  }
+  private evalForms = new Map<string, EvalForm>();
+  /** The AI's draft of these evaluations from what the student said (core/guc/evaluate.ts): nothing is sent. */
+  async fillEvaluations(keys: string[], say: string): Promise<Record<string, EvalFill>> {
+    if (!this.host.complete) throw Error("Connect an AI in Settings first.");
+    const forms: EvalForm[] = [];
+    for (const k of keys) { const at = k.indexOf(":"), f = this.evalForms.get(k) || await this.evaluation(k.slice(0, at) as EvalKind, k.slice(at + 1)); if (!f.done) forms.push(f); }
+    if (!forms.length) return {};
+    const [{ attendance }, about] = await Promise.all([this.term(), this.staffAbout()]);
+    const { system, user } = fillPrompt(forms.map((f) => (f.kind === "staff" ? { ...f, about: about(f.name) } : f)), say, attendance.filter((a) => a.total).map((a) => `${a.code || a.course}: ${a.total - a.absent} of ${a.total} sessions attended`).join("\n"));
+    const out = readFill(await this.organizer.complete(system, user, "side") || "{}", forms);
+    if (!Object.keys(out).length) throw Error("The AI's answer couldn't be read. Try again.");
+    return out;
+  }
+  /** Sends one evaluation, at the student's press of Send only. */
+  async sendEvaluation(kind: EvalKind, id: string, answers: EvalAnswers, remark?: string) {
+    const out = await this.withReader((c) => sendEvaluation(c, kind, id, answers, remark));
+    this.evalForms.delete(evalKey({ kind, id }));
+    return out;
+  }
+  /** Reads the transcript again now, whatever its turn (the evaluations were just sent); true when it is open. The pulses
+   *  go on from here: the rest of its years, or this one again when GUC asks to wait. */
+  async transcriptNow() {
+    await Promise.allSettled([this.running, this.light]);
+    await this.db.query("update guc_snapshots set seen = seen #- '{lastRead,transcript}' where owner_id = $1 and id = (select max(id) from guc_snapshots where owner_id = $1)", [this.owner]);
+    if (!this.running) {
+      this.busySince = this.clock();
+      const job: Promise<GucStatus> = this.run(undefined, false, undefined, undefined, undefined, ["transcript"]).finally(() => { if (this.running === job) this.running = undefined; });
+      this.running = job;
+    }
+    await this.running;
+    return !(await this.term()).evaluate;
+  }
+  /** The transcript's years kept for good, and the other side's taken in (transcript-kept.ts): a year one side lost comes
+   *  back from the other. */
+  keptTranscript() { return keptYears(this.db, this.owner); }
+  async putTranscript(years: KeptYear[]) {
+    const back = await mergeYears(this.db, this.owner, years);
+    if (back) { this.version++; this.host.changed?.(); }
+    return back;
   }
   /** One item's mark, status or what-if (the planner's own edits, and guc.grading "set"). */
   async editGradeItem(courseKey: string, part: string, item: string, change: ItemChange, by: GradePlan["by"] = "you") {

@@ -3,6 +3,7 @@
 // the schedule and transcript tables follow the GroupSchedule.aspx / Transcript_001.aspx layouts other student tools read.
 import * as cheerio from "cheerio";
 import { normCode, sameCode, withCode } from "./codes.ts";
+import type { EvalItem, EvalKind, EvalQuestion } from "./evaluate.ts";
 import { PERIOD_TIMES } from "./hub.ts";
 import type { GucAnnouncement, GucAttendance, GucCourse, GucCoursePage, GucCoursework, GucExam, GucGpa, GucGrade, GucMaterial, GucMidterm, GucSlot, GucWeek } from "./types.ts";
 
@@ -593,4 +594,54 @@ export function parseCourseAttendance(html: string, course: { name: string; valu
 export function reportOnly(report: ReturnType<typeof parseAbsenceReport>, have: GucAttendance[]): GucAttendance[] {
   return report.filter((r) => !have.some((a) => (a.code && r.code ? sameCode(a.code, r.code) : sameCourseName(r.name, a.course))))
     .map((r) => ({ id: stableId("att|report|" + r.code + "|" + r.name), course: withCode([r.code, r.name].filter(Boolean).join(" ")), code: r.code, level: r.level, warning: r.warning, sessions: [], absent: 0, total: 0 }));
+}
+
+// ---------- Student portal: course and staff evaluations (laid out as UniLink, MazenA14/unilink, reads them) ----------
+export const evaluationPages: Record<EvalKind, string> = { course: PORTAL + "/Evaluation/EvaluateCourse.aspx", staff: PORTAL + "/Evaluation/EvaluateStaff.aspx" };
+
+/** The transcript page while evaluations are missing: its year dropdown is off and it says "You have not evaluated the
+ *  following Courses…". GUC's own words then, else undefined. */
+export function evaluationsNeeded(html: string): string | undefined {
+  if (!/not\s+(?:yet\s+)?evaluated\s+(?:all\s+)?the\s+following/i.test(html)) return undefined;
+  const $ = cheerio.load(html), says = /not\s+(?:yet\s+)?evaluated\s+(?:all\s+)?the\s+following/i;
+  $("script,style").remove();
+  const said = $("body *").toArray().filter((el) => says.test(oneLine($(el).text()))).map((el) => oneLine($(el).text())).sort((a, b) => a.length - b.length)[0];
+  // A message left in a script or an attribute is not shown to anyone.
+  return said?.slice(0, 600);
+}
+
+/** The dropdown of what can be evaluated. */
+export function parseEvaluationList(html: string, kind: EvalKind): { field: string; items: EvalItem[] } | undefined {
+  const $ = cheerio.load(html), select = $(`select[name$="${kind === "course" ? "crsIdLst" : "stfIdLst"}"]`).first(), field = select.attr("name");
+  if (!field) return undefined;
+  const items = select.find("option").toArray().map((o) => ({ kind, id: ($(o).attr("value") || "").trim(), name: oneLine($(o).text()) }))
+    .filter((o, i, all) => o.id && !/^(0|-1)$/.test(o.id) && !/^(choose|select)\b|^-+$/i.test(o.name) && all.findIndex((x) => x.id === o.id) === i);
+  return { field, items };
+}
+
+/** One course's or person's evaluation, after its postback. */
+export function parseEvaluation(html: string) {
+  const $ = cheerio.load(html), text = (sel: string) => $(sel).toArray().map((el) => oneLine($(el).text()));
+  const labels = new Map($("label[for]").toArray().map((l) => [$(l).attr("for")!, oneLine($(l).text())]));
+  const groups = new Map<string, { value: string; label: string }[]>(), rows = new Map<string, string>();
+  $("input[type=radio][name]").each((_, el) => {
+    const i = $(el), name = i.attr("name")!, value = i.attr("value");
+    if (value === undefined) return;
+    if (!groups.has(name)) { groups.set(name, []); rows.set(name, oneLine(i.closest("tr").children("td,th").first().text())); }
+    groups.get(name)!.push({ value, label: labels.get(i.attr("id") || "") || value });
+  });
+  const names = [...groups.keys()], scales = names.filter((n) => /RadioButtonList\d+$/.test(n)), agrees = names.filter((n) => !scales.includes(n));
+  // The words sit in spans of their own, in the questions' order; a count that doesn't match falls back to the row.
+  const said = text("[id*=_evalObjLbl_]"), asked = text("span[id*=_lb_q]"), ends = $("span[id]").toArray().filter((el) => /_Label\d+$/.test($(el).attr("id")!)).map((el) => oneLine($(el).text()));
+  const questions: EvalQuestion[] = [
+    ...agrees.map((name, i): EvalQuestion => ({ name, kind: "agree", text: (said.length === agrees.length ? said[i] : rows.get(name)) || "", options: groups.get(name)! })),
+    ...scales.map((name, i): EvalQuestion => ({ name, kind: "scale", text: (asked.length === scales.length ? asked[i] : rows.get(name)) || "", options: groups.get(name)!, ...(ends.length === scales.length * 2 ? { low: ends[i * 2], high: ends[i * 2 + 1] } : {}) })),
+  ];
+  const buttons = $("input[type=submit][name],input[type=button][name],input[type=image][name],button[name]").toArray();
+  const send = buttons.find((b) => /EvalBtn$/i.test($(b).attr("name")!)) || (questions.length && buttons.length === 1 ? buttons[0] : undefined);
+  return {
+    done: !questions.length && /already\s+(?:been\s+)?evaluated/i.test($("body").clone().find("script,style").remove().end().text()),
+    questions, remark: $("textarea[name$=rmrk]").attr("name") || $("textarea[name]").first().attr("name"),
+    submit: send ? { name: $(send).attr("name")!, value: $(send).attr("value") || "" } : undefined, buttons: buttons.map((b) => $(b).attr("name")!),
+  };
 }

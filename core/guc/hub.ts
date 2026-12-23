@@ -17,7 +17,7 @@ export type HubOverview = {
   /** Parts of GUC the last sync couldn't read ("schedule", "grades", "mail"…). */
   missed?: string[];
 };
-export type HubTerm = { midterms: (GucMidterm & { fresh?: boolean })[]; coursework: HubWork[]; exams: GucExam[]; /** The GPAs the transcript page prints (missing until it was read by this version). */ gpa?: GucGpa; /** Each course's attendance; `attendanceRead`: the portal's attendance page has been read at least once. */ attendance: GucAttendance[]; attendanceRead?: boolean };
+export type HubTerm = { midterms: (GucMidterm & { fresh?: boolean })[]; coursework: HubWork[]; exams: GucExam[]; /** The GPAs the transcript page prints (missing until it was read by this version). */ gpa?: GucGpa; /** The portal keeps the transcript closed until the evaluations are in: since when, and its words. */ evaluate?: { at: number; said: string }; /** Each course's attendance; `attendanceRead`: the portal's attendance page has been read at least once. */ attendance: GucAttendance[]; attendanceRead?: boolean };
 /** A course's coursework; `fresh` assessments have a mark the person hasn't seen yet. */
 export type HubWork = Omit<GucCoursework, "entries"> & { entries: (GucCoursework["entries"][number] & { fresh?: boolean })[] };
 export type HubMail = { items: GucMail[]; missed: boolean };

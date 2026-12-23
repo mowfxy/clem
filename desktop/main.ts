@@ -2071,6 +2071,11 @@ void app.whenReady().then(async () => {
       }
       if (request.action === "gucDeadlines") return engine.deadlines();
       if (request.action === "gucTerm") return engine.term();
+      if (request.action === "gucEvaluations") return engine.evaluations();
+      if (request.action === "gucEvaluation") return engine.evaluation(request.kind, request.id);
+      if (request.action === "gucEvaluationsFill") return engine.fillEvaluations(request.items, request.say);
+      if (request.action === "gucEvaluationSend") return engine.sendEvaluation(request.kind, request.id, request.answers, request.remark);
+      if (request.action === "gucTranscriptNow") return engine.transcriptNow();
       // The Mail tab. The read marks go to the engine the hub reads (the VPS worker's while it runs); one still on the
       // previous version learns them from Exchange on its next check instead.
       if (request.action === "gucMailFolders") return engine.mailbox.folders();

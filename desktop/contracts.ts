@@ -21,6 +21,7 @@ const proKey = z.string().min(1).max(300);
 /** What a Telegram answer carries: files Clem made (by id) and its visuals drawn as PNGs (base64), sent as photos. */
 const gucCourse = z.string().regex(/^\d{1,10}:\d{1,10}$/), gucId = z.string().regex(/^[\w-]{1,100}$/);
 /** An Exchange item or folder id (base64), or one of Exchange's own folder names. */
+const evalId = z.string().regex(/^[^\r\n]{1,100}$/);
 const ewsId = z.string().regex(/^[\w+/=-]{1,1500}$/);
 /** The ids the window answers Telegram turns by: an inbox item, or a briefing Clem speaks by itself. */
 export const TG_ANSWER_ID = /^(?:[mt]\d{1,20}|own-[\w-]{1,60})$/;
@@ -84,6 +85,13 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("memorySemester") }),
   z.object({ action: z.literal("gucDeadlines") }),
   z.object({ action: z.literal("gucTerm") }),
+  /** The portal's course and staff evaluations (core/guc/evaluate.ts): listed, opened, drafted by the AI, and sent, which
+   *  only the person's press of Send asks for. Then the transcript they were holding is read again. */
+  z.object({ action: z.literal("gucEvaluations") }),
+  z.object({ action: z.literal("gucEvaluation"), kind: z.enum(["course", "staff"]), id: evalId }),
+  z.object({ action: z.literal("gucEvaluationsFill"), items: z.array(z.string().regex(/^(course|staff):[^\r\n]{1,100}$/)).min(1).max(60), say: z.string().max(4000) }),
+  z.object({ action: z.literal("gucEvaluationSend"), kind: z.enum(["course", "staff"]), id: evalId, answers: z.record(z.string().max(300), z.string().max(100)).refine((a) => Object.keys(a).length <= 100), remark: z.string().max(1000).optional() }),
+  z.object({ action: z.literal("gucTranscriptNow") }),
   /** The Mail tab: the person's GUC mailbox read live (desktop/engine/mailbox.ts), never cached. */
   z.object({ action: z.literal("gucMailFolders") }),
   z.object({ action: z.literal("gucMailPage"), folder: ewsId, offset: z.number().int().min(0).max(1_000_000).optional(), query: z.string().trim().max(200).optional() }),
