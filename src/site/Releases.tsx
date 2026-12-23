@@ -1,4 +1,4 @@
-import { Btn, DownloadButton, Label, SitePage, shortNotes, longDate, usePageTitle, useRelease, useReleaseNotes } from './shell';
+import { Btn, DownloadButton, SitePage, shortNotes, longDate, usePageTitle, useRelease, useReleaseNotes } from './shell';
 
 /** #/releases: every Clem release, newest first, read live from github.com/mowfxy/clem-releases. Nothing here is
  *  typed by hand, so the page is as current as the newest published release. */
@@ -8,7 +8,6 @@ export function Releases() {
   return (
     <SitePage route="/releases" className="cs-releases">
       <header className="cs-page-head">
-        <Label>Release notes</Label>
         <h1>What changed, release by release.</h1>
         <p className="cs-lede">Every version of Clem for Windows, newest first, in short. {release ? <>The download is {release.version}.</> : null} The full notes are <a href="https://github.com/mowfxy/clem-releases/releases">on GitHub</a>.</p>
         <div className="cs-actions"><DownloadButton /><Btn href="https://github.com/mowfxy/clem-releases/releases">On GitHub</Btn></div>

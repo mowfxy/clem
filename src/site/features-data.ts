@@ -12,11 +12,11 @@ export const FEATURES: Feature[] = [
     id: 'organizer', name: 'Clem’s organizer', title: 'It plans your day before you ask.',
     line: 'One thread where Clem plans your day, reminds you, and tells you what it moved and why.',
     body: [
-      'Tap the message box on home and it grows into the main thread. Each morning Clem writes your day into the plan around your classes: what is due, what slipped, the cards worth reviewing. When it moves something it says so in a sentence.',
+      'Home shows today’s plan from every subject and project in one card, and you tick things off right there. The main thread is where Clem talks. Each morning Clem writes your day into the plan around your classes: what is due, what slipped, the cards worth reviewing. When it moves something it says so in a sentence.',
       'Everything it says is a plain message, and you steer it the same way: “remind me tomorrow at 9”, “undo that”, “only tell me what can’t wait”. A question about one course carries on in that subject’s chat.',
     ],
-    points: [['Reminders', 'Say “remind me tomorrow at 9” and it will, in Clem and as a Windows notification.'], ['Your own server', 'One switch runs Clem’s background work on a VPS of yours, so it carries on with the laptop shut.'], ['Telegram, in early access', 'The same messages on your phone, answered in plain words. Sign up in Settings.']],
-    shot: 'thread', alt: 'Clem’s main thread: plain messages about the student’s day, written by Clem.',
+    points: [['Talk instead of typing', 'Press the microphone and your words appear as you speak. It runs on your PC, in Arabic, English, German, French and ten more languages.'], ['Reminders', 'Say “remind me tomorrow at 9” and it will, in Clem and as a Windows notification.'], ['Your own server', 'One switch runs Clem’s background work on a VPS of yours, so it carries on with the laptop shut.'], ['Telegram, in early access', 'The same messages on your phone. Send a file with /send and it lands in Clem on your PC.']],
+    shot: 'thread', alt: 'Clem’s main thread: Sam asks for a reminder, Clem sets it, and carries a biology question on in Biology 101.', more: [['home', 'Clem’s home in the morning: today’s plan for three courses with times, the next exam in 12 days, chats to pick up and cards due.']],
   },
   {
     id: 'learning', name: 'Learning', title: 'A subject that knows when the exam is.',
@@ -26,7 +26,7 @@ export const FEATURES: Feature[] = [
       'Every card is scheduled with FSRS spaced repetition and paced to the exam date, so the cards due today are the ones worth your time. A plan lays out the weeks before the exam and moves when you tell it what changed.',
     ],
     points: [['Import from Anki and Quizlet', 'Anki decks in both layouts, Quizlet exports pasted or opened as a file.'], ['Study reminders', 'One Windows notification a day at most, and never when nothing is due.'], ['Share a subject', 'A .clempack with flashcards, quizzes and chosen folders, never your chats or history.']],
-    shot: 'flashcards', alt: 'Clem showing the Biology 101 subject on its Flashcards tab: six cards to review and the Cell organelles set.', more: [['plan', 'The Biology 101 midterm plan: ready for the midterm on 7 December, on track, with the osmosis write-up due tomorrow.']],
+    shot: 'flashcards', alt: 'Clem showing the Biology 101 subject on its Flashcards tab: six cards to review and the Cell organelles set.', more: [['plan', 'The Biology 101 midterm plan: half done and on track, with the osmosis write-up set for today at 10:00.']],
   },
   {
     id: 'research', name: 'Research', title: 'Every claim names its page.',
@@ -35,7 +35,7 @@ export const FEATURES: Feature[] = [
       'Ask about your own reading and Clem answers from it, with the file and page after each claim. Click one and the file opens beside the chat.',
       'Under every answer, Check sources lists each claim and whether your files support it, partly support it or say nothing about it. Second opinion asks another connected model, from another provider first, to review the answer.',
     ],
-    points: [['Web search on your plan', 'Codex models search live, Claude uses its own search, and the chat shows what it is looking up.'], ['Long PDFs', 'Every document is read page by page, scanned pages included.'], ['Search everything', 'Ctrl Shift F searches chats, files, linked folders and flashcards on this PC.']],
+    points: [['Ask with a picture', 'Screenshot your working and send it, with no words needed. Clem looks and answers.'], ['Web search on your plan', 'Codex models search live, Claude uses its own search, and the chat shows what it is looking up.'], ['Long PDFs', 'Every document is read page by page, scanned pages included.'], ['Search everything', 'Ctrl Shift F searches chats, files, linked folders and flashcards on this PC.']],
     shot: 'cited', alt: 'Clem answering why a potato gains mass in water, with citations to the lab handout and the handout open beside the chat.', more: [['chat', 'The same answer with its source check open: two of two claims supported, and two numbers recomputed and confirmed.']],
   },
   {
@@ -45,7 +45,7 @@ export const FEATURES: Feature[] = [
       'Eight built-in physics models answer instantly. Anything else is described by your connected model in a small language that Clem checks, works out with a safe evaluator and draws itself, so a visual never runs code it was handed.',
       'Molecules come out in real 3D, from real bond lengths and angles, and turn under your mouse. Plots get sliders and readouts, diagrams step through, and every visual exports as PNG, SVG or PDF.',
     ],
-    points: [['3D you can turn', 'Molecules, surfaces, solids and fields, drawn with depth.'], ['Plots with sliders', 'Change a parameter and the curve and its readouts follow.'], ['Export', 'PNG, SVG or PDF, sharp at any size.']],
+    points: [['3D you can turn', 'Molecules, surfaces, solids and fields, drawn with depth.'], ['Plots with sliders', 'Change a parameter and the curve and its readouts follow.'], ['Room to look', 'Expand any figure into a view you can zoom and turn, with its sliders still live.']],
     shot: 'visual', alt: 'Clem showing a 3D model of methane: a carbon atom with four hydrogens at the corners of a tetrahedron, in the chat that asked why methane has that shape.',
     more: [['ringing', 'Another visual in Clem: why a long cable rings, a plot with a cable length slider, phase margin and overshoot.']],
   },
@@ -97,7 +97,7 @@ export const FEATURES: Feature[] = [
       'When Clem wants to change a file in a linked folder, it shows the change first. Nothing is written until you apply it, and every change can be undone. A file changed outside Clem raises a notice that can update your flashcards.',
     ],
     points: [['Google Drive, live', 'Any folder or subfolder, Shared with me, and videos that stream.'], ['Encrypted backups', 'One .clembackup file, daily or weekly, to any folder or to Drive.'], ['Offline reading', 'When the account service is out of reach, your files still open.']],
-    shot: 'files', alt: 'Clem’s Files page: five files, 9.1 MB, private to the device.',
+    shot: 'files', alt: 'Clem’s Files page: five files kept on this PC, with search, filters and storage used.',
   },
   {
     id: 'multi-model-work', name: 'Multi-model work', title: 'Every AI you pay for, in one window.',
@@ -106,7 +106,7 @@ export const FEATURES: Feature[] = [
       'Each AI works through its own official tool on your PC: Codex for ChatGPT, Claude Code, the Grok CLI and Antigravity for Google AI. Clem signs in to each one separately and never touches their own settings.',
       'Pick a model for each chat, and ask a different provider for a second opinion on any answer. With several accounts connected, Clem can switch to another before a request when the one in use runs low.',
     ],
-    points: [['Your plan, no new subscription', 'Clem adds nothing to pay for.'], ['Chats side by side', 'Each answers on its own; stopping one never stops another.'], ['Confined to your files', 'Each AI works in a folder of your files, with its tools kept inside it.']],
+    points: [['Your plan, no new subscription', 'Clem adds nothing to pay for.'], ['Side by side', 'Up to five tabs, and every chat answers on its own.'], ['Confined to your files', 'Each AI works in a folder of your files, with its tools kept inside it.']],
     shot: 'models', alt: 'Clem’s Settings on the Models page: ChatGPT, Claude, Grok and Gemini tabs, one ChatGPT account connected, and Switch accounts automatically turned on.',
   },
 ];

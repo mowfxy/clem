@@ -40,4 +40,4 @@ Rendered videos are written to `ads/`, which stays out of git.
 
 ## README screenshots
 
-`node scripts/readme-screenshots.mjs` re-shoots `docs/assets/` from the demo fixture and the website (scripted replies, no model calls).
+`npm run desktop:build`, then `node scripts/site/capture.mjs --publish` photographs the desktop app with a scripted workspace (no model calls) for the website (`public/shots/`). `node scripts/readme-screenshots.mjs` then re-shoots `docs/assets/` and `public/og.png` from those and the website.

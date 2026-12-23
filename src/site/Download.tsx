@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SecuritySettings } from '../AccountSettings';
 import { getSupabase } from '../supabase';
-import { Btn, DownloadButton, Label, SitePage, Window, megabytes, usePageTitle, useReleaseStatus } from './shell';
+import { Btn, DownloadButton, SitePage, Window, megabytes, usePageTitle, useReleaseStatus } from './shell';
 
 /** The download page, shown for every route the site does not otherwise name. #/download?start starts the installer at
  *  once; #/desktop-return welcomes someone back from the browser sign-in; #/app adds account security for a signed-in
@@ -28,7 +28,6 @@ export function Download({ account, returning }: { account: boolean; returning: 
           <h1>Welcome back.</h1>
           <p className="cs-lede">You are signed in. Switch back to Clem on your PC to carry on; you can close this tab. If Clem isn’t on this PC yet, it is right here.</p>
         </> : <>
-          <Label>Download</Label>
           <h1>Clem for Windows.</h1>
           <p className="cs-lede">Free, open source, and running on the ChatGPT, Claude, Grok or Google AI plan you already have.</p>
         </>}
@@ -58,7 +57,7 @@ export function Download({ account, returning }: { account: boolean; returning: 
           <li data-arrive style={{ '--i': 2 } as React.CSSProperties}><b>Connect your AI</b><span>Clem finds what is already on your PC and connects it in one click.</span></li>
         </ol>
       </section>
-      <Window shot="home" alt="Clem’s home screen: a greeting, a message box, study activity, recent chats, the next exam and what is up next." />
+      <Window shot="home" alt="Clem’s home in the morning: a greeting, today’s plan for three courses, the next exam in 12 days, chats to pick up and cards due." />
       <p className="cs-small cs-older"><a href="#/releases">Release notes</a> · <a href="https://github.com/mowfxy/clem-releases/releases">Earlier versions</a></p>
     </SitePage>
   );
