@@ -1,16 +1,37 @@
 # Production status
 
-## Current release: Clem 0.3.97 for Windows
+## Current release: Clem 0.3.98 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.3.97**, released 23 December 2026 (commit `295c3bf`) |
+| Version | **0.3.98**, released 24 December 2026 (commit `d762ae7`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.3.97.exe`, 256.6 MB, SHA-256 `9f6f7cbeca21e8b5a9f6c4cad6dfe0922d31500e42b1d95bad92590168ab3743` |
+| Installer | `Clem-Setup-0.3.98.exe`, 256.6 MB, SHA-256 `acd9683e1d3d9ff7fa1ea574a025ce928024a495b7ab6ec77608e5018824be89` |
 | Signing | Clem signs the update feed. The installer has no Windows publisher signature and SmartScreen may warn. |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
+
+**Changes in 0.3.98**
+
+- Variable plans (`/variable-plan`): a subject's plan for the whole course that Clem makes from what the person answers, fits around their other plans, and updates itself when the course has news and once a day (one request for all plans due, at most 8 a day).
+- Today's plan on Home holds planned work only; with no plan it shows a drawing of a week filling up and two links that start one in the main thread.
+- A kept chat is sent each guide or note once, and again only when it changes.
+- The main thread's playbooks are sent whole; they were cut at 7,200 characters, which also dropped the plan notes after them.
+
+**Release checks**
+
+PR #262 passed the Linux and Windows checks. All 1,146 unit tests and 530 desktop tests passed locally. Chromium checked variable plans from the question to skipping a quiz, plans, and Home with and without a plan, with sample data and scripted replies. The App chunk's size budget went from 650 to 655 KB. The packaged app started in the smoke test. Clem's signature on the feed was verified and the three GitHub asset hashes matched the local files. A variable plan made and updated by a live model with real GUC news, and the token savings in real use, are still to be confirmed.
+
+**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
+
+**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
+
+**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
+
+## History
+
+### 23 December 2026, version 0.3.97
 
 **Changes in 0.3.97**
 
@@ -21,14 +42,6 @@ Update this section in the same pull request as each release (see [MAINTAINING.m
 **Release checks**
 
 PR #260 passed the Linux and Windows checks. All 1,133 unit tests and 522 desktop tests passed locally. New tests hold two subjects with files of the same name through reading, saving, searching, attaching and source chips. Chromium checked source chips, email attachments, chat files, the main thread, the message box and the backdrop with sample data; `pdf-reader.mjs` timed out, as it does on unmodified main. The packaged app started in the smoke test. Clem's signature on the feed was verified and the three GitHub asset hashes matched the local files. An answer from a live model with two same-named files, a signed-in copy and installation over an existing copy were not tested.
-
-**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
-
-**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
-
-**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
-
-## History
 
 ### 23 December 2026, version 0.3.96
 
