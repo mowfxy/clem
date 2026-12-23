@@ -8,9 +8,10 @@ import { desktop } from '../desktop/bridge';
 import { useGuc } from '../guc/useGuc';
 import { Icon } from '../Icons';
 import { shortWhen } from '../ui/when';
+import { TodayPlan } from './TodayPlan';
 import type { SpaceTab } from '../space/SpacePage';
 
-/** Home: small panels that each answer one question: where to be, what is due, what changed on GUC, what to review,
+/** Home: small panels that each answer one question: what to do today, where to be, what is due, what changed on GUC, what to review,
  *  when the next exam is, and which chat to pick up. All of it comes from the person's own GUC sync, subjects, plans,
  *  cards and chats; a panel with nothing to show says so in a line. */
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
@@ -48,10 +49,10 @@ function classDay(slots: GucSlot[], now: number) {
 
 type Due = { id: string; title: string; due: string; tag?: string; where: string; open: () => void };
 
-export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, onSubjects, onSearch, onGuc, onConnectGuc }: {
+export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, onSubjects, onSearch, onGuc, onConnectGuc, onPlanTask }: {
   chats: Chat[]; spaces: Space[]; studySets: StudySet[]; plans: SpacePlan[];
   onChat: (chat: Chat) => void; onSpace: (id: string, tab?: SpaceTab) => void; onSubjects: () => void; onSearch: () => void;
-  onGuc: (path: string) => void; onConnectGuc: () => void;
+  onGuc: (path: string) => void; onConnectGuc: () => void; onPlanTask: (planId: string, taskId: string) => void;
 }) {
   const now = useNow();
   const [intro] = useState(() => !opened && !matchMedia('(prefers-reduced-motion: reduce)').matches && document.documentElement.dataset.quiet !== 'true');
@@ -70,7 +71,7 @@ export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, on
         .map((d) => ({ id: 'g' + d.id, title: d.title, due: d.due, tag: d.kind ? KIND[d.kind] : undefined, where: [d.code, d.place].filter(Boolean).join(' · '), open: () => onGuc(hubPath('deadlines', d.id)) })),
       ...plans.flatMap((plan) => {
         const space = spaces.find((s) => s.id === plan.spaceId);
-        return space ? plan.tasks.filter((t) => !t.done && t.kind !== 'milestone' && t.due && t.due >= today)
+        return space ? plan.tasks.filter((t) => !t.done && t.kind !== 'milestone' && t.due && t.due > today) // today's are in Today's plan
           .map((t) => ({ id: 'p' + t.id, title: t.title, due: t.due + 'T23:59', tag: 'Plan', where: space.name, open: () => onSpace(space.id, 'plan') })) : [];
       }),
     ].sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
@@ -106,6 +107,7 @@ export function StudyHome({ chats, spaces, studySets, plans, onChat, onSpace, on
   const gucMissing = !linked && <p className="sw-empty">{desktop ? <>Connect GUC to see this here. <button type="button" onClick={onConnectGuc}>Connect</button></> : 'GUC works in the Clem desktop app.'}</p>;
 
   return <div className="study-home" data-intro={intro || undefined}>
+    <TodayPlan plans={plans} spaces={spaces} today={localDay(now)} onOpen={(id) => onSpace(id, 'plan')} onToggle={onPlanTask} />
     <Panel title={classes.label} icon="clock" className="sw-today" action={linked ? <button type="button" className="sw-link" onClick={() => onGuc(hubPath('schedule'))}>Week</button> : undefined}>
       {!linked ? gucMissing : classes.slots.length ? <ul className="sw-rows">
         {classes.slots.slice(0, 4).map((s) => <li key={s.id} data-live={s.id === classes.live || undefined}>

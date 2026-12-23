@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 const NEAR_END = 96;
 
 /** The element the conversation scrolls in: the workspace on the desktop, the page in a browser. */
-function scrollerOf(node: Element | null): HTMLElement | null {
+export function scrollerOf(node: Element | null): HTMLElement | null {
   if (!node) return null;
   for (let el = node.parentElement; el; el = el.parentElement) {
     const overflow = getComputedStyle(el).overflowY;
