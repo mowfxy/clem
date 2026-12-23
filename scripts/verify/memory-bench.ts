@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 
 const ref = process.argv[2] || "main";
 const dir = join(tmpdir(), "clem-memory-bench-" + process.pid);
-for (const file of ["desktop/memory.ts", "core/memory-topics.ts", "core/project-memory.ts", "core/secrets.ts"]) {
+for (const file of ["desktop/memory.ts", "core/memory-topics.ts", "core/project-memory.ts", "core/text-cut.ts", "core/secrets.ts"]) {
   mkdirSync(join(dir, file, ".."), { recursive: true });
   writeFileSync(join(dir, file), execFileSync("git", ["show", `${ref}:${file}`], { encoding: "utf8" }));
 }
