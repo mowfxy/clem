@@ -23,7 +23,7 @@ export type PlanCardInfo={
 const count=(n:number,one:string,many=one+'s')=>`${n} ${n===1?one:many}`;
 function changeLine(block:Extract<PlanBlock,{action:'update'}>){
   const n=(op:string)=>block.changes.filter(c=>c.op===op).length;
-  return [n('done')&&count(n('done'),'done','done'),n('undo')&&count(n('undo'),'reopened','reopened'),n('edit')&&count(n('edit'),'change'),n('add')&&count(n('add'),'new task'),n('remove')&&count(n('remove'),'removed','removed'),block.title&&'renamed'].filter(Boolean).join(' · ');
+  return [n('done')&&count(n('done'),'done','done'),n('undo')&&count(n('undo'),'reopened','reopened'),n('edit')&&count(n('edit'),'change'),n('add')&&count(n('add'),'new task'),n('remove')&&count(n('remove'),'removed','removed'),n('skip')&&count(n('skip'),'skipped','skipped'),block.variable&&'settings saved',block.variable===null&&'no longer variable',block.title&&'renamed'].filter(Boolean).join(' · ');
 }
 
 /**
@@ -74,7 +74,7 @@ export function PlanProposal({block,streaming,outcome,info,onDecide,onUndo,onOpe
     <div className="pl-proposal-top">
       <span className="pl-proposal-art" aria-hidden="true"><Illustration scene="steps" viewBox="100 70 290 260"/></span>
       <div className="pl-proposal-title">
-        <span className="sp-eyebrow">{saved?'Plan saved':dismissed?'Draft discarded':replacing&&info.existing?`Replaces “${info.existing.title}”`:'New plan'}{where&&` · ${where}`}</span>
+        <span className="sp-eyebrow">{saved?'Plan saved':dismissed?'Draft discarded':replacing&&info.existing?`Replaces “${info.existing.title}”`:block.variable?'New variable plan':'New plan'}{where&&` · ${where}`}</span>
         <strong>{block.title}</strong>
         <small>{count(block.tasks.filter(t=>t.kind!=='milestone').length,'task')}{block.tasks.some(t=>t.kind==='milestone')?` · ${count(block.tasks.filter(t=>t.kind==='milestone').length,'milestone')}`:''}</small>
       </div>

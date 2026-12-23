@@ -61,6 +61,8 @@ export const slashCommands: SlashCommand[] = [
     instruction: () => "Compare these side by side: a table with the criteria that matter as rows, a short note on each real difference, then a clear recommendation and when the other option would win." },
   { id: "plan", label: "Plan", icon: "cmd-plan", description: "A plan Clem keeps up to date", placeholder: "What, and by when?", skills: ["plans"],
     instruction: () => "Make this a Clem plan: work back from the deadlines, put fixed dates (quizzes, exams, submissions) in as milestones, break the work into dated tasks small enough to start today, and propose it with one ```plan block per subject or project. Ask only if a deadline or what has to be done is missing." },
+  { id: "variable-plan", label: "Variable plan", icon: "cmd-plan", description: "A course plan that updates itself", placeholder: "Which subject, and how much do you want to study it?", skills: ["variable-plan", "plans"],
+    instruction: () => "Set up a variable plan for this subject: the plan for the whole course that you keep up to date yourself from its announcements, files and deadlines. Follow VARIABLE PLANS: look at the course first, then ask me what you need to know in one short message, then make the plan." },
   { id: "mnemonic", label: "Mnemonic", icon: "cmd-mnemonic", description: "A memory trick that sticks", placeholder: "What do you need to remember?", skills: ["notation"],
     instruction: () => "Make this easy to remember: two or three different memory tricks (an acronym, a vivid image or story, a rhyme), then say which one fits best and why. Keep every fact correct." },
   { id: "debate", label: "Debate", icon: "cmd-debate", description: "The strongest case on each side", placeholder: "Which question or claim?", skills: ["web"],
@@ -80,6 +82,7 @@ export const slashCommands: SlashCommand[] = [
 const byId = new Map(slashCommands.map((c) => [c.id, c]));
 // There were two commands for skills until 0.3.96; the old name still works in messages already sent.
 byId.set("skill-creator", byId.get("skill")!);
+byId.set("variable", byId.get("variable-plan")!);
 
 /** The first command in a message ("/name" at the start or after a space) and the message without it, or null. */
 export function readCommand(text: string): { command: SlashCommand; rest: string } | null {

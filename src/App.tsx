@@ -109,7 +109,8 @@ import {WebhookKeys} from './settings/WebhookKeys';
 import {DriveAccess} from './drive/DriveAccess';
 import {DriveIcon} from './drive/DriveIcon';
 import {refreshDrive,driveSources,driveFolder,driveList as driveListText,uploadToDrive,updateInDrive,renameInDrive,trashInDrive,driveBytes,driveError,isGoogleFormat,type DriveItem,type DriveSyncState} from './drive/drive';
-import {capabilityIndex,clemPlaybooks,plansPlaybook,planIntent} from '../core/clem-skills';
+import {capabilityIndex,clemPlaybooks,plansPlaybook,variablePlaybook,variableIntent,planIntent} from '../core/clem-skills';
+import {variablePlanOpen} from '../core/variable-plan';
 import {commitPlanBlock,type PlanCommit} from '../core/workspace/apply';
 import {resolveSpace,newPlan,undoUpdate,canUndo,toggleTask,planContext,planBlocksIn,withoutPlanBlocks,overdueByPlan,localDay,type PlanBlock,type SpacePlan} from '../core/plans';
 import type {PlanDraftView,PlanActions} from './space/PlanView';
@@ -2011,7 +2012,8 @@ export default function App({offline=false}:{offline?:boolean}={}) {
       // Plans: the model sees every subject and project with its plan when planning is in play (asked about, the space
       // has a plan, or plans were made earlier in this chat), so a chat anywhere can make or change any plan.
       const plansHere = !isVisual && (next.messages.some((m) => m.role === "assistant" && m.content.includes("```plan")) || (!!activeSpace && (stateRef.current.plans || []).some((p) => p.spaceId === activeSpace.id)));
-      const planNote = !isVisual && (plansHere || planIntent.test(expandCommand(prompt))) ? planContext(stateRef.current.spaces, stateRef.current.plans || [], activeSpace?.id ?? null) : "";
+      const variable = !isVisual && variablePlanOpen(next.messages);
+      const planNote = !isVisual && (plansHere || variable || planIntent.test(expandCommand(prompt))) ? planContext(stateRef.current.spaces, stateRef.current.plans || [], activeSpace?.id ?? null, Date.now(), 14000, variable) : "";
       // A GUC-linked subject: its settings, and how the AI changes them when asked (applied by gucSetup.applyUpdates).
       const gucNote = await gucNoteSoon, gucStanding = await gucStandingSoon;
       // The same text on every message first, then what this message chose: a kept CLI session gets again only the part that changed.
@@ -2028,7 +2030,7 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
               content: [
                 // The visual schema and the video rule, when this message or the chat's latest turns may want them (the web always has them).
                 desktop ? answerExtras([expandCommand(prompt), ...next.messages.slice(-5).map((m) => m.content || "")]) : "",
-                workflowText(prompt,{cli:!!desktop,openFile:panelFile?.name,videos:/VIDEO TRANSCRIPTS:|VIDEOS GEMINI WATCHES:/.test(driveNote),drive:linkable.size>0||!!activeSpace?.drive,documents:documentsIn(next).length>0,subject:activeSpace?.kind==="subject",plans:plansHere,guc:gucConnected,vps:vpsConnected}),
+                workflowText(prompt,{cli:!!desktop,openFile:panelFile?.name,videos:/VIDEO TRANSCRIPTS:|VIDEOS GEMINI WATCHES:/.test(driveNote),drive:linkable.size>0||!!activeSpace?.drive,documents:documentsIn(next).length>0,subject:activeSpace?.kind==="subject",plans:plansHere,variable,guc:gucConnected,vps:vpsConnected}),
                 memory ? `User-authorized memory for this scope: ${memory}` : "",
                 planNote,
                 gucNote,
@@ -2055,7 +2057,7 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
         // the desktop app sends only the first one ahead of the conversation (desktop/prompt.ts composePrompt), where the
         // CLIs' prompt caches keep it; as separate messages the guide's ~3.5k tokens followed the conversation, uncached.
         prefix: [[systems[0]?.content || "", MAIN_THREAD_NOTE, REACT_NOTE].filter(Boolean).join("\n\n"), ownWorkflows(), reactionFeedback(next.messages)].filter(Boolean),
-        instructions: [desktop ? answerExtras([expandCommand(prompt), ...next.messages.slice(-5).map((m) => m.content || "")]) : "", workflowText(prompt,{cli:!!desktop,openFile:panelFile?.name,videos:/VIDEO TRANSCRIPTS:|VIDEOS GEMINI WATCHES:/.test(driveNote),drive:linkable.size>0||!!activeSpace?.drive,documents:documentsIn(next).length>0,subject:activeSpace?.kind==="subject",plans:plansHere,guc:gucConnected,vps:vpsConnected}), planNote,
+        instructions: [desktop ? answerExtras([expandCommand(prompt), ...next.messages.slice(-5).map((m) => m.content || "")]) : "", workflowText(prompt,{cli:!!desktop,openFile:panelFile?.name,videos:/VIDEO TRANSCRIPTS:|VIDEOS GEMINI WATCHES:/.test(driveNote),drive:linkable.size>0||!!activeSpace?.drive,documents:documentsIn(next).length>0,subject:activeSpace?.kind==="subject",plans:plansHere,variable,guc:gucConnected,vps:vpsConnected}), planNote,
           // Which spaces this message may be about, and the ones the person @mentioned: context for the AI's own hand-off call.
           spaceHints(prompt, stateRef.current.spaces.map(({ id, name, kind, description }) => ({ id, name, kind, description })), mentionIds, (spaceId) => threadsOf(spaceId)),
           desktop && editable ? editOpenGuide(editable.name) : ""].filter(Boolean).join("\n\n"),
@@ -2398,16 +2400,17 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
     const models=modelsRef.current,chosen=models.find(m=>m.connected&&m.id===model)||models.find(m=>m.connected);
     if(!chosen)throw Error('Connect an AI in Settings → Models first.');
     const current=stateRef.current,draft=planDraftsRef.current[space.id];
+    const asksVariable=[...history.filter(m=>m.role==='user').map(m=>m.content),text].some(x=>variableIntent.test(x)||readCommand(x)?.command.id==='variable-plan');
     const system=`You are Clem, keeping the plan for the ${space.kind} "${space.name}". The person is typing in the small box on its Plan tab. Do what they ask with \`\`\`plan blocks (leave "space" out: it is this ${space.kind}), then reply in one or two short plain sentences saying what you did. No headings, lists or Markdown.${draft?' A draft plan is waiting for them to save (DRAFT below); to change it, send a whole new create block.':''}
 
-${plansPlaybook()}
+${plansPlaybook()}${asksVariable?'\n\n'+variablePlaybook():''}
 
-${planContext(current.spaces,current.plans||[],space.id)}${draft?`
+${planContext(current.spaces,current.plans||[],space.id,Date.now(),14000,asksVariable)}${draft?`
 
-DRAFT (not saved yet): ${JSON.stringify({title:draft.plan.title,goal:draft.plan.goal,tasks:draft.plan.tasks})}`:''}${space.memory?`
+DRAFT (not saved yet): ${JSON.stringify({title:draft.plan.title,goal:draft.plan.goal,...(draft.plan.variable?{variable:draft.plan.variable}:{}),tasks:draft.plan.tasks})}`:''}${space.memory?`
 
 The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
-    const raw=await aside(signal=>streamChat([{role:'system',content:system},...history,{role:'user',content:text}],chosen.id,signal,()=>{},'step',undefined,undefined,{chat:'plan-'+space.id}));
+    const raw=await aside(signal=>streamChat([{role:'system',content:system},...history,{role:'user',content:expandCommand(text)}],chosen.id,signal,()=>{},'step',undefined,undefined,{chat:'plan-'+space.id}));
     const notes:string[]=[];
     for(const {block} of planBlocksIn(raw)){
       if(!block)continue;

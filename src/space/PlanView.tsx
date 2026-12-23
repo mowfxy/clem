@@ -2,7 +2,8 @@ import {useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {Icon} from '../Icons';
 import {Illustration} from '../Illustrations';
 import {confirmDialog} from '../dialogs';
-import {planStatus,daysBetween,dayLabel,localDay,workItems,type SpacePlan,type PlanTask,type PlanStatus} from '../../core/plans';
+import {planStatus,daysBetween,dayLabel,localDay,workItems,minutesText,daysText,type SpacePlan,type PlanTask,type PlanStatus} from '../../core/plans';
+import {reviewedText} from '../../core/variable-plan';
 import type {Space} from '../../core/types';
 import './plan.css';
 import './plan-calm.css';
@@ -65,7 +66,7 @@ function Due({task,today}:{task:PlanTask;today:string}){
 
 function TaskRow({task,today,group,onToggle}:{task:PlanTask;today:string;group?:boolean;onToggle?:(id:string)=>void}){
   const milestone=task.kind==='milestone';
-  const meta=[group?task.group:'',task.notes].filter(Boolean).join(' · ');
+  const meta=[task.minutes&&!task.done?'~'+minutesText(task.minutes):'',group?task.group:'',task.notes].filter(Boolean).join(' · ');
   return <li className={`pl-task ${task.done?'done':''} ${milestone?'milestone':''}`}>
     {onToggle?<button type="button" className="pl-check" role="checkbox" aria-checked={!!task.done} aria-label={`${task.done?'Mark not done':'Mark done'}: ${task.title}`} onClick={()=>onToggle(task.id)}><Icon name="check" size={12}/></button>
       :<span className="pl-check" aria-hidden="true">{task.done&&<Icon name="check" size={12}/>}</span>}
@@ -134,7 +135,15 @@ export function PlanSummary({plan,today=localDay(),compact=false}:{plan:SpacePla
     </div>}
     <PlanStrip plan={plan} today={today}/>
     <Facts s={s} today={today}/>
+    <VariableLine plan={plan} today={today}/>
   </>;
+}
+
+/** A variable plan's own line: what it goes by, and when Clem last changed it. Changed in words, like everything in a plan. */
+function VariableLine({plan,today}:{plan:SpacePlan;today:string}){
+  const v=plan.variable;if(!v)return null;
+  const goes=[v.minutes?`${minutesText(v.minutes)} ${v.days?.length?'on '+daysText(v.days):'a day'}`:v.days?.length?daysText(v.days):'',v.skipped?.length?`skipping ${v.skipped.slice(-3).join(', ')}`:''].filter(Boolean);
+  return <p className="pl-variable"><b>Variable plan</b>{goes.map(x=><span key={x}>{x}</span>)}<span>{v.paused?'Paused':v.reviewed?`Clem updated it ${reviewedText(v.reviewed,today).replace(/^(Today|Yesterday)$/,d=>d.toLowerCase())}`:'Clem keeps it up to date'}</span></p>;
 }
 
 /** The small box under the plan: tell Clem what changed, or ask for a plan. */
@@ -186,6 +195,7 @@ export function PlanView({space,plan,draft,actions,canAsk}:{space:Space;plan?:Sp
         <p>Say what you’re working toward and by when.</p>
         <PlanBox placeholder={space.kind==='subject'?'e.g. Midterm on Oct 28, quizzes every Thursday, 2 hours a day':'e.g. Launch on Nov 15: design, build, test and a beta week'} onAsk={actions.onAsk} disabled={disabled}/>
         <button type="button" className="pl-link" onClick={()=>actions.onDraftChat('/plan ')}>Or plan it in a full chat<Icon name="arrow" size={13}/></button>
+        {space.kind==='subject'&&<button type="button" className="pl-link" onClick={()=>actions.onDraftChat('/variable-plan ')}>Let Clem plan the whole course<Icon name="arrow" size={13}/></button>}
       </div>
     </section>
   </div>;

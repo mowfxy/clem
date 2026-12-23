@@ -101,7 +101,10 @@ export function planSweep(kind: SweepKind, f: rules.Facts, o: { done: Set<string
   // Clem only adds to a plan the person has: it never starts one by itself (owner, 2026-11-16). The main thread starts
   // plans when asked.
   const noPlan = (a: ProAction) => (a.type === "plan_task" || a.type === "time_block" || a.type === "revision_plan") && !f.snap.plans.some((p) => p.spaceId === a.spaceId);
-  const add = (xs: ProAction[]) => { for (const a of xs) if (!noPlan(a) && !o.done.has(actionKey(a)) && !declined(a) && !plan.actions.some((b) => actionKey(b) === actionKey(a) || (a.type === "plan_move" && b.type === "plan_move" && b.spaceId === a.spaceId && b.taskId === a.taskId))) plan.actions.push(a); };
+  // A variable plan is read and changed whole by its own review (core/variable-plan.ts), which sees every plan's days:
+  // the rules' single tasks, hours and moves would only cross it.
+  const reviewed = (a: ProAction) => (a.type === "plan_task" || a.type === "time_block" || a.type === "revision_plan" || a.type === "plan_move") && f.snap.plans.some((p) => p.spaceId === a.spaceId && p.variable);
+  const add = (xs: ProAction[]) => { for (const a of xs) if (!noPlan(a) && !reviewed(a) && !o.done.has(actionKey(a)) && !declined(a) && !plan.actions.some((b) => actionKey(b) === actionKey(a) || (a.type === "plan_move" && b.type === "plan_move" && b.spaceId === a.spaceId && b.taskId === a.taskId))) plan.actions.push(a); };
   const filed = rules.fileLoose(f.snap);
   if (kind === "morning") add([...rules.morningBlocks(f), ...rules.reschedule(f)]);
   if (kind === "midday" && c.time >= "12:00") add(rules.reschedule(f));

@@ -9,6 +9,7 @@ Decided 2026-12-04 (ai-usage work): Clem's AI use must never explode, whatever l
 | Telegram in the window | `desktop/telegram-thread.ts` → `tgComplete` → `engineHost.complete` | `telegram` |
 | Clem speaking by itself (briefings) | `ownTurn` → `tgComplete` (`source: "briefing"`) | `briefing` |
 | Organizer sweeps | `desktop/engine/organizer.ts` → `host.complete` (`ORGANIZER_GUIDE`) | `sweep` |
+| Variable plans' reviews (one for all plans due, at most 8 a day) | `Organizer.reviewPlans` → `host.complete` (`PLAN_REVIEW_GUIDE`) | `sweep` |
 | GUC deadline reader | `desktop/engine/guc-sync.ts` → `host.complete` | `reader` |
 | Routines | `ROUTINE_SYSTEM` → `host.complete` | `job` |
 | Deadline reminders' wording | `REMINDER_SYSTEM` → `host.complete` | `reader` (anything not a sweep or routine) |
