@@ -1,7 +1,7 @@
 // Slash commands: typed anywhere in a message as "/name", shown as a chip in the composer and in the sent message. Each one
 // becomes an explicit instruction for the model and pulls in the playbooks that do the job (see clem-skills.ts and
-// skills.ts), so a command never depends on the model guessing what "/pdf" means. /visual, /flashcards, /quiz and
-// /skill keep their own handling in the app; for those the text reaches the model as before.
+// skills.ts), so a command never depends on the model guessing what "/pdf" means. /visual, /flashcards and
+// /quiz keep their own handling in the app; for those the text reaches the model as before.
 /** The words /report puts before a message. The technical report layout is only ever used when they are there, so
  *  the person gets one by asking with the command, never because they said "report" in passing. */
 export const technicalReport = "Make this as a technical report";
@@ -71,14 +71,15 @@ export const slashCommands: SlashCommand[] = [
     instruction: (rest) => `Compact this conversation into a brief I can continue from: the goal, decisions made, key facts, numbers and sources, what is still open, and where we stopped.${rest.trim() ? " Keep this in focus: " + rest.trim() + "." : ""} Use short headed lists. No preamble.` },
   { id: "handoff", label: "Handoff", icon: "cmd-handoff", description: "Continue in a fresh chat with a brief", placeholder: "What should the next chat do? (optional)",
     instruction: (rest) => `Write a handoff brief so a fresh chat can pick this up with no other context: the goal, what has been done and decided, key facts and sources, open questions, and the next steps.${rest.trim() ? " The next chat will: " + rest.trim() + "." : ""} Address it to the next chat. No preamble.` },
-  { id: "skill", label: "Skill", icon: "skills", description: "Create a reusable skill", placeholder: "Opens the skill editor", skills: ["own-skills"] },
-  { id: "skill-creator", label: "Skill creator", icon: "skills", description: "Work out a new skill together in chat", placeholder: "What should the skill help with?", skills: ["own-skills"], workflow: "create-skill",
+  { id: "skill", label: "Skill", icon: "skills", description: "Clem writes a skill and saves it", placeholder: "What should the skill do?", skills: ["own-skills"], workflow: "create-skill",
     instruction: (rest) => rest.trim()
-      ? "Help me turn this into a reusable Clem skill. Ask me up to three short questions only if something essential is unclear (the outcome, when it applies, what I will provide); otherwise draft it straight away."
-      : "Help me create a reusable Clem skill. Start by asking, in one short message, what I want it to help with and when it should apply. Draft the skill once you know." },
+      ? "Write this as a reusable Clem skill and save it now with edit.skill, then say in a line or two what you saved. Decide the details yourself; ask one short question first only if you can't tell what the skill is for. If this asks to change or delete a skill I have, do that instead."
+      : "I want a new Clem skill. If this conversation shows a way of working worth keeping, write it as a skill and save it now with edit.skill; otherwise ask me, in one short question, what it should do, and save it once I answer." },
 ];
 
 const byId = new Map(slashCommands.map((c) => [c.id, c]));
+// There were two commands for skills until 0.3.96; the old name still works in messages already sent.
+byId.set("skill-creator", byId.get("skill")!);
 
 /** The first command in a message ("/name" at the start or after a space) and the message without it, or null. */
 export function readCommand(text: string): { command: SlashCommand; rest: string } | null {

@@ -1,13 +1,13 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat, statfs } from "node:fs/promises";
+import { mkdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256File } from "./cli-install.ts";
 
 /**
  * Transcribe in the message box: speech to text on this PC, with nothing sent anywhere. The model is Cohere Transcribe 2
  * (Apache 2.0; 14 languages, Arabic, German and English among them, heard without being told which), downloaded once,
- * the first time someone presses the microphone. docs/FEATURES.md "Transcribe" has why this one.
+ * by itself in the background after Clem starts (`fetchQuietly`), or at once when someone presses the microphone. docs/FEATURES.md "Transcribe" has why this one.
  */
 export type SpeechModel = { file: string; url: string; size: number; sha256: string };
 export const SPEECH_MODEL: SpeechModel = {
@@ -16,7 +16,7 @@ export const SPEECH_MODEL: SpeechModel = {
   size: 1_660_023_168,
   sha256: "dc4636fdfaee6f073eedc9f596277571b0d8ae978d5cb350aea1b68f9b1d6c72",
 };
-export type SpeechStatus = { phase: "missing" | "downloading" | "ready"; got: number; size: number; error?: string };
+export type SpeechStatus = { phase: "missing" | "downloading" | "ready"; got: number; size: number; error?: string; /** Clem started this download itself; nobody is waiting on it. */ quiet?: boolean };
 
 /** The model leaves memory after this long without a recording. */
 const IDLE = 5 * 60_000;
@@ -27,6 +27,9 @@ export class Speech {
   private job?: { stop: AbortController; done: Promise<void> };
   private got = 0;
   private error?: string;
+  private quiet = false;
+  /** A whole download that failed its checksum is not fetched again by itself in this run of Clem. */
+  private mismatched = false;
   private child?: ChildProcess;
   private waiting = new Map<number, { resolve: (r: Reply) => void; reject: (e: Error) => void }>();
   private next = 1;
@@ -46,20 +49,34 @@ export class Speech {
   }
 
   private get path() { return join(this.folder, this.model.file); }
+  /** Here once the person stopped the download: Clem leaves it alone until they press the microphone. */
+  private get stopped() { return join(this.folder, "stopped"); }
   // Renamed into place only once its checksum matched, so a file here at its full size is the model.
   private async ready() { return (await stat(this.path).catch(() => undefined))?.size === this.model.size; }
 
   async status(): Promise<SpeechStatus> {
     const size = this.model.size;
-    if (this.job) return { phase: "downloading", got: this.got, size };
+    if (this.job) return { phase: "downloading", got: this.got, size, ...(this.quiet ? { quiet: true } : {}) };
     if (await this.ready()) return { phase: "ready", got: size, size };
     return { phase: "missing", got: 0, size, ...(this.error ? { error: this.error } : {}) };
   }
 
-  /** Starts the one-time download, or joins the one running; `status` follows it. */
+  /** The person asked for the model: starts the one-time download, or joins the one running; `status` follows it. */
   async download() {
+    this.quiet = false;
+    await rm(this.stopped, { force: true }).catch(() => {});
+    return this.begin(false);
+  }
+  /** Clem gets the model by itself, so the microphone works on its first press. Called again and again: it carries on
+   *  a download that dropped, and does nothing once the model is here or the person stopped it. */
+  async fetchQuietly() {
+    if (this.job || this.mismatched || await stat(this.stopped).catch(() => undefined)) return;
+    await this.begin(true);
+  }
+  private async begin(quiet: boolean) {
     if (!this.job && !(await this.ready()) && !this.job) {
       const stop = new AbortController();
+      this.quiet = quiet;
       this.error = undefined;
       this.got = 0;
       const done = this.fetchModel(stop.signal)
@@ -69,8 +86,12 @@ export class Speech {
     }
     return this.status();
   }
-  /** Stops the download; what arrived is kept for next time. */
-  async cancel() { this.job?.stop.abort(); await this.job?.done; return this.status(); }
+  /** The person stops the download; what arrived is kept for when they press the microphone again. */
+  async cancel() {
+    const job = this.job;
+    if (job) { await writeFile(this.stopped, "").catch(() => {}); job.stop.abort(); await job.done; }
+    return this.status();
+  }
 
   private async fetchModel(signal: AbortSignal) {
     const { url, size, sha256 } = this.model, part = this.path + ".part";
@@ -100,7 +121,7 @@ export class Speech {
       } finally { await new Promise<void>((go) => { if (failed) go(); else out.end(() => go()); }); }
       if (this.got < size) throw Error(OFFLINE);
     }
-    if ((await sha256File(part)) !== sha256) { await rm(part, { force: true }); throw Error("The speech model did not match its published checksum, so it was not used. Try again."); }
+    if ((await sha256File(part)) !== sha256) { this.mismatched = true; await rm(part, { force: true }); throw Error("The speech model did not match its published checksum, so it was not used. Try again."); }
     signal.throwIfAborted();
     await rename(part, this.path);
   }

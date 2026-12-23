@@ -44,12 +44,36 @@ test('the speech model downloads once, and a dropped download carries on from wh
     await s.speech.download();assert.equal(s.ranges.length,2,'nothing is fetched again');
   }finally{await s.end();}
 });
-test('a model that does not match its checksum is thrown away',async()=>{
+test('Clem fetches the model by itself, quietly, and carries on after a drop',async()=>{
+  const s=await setup({cut:true});
+  try{
+    await s.speech.fetchQuietly();
+    assert.equal((await s.speech.status()).quiet,true);
+    assert.equal((await settled(s.speech)).phase,'missing');
+    await s.speech.fetchQuietly();assert.equal((await settled(s.speech)).phase,'ready');
+    assert.match(s.ranges[1]!,/^bytes=[1-9]\d*-$/);
+    await s.speech.fetchQuietly();assert.equal(s.ranges.length,2,'nothing is fetched again');
+  }finally{await s.end();}
+});
+test('pressing the microphone joins the quiet download; stopping it keeps Clem from starting it again by itself',async()=>{
+  const s=await setup();
+  try{
+    await s.speech.fetchQuietly();
+    const joined=await s.speech.download();
+    assert.equal(joined.phase,'downloading');assert.equal(joined.quiet,undefined);
+    assert.equal((await s.speech.cancel()).phase,'missing');
+    const asked=s.ranges.length;
+    await s.speech.fetchQuietly();assert.equal((await s.speech.status()).phase,'missing');assert.equal(s.ranges.length,asked);
+    await s.speech.download();assert.equal((await settled(s.speech)).phase,'ready');
+  }finally{await s.end();}
+});
+test('a model that does not match its checksum is thrown away, and not fetched again by itself',async()=>{
   const s=await setup({sha:'0'.repeat(64)});
   try{
     await s.speech.download();const now=await settled(s.speech);
     assert.equal(now.phase,'missing');assert.match(now.error!,/checksum/);
     assert.ok(!existsSync(join(s.folder,'m.gguf'))&&!existsSync(join(s.folder,'m.gguf.part')));
+    const asked=s.ranges.length;await s.speech.fetchQuietly();assert.equal((await s.speech.status()).phase,'missing');assert.equal(s.ranges.length,asked);
   }finally{await s.end();}
 });
 test('speech goes to the worker; a crash there is tried again on the processor',async()=>{

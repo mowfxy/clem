@@ -42,3 +42,10 @@ test('every command names real playbooks and workflows, and forced playbooks com
   }
   assert.equal(clemSkillsFor('hello',{force:['automations']})[0].id,'automations');
 });
+test('there is one command for skills, and Clem saves what it writes',()=>{
+  assert.deepEqual(commandsFor('skill',false).map(c=>c.id),['skill']);
+  assert.match(expandCommand('/skill grade my essays'),/save it now with edit\.skill[\s\S]*grade my essays$/);
+  assert.equal(leadingCommand('/skill-creator grade my essays'),'/skill grade my essays');
+  const guide=clemSkillsFor('turn this into a skill').find(s=>s.id==='own-skills')!.steps.join(' ');
+  assert.match(guide,/"action":"edit\.skill"/);assert.doesNotMatch(guide,/cannot save/);
+});

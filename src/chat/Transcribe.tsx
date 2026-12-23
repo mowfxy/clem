@@ -110,8 +110,8 @@ export function useTranscribe({ box, field, onSpoken, onNotice }: { box?: string
 
   useEffect(() => {
     alive.current = true;
-    // A download started from another box is shown here too.
-    if (desktop) void speech("status").then((s) => { if (alive.current && s?.phase === "downloading") follow(s); }).catch(() => {});
+    // A download started from another box is shown here too; one Clem started itself stays quiet until the microphone is pressed.
+    if (desktop) void speech("status").then((s) => { if (alive.current && s?.phase === "downloading" && !s.quiet) follow(s); }).catch(() => {});
     return () => { alive.current = false; void end.current("drop"); };
   }, []);
   // Leaving a thread mid-sentence writes the words into that thread's draft.
