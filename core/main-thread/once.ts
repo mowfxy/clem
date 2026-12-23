@@ -8,13 +8,13 @@
 export const READ_ACTIONS = new Set([
   "clem.calendar", "clem.reminders", "clem.routines", "clem.watches", "clem.mutes", "clem.threads",
   "guc.schedule", "guc.announcements", "guc.materials", "guc.read", "guc.grades", "guc.grading", "guc.planner", "guc.attendance",
-  "guc.deadlines", "guc.search", "guc.mail", "guc.help", "guc.corrections",
+  "guc.deadlines", "guc.search", "guc.mail", "guc.help", "guc.corrections", "guc.evaluate",
   "vps.waiting", "vps.service_status", "vps.read_file", "ws.subjects", "ws.files",
 ]);
 export const isReadAction = (action: unknown) => READ_ACTIONS.has(String(action || ""));
 /** Fields that make a read action change something: guc.planner with "set", "item" (a mark, missed, a what-if),
  *  "remove" or "clearWhatIfs" saves to the planner ("suppose" alone only works it out). */
-const WRITE_FIELDS: Record<string, string[]> = { "guc.planner": ["set", "item", "remove", "clearWhatIfs"] };
+const WRITE_FIELDS: Record<string, string[]> = { "guc.planner": ["set", "item", "remove", "clearWhatIfs"], "guc.evaluate": ["rating", "say", "items", "all", "always"] };
 /** Whether a request only reads: its action is a read and it carries none of the fields that make that action write. */
 export function isReadRequest(request: unknown) {
   const r = (request && typeof request === "object" ? request : {}) as Record<string, unknown>;
