@@ -115,7 +115,7 @@ export function UserMessageTools({ content, onRetry, onEdit, at, react, bookmark
   const [copied, setCopied] = useState(false);
   return <div className="message-tools user-tools">
     {!!at && <MessageTime at={at} today={new Date().toDateString()} />}
-    <button type="button" aria-label={copied ? 'Copied' : 'Copy message'} aria-description="Copy" onClick={() => void copyText(content).then(ok => { if (!ok) return; setCopied(true); setTimeout(() => setCopied(false), 1400); })}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
+    {!!content && <button type="button" aria-label={copied ? 'Copied' : 'Copy message'} aria-description="Copy" onClick={() => void copyText(content).then(ok => { if (!ok) return; setCopied(true); setTimeout(() => setCopied(false), 1400); })}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>}
     <button type="button" aria-label="Retry" aria-description="Answer this again" onClick={onRetry}><Icon name="refresh" size={16} /></button>
     <button type="button" aria-label="Edit" aria-description="Edit and send again" onClick={onEdit}><Icon name="rename" size={16} /></button>
     {onBookmark && <BookmarkButton on={!!bookmarked} onToggle={onBookmark} />}
@@ -126,13 +126,13 @@ export function UserMessageTools({ content, onRetry, onEdit, at, react, bookmark
 /** A sent message opened for editing; sending replaces it and everything after it with a fresh answer. */
 /** Edits not sent yet, by message: looking at another chat or tab and coming back finds the words as they were. */
 const unsentEdits = new Map<string, string>();
-export function UserMessageEdit({ id, content, onCancel: cancel, onSend: send }: { id: string; content: string; onCancel: () => void; onSend: (text: string) => void }) {
+export function UserMessageEdit({ id, content, bare, onCancel: cancel, onSend: send }: { id: string; content: string; /** Its files can be sent with no words. */ bare?: boolean; onCancel: () => void; onSend: (text: string) => void }) {
   const [text, setText] = useState(unsentEdits.get(id) ?? content);
   const onCancel = () => { unsentEdits.delete(id); cancel(); }, onSend = (t: string) => { unsentEdits.delete(id); send(t); };
   const field = useRef<HTMLTextAreaElement>(null);
   const fit = () => { const f = field.current; if (f) { f.style.height = 'auto'; f.style.height = Math.min(f.scrollHeight, 360) + 'px'; } };
   useEffect(() => { const f = field.current; if (!f) return; fit(); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }, []);
-  const ready = !!text.trim();
+  const ready = !!text.trim() || !!bare;
   return <div className="user-edit">
     <textarea ref={field} value={text} aria-label="Edit your message" rows={1}
       onChange={e => { setText(e.target.value); unsentEdits.set(id, e.target.value); fit(); }}

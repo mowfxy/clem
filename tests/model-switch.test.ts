@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {replayTurns,filesNote,withoutFilesNote,notReadyNotice,CUT_OFF_NOTE,FILES_NOTE} from '../core/chat-turns.ts';
+import {replayTurns,wordless,worded,WORDLESS,filesNote,withoutFilesNote,notReadyNotice,CUT_OFF_NOTE,FILES_NOTE} from '../core/chat-turns.ts';
 import {ChatSessions,conversationPrint} from '../desktop/chat-sessions.ts';
 
 const names: Record<string,string> = {f1:'Lecture 3.pdf',f2:'Circuit.png',f3:'Summary.docx'};
@@ -67,4 +67,13 @@ test('a chat whose AI is not signed in says which, keeps the message and offers 
   const alone=notReadyNotice('claude:opus',[models[0]]);
   assert.doesNotMatch(alone,/model menu/);assert.match(alone,/Retry/);
   assert.match(notReadyNotice('',[]),/Connect an AI/);
+});
+test('a picture sent with no words reaches the AI, now and in later turns',()=>{
+  const names=(id:string)=>id==='p1'?'solving.png':undefined;
+  const pic={id:'u1',role:'user',content:'',attachments:['p1']};
+  assert.ok(wordless(pic));assert.equal(worded(pic).content,WORDLESS);
+  assert.deepEqual(replayTurns([pic],{current:'u1',nameOf:names}).map(m=>m.content),[WORDLESS]);
+  assert.deepEqual(replayTurns([pic,{id:'a1',role:'assistant',content:'Step 2 is off.'},{id:'u2',role:'user',content:'why?'}],{current:'u2',nameOf:names}).map(m=>m.content),[WORDLESS+FILES_NOTE+'solving.png]','Step 2 is off.','why?']);
+  assert.ok(wordless({role:'user',content:' ',pointers:[{area:true}]}));
+  for(const m of [{role:'user',content:''},{role:'user',content:'look',attachments:['p1']},{role:'assistant',content:'',attachments:['p1']},{role:'user',content:'',pointers:[{}]}])assert.ok(!wordless(m));
 });
