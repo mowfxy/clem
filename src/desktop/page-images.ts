@@ -1,6 +1,6 @@
 import { getBlob } from "../store";
 import type { StoredFile } from "../../core/types";
-import { namedPages, pageScores, relevantPages } from "../../core/file-tools";
+import { exactFile, namedPages, pageScores, relevantPages } from "../../core/file-tools";
 
 /**
  * What the model sees, not only reads. Text extraction loses circuit diagrams, graphs, figures, handwriting and
@@ -437,7 +437,7 @@ export async function pdfView({ files, current, earlier, related = [], prompt, p
 /** Specific pages of a file, for the model's {"action":"look"} request. */
 export async function pageImages(files: StoredFile[], name: string, pages: number[]): Promise<Picture[]> {
   const wanted = name.trim().toLowerCase();
-  const file = files.find((f) => f.name.toLowerCase() === wanted) || files.find((f) => f.name.toLowerCase().includes(wanted) || wanted.includes(f.name.toLowerCase()));
+  const file = exactFile(files, name) || files.find((f) => f.name.toLowerCase().includes(wanted) || wanted.includes(f.name.toLowerCase()));
   if (!file) throw Error(`No file named "${name}" in this conversation.`);
   if (!(file.type === "application/pdf" || /\.pdf$/i.test(file.name))) return filePictures(file, [], 8);
   const blob = await getBlob(file.id);

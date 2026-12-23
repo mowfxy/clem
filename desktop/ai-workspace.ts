@@ -1,4 +1,5 @@
 import { safeFileName } from "../core/safe-name.ts";
+import { joinParts, partOf, type Part } from "../core/message-parts.ts";
 import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
@@ -312,7 +313,9 @@ export function mirroredId(files: MirrorFile[], path: string) {
  * files each holds), this answer's sources, then the files of this conversation's subject or project. The others' files
  * are not listed (the AI lists those folders itself), so the note stays small for a large library.
  */
-export function workspaceNote(root: string, paths: string[], sources: string[], { folders = [], otherFolders = [], lane = "", here = "", nativePdf = true }: {
+export const workspaceNote = (...args: Parameters<typeof workspaceParts>) => joinParts(workspaceParts(...args));
+/** The same by paragraph: on a kept session only the paragraph that changed (a new file in a list) goes again. */
+export function workspaceParts(root: string, paths: string[], sources: string[], { folders = [], otherFolders = [], lane = "", here = "", nativePdf = true }: {
   /** Linked PC folders of this conversation's subject or project (edits to them are proposed). */
   folders?: { name: string; path: string }[];
   /** Linked PC folders of the person's other subjects and projects (read only). */
@@ -323,7 +326,7 @@ export function workspaceNote(root: string, paths: string[], sources: string[], 
   /** The CLI opens PDFs itself (Claude Code, Grok); Codex has no PDF viewer, so it looks at a PDF's pages through Kinetra
    *  and has the text in _text/ to search. */
   nativePdf?: boolean;
-} = {}) {
+} = {}): Part[] {
   const lanePath = (top: string) => lane ? `${top}/${lane}/` : `${top}/`;
   const list = (items: string[], limit: number) => items.slice(0, limit).map((p) => "- " + p).join("\n") + (items.length > limit ? `\n- … and ${items.length - limit} more (list the folder to see them)` : "");
   const library = paths.filter((p) => LIBRARY.some((top) => p.startsWith(top + "/")));
@@ -337,20 +340,20 @@ export function workspaceNote(root: string, paths: string[], sources: string[], 
   const attachments = paths.filter((p) => p.startsWith(`${ATTACHMENTS}/${lane}/`)), made = paths.filter((p) => p.startsWith(`${MADE}/${lane}/`));
   const text = paths.filter((p) => p.startsWith(TEXT + "/"));
   return [
-    `YOUR WORKING FOLDER (${root}) holds every file the person keeps in Clem, as real files, organised as in Clem: Subjects/<subject>/ and Projects/<project>/ (each with the folders the person made in it) and Files/ (files in no subject or project). Find, list, search, read and open them with your own file tools (${nativePdf ? "PDFs and pictures open natively, every page as drawn with its text; from a long PDF open the pages you need, several ranges at once" : "pictures open natively; PDFs as below"}). This is the complete set: when the person asks about their files, subjects or projects, answer from these folders (list them; never guess, never say you cannot see them). They are copies kept in step with Clem: read them, never change them (a change here changes nothing for the person).`,
-    here ? `THIS CONVERSATION IS IN ${here}/: start there, and use the other subjects' and projects' files whenever the request needs or mentions them.` : "This conversation is in no subject or project; every subject's and project's files are still here for you to use.",
-    overview.length ? `What is here (list or search a folder to see its files):\n${overview.join("\n")}` : "The person has no files in Clem yet.",
-    sources.length ? `SOURCES OF THIS ANSWER (attached in the chat or chosen as sources); base the answer on these and cite them as [[file name, p. N]]:\n${list(sources, 80)}` : "No file is attached to this conversation.",
-    shown.length ? `${sources.length ? "The other files" : "The files"} of ${here}/:\n${list(shown, 200)}` : "",
-    attachments.length ? `${lanePath(ATTACHMENTS)}: files attached in this chat that are not saved in Clem yet:\n${list(attachments, 40)}` : "",
-    made.length ? `${lanePath(MADE)}: files Clem made earlier in this chat:\n${list(made, 40)}` : "",
-    text.length ? `${TEXT}/: text Clem read from files your tools cannot open, at each file's own path with .txt added (the text of Subjects/X/notes.docx is ${TEXT}/Subjects/X/notes.docx.txt): every Word, PowerPoint and Excel file (read them only from here)${nativePdf ? "" : ", PDFs"} and scanned pages read by OCR. Pages and slides are marked "[name, page N]" or "[name, slide N]".` : "",
-    nativePdf ? "" : `PDFs: you have no PDF viewer of your own, so read a PDF as drawn by looking at its pages with Kinetra's look (up to 8 pages a call; ask for every page you need at once, as parallel calls or one batch), the way a PDF sent to a chat is seen. Name the PDF by its path here. Its text in ${TEXT}/, where there is one, is for searching and quoting; never take a page's drawings, tables, formulas or layout from the text alone.`,
-    `${lanePath(DRAFTS)}: your own working files for this chat, such as a document's Markdown source; kept for later answers. Write nowhere else but here and ${lanePath(OUTPUTS)}.`,
-    `${lanePath(OUTPUTS)}: any file you write here (.csv, .py, .tex, .html, .txt…) is delivered to the person with your answer, so write here only the files they asked for: never a readme, notes about what you did, scratch work or an image to illustrate the answer (figures go in the answer as \`\`\`kinetra blocks). Make PDF, Word, PowerPoint and Excel files with Kinetra instead, so they are typeset properly.`,
-    folders.length ? `Linked folders on this PC (read only to your tools):\n${folders.map((f) => `- ${f.name}: ${f.path}`).join("\n")}\nWhen the person asks you to change, fix or edit a file in one of them, do it: open the file with your own tools, then put each change in your final answer as a \`\`\`edit block (FILE CHANGES), its "find" copied exactly from the file as you just read it and its "path" relative to the linked folder. Never try to write those files with your own tools, and never only describe a change the person asked you to make. Clem checks every block against the live file and shows it as a diff the person applies with one click.` : "",
-    otherFolders.length ? `PC folders linked to the person's other subjects and projects (read only; open them by these paths when the request needs them):\n${otherFolders.map((f) => `- ${f.name} (${f.of}): ${f.path}`).join("\n")}` : "",
-  ].filter(Boolean).join("\n\n");
+    ...partOf("working folder", `YOUR WORKING FOLDER (${root}) holds every file the person keeps in Clem, as real files, organised as in Clem: Subjects/<subject>/ and Projects/<project>/ (each with the folders the person made in it) and Files/ (files in no subject or project). Find, list, search, read and open them with your own file tools (${nativePdf ? "PDFs and pictures open natively, every page as drawn with its text; from a long PDF open the pages you need, several ranges at once" : "pictures open natively; PDFs as below"}). This is the complete set: when the person asks about their files, subjects or projects, answer from these folders (list them; never guess, never say you cannot see them). They are copies kept in step with Clem: read them, never change them (a change here changes nothing for the person).`),
+    ...partOf("this conversation's folder", here ? `THIS CONVERSATION IS IN ${here}/: start there, and use the other subjects' and projects' files whenever the request needs or mentions them. A file belongs to the subject or project whose folder it is in, whatever its name: subjects often have files of the same name, so go by the path. Say whose a file is when it is not this one's, and never take it for what this one gives, covers or leaves out.` : "This conversation is in no subject or project; every subject's and project's files are still here for you to use."),
+    ...partOf("what the folder holds", overview.length ? `What is here (list or search a folder to see its files):\n${overview.join("\n")}` : "The person has no files in Clem yet."),
+    ...partOf("sources", sources.length ? `SOURCES OF THIS ANSWER (attached in the chat or chosen as sources); base the answer on these and cite them as [[file name, p. N]]:\n${list(sources, 80)}` : "No file is attached to this conversation."),
+    ...partOf("this folder's files", shown.length ? `${sources.length ? "The other files" : "The files"} of ${here}/:\n${list(shown, 200)}` : ""),
+    ...partOf("attachments", attachments.length ? `${lanePath(ATTACHMENTS)}: files attached in this chat that are not saved in Clem yet:\n${list(attachments, 40)}` : ""),
+    ...partOf("files made", made.length ? `${lanePath(MADE)}: files Clem made earlier in this chat:\n${list(made, 40)}` : ""),
+    ...partOf("text of files", text.length ? `${TEXT}/: text Clem read from files your tools cannot open, at each file's own path with .txt added (the text of Subjects/X/notes.docx is ${TEXT}/Subjects/X/notes.docx.txt): every Word, PowerPoint and Excel file (read them only from here)${nativePdf ? "" : ", PDFs"} and scanned pages read by OCR. Pages and slides are marked "[name, page N]" or "[name, slide N]".` : ""),
+    ...partOf("reading PDFs", nativePdf ? "" : `PDFs: you have no PDF viewer of your own, so read a PDF as drawn by looking at its pages with Kinetra's look (up to 8 pages a call; ask for every page you need at once, as parallel calls or one batch), the way a PDF sent to a chat is seen. Name the PDF by its path here. Its text in ${TEXT}/, where there is one, is for searching and quoting; never take a page's drawings, tables, formulas or layout from the text alone.`),
+    ...partOf("drafts", `${lanePath(DRAFTS)}: your own working files for this chat, such as a document's Markdown source; kept for later answers. Write nowhere else but here and ${lanePath(OUTPUTS)}.`),
+    ...partOf("outputs", `${lanePath(OUTPUTS)}: any file you write here (.csv, .py, .tex, .html, .txt…) is delivered to the person with your answer, so write here only the files they asked for: never a readme, notes about what you did, scratch work or an image to illustrate the answer (figures go in the answer as \`\`\`kinetra blocks). Make PDF, Word, PowerPoint and Excel files with Kinetra instead, so they are typeset properly.`),
+    ...partOf("linked folders", folders.length ? `Linked folders on this PC (read only to your tools):\n${folders.map((f) => `- ${f.name}: ${f.path}`).join("\n")}\nWhen the person asks you to change, fix or edit a file in one of them, do it: open the file with your own tools, then put each change in your final answer as a \`\`\`edit block (FILE CHANGES), its "find" copied exactly from the file as you just read it and its "path" relative to the linked folder. Never try to write those files with your own tools, and never only describe a change the person asked you to make. Clem checks every block against the live file and shows it as a diff the person applies with one click.` : ""),
+    ...partOf("other linked folders", otherFolders.length ? `PC folders linked to the person's other subjects and projects (read only; open them by these paths when the request needs them):\n${otherFolders.map((f) => `- ${f.name} (${f.of}): ${f.path}`).join("\n")}` : ""),
+  ];
 }
 
 /** Files in this chat's Outputs/ that are new or changed since `since` (ms), for delivery with the answer. */

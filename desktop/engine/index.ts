@@ -428,7 +428,7 @@ export class Engine {
   /** A course's grades, or the transcript, were looked at: the new ones stop showing as new (read.markGradesSeen). */
   async markGradesSeen(of?: { courseKey?: string; transcript?: boolean }) { const n = await read.markGradesSeen(this.db, this.owner, of); if (n) this.version++; return n; }
   materials(courseKey: string) { return read.materials(this.db, this.owner, courseKey); }
-  search(query: string) { return read.search(this.db, this.owner, query); }
+  search(query: string, first?: string) { return read.search(this.db, this.owner, query, undefined, first); }
   grades(courseKey?: string) { return read.grades(this.db, this.owner, courseKey); }
   deadlines() { return read.deadlines(this.db, this.owner, this.clock()); }
   /** This term from the portal: midterms, coursework and exam seats (the latest sync's snapshot). */

@@ -235,7 +235,7 @@ const codexWith = (next: () => any, home = "fixture") => {
   codex.start = async () => next().child;
   return codex;
 };
-const keepIn = (store: ChatSessions, extra: Record<string, unknown> = {}) => ({ key: "u:c", history: "h", after: "h", blocks: [], continuation: () => "ONLY THE NEW MESSAGE", store, account: "a", ...extra });
+const keepIn = (store: ChatSessions, extra: Record<string, unknown> = {}) => ({ key: "u:c", history: "h", after: "h", prints: [], continuation: () => "ONLY THE NEW MESSAGE", store, account: "a", ...extra });
 const answerOf = (events: any[]) => events.filter((e) => e.type === "delta").map((e) => e.text).join("");
 const put = (store: ChatSessions, over: Record<string, unknown> = {}) => store.restore([{ provider: "codex", account: "a", model: "", session: THREAD, history: "h", at: Date.now(), key: "u:c", sent: [], ...over } as any], () => {});
 

@@ -5,7 +5,9 @@
 
 /* A chat or a page frosts the whole window; the home screen clears it. The pane is its own layer, because a filter on
    .workspace would capture everything inside that is fixed to the window. */
-.glass-pane{position:fixed;inset:0;z-index:0;pointer-events:none;background:var(--pane-tint);-webkit-backdrop-filter:var(--pane-filter);backdrop-filter:var(--pane-filter);transition:opacity .5s cubic-bezier(.16,1,.3,1)}
+.glass-pane{position:fixed;inset:0;z-index:0;pointer-events:none;background:linear-gradient(var(--pane-tint),var(--pane-tint)),var(--bg);transition:opacity .5s cubic-bezier(.16,1,.3,1)}
+/* Its frost is drawn once (src/glass/HorizonField.tsx), not filtered live: a live filter blurred the whole window on every frame. */
+.glass-pane>canvas{display:block;width:100%;height:100%;animation:horizon-in 1.1s ease both}
 .glass-clear>.glass-pane{opacity:0}
 
 /* Everything that used to be paper lets the glass through. */
@@ -249,7 +251,7 @@ html:root body .new-chat-content:has(.study-home[data-intro]) .greeting-text{ani
 .study-home:not(:has(.sw-cards)) .sw-recent{grid-column:span 8}
 @media(max-width:1080px){.sw-today,.sw-due,.sw-news,.sw-recent{grid-column:span 6}.sw-exam,.sw-cards{grid-column:span 6}}
 @media(max-width:620px){.study-home>*{grid-column:span 12}}
-@media(prefers-reduced-motion:reduce){.study-home>*,.study-home>.sw,.study-home>.sw>*,.greeting-text,.horizon-field{animation:none!important}.glass-pane{transition:none}}
+@media(prefers-reduced-motion:reduce){.study-home>*,.study-home>.sw,.study-home>.sw>*,.greeting-text,.horizon-field,.glass-pane>canvas{animation:none!important}.glass-pane{transition:none}}
 html[data-quiet=true] :is(.study-home>*,.horizon-field){animation:none}
 
 /* ---------- A chat ---------- */
