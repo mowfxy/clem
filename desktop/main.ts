@@ -118,6 +118,7 @@ import {ROUTINE_SYSTEM} from '../core/proactivity/routines.ts';
 import {answerLedger} from './answer-ledger';
 import {toolStatus} from './codex';
 import {documentsNote,foldersPlaybook} from '../core/clem-skills';
+import {parseWhen,whenPrompt} from '../core/skill-when';
 import {cleanAiName,namingPrompt} from '../core/file-naming';
 import {readPictures} from './ocr';
 import {installCli,installedPath} from './cli-install';
@@ -2150,6 +2151,10 @@ void app.whenReady().then(async () => {
       const options={noBaseline:request.noBaseline};
       const [skills,notes]=await Promise.all([essentialSync.exchange(user.id,"skills",request.skills,options),essentialSync.exchange(user.id,"notes",request.notes,options)]);
       return {skills:skills.data,notes:notes.data,error:skills.error||notes.error};
+    }
+    if (request.action === "skillWhen") {
+      const last = await vault.read<{ model?: string }>(lastModelKey(user.id), {});
+      return parseWhen(await quickAsk(user.id, last.model, whenPrompt(request.skills)), request.skills.length);
     }
     if (request.action === "ocr") {
       // Scanned pages, read with Windows' own OCR so a scanned PDF can be searched and read like any other.

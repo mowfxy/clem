@@ -6,6 +6,7 @@ import {confirmDialog} from './dialogs';
 import {CLEM_FILE} from '../core/file-tools';
 import {filesOfDeletedChat} from '../core/chat-files';
 import {relevantSkills,skillText,documentGuidance,builtinSkills} from '../core/skills';
+import {ownSkillsText} from '../core/skill-when';
 import {readCommand,expandCommand,leadingCommand} from '../core/commands';
 import type {AccountsData} from "./ModelsSettings";
 import {NoticeStack,type Notice} from "./notices/NoticeStack";
@@ -154,7 +155,7 @@ const SAVE_RETRY_MS = 15000;
 const SAVE_FAILED = "Your latest changes could not be saved yet. Clem keeps trying; keep it open until this goes away.";
 // While an answer streams the whole workspace would be rewritten every SAVE_MS; it waits longer then, and is written when the answer ends.
 const STREAM_SAVE_MS = 3000;
-import {SecuritySettings,IconPicker} from './AccountSettings';
+import {SecuritySettings} from './AccountSettings';
 import {ModelSelector} from './ModelSelector';
 import {Legal} from './site/Legal';
 import {Login} from './Login';
@@ -246,6 +247,7 @@ import { applyTheme, setThemeChoice, themeChoice, type ThemeChoice } from "./the
 import { afterSetup, modelOf } from "./after-setup";
 import { sampleSubject } from "./sample-subject";
 import { PageBoundary } from "./PageBoundary";
+const SkillPage = lazy(() => import("./settings/SkillPage").then(m => ({ default: m.SkillPage })));
 const SearchEverything = lazy(() => import("./local/SearchEverything").then(m => ({ default: m.SearchEverything })));
 const FolderBrowser = lazy(() => import("./local/FolderBrowser").then(m => ({ default: m.FolderBrowser })));
 const PcFolders = lazy(() => import("./local/FolderBrowser").then(m => ({ default: m.PcFolders })));
@@ -462,7 +464,10 @@ function Workspace({offline=false}:{offline?:boolean}) {
     bar.style.setProperty("--glide-y", b.offsetTop + "px"); bar.style.setProperty("--glide-h", b.offsetHeight + "px"); bar.style.setProperty("--glide-o", "1");
     requestAnimationFrame(() => { bar.dataset.ready = "1"; });
   });
-  const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
+  const [openSkillId, openSkillPage] = useState<string | null>(null);
+  /** What the last skill import did, shown in Settings itself: a toast would sit behind its window. */
+  const [importNote, setImportNote] = useState("");
+  const setOpenSkillId = (id: string | null) => { setImportNote(""); openSkillPage(id); };
   const [toast, setToast] = useState("");
   const [renamingFile, setRenamingFile] = useState<string | null>(null);
   // A file opened from Files or a space page, shown in the popup viewer.
@@ -1228,6 +1233,17 @@ function Workspace({offline=false}:{offline?:boolean}) {
     }
     setTemporaryNext(false); setChatId(main.id); setSpaceId(null); navigate("/app");
     if (carry) requestAnimationFrame(() => { const el = composer.current; if (!el) return; el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); });
+  }
+  const openSkill = settingsTab === "Skills" ? skills.find(s=>s.id===openSkillId) : undefined;
+  /** Settings → Skills → Import: a zip, a SKILL.md or a JSON file. One skill opens; several are listed. */
+  async function importSkills(file: File) {
+    try {
+      const { importSkillFile } = await import("./settings/import-skill");
+      const { added, left } = await importSkillFile(file, skills);
+      patch(s=>({...s,skills:[...s.skills,...added]}));
+      setOpenSkillId(added.length===1?added[0].id:null);
+      setImportNote((added.length===1?`Added ${added[0].name}.`:`Added ${added.length} skills.`)+(left?` Clem uses the instructions only, so ${left===1?"1 other file was":`${left} other files were`} left out.`:""));
+    } catch (e) { setImportNote(cleanError(e)||"This file could not be read as a skill."); }
   }
   /** Settings → Skills → New skill: the main thread, with /skill ready in its box. */
   function newSkill() { setSettingsOpen(false); commandInMain("/skill "); }
@@ -2213,8 +2229,7 @@ ${desktop ? figureLanguage + "\n\n" + coreAnswerInstructions : answerInstruction
     return [...clemPlaybookParts(prompt,{...context,force:command?.skills}),...partOf("document guide",context.cli?"":documentGuidance(prompt)),...partOf("workflow for this request",matched.length?`Workflow for this request (follow when it fits):\n${skillText(matched)}`:"")];
   }
   function ownWorkflows(){
-    const own=state.skills.filter(s=>!s.builtin);
-    return own.length?`The user's own workflows (apply when relevant, subordinate to the rules above):\n${skillText(own)}`:"";
+    return ownSkillsText(state.skills.filter(s=>!s.builtin));
   }
   /** Answers leave Clem as properly formatted documents, not screenshots of a chat. */
   async function exportAnswer(format:'pdf'|'docx'|'pptx',content:string,title:string){
@@ -2658,6 +2673,23 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       },
     };
   }
+  // Skills saved before they said when to use them, or imported without it, get that line written by the AI, quietly. It waits for the
+  // account's sync, which may bring lines another PC wrote; what fails is tried again the next time Clem opens.
+  const whenTried=useRef(new Set<string>());
+  const whenless=JSON.stringify(state.skills.filter(s=>!s.builtin&&!s.when).map(s=>s.id));
+  useEffect(()=>{
+    if(!desktop||!ready||!apiReady||!session.user||whenless==='[]')return;
+    const timer=setTimeout(async()=>{
+      const owner=ownerRef.current;
+      const todo=stateRef.current.skills.filter(s=>!s.builtin&&!s.when&&!whenTried.current.has(s.id)).slice(0,20);
+      if(!todo.length||!models.some(m=>m.connected))return;
+      for(const s of todo)whenTried.current.add(s.id);
+      const lines=await desktop!.invoke({action:'skillWhen',skills:todo.map(({name,description,steps})=>({name,description,steps}))}).catch(()=>[]) as string[];
+      if(owner!==ownerRef.current||!lines.length)return;
+      patch(st=>({...st,skills:st.skills.map(s=>{const i=todo.findIndex(t=>t.id===s.id);return i<0||s.when||!lines[i]?s:{...s,when:lines[i]};})}));
+    },8000);
+    return()=>clearTimeout(timer);
+  },[whenless,ready,apiReady,models,session.user?.id]);
   const automationBusy=useRef(false);
   const automationAbort=useRef<AbortController|null>(null);
   useEffect(()=>()=>automationAbort.current?.abort(),[]);
@@ -3827,7 +3859,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                   </button><ChatMenu onOpenTab={()=>openInTab({route:"/app",chatId:c.id,spaceId:c.spaceId})} title={c.title} pinned={!!c.pinned} disabled={c.id in runs} onPin={()=>patch(s=>({...s,chats:s.chats.map(chat=>chat.id===c.id?{...chat,pinned:!chat.pinned}:chat)}))} onRename={()=>setRenamingChat(c.id)} onDelete={()=>setDeleteChatId(c.id)} onExport={()=>void downloadMade(new Blob([c.messages.map(m=>`${m.role === "user" ? state.name : "Clem"}\n\n${m.content}`).join("\n\n---\n\n")],{type:"text/markdown"}),`${c.title.replace(/[<>:"/\\|?*]/g,"-").slice(0,40)}.md`).catch(()=>setToast("Conversation export failed. Try again."))}/></>}</div>
               )} />
 
-            {settingsOpen&&<SettingsWindow tab={settingsTab} onTab={setSettingsTab} onClose={()=>setSettingsOpen(false)} unread={signals.unread} me={{name:state.name,email:session.user?.email,avatar:state.avatar}}>
+            {settingsOpen&&<SettingsWindow tab={settingsTab} onTab={tab=>{setOpenSkillId(null);setSettingsTab(tab);}} onClose={()=>{setOpenSkillId(null);setSettingsOpen(false);}} onBack={openSkill&&(()=>setOpenSkillId(null))} unread={signals.unread} me={{name:state.name,email:session.user?.email,avatar:state.avatar}}>
                     {settingsTab === "Profile" ? (
                       <ProfileSettings name={state.name} email={session.user?.email} avatar={state.avatar} storage={sizeLabel(bytes)} onName={name=>patch(s=>({...s,name}))} onAvatar={avatar=>patch(s=>({...s,avatar}))} onSecurity={()=>setSettingsTab("Security")} onFiles={()=>{setSettingsOpen(false);navigate("/app/files");}} onExport={exportWorkspace}/>
                     ) : settingsTab === "General" ? (<>
@@ -3868,7 +3900,10 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                         {desktop ? <SettingsPopup title="Memory" action="Open memory" className="memory-dialog"><MemoryConversation labelFor={memoryLabel} places={memoryPlaces} summary={state.memory} summaryLabel="Your notes" onSummary={text=>patch(s=>({...s,memory:text}))}/></SettingsPopup> : <p className="muted">Available in the desktop app.</p>}
                       </SettingsCard>
                     ) : settingsTab === "Skills" ? (
-                      <SkillsSettings skills={skills} onOpen={skill=>{setEditingSkill(skill);setModal("skill-detail");}} onCreate={newSkill} onImport={()=>setModal("skill-import")}/>
+                      openSkill ? <Suspense fallback={null}><SkillPage key={openSkill.id} skill={openSkill} note={importNote} onBack={()=>setOpenSkillId(null)}
+                        onIcon={icon=>patch(s=>({...s,skills:s.skills.map(x=>x.id===openSkill.id?{...x,icon}:x)}))}
+                        onDelete={()=>{setOpenSkillId(null);patch(s=>({...s,skills:s.skills.filter(x=>x.id!==openSkill.id)}));}}/></Suspense>
+                      : <SkillsSettings skills={skills} note={importNote} onOpen={skill=>setOpenSkillId(skill.id)} onCreate={newSkill} onImport={file=>void importSkills(file)}/>
                     ) : settingsTab === "Automations" ? (
                       <SettingsCard note="Start a routine from any chat.">
                         {desktop?<LocalAutomations items={state.automations} onChange={update=>patch(s=>({...s,automations:update(s.automations)}))}/>:<p className="muted">Available in the desktop app.</p>}
@@ -4177,11 +4212,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                 ? "A little about Clem"
                 : modal === "search"
                   ? "Find a thought"
-                  : modal === "skill-detail"
-                    ? editingSkill?.name || "Skill"
-                      : modal === "skill-import"
-                        ? "Bring your own skill"
-                        : modal === "project-create"
+                  : modal === "project-create"
                           ? "New project"
                           : modal === "subject-create"
                             ? "New subject"
@@ -4283,82 +4314,6 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                 if (guc) void gucSetup.begin(s.id, { quiet: true });
                 if (guc === undefined) void desktop?.invoke({ action: "gucStatus" }).then((g) => { if (g.connected) void gucSetup.begin(s.id, { quiet: true }); }).catch(() => {});
               }}/>
-          ) : modal === "skill-detail" && editingSkill ? (
-            <><IconPicker value={editingSkill.icon} onChange={icon=>{setEditingSkill({...editingSkill,icon});patch(s=>({...s,skills:s.skills.map(x=>x.id===editingSkill.id?{...x,icon}:x)}));}}/>
-              <p className="muted">{editingSkill.description}</p>
-              <ol className="skill-steps">
-                {editingSkill.steps.map((s, i) => (
-                  <li key={i}>{s}</li>
-                ))}
-              </ol>
-              <div className="modal-actions">
-                <p className="fine">
-                  Built into every conversation. Clem applies relevant workflows
-                  automatically; just describe what you need.
-                </p>
-                {!editingSkill.builtin && (
-                  <button
-                    onClick={() => {
-                      patch((s) => ({
-                        ...s,
-                        skills: s.skills.filter(
-                          (x) => x.id !== editingSkill.id,
-                        ),
-                      }));
-                      setModal(null);
-                    }}
-                  >
-                    Delete skill
-                  </button>
-                )}
-              </div>
-            </>
-          ) : modal === "skill-import" ? (
-            <>
-              <p>
-                Import a JSON file with a name, description, and a steps array.
-                Review imported instructions before using them.
-              </p>
-              <input
-                type="file"
-                accept=".json,application/json"
-                aria-label="Import skill JSON"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  try {
-                    if (file.size > 100_000)
-                      throw Error("Keep skill files under 100 KB.");
-                    const s = JSON.parse(await file.text());
-                    if (
-                      typeof s.name !== "string" ||
-                      !s.name.trim() ||
-                      typeof s.description !== "string" ||
-                      !Array.isArray(s.steps) ||
-                      s.steps.length < 2 ||
-                      s.steps.some((x: unknown) => typeof x !== "string")
-                    )
-                      throw Error(
-                        "Use a name, description, and at least two text steps.",
-                      );
-                    const skill: Skill = {
-                      id: uid(),
-                      name: s.name.slice(0, 100),
-                      description: s.description.slice(0, 500),
-                      steps: s.steps.slice(0, 30).map((x: string) => x.slice(0, 12000)),
-                      builtin: false,
-                      category: "Workflow",
-                      icon: "skills",
-                    };
-                    patch((st) => ({ ...st, skills: [...st.skills, skill] }));
-                    setEditingSkill(skill);
-                    setModal("skill-detail");
-                  } catch (err) {
-                    setToast((err as Error).message);
-                  }
-                }}
-              />
-            </>
           ) : modal === "guc-drive-folder" ? (
             <DrivePicker mode="folder" onFolder={(folder)=>{const id=driveFolderFor;setModal(null);if(!id)return;
               void editSubject(id,{drive:{enabled:true,folderId:folder.id,folderName:folder.name}}).then(()=>setToast(`CMS copies go to ${folder.name} now, a folder per week.`),e=>setToast(cleanError(e)));}}/>

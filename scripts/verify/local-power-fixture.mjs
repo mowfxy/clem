@@ -155,6 +155,7 @@ export async function openFixture(browser, { port = Number(process.env.CLEM_CHEC
         switch (r.action) {
           case "securityInfo": return { email: "sam@example.com", verified: true, factors: [], identities: [], google: false, password: true };
           case "essentialSync": return { skills: r.skills, notes: r.notes };
+          case "skillWhen": return r.skills.map((s) => (window.skillWhen || {})[s.name] || "");
           case "providerAccounts": return { accounts: [], active: null, autoSwitch: false };
           case "folders": return r.scope === FOLDER.scope ? [FOLDER] : [];
           case "foldersAll": return [FOLDER];

@@ -241,7 +241,7 @@ export const builtinSkills: Skill[] = [
   'Name the Clem features each step should use (web search, Kinetra figures or PDFs, visuals, checks, citations, Drive files) so the workflow uses the app fully.',
   'Add a final check of the result against the goal.',
   'Keep steps within what Clem can do: it cannot run programs or act outside the app; it reads files only when attached, linked or in Drive.',
-  'Save it with the edit.skill action: a name (up to 100 characters), a one-line description that says when it applies, then the steps as plain lines without numbers or bullets. Then say in a line or two what was saved.',
+  'Save it with the edit.skill action: a name (up to 100 characters), a one-line description of what it does, when to use it (“Use when …”: the situations it is for), then the steps as plain lines without numbers or bullets. Then say in a line or two what was saved.',
  ],builtin:true},
 ];
 

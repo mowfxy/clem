@@ -17,7 +17,9 @@ import {gzipSync} from 'node:zlib';
 // the site's own lazy chunks, never loaded by the app) took the last of the room.
 // largestLazy 650_000 → 655_000 in 0.3.98: App was at 647.6 KB; variable plans (their plan code and the AI's playbook for them)
 // and the empty Home's drawing add 6 KB that a chat or Home needs at once, so they can't wait in a chunk of their own.
-const BUDGET = {initial: 145_000, largestLazy: 655_000, total: 1_960_000};
+// 1_960_000 → 1_970_000 for skills as files: their page, and reading and writing their zips (about 5 KB, in lazy chunks
+// loaded when a skill is opened or imported).
+const BUDGET = {initial: 145_000, largestLazy: 655_000, total: 1_970_000};
 const manifestPath = path.join('dist', '.vite', 'manifest.json');
 if (!fs.existsSync(manifestPath)) throw Error(`No build manifest at ${manifestPath}. Run the build first (npm run build).`);
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
