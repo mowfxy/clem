@@ -1,16 +1,36 @@
 # Production status
 
-## Current release: Clem 0.3.98 for Windows
+## Current release: Clem 0.3.99 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.3.98**, released 24 December 2026 (commit `d762ae7`) |
+| Version | **0.3.99**, released 24 December 2026 (commit `80671d0`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.3.98.exe`, 256.6 MB, SHA-256 `acd9683e1d3d9ff7fa1ea574a025ce928024a495b7ab6ec77608e5018824be89` |
+| Installer | `Clem-Setup-0.3.99.exe`, 256.6 MB, SHA-256 `b7393a55998d34bdb3db01cc90a2f056250c0e75ac72f9d1122d7fca3324bf66` |
 | Signing | Clem signs the update feed. The installer has no Windows publisher signature and SmartScreen may warn. |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
+
+**Changes in 0.3.99**
+
+- A skill opens as a page inside Settings (Overview and Files) instead of a second pop-up.
+- A skill downloads as a zip holding `<name>/SKILL.md`. Import takes such a zip (one skill or several), a `SKILL.md`, or the older JSON.
+- Each skill says when to use it. The AI reads that line and judges by meaning; skills without one get it written by the AI after Clem opens. It syncs inside the description (`core/skill-when.ts`), so the account Worker and older versions accept it.
+
+**Release checks**
+
+PR #264 passed the Linux and Windows checks. All 1,153 unit tests and 530 desktop tests passed locally. Chromium checked the skill page, the zip out and in, bad files, deleting, and what a chat sends, with sample data and scripted replies. The total JavaScript budget went from 1,960 to 1,970 KB. The packaged app started in the smoke test. Clem's signature on the feed was verified and the three GitHub asset hashes matched the local files. The lines a live model writes for existing skills are still to be confirmed.
+
+**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
+
+**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
+
+**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
+
+## History
+
+### 24 December 2026, version 0.3.98
 
 **Changes in 0.3.98**
 
@@ -22,14 +42,6 @@ Update this section in the same pull request as each release (see [MAINTAINING.m
 **Release checks**
 
 PR #262 passed the Linux and Windows checks. All 1,146 unit tests and 530 desktop tests passed locally. Chromium checked variable plans from the question to skipping a quiz, plans, and Home with and without a plan, with sample data and scripted replies. The App chunk's size budget went from 650 to 655 KB. The packaged app started in the smoke test. Clem's signature on the feed was verified and the three GitHub asset hashes matched the local files. A variable plan made and updated by a live model with real GUC news, and the token savings in real use, are still to be confirmed.
-
-**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
-
-**Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
-
-**Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
-
-## History
 
 ### 23 December 2026, version 0.3.97
 
