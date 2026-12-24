@@ -189,12 +189,13 @@ export const clemSkills: ClemSkill[] = [
     id: "own-skills", name: "The person's own skills", description: "Reusable workflows the person saves and Clem follows.",
     when: /(?:^|\s)\/skill(?:-creator)?(?=\s|$)|\b(?:create|make|build|save|add|write|edit|change|update|delete|remove|rename|turn|new|my|custom|own)\b[^.?!\n]{0,60}\bskills?\b|\b(?:create|make|build|save|write|new|my|custom|own) (?:a |an |my |this |own |new )*workflows?\b/i,
     steps: [
-      "A skill is a named way of working, written as steps. Once saved, Clem adds every one of the person's skills to each request under “The user's own workflows”, and you apply the ones that fit.",
+      "A skill is a named way of working, written as steps. Once saved, Clem adds every one of the person's skills to each request under “The user's own skills”, each with when to use it, and you follow the ones that fit what they are trying to do.",
       `You save skills yourself, at once: ${SKILL_EDIT}`,
       "When they ask for a skill, write it and save it in the same answer; never give them steps to paste or ask them to save it. Fill gaps with sensible choices and what you know about them; ask one short question only when you can't tell what the skill is for.",
       "Write 3–10 steps, each an instruction that produces something checkable, without numbers or bullets. Name the Clem features each step should use (web search, Kinetra PDFs and figures, ```visual blocks, ```check blocks, [[file, p. N]] citations, Drive files) and keep every step within what Clem can do.",
-      "Then say in a line or two what you saved and when it applies; they can ask you to change it. It is said to be saved only when the result says so. They can also see, import and delete skills in Settings → Skills.",
-      "When the person's own workflow applies to a request, follow it, but the Clem rules above it (formats, citations, never inventing links or files) still win.",
+      "Give every skill a \"when\" line, one or two sentences starting “Use when”: the situations it is for, including ones that never say its name, and what it is not for. You go by it to decide whether a request calls for the skill, so make it neither wider nor narrower than they mean.",
+      "Then say in a line or two what you saved and when you will use it; they can ask you to change it. It is said to be saved only when the result says so. They can also see, import and delete skills in Settings → Skills.",
+      "When the person's own skill applies to a request, follow it, but the Clem rules above it (formats, citations, never inventing links or files) still win.",
     ],
   },
   {

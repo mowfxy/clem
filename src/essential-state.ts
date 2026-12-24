@@ -1,5 +1,6 @@
 import type { State } from "./store";
 import type { Skill } from "../core/types";
+import { packWhen, unpackWhen } from "../core/skill-when.ts";
 export function essentials(state: State) {
   const notes = new Map((state.essentialNotes || []).map((n) => [n.id, n]));
   notes.set("personal", { id: "personal", text: state.memory });
@@ -8,7 +9,7 @@ export function essentials(state: State) {
   return {
     skills: state.skills
       .filter((s) => !s.builtin)
-      .map((s) => ({ ...s, builtin: false as const })),
+      .map((s) => ({ ...packWhen(s), builtin: false as const })),
     notes: [...notes.values()].filter((n) => n.text.trim()),
     ...(state.essentialsUnsynced ? { noBaseline: true } : {}),
   };
@@ -21,7 +22,7 @@ export function applyEssentials(
   const { essentialsUnsynced, ...settled } = state;
   return {
     ...(result.error ? state : settled),
-    skills: result.skills,
+    skills: result.skills.map(unpackWhen),
     essentialNotes: result.notes,
     memory: result.notes.find((n) => n.id === "personal")?.text || "",
     spaces: state.spaces.map((s) => ({

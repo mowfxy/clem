@@ -32,6 +32,8 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("supportReply"), id:z.string().regex(/^[\w-]{8,64}$/), body:z.string().trim().min(2).max(10000) }),
   z.object({ action: z.literal("supportSeen"), id:z.string().regex(/^[\w-]{8,64}$/) }),
   z.object({ action: z.literal("announcements") }),
+  /** When to use each skill that doesn't say (core/skill-when.ts), written by the AI for side jobs. */
+  z.object({action:z.literal("skillWhen"),skills:z.array(z.object({name:z.string().max(150),description:z.string().max(3000),steps:z.array(z.string().max(12000)).max(30)})).min(1).max(20)}),
   z.object({action:z.literal("essentialSync"),skills:syncSchemas.skills,notes:syncSchemas.notes,noBaseline:z.boolean().optional()}),
   z.object({ action: z.literal("browserLogin") }),
   z.object({ action: z.literal("emailCodeSend") }),

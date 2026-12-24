@@ -257,3 +257,54 @@ dialog.settings-dialog .settings-dialog-body .backup-list button.chosen{border-c
 [data-quiet=true] .st .help .contact-option{animation:none}
 /* Settings stops at SemiBold: plain <b>, <strong> and <h2> would otherwise take the default Bold. */
 .st :where(b,strong,h2){font-weight:600}
+
+/* A skill's own page: back, its name and what can be done with it, then Overview and Files. */
+.st-body-page{padding-top:32px}
+.st-skill-page{display:grid;gap:22px}
+.st-skill-page h2{margin:26px 0 10px;font:600 14px/1.3 var(--sans);color:var(--st-ink)}
+.st .st-back{justify-self:start;display:inline-flex;align-items:center;gap:7px;padding:0 13px 0 10px}
+.st-back .drawn-icon{transform:scaleX(-1)}
+.st-skill-head{display:flex;align-items:center;gap:10px}
+.st-skill-head .secondary{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.st-skill-tile{flex:none;display:grid;place-items:center;width:52px;height:52px;padding:0;border-radius:14px;background:var(--st-hover);box-shadow:inset 0 0 0 1px var(--st-line-2);color:var(--st-ink);transition:background .16s}
+.st-skill-tile:hover,.st-skill-tile[aria-expanded=true]{background:var(--st-raise)}
+.st-skill-title{flex:1;min-width:0;margin-left:6px}
+.st-skill-title h1{margin:0;font:400 26px/1.15 var(--serif-display);letter-spacing:-.02em;color:var(--st-ink);overflow-wrap:anywhere}
+.st.st .st-skill-title h1{font-weight:400!important}
+.st-skill-title p{margin:3px 0 0;font-size:13px;color:var(--st-muted)}
+.st-added{display:inline-flex;align-items:center;gap:6px;margin-right:6px;font-size:13px;color:#7fd08a;white-space:nowrap}
+html[data-theme=light] .st-added{color:#1f7a37}
+.st-skill-page .preset-icons{grid-template-columns:repeat(12,38px);gap:6px;margin:0}
+.st-skill-page .preset-icons button{height:38px}
+/* The menu's own rules are in space.css, which loads with a subject's page. */
+.st-skill-head .sp-menu{position:relative;flex:none}
+.st-skill-head .sp-menu-list{position:absolute;right:0;top:calc(100% + 4px);z-index:30;min-width:180px}
+.st-import-note{margin:0;padding:10px 14px;border-radius:10px;background:var(--st-hover);font-size:13px;line-height:1.5;color:var(--st-ink)}
+.st-tabs{display:flex;gap:4px;border-bottom:1px solid var(--st-line)}
+.st-tabs button{margin-bottom:-1px;height:36px;padding:0 12px;border-radius:0;border-bottom:2px solid transparent;font-size:14px;color:var(--st-soft)}
+.st-tabs button span{color:var(--st-muted)}
+.st-tabs button:hover{color:var(--st-ink)}
+.st-tabs button[aria-selected=true]{border-bottom-color:var(--st-ink);color:var(--st-ink)}
+.st-skill-about{margin:0;font-size:14px;line-height:1.6;color:var(--st-ink)}
+.st-panel{margin:0;padding:0;border-radius:14px;background:var(--st-hover);overflow:hidden}
+.st-when{padding:14px 16px}
+.st-when p{margin:0;font-size:14.5px;line-height:1.5;color:var(--st-ink)}
+.st-when small{display:block;margin-top:6px;font-size:12.5px;line-height:1.5;color:var(--st-muted)}
+.st-steps{list-style:none}
+.st-steps li+li{border-top:1px solid var(--st-line)}
+.st-step{display:flex;align-items:flex-start;justify-content:flex-start;gap:12px;width:100%;padding:12px 16px;border-radius:0;font-size:13.5px;line-height:1.55;text-align:left;color:var(--st-soft)}
+button.st-step:hover{background:var(--st-hover);color:var(--st-ink)}
+.st-step-n{flex:none;min-width:18px;color:var(--st-muted);font-variant-numeric:tabular-nums}
+.st-step-text{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.st-step-text.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.st-step .drawn-icon{flex:none;margin-top:3px;color:var(--st-muted);transition:transform .16s}
+.st-step[aria-expanded=true] .drawn-icon{transform:rotate(180deg)}
+.st-facts{display:grid;grid-template-columns:1fr 1fr;gap:22px 28px;margin:30px 0 0}
+.st-facts dt{font-size:13px;color:var(--st-muted)}
+.st-facts dd{margin:5px 0 0;font-size:14px;color:var(--st-ink)}
+.st-chip{display:inline-block;padding:4px 10px;border-radius:8px;background:var(--st-raise);font-size:13px}
+.st-file-head{display:flex;align-items:center;gap:9px;padding:12px 16px;border-bottom:1px solid var(--st-line);font-size:13.5px;color:var(--st-ink)}
+.st-file-head strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-file-head span{color:var(--st-muted)}
+.st-file pre{margin:0;padding:14px 16px;max-height:46vh;overflow:auto;font:400 12.5px/1.6 var(--mono,ui-monospace,Consolas,monospace);color:var(--st-soft);background:none;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:900px){.st-skill-head{flex-wrap:wrap}.st-skill-title{flex-basis:60%}.st-skill-page .preset-icons{grid-template-columns:repeat(6,38px)}.st-facts{grid-template-columns:1fr}}

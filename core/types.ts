@@ -2,7 +2,8 @@ export type Provider = 'OpenAI' | 'Anthropic' | 'Google' | 'xAI';
 export type Model = { description?:string; isDefault?:boolean; defaultReasoningEffort?:string; reasoningEfforts?:{reasoningEffort:string;description:string}[]; id: string; name: string; provider: Provider; connected: boolean; context: number; specialties: string[]; tools: string[]; evaluation?: { score: number; measuredAt: string } };
 export type Subtask = { reasoning?:string; id: string; title: string; instructions: string; output: string; model: string; dependsOn: string[]; status: 'pending' | 'running' | 'complete' | 'failed'; result?: string };
 export type Plan = { id: string; goal: string; lead: string; tasks: Subtask[]; approved: boolean; revision: number; kind?: 'long'|'skill'; origin?: 'starter'|'lead'|'skill'; skillId?:string };
-export type Skill = { id: string; name: string; description: string; category: string; icon: string; steps: string[]; builtin: boolean };
+/** `when`: the situations Clem should follow it in (core/skill-when.ts). */
+export type Skill = { id: string; name: string; description: string; when?: string; category: string; icon: string; steps: string[]; builtin: boolean };
 /** A folder made inside Clem to organise a space's files; `parentId` nests it. */
 /** `rank`: where the person placed it among its neighbours by dragging its handle (none: the usual order). */
 export type SpaceFolder = { id: string; name: string; parentId: string | null; created: number; rank?: number };

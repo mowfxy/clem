@@ -1,3 +1,4 @@
+import { mergeWhen } from "./skill-when.ts";
 import { z } from "zod";
 const id = z
   .string()
@@ -75,7 +76,8 @@ function conflictId(item: SyncItem) {
 /** Three-way comparison includes deletions. Conflicts resolve per record so one never blocks the collection:
  * - both edited, timestamps on both (memory) → newest update wins, ties go to remote, after `resolve` (given the base,
  *   the newer and the older side) has had the chance to keep both (a memory topic keeps the notes each side added);
- * - both edited, no timestamps (notes, skills) → both are kept, the local copy under a derived id;
+ * - both edited, no timestamps (notes, skills) → both are kept, the local copy under a derived id, unless one side only
+ *   gained its "when to use" line (skill-when.ts);
  * - edited on one side, deleted on the other → a timestamped record (memory) stays forgotten; notes and skills keep the edit. */
 export function mergeSync(
   base: SyncItem[],
@@ -95,6 +97,7 @@ export function mergeSync(
     if (equal(r, b)) { if (l) result.push(l); continue; }
     if (l && r) {
       if (stamped(l) && stamped(r)) { const [newer, older] = at(l) > at(r) ? [l, r] : [r, l]; result.push(resolve?.(b, newer, older) ?? newer); }
+      else if (mergeWhen(b, l, r)) result.push(mergeWhen(b, l, r)!);
       else result.push(r, { ...l, id: conflictId(l) });
     } else {
       const edited = (l || r)!;
