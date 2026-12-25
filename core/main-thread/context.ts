@@ -165,7 +165,7 @@ export function turnText(content: string) {
         return `[You told them (${c.title || 'Clem'}):\n${lines.join('\n')}${c.lines.length > 14 ? '\n- …' : ''}]`;
       }
       if (c.type === 'reminder') return `[${c.rang ? 'Reminder you sent them' : c.id ? 'Reminder you set' : 'Deadline reminder you sent them'}: ${c.title || ''}${c.at || c.due ? ' · ' + (c.at || c.due) : ''}${c.space ? ' · ' + c.space : ''}]`;
-      if (c.type === 'email') return `[Email you drafted, shown with a Send button only they can press; you can't see whether they did. To ${[c.to].flat().join(', ')}. Subject: ${c.subject || ''}\n${c.body || ''}${Array.isArray(c.attachments) && c.attachments.length ? "\nAttachment references: " + JSON.stringify(c.attachments.slice(0, 10)) : ""}]`;
+      if (c.type === 'email') return `[Email you drafted, shown with a Send button only they can press; you can't see whether they did. To ${[c.to].flat().join(', ')}.${c.cc?.length ? ` Cc ${[c.cc].flat().join(', ')}.` : ''}${c.bcc?.length ? ` Bcc ${[c.bcc].flat().join(', ')}.` : ''} Subject: ${c.subject || ''}\n${c.body || ''}${Array.isArray(c.attachments) && c.attachments.length ? "\nAttachment references: " + JSON.stringify(c.attachments.slice(0, 10)) : ""}]`;
       if (c.type === 'watch') return `[You are watching for: ${c.text || ''}]`;
       return `[${c.type} card: ${c.title || ''}]`;
     } catch { return ''; }

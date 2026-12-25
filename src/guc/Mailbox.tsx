@@ -172,7 +172,7 @@ function Message({ row, onBack, onOpened, onConnect, onOpenFile, onToast }: { ro
     <header>
       <h2>{row.subject}</h2>
       <p><b>{nameOf(mail?.from || row.from)}</b><span>{/<([^>]+)>$/.exec(mail?.from || row.from)?.[1]}</span><time dateTime={row.received}>{longWhen(row.received)}</time></p>
-      {mail && <People label="To" people={mail.to} />}{mail && <People label="Cc" people={mail.cc} />}
+      {mail && <People label="To" people={mail.to} />}{mail && <People label="Cc" people={mail.cc} />}{mail?.bcc && <People label="Bcc" people={mail.bcc} />}
     </header>
     {mail && mail.files.length > 0 && <ul className="guc-message-files" aria-label="Attachments">{mail.files.map((f) => <li key={f.id}>
       <button type="button" onClick={() => onOpenFile(asFile(f))} title={f.name}><FileGlyph file={asFile(f)} size={24} /><span>{f.name}</span><small>{size(f.size)}</small></button>

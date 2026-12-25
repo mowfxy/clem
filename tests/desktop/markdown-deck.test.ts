@@ -2,6 +2,8 @@ import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { createRequire } from "node:module";
+import { strFromU8, unzipSync } from "fflate";
+import { drawnWith } from "./drawing-window.ts";
 
 // markdown-deck reads the deck themes from pptx-deck, which opens Chromium only when a deck is drawn: bundle with electron left out.
 let lib: { markdownDeck: (md: string, title?: string) => any; pickTheme: (text: string) => string; deckProblems: (spec: any) => string[] };
@@ -106,4 +108,17 @@ test("odd answers still make a valid deck: no headings, a long table, notes bloc
   assert.equal(long.slides.filter((s: any) => s.layout === "table").length, 3);
   assert.ok(long.slides.every((s: any) => !JSON.stringify(s).includes('"x":1')));
   assert.ok(!JSON.stringify(plain).includes("](http"));
+});
+
+test("BUG-286: the bullets in a deck's file are real bullet characters, with no replacement mark anywhere", async () => {
+  const { powerpointDeck, markdownDeck } = await drawnWith<{ powerpointDeck: (spec: any) => Promise<{ bytes: Uint8Array }>; markdownDeck: (md: string, title: string) => any }>(`export { powerpointDeck } from "./desktop/pptx-deck.ts"; export { markdownDeck } from "./desktop/markdown-deck.ts";`);
+  const spec = markdownDeck("# Lab safety\n\n## Before you start\n\n- Wear goggles – always\n- Tie back hair\n  - and loose sleeves\n- Know the exits\n\n## Afterwards\n\n- Wash your hands\n- Log the readings\n- Switch off the bench", "Lab safety");
+  const bullets = new Set<string>();
+  for (const archetype of ["lecture", "kids"]) {
+    const files = unzipSync((await powerpointDeck({ ...spec, design: { archetype }, archetype })).bytes);
+    for (const [name, data] of Object.entries(files)) if (/\.(xml|rels)$/.test(name)) assert.ok(!strFromU8(data).includes("\ufffd"), name);
+    for (const [name, data] of Object.entries(files)) if (/slides\/slide\d+\.xml$/.test(name)) for (const [, code] of strFromU8(data).matchAll(/<a:buChar char="([^"]*)"/g)) bullets.add(code.replace(/^&#x([0-9A-F]+);$/i, (_, hex) => String.fromCodePoint(parseInt(hex, 16))));
+  }
+  assert.ok(bullets.size > 0, "the deck has bullets");
+  for (const b of bullets) assert.match(b, /^[●■–]$/);
 });

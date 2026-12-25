@@ -3,7 +3,7 @@
 // same guide, the same actions, the same prompt from the workspace, the same answers. Only where things come from
 // differs: the workspace (the window's state, or the worker's copy), the model, and the engine's tools (`run`). No
 // node or electron imports, so the window can run it.
-import { runKinetraTurn } from "./kinetra-turn.ts";
+import { allowActions, runKinetraTurn } from "./kinetra-turn.ts";
 import { APPROVE_ACTION, NOT_ON_TELEGRAM, briefText, ownGuide, ownMessages, recentMessages, telegramAllows, telegramGuide, telegramPrompt, type ThreadSpace } from "../core/telegram/thread.ts";
 import { gucAction } from "../core/guc/ai-tools.ts";
 import { commitPlanBlock, findSpace, mainThreadOf, putMessage, type Ws } from "../core/workspace/apply.ts";
@@ -12,6 +12,8 @@ import { applyEdit, isEditAction } from "../core/workspace-edit.ts";
 import type { NowCard } from "../core/main-thread/context.ts";
 import type { EditOutcome, Message, Space } from "../core/types.ts";
 import type { HeldAsk } from "./engine/thread-tools.ts";
+import type { MemoryKit } from "./memory-tools.ts";
+import { MEMORY_SEARCH } from "../core/memory-switches.ts";
 import { onceEach, sameText } from "../core/main-thread/once.ts";
 
 /** The workspace as the turn reads and changes it (the window's State, or the worker's copy). */
@@ -28,6 +30,8 @@ export type ThreadDeps<W extends ThreadState = ThreadState> = {
   asks?: HeldAsk;
   /** What Clem learned about the person (desktop/memory.ts, the app's main thread's recall for this message). */
   learned?(text: string): Promise<string>;
+  /** The AI's own memory actions (desktop/memory-tools.ts), while one of their switches is on. */
+  memory?(): Promise<MemoryKit | null | undefined>;
   /** GUC's part of the Now card (today's classes, deadlines, unread). */
   guc?(): Promise<Pick<NowCard, "schedule" | "deadlines" | "unread"> | null>;
   /** Shown on Clem's messages ("vps" on the worker, the model's id in the window). */
@@ -71,19 +75,20 @@ export async function telegramTurn<W extends ThreadState>(d: ThreadDeps<W>, raw:
   const asked: Message = { id: uid(), role: "user", content: text, at: now, via: "telegram" };
   // The person's message is saved while what the prompt needs is read: none of it depends on the others.
   const saving = d.ws.change((s) => putMessage(s, main.id, asked));
-  const say = async (content: string, edits?: Record<string, EditOutcome>) => {
-    await d.ws.change((s) => putMessage(s, main.id, { id: uid(), role: "assistant", content, at: Math.max(clock(), now + 1), ...(d.model ? { model: d.model } : {}), ...(edits && Object.keys(edits).length ? { edits } : {}) }));
-  };
+  const withAnswer = (s: W, content: string, edits?: Record<string, EditOutcome>) =>
+    putMessage(s, main.id, { id: uid(), role: "assistant", content, at: Math.max(clock(), now + 1), ...(d.model ? { model: d.model } : {}), ...(edits && Object.keys(edits).length ? { edits } : {}) });
   // Everything goes to the model, a study question too: it declines those under the guide (nothing here can make a
   // file), and it reads whether this message answers the server change Clem asked about.
-  const [, waiting, guc, learned, earlier] = await Promise.all([saving,
+  const [, waiting, guc, learned, earlier, memory] = await Promise.all([saving,
     (d.asks?.pending().catch((e: Error) => { d.log?.("[telegram] " + e.message); return null; }) ?? null),
-    d.guc?.().catch(() => null) ?? null, d.learned?.(text).catch(() => "") ?? "", recalled(history, text).catch(() => [])]);
+    d.guc?.().catch(() => null) ?? null, d.learned?.(text).catch(() => "") ?? "", recalled(history, text).catch(() => []), d.memory?.().catch(() => null) ?? null]);
   const s = (await d.ws.state())!;
   const spaces = s.spaces.map(({ id, name, kind, description, examDate }): ThreadSpace => ({ id, name, kind, description, examDate }));
   const prompt = telegramPrompt({ spaces, plans: (s.plans || []) as SpacePlan[], memory: s.memory, learned, history, guc, now, text, waiting: waiting?.question, recalled: earlier });
-  const system = telegramGuide();
-  let question: string | undefined, approved = false;
+  const system = telegramGuide() + (memory?.guide ? "\n\n" + memory.guide : "");
+  if (memory) allowActions(memory.actions);
+  let question: string | undefined, approved = false, opened = false;
+  const before = [...history].reverse().find((m) => m.role === "assistant" && !m.digest)?.content.slice(-600);
   // One runner for the whole turn, its retry included: what attempt 1 already did (a reminder set, a file sent, an undo)
   // is not done again by attempt 2, nor by the model asking twice (core/main-thread/once.ts).
   const tool = onceEach(async (t: Record<string, any>): Promise<unknown> => {
@@ -94,6 +99,13 @@ export async function telegramTurn<W extends ThreadState>(d: ThreadDeps<W>, raw:
       approved = true;
       return d.asks.approve(waiting.at);
     }
+    if (memory?.actions.includes(action)) {
+      const turn = { text, id: asked.id, ...(before ? { before } : {}), opened };
+      // What a search finds can hold others' words too (an answer of Clem's about a file).
+      if (action === MEMORY_SEARCH) opened = true;
+      return memory.run(t, turn);
+    }
+    opened = true;
     if (!telegramAllows(action)) return NOT_ON_TELEGRAM;
     if (action === "ws.subjects" || action === "ws.subject") return wsTool(d, t);
     // Files, folders, subjects and plan tasks (core/workspace-edit.ts), on this side's workspace: the PC's window, or
@@ -123,13 +135,16 @@ export async function telegramTurn<W extends ThreadState>(d: ThreadDeps<W>, raw:
       if (clock() > deadline) break;
     }
   }
-  if (answer === undefined) { await say(THREAD_FAILED); return { text: THREAD_FAILED }; }
+  if (answer === undefined) { await d.ws.change((w) => withAnswer(w, THREAD_FAILED)); return { text: THREAD_FAILED }; }
   // Answered with anything but a yes: the question lapses (a new one asked in this turn stays).
   if (waiting && !approved) await d.asks!.drop(waiting.at).catch(() => {});
   if (question) answer = [answer.trim(), question].filter(Boolean).join("\n\n");
-  // Plans the answer wrote are saved now (the person asked in words), and marked on the message as the window marks them.
-  const edits: Record<string, EditOutcome> = {}, notes: string[] = [];
+  // Plans the answer wrote are saved now (the person asked in words), and marked on the message as the window marks them:
+  // one change with the answer itself, so Telegram waits for one save.
+  let notes: string[] = [];
   await d.ws.change((w) => {
+    const edits: Record<string, EditOutcome> = {};
+    notes = [];
     let next = w;
     for (const { key, block } of planBlocksIn(answer!)) {
       if (!block) continue;
@@ -137,9 +152,8 @@ export async function telegramTurn<W extends ThreadState>(d: ThreadDeps<W>, raw:
       if (r.result.ok) { next = r.state; edits[key] = { status: "applied", ...(r.result.changeId ? { changeId: r.result.changeId } : {}), ...(r.result.note ? { error: r.result.note } : {}) }; }
       else { edits[key] = { status: "failed", error: r.result.error }; notes.push(r.result.error); }
     }
-    return next;
+    return withAnswer(next, answer!, edits);
   });
-  await say(answer, edits);
   return { text: [withoutPlanBlocks(answer), ...notes].filter(Boolean).join("\n\n") || "Done." };
 }
 
@@ -165,12 +179,17 @@ async function wsTool<W extends ThreadState>(d: ThreadDeps<W>, tool: Record<stri
 
 /** A briefing from Clem's background engine (core/telegram/thread.ts ownGuide): what it noticed or what is due, for the
  *  AI to tell the person in its own words, and act on, or to say nothing about. `key` keeps one briefing from being
- *  told twice. */
-export type OwnBrief = { key: string; brief: string };
+ *  told twice. `until`: when whoever asked stops waiting; nothing is written after it (desktop/window-speak.ts). */
+export type OwnBrief = { key: string; brief: string; until?: number };
 /** Clem speaking by itself (docs/MAIN-THREAD.md "Proactivity"): the briefing goes to the main thread's AI with its
  *  tools, never to the person as a template. Each message it writes is put in the main thread (on this side's workspace,
  *  as a Telegram answer is) and returned, so the organizer can notify each one. None when it judged nothing worth
  *  saying. Throws when the AI couldn't answer: the organizer keeps the briefing for later. */
+/** What a briefing (by its key) already said in the main thread. */
+export function ownSaid(state: unknown, key: string): { id: string; text: string }[] {
+  const main = state ? mainThreadOf(state as ThreadState) : undefined;
+  return (main?.messages || []).filter((m) => m.own === key).map((m) => ({ id: m.id, text: m.content }));
+}
 export async function ownTurn<W extends ThreadState>(d: ThreadDeps<W>, own: OwnBrief): Promise<{ messages: { id: string; text: string }[] }> {
   // One briefing at a time per key: a second ask while the first is still being written says nothing (it would be
   // written and sent twice, seconds apart, before either was in the main thread).
@@ -187,9 +206,13 @@ async function ownTurnOnce<W extends ThreadState>(d: ThreadDeps<W>, own: OwnBrie
   if (!s) throw Error("The workspace isn't here yet.");
   const main = mainThreadOf(s);
   if (!main) throw Error("Clem isn’t ready yet.");
-  // Told once: a briefing already answered (a retry after a crash) says nothing again.
-  if (main.messages.some((m) => m.own === own.key)) return { messages: [] };
-  const now = clock();
+  // Told once: a briefing already answered (a retry after a crash) is not written again; what it said is notified, once
+  // per message (the organizer's push keys), in case the crash came before that.
+  const before = ownSaid(s, own.key);
+  if (before.length) return { messages: before };
+  const now = clock(), late = () => own.until !== undefined && clock() > own.until;
+  // Whoever asked has stopped waiting and will ask again (or has said it another way): nothing is said twice.
+  if (late()) throw Error(TOO_LATE);
   const [guc, learned] = await Promise.all([d.guc?.().catch(() => null) ?? null, d.learned?.(own.brief.slice(0, 1000)).catch(() => "") ?? ""]);
   const spaces = s.spaces.map(({ id, name, kind, description, examDate }): ThreadSpace => ({ id, name, kind, description, examDate }));
   const prompt = telegramPrompt({ spaces, plans: (s.plans || []) as SpacePlan[], memory: s.memory, learned, history: main.messages, guc, now, text: "" })
@@ -208,7 +231,7 @@ async function ownTurnOnce<W extends ThreadState>(d: ThreadDeps<W>, own: OwnBrie
     if (r && typeof r === "object" && r.asked) return { error: "Server changes are only made when the person asks." };
     return r;
   });
-  const deadline = clock() + (d.deadline ?? 9 * 60_000);
+  const deadline = Math.min(clock() + (d.deadline ?? 9 * 60_000), own.until ?? Infinity);
   const answer = await runKinetraTurn<unknown>(prompt, "", (input) => d.complete({ system: ownGuide(), user: input }), tool, () => clock() > deadline, { limit: TURN_LIMIT });
   // Never the same news twice: in a sweep's news, a message Clem already posted by itself in the last day (or twice in
   // this answer) is left out, a once-per-key on its words. Only news: a reminder or a routine the person asked for is
@@ -216,6 +239,9 @@ async function ownTurnOnce<W extends ThreadState>(d: ThreadDeps<W>, own: OwnBrie
   const told = new Set(newsKey(own.key) ? main.messages.filter((m) => m.role === "assistant" && m.own && (m.at ?? 0) > now - REPEAT_MS).map((m) => sameText(m.content)) : []);
   const texts = ownMessages(withoutPlanBlocks(answer)).filter((t) => { const k = sameText(t); if (!k || told.has(k)) return false; told.add(k); return true; });
   const out = texts.map((text, i) => ({ id: "own-" + uid(), text, at: Math.max(clock(), now + 1) + i }));
-  if (out.length) await d.ws.change((w) => out.reduce((acc, m) => putMessage(acc, main.id, { id: m.id, role: "assistant", content: m.text, at: m.at, own: own.key, ...(d.model ? { model: d.model } : {}) }), w));
+  let missed = false;
+  if (out.length) await d.ws.change((w) => (missed = late()) ? w : out.reduce((acc, m) => putMessage(acc, main.id, { id: m.id, role: "assistant", content: m.text, at: m.at, own: own.key, ...(d.model ? { model: d.model } : {}) }), w));
+  if (missed) throw Error(TOO_LATE);
   return { messages: out.map(({ id, text }) => ({ id, text })) };
 }
+const TOO_LATE = "The AI took too long to say it.";

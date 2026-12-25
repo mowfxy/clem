@@ -1,6 +1,7 @@
 // The GUC hub (#/app/guc/<tab>/<id>/<sub>): the day, the schedule, announcements, every subject, grades, the transcript
 // and mail, from the engine's database. Every tab draws its cached copy on the first frame and refreshes behind it (src/guc/useGuc.ts).
 import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNow } from "../useNow";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { coursePath, findCourse, dueGroup, hubPath, routeCourse, relativeDue, weekGrid, weekLabel, weekStart, addDays, type HubAnnouncement, type HubCourse, type HubDeadline, type HubGrade, type HubTerm, type HubMaterial, type HubMaterials, type HubOverview, type HubRoute, type HubSchedule, type HubTab, type Page } from "../../core/guc/hub";
 import type { GucProgress } from "../../core/guc/types";
@@ -47,7 +48,6 @@ const authFailed = (m?: string) => !!m && /password|connect guc first|sign in ag
 const ago = (t?: number) => { if (!t) return "Not synced yet"; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "Synced just now" : m < 60 ? `Synced ${m} min ago` : m < 1440 ? `Synced ${Math.round(m / 60)} h ago` : "Synced " + new Date(t).toLocaleDateString([], { month: "short", day: "numeric" }); };
 const asFile = (m: { id: string; name: string; type: string; firstSeen?: number }): StoredFile => ({ id: "guc_" + m.id, name: m.name, type: m.type, size: 0, created: m.firstSeen || Date.now(), spaceId: null, remote: true });
 
-export function useNow(every = 60_000) { const [now, setNow] = useState(Date.now()); useEffect(() => { const t = setInterval(() => setNow(Date.now()), every); return () => clearInterval(t); }, [every]); return now; }
 export function scrollerOf(node: Element | null): HTMLElement | null {
   for (let el = node?.parentElement; el; el = el.parentElement) if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) return el;
   return (document.scrollingElement as HTMLElement | null) ?? null;

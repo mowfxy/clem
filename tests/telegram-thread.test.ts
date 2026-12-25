@@ -172,6 +172,17 @@ test("a question about the course or their marks is answered, reading the marks 
   assert.deepEqual(asks, ["guc.grades"], "speaking by itself, Clem reads no file");
 });
 
+test("Telegram waits for one save after the answer, with the plan it wrote and the answer in it", async () => {
+  let state: any = startState(), saves = 0, answered = false, after = 0;
+  const deps = { ws: { state: () => state, change: (fn: any) => { state = fn(state); saves++; if (answered) after++; } }, clock: () => T0, run: async () => ({}), complete: async () => { answered = true; return "All set.\n\n```plan\n" + JSON.stringify({ action: "create", space: "Math", title: "Math study plan", tasks: [{ id: "a", title: "Study: limits", due: "2026-11-17" }] }) + "\n```"; } } as any;
+  assert.equal((await telegramTurn(deps, "thanks")).text, "All set.");
+  assert.deepEqual([saves, after], [2, 1], "their message, then the answer");
+  const said = mainOf(state).messages.at(-1);
+  assert.match(said.content, /^All set\./);
+  assert.deepEqual(Object.values(said.edits).map((e: any) => e.status), ["applied"]);
+  assert.equal(state.plans.length, 1);
+});
+
 test("the decline is the model's: the guide gives it the words, and no rule answers before it", async () => {
   const src = await readFile("desktop/telegram-thread.ts", "utf8") + await readFile("core/telegram/thread.ts", "utf8");
   assert.doesNotMatch(src, /telegramDeclines|declineReply/, "no pre-model decline");
@@ -336,4 +347,22 @@ test("the window's answer to a briefing Clem speaks by itself (own-<uuid>) passe
   for (const id of ["m123", "t9", "own-" + crypto.randomUUID()]) assert.doesNotThrow(() => requestSchema.parse({ action: "tgAnswered", id, text: "x" }), id);
   assert.throws(() => requestSchema.parse({ action: "tgAnswered", id: "../x", text: "x" }));
   for (const r of [{ action: "tgMemory", text: "hi" }, { action: "tgAskPending" }, { action: "tgAskApprove", at: 5 }, { action: "tgAskDrop", at: 5 }]) assert.doesNotThrow(() => requestSchema.parse(r), r.action);
+});
+
+test("BUG-427: a retry gets only what is left of the reply's time, not a new limit of its own", async () => {
+  // The first try fails after eight of the nine minutes; the retry then asks for one tool after another, a minute each.
+  let state: any = startState(), at = T0, calls = 0;
+  const MIN = 60_000;
+  const deps = { ws: { state: () => state, change: (fn: any) => { state = fn(state); } }, run: async () => ({ ok: true }), clock: () => at, deadline: 9 * MIN,
+    complete: async () => { calls++; if (calls === 1) { at += 8 * MIN; throw Error("network"); } at += MIN; return req({ action: "guc.schedule", range: "today", n: calls }); } };
+  await telegramTurn(deps, "what's on?");
+  assert.ok(calls >= 2, "there was a minute left, so it was tried again");
+  assert.ok(at - T0 <= 11 * MIN, `the whole reply ended by its own limit, after ${(at - T0) / MIN} minutes`);
+
+  // Nothing left: no second try at all, and the person is told once.
+  state = startState(); at = T0; calls = 0;
+  const spent = { ...deps, complete: async () => { calls++; at += 9.5 * MIN; throw Error("network"); } };
+  assert.equal((await telegramTurn(spent, "and now?")).text, THREAD_FAILED);
+  assert.equal(calls, 1);
+  assert.deepEqual(mainOf(state).messages.slice(2).map((m: any) => m.content), ["and now?", THREAD_FAILED]);
 });

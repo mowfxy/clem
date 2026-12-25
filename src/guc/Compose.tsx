@@ -3,8 +3,9 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MailAttachments, MailFiles } from "./MailAttachments";
 import { Icon } from "../Icons";
-import { addRecipient, closeDraft, discardDraft, hasText, sendDraft, setDraft, useDraft } from "./draft";
-import { ToField } from "./ToField";
+import { MAX_PEOPLE } from "../../core/guc/mail-files";
+import { addRecipient, closeDraft, everyone, discardDraft, hasText, sendDraft, setDraft, useDraft } from "./draft";
+import { PeopleFields } from "./ToField";
 import "./guc.css";
 import "./hub.css";
 
@@ -15,8 +16,8 @@ export function Compose({ onToast }: { onToast: (message: string) => void }) {
   // The message grows with what is in it, up to what the window has room for (the rest scrolls).
   useLayoutEffect(() => { const el = body.current; if (!el) return; el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; }, [d.body, d.open]);
   if (!d.open) return null;
-  const finding = d.to.some((r) => !r.email && !r.missing), missing = d.to.find((r) => r.missing);
-  const ready = d.to.length > 0 && !finding && !missing && !!d.body.trim() && !d.sending && !adding;
+  const all = everyone(d), finding = all.some((r) => !r.email && !r.missing), missing = all.find((r) => r.missing), many = all.length > MAX_PEOPLE;
+  const ready = all.length > 0 && !many && !finding && !missing && !!d.body.trim() && !d.sending && !adding;
   const selection = { files: d.attachments, loading: adding, change: (attachments: typeof d.attachments) => setDraft({ attachments, error: "" }) };
   const close = closeDraft, keeps = "Close and keep the draft";
   return createPortal(<section className="gm" role="dialog" aria-label="New email" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } }}>
@@ -24,12 +25,12 @@ export function Compose({ onToast }: { onToast: (message: string) => void }) {
       <button type="button" className="gm-icon" aria-label={keeps} title={keeps} onClick={close}><Icon name="close" size={15} /></button>
     </header>
     <fieldset className="gm-fields" disabled={d.sending}>
-      <ToField to={d.to} onAdd={addRecipient} onChange={(to) => setDraft({ to, error: "" })} />
+      <PeopleFields people={d} onAdd={addRecipient} onChange={(field, list) => setDraft({ [field]: list, error: "" })} />
       <label className="gm-row"><span>Subject</span><input value={d.subject} maxLength={255} onChange={(e) => setDraft({ subject: e.target.value })} /></label>
       <textarea ref={body} className="gm-body" aria-label="Message" placeholder="Write your email" value={d.body} maxLength={20000} onChange={e => setDraft({ body: e.target.value })} />
       <MailFiles {...selection} />
     </fieldset>
-    {(d.error || missing) && <p className="gm-error" role="alert">{d.error || `GUC lists no address for ${missing!.name}. Remove them, or type their address.`}</p>}
+    {(d.error || missing || many) && <p className="gm-error" role="alert">{d.error || (many ? `An email can go to ${MAX_PEOPLE} people at most.` : "") || `GUC lists no address for ${missing!.name}. Remove them, or type their address.`}</p>}
     <footer className="gm-foot">
       <button type="button" className="gm-btn strong" disabled={!ready} onClick={() => void sendDraft(onToast)}><Icon name="send" size={15} />{d.sending ? "Sending…" : "Send"}</button>
       <MailAttachments key={d.id} {...selection} disabled={d.sending} setLoading={setAdding} onError={error => setDraft({ error })} />

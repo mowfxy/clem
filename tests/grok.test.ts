@@ -1,15 +1,17 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtempSync} from 'node:fs';
+import {appendFileSync,mkdirSync,mkdtempSync,writeFileSync} from 'node:fs';
+import {EventEmitter} from 'node:events';
+import {PassThrough} from 'node:stream';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {GrokProvider,parseModels,parseGrokReply,parseGrokEfforts,parseBilling,grokModelName,grokModels} from '../desktop/grok.ts';
+import {GROK_IDLE_LIMIT,GROK_REQUEST_LIMIT,GrokProvider,parseModels,parseGrokReply,parseGrokEfforts,parseBilling,grokModelName,grokModels} from '../desktop/grok.ts';
 
 // Runs the fake grok (tests/fixtures/fake-grok.mjs) through node instead of a real grok.exe.
 class FakeGrok extends GrokProvider {
   mode:string;
-  constructor(mode:string){super(mkdtempSync(join(tmpdir(),'grok-')));this.mode=mode;}
+  constructor(mode:string,home?:string){super(mkdtempSync(join(tmpdir(),'grok-')),undefined,home);this.mode=mode;}
   async start(args:string[]){return spawn(process.execPath,[join(import.meta.dirname,'fixtures','fake-grok.mjs'),...args],{env:{...process.env,XAI_API_KEY:'',FAKE_GROK:this.mode},stdio:'pipe'}) as any;}
 }
 const run=async(p:GrokProvider,prompt:string,model='grok:grok-4.6')=>{const events:any[]=[];await p.run('r1',prompt,model,e=>events.push(e));return events;};
@@ -238,4 +240,37 @@ test('Grok’s documented partial framing streams its text, and a tool request s
   // A subagent's text is never the reply.
   const inner:string[]=[];liveText(t=>inner.push(t))({...grokFraming[2],parent_tool_use_id:'call_9'});
   assert.deepEqual(inner,[]);
+});
+
+/** A Grok whose process is only an object here, with its own log file: what it prints and logs, and when, is the test's to say. */
+class QuietGrok extends FakeGrok{
+  child=Object.assign(new EventEmitter(),{pid:4242,stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),killed:false,kill(){this.killed=true;return true;}});
+  log:string;
+  constructor(){const home=mkdtempSync(join(tmpdir(),'grok-home-'));super('ok',home);mkdirSync(join(home,'logs'));this.log=join(home,'logs','unified.jsonl');writeFileSync(this.log,'');}
+  async start(args:string[]){return args.includes('--prompt-file')?this.child as any:super.start(args);}
+  write(msg:string,pid=4242){appendFileSync(this.log,JSON.stringify({pid,msg,ctx:{}})+'\n');}
+}
+/** Real time (the log is read every three seconds), while the limits' own clock only moves when the test ticks it. */
+const real=(ms:number)=>new Promise<void>(done=>{const from=performance.now();const t=setInterval(()=>{if(performance.now()-from>=ms){clearInterval(t);done();}},20);});
+
+test('a Grok silent on stdout past the idle limit is left alone while its log shows a model request, and ended when it shows none',async t=>{
+  const grok=new QuietGrok();
+  await grok.status();
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
+  let ended:Error|undefined;
+  const events:any[]=[];
+  const running=grok.run('r','write a long document','grok:grok-4.6',e=>events.push(e)).catch(e=>{ended=e;});
+  while(!events.some(e=>e.type==='stage'))await real(20);
+  await real(200);
+  grok.write('shell.turn.inference_start');await real(3500);
+  // Three idle limits with nothing on stdout, a request in flight all along.
+  for(let i=0;i<3;i++){t.mock.timers.tick(GROK_IDLE_LIMIT+1);await real(20);}
+  assert.equal(ended,undefined);assert.equal(grok.child.killed,false);
+  assert.ok(events.some(e=>e.type==='status'&&/still working/.test(e.text)),'the wait is said on screen');
+  // Another Grok's log lines say nothing about this one; the request ends and then nothing at all: the limit holds.
+  grok.write('shell.turn.inference_done');await real(3500);
+  grok.write('shell.turn.inference_start',99);await real(3500);
+  t.mock.timers.tick(GROK_IDLE_LIMIT+1);await running;
+  assert.match(ended!.message,/took too long to respond/);assert.equal(grok.child.killed,true);
+  assert.ok(GROK_REQUEST_LIMIT>=10*60_000,'a request may take longer than ten minutes');
 });

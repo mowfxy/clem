@@ -14,6 +14,12 @@ export function d1() {
   for (const u of ["u1", "u2", "u3", "owner-1", "owner-2", "fixture-owner"]) db.prepare("INSERT INTO telegram_access(user_id,requested_at,approved_at) VALUES(?,1,1)").run(u);
   return {
     db,
+    /** As D1's: all of it or none of it. */
+    async batch(statements: { run(): Promise<unknown> }[]) {
+      db.exec("BEGIN");
+      try { const done = []; for (const s of statements) done.push(await s.run()); db.exec("COMMIT"); return done; }
+      catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
     prepare(sql: string) {
       let args: any[] = [];
       const st = {

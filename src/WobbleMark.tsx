@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { loadingArrow, penWidth, thinkingLine } from "../core/wobble";
 
 /** Clem's working marks (core/wobble.ts), drawn on twos: twelve drawings a second, from one shared clock so every
@@ -33,7 +33,7 @@ function watch() {
   new MutationObserver(sync).observe(document.documentElement, { attributes: true, attributeFilter: ["data-quiet"] });
 }
 
-export function WobbleMark({ size, kind = "thinking", label }: { size: number; kind?: "thinking" | "loading"; label: string }) {
+export const WobbleMark = memo(function WobbleMark({ size, kind = "thinking", label }: { size: number; kind?: "thinking" | "loading"; label: string }) {
   const ref = useRef<SVGPathElement>(null);
   useEffect(() => {
     const line = kind === "loading" ? loadingArrow : thinkingLine;
@@ -52,4 +52,4 @@ export function WobbleMark({ size, kind = "thinking", label }: { size: number; k
       <path ref={ref} fill="none" stroke="currentColor" strokeWidth={penWidth(size)} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
-}
+});

@@ -42,3 +42,27 @@ test("the link notices when the SSH connection closes", () => {
   client.emit("close");
   assert.equal(link.closed, true);
 });
+
+test("a command that ends without reading its input gives its exit code, not a failure", async () => {
+  const { LocalLink } = await import("../desktop/engine/vps/local-link.ts");
+  const crashes: unknown[] = [];
+  const onCrash = (e: unknown) => crashes.push(e);
+  process.on("uncaughtException", onCrash);
+  try {
+    // Far more than a pipe holds, so the write is still going when the command ends.
+    const r = await new LocalLink().exec("echo said; exit 3", { stdin: new Uint8Array(20_000_000) });
+    assert.deepEqual({ code: r.code, stdout: r.stdout.trim() }, { code: 3, stdout: "said" });
+    await new Promise((done) => setTimeout(done, 50));
+  } finally { process.off("uncaughtException", onCrash); }
+  assert.deepEqual(crashes, []);
+});
+
+test("a command on a connection that just died fails at once in plain words, and the link is not used again", async () => {
+  class Dead extends DeadClient { exec() { this.calls++; throw new Error("Not connected"); } }
+  const client = new Dead(), link = make(client);
+  const slow = new Promise<never>((_, no) => setTimeout(() => no(Error("still waiting after a second")), 1000).unref());
+  await assert.rejects(Promise.race([link.exec("uptime"), slow]), /^Error: The connection to your VPS dropped\.$/);
+  assert.equal(link.closed, true);
+  await assert.rejects(Promise.race([link.exec("uptime"), slow]), /The connection to your VPS dropped\./);
+  assert.equal(client.calls, 1, "the dead connection is left alone");
+});

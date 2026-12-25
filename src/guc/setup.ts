@@ -230,11 +230,11 @@ Fields: "saveText": the user's own words about what to save (Clem reads them, e.
    * read that is slow or fails sends nothing rather than holding the message.
    */
   const standings = new Map<string, { at: number; note: Promise<string> }>();
-  async function standing(spaceId: string | null, wait = 2500) {
+  async function standing(spaceId: string | null, wait = 2500, fresh = 60_000) {
     const space = spaceId && deps.spaces().find((s) => s.id === spaceId && s.kind === "subject");
     if (!space) return "";
     const was = standings.get(space.id);
-    let note = was && Date.now() - was.at < 60_000 ? was.note : undefined;
+    let note = was && Date.now() - was.at < fresh ? was.note : undefined;
     if (!note) {
       note = (async () => {
         const v = await subjectView(space.id);
@@ -246,7 +246,10 @@ Fields: "saveText": the user's own words about what to save (Clem reads them, e.
         ]);
         return standingNote({ code, deadlines: Array.isArray(deadlines) ? deadlines : [], planner: typeof planner === "string" ? planner : "" });
       })().catch(() => "");
-      standings.set(space.id, { at: Date.now(), note });
+      // One still good for a message sent meanwhile stays until the new one is in.
+      const now = { at: Date.now(), note };
+      if (was && fresh < 60_000 && now.at - was.at < 60_000) void note.then(() => { if (standings.get(space.id) === was) standings.set(space.id, now); });
+      else standings.set(space.id, now);
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     return Promise.race([note, new Promise<string>((done) => { timer = setTimeout(() => done(""), wait); })]).finally(() => clearTimeout(timer));

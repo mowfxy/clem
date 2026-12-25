@@ -21,6 +21,7 @@ import type { TelegramTurn } from "../host.ts";
 import type { Complete } from "./headless.ts";
 import { Chat, ChatLost } from "./chat.ts";
 import type { WorkerState } from "./state.ts";
+import type { WorkerMemory } from "../../memory-tools.ts";
 import type { WorkerWorkspace, WsState } from "./workspace.ts";
 
 /** Where a workspace file's bytes are on the VPS (the desktop says so in its push). */
@@ -41,7 +42,9 @@ export type AgentDeps = {
   /** The worker's standing state (a question waiting for its answer). */
   state?: WorkerState;
   /** What Clem learned about the person, as the PC's main thread recalls it (sent by the PC, sealed: MAIN_MEMORY). */
-  learned?: () => Promise<string | undefined>;
+  learned?: (text?: string, workspace?: () => Promise<WsState | null>) => Promise<string | undefined>;
+  /** The memory the PC sent for the memory features that are on (sealed: MEMORY_NOTES). */
+  memory?: WorkerMemory;
   /** What waits for the PC past the storage limit. */
   waiting?: () => Promise<{ item: string; name: string; bytes: number }[]>;
   /** vps.cleanup here: the VPS's copies of CMS files cleared (desktop/engine/vps/cms-cache.ts). */
@@ -54,6 +57,10 @@ export type AgentDeps = {
   deadline?: number;
 };
 
+/** A scheduled task being run: which time it was due (`run`), how often it was tried, and not again before `next`. */
+type TaskRun = { run: number; tries: number; next: number };
+/** A failed scheduled task is tried again after these waits; then it waits for its next time, with the error shown. */
+const TASK_AGAIN = [5, 15, 30].map((m) => m * 60_000), TASK_LEASE = 15 * 60_000;
 /** One Telegram turn's kept conversation (WorkerAgent.step). */
 type TurnChat = { chat?: Chat; opening?: string; reported: number; prefix: string; window: string; print: string; sent: number; turns: number; system: string; choice: string };
 /** A kept conversation goes on for this many Telegram messages, this many characters, or this long idle at most. */
@@ -180,7 +187,8 @@ export class WorkerAgent {
       },
       ...(this.d.state ? { asks: heldAsk({ get: async () => this.d.state!.get<VpsAsk>("vps-ask"), set: async (a) => { if (a) await this.d.state!.set("vps-ask", a); else await this.d.state!.delete("vps-ask"); } },
         async (ask) => this.d.vpsPerform ? this.d.vpsPerform(ask) : { error: "The VPS tools aren't available here." }, this.clock) } : {}),
-      learned: async () => (await this.d.learned?.().catch(() => undefined)) || "",
+      learned: async (text) => (await this.d.learned?.(text, () => this.d.ws.state()).catch(() => undefined)) || "",
+      memory: async () => (await this.d.memory?.kit(() => this.d.ws.state())) ?? null,
       guc: async () => await engine.now().catch(() => null) as Awaited<ReturnType<NonNullable<ThreadDeps["guc"]>>>,
       model: "vps", clock: this.clock, deadline: this.d.deadline, log: (m) => this.log(m),
     };
@@ -251,6 +259,11 @@ export class WorkerAgent {
   }
   /** Clem speaking by itself on the VPS: the organizer's briefing, told by the server's AI (desktop/telegram-thread.ts). */
   speak(own: OwnBrief) { return ownTurn(this.deps(), own); }
+  /** The messages a briefing already has in the main thread (EngineHost.spoken). */
+  async spoken(key: string) {
+    const s = await this.d.ws.state(), all = ((s && mainThreadOf(s)?.messages) || []) as { id: string; content: string; own?: string }[];
+    return all.filter((m) => m.own === key).map((m) => ({ id: m.id, text: m.content }));
+  }
   /** One Telegram message, or a tap on an older message's button, answered here as the window's main thread would. */
   async converse(turn: TelegramTurn): Promise<{ text: string }> {
     if ("text" in turn) {
@@ -285,22 +298,45 @@ export class WorkerAgent {
   }
 
   // ---------- Routines ----------
+  private taskRuns = new Map<string, TaskRun>();
+  private async taskRun(id: string) { return this.d.state ? this.d.state.get<TaskRun>("task-run:" + id) : this.taskRuns.get(id); }
+  private async setTaskRun(id: string, run?: TaskRun) {
+    if (this.d.state) await (run ? this.d.state.set("task-run:" + id, run) : this.d.state.delete("task-run:" + id));
+    else if (run) this.taskRuns.set(id, run); else this.taskRuns.delete(id);
+  }
   /** The person's routines (State.automations) that are due, run as the window runs them: the prompt answered
-   *  without tools, posted in the main thread (or a new chat in its subject). One at a time. */
+   *  without tools, posted in the main thread (or a new chat in its subject). One at a time. A run counts once its
+   *  answer is posted: one that failed is tried again after TASK_AGAIN, one cut off by a restart after TASK_LEASE. */
   async routines() {
     const s = await this.d.ws.state();
-    const task = s?.automations.find((a) => a.enabled && a.nextRun && a.nextRun <= this.clock());
-    if (!s || !task) return false;
-    await this.d.ws.change((w) => ({ ...w, automations: w.automations.map((a) => (a.id === task.id ? { ...a, nextRun: nextAutomationCairo(a.schedule, a.nextRun, this.clock()), lastRun: this.clock(), lastError: undefined } : a)) }));
+    if (!s) return false;
+    let task: WsState["automations"][number] | undefined, tries = 0;
+    for (const a of s.automations) {
+      if (!a.enabled || !a.nextRun || a.nextRun > this.clock()) continue;
+      const was = await this.taskRun(a.id);
+      if (was?.run === a.nextRun && was.next > this.clock()) continue;
+      task = a; tries = was?.run === a.nextRun ? was.tries : 0;
+      break;
+    }
+    if (!task) return false;
+    const due = task.nextRun!, id = task.id;
+    await this.setTaskRun(id, { run: due, tries: tries + 1, next: this.clock() + TASK_LEASE });
+    // Moved to its next time together with its answer; a time the person changed meanwhile stays theirs.
+    const done = (w: WsState, error?: string): WsState => ({ ...w, automations: w.automations.map((a) => (a.id === id ? { ...a, ...(a.nextRun === due ? { nextRun: nextAutomationCairo(a.schedule, a.nextRun, this.clock()) } : {}), lastRun: this.clock(), lastError: error } : a)) });
     try {
       const space = s.spaces.find((x) => x.id === task.spaceId);
       const result = await this.d.complete({ system: "Complete this user-scheduled task. Do not claim external actions you cannot perform. User memory: " + (space ? space.memory : s.memory), user: task.prompt });
       const main = !task.spaceId ? mainThreadOf(s) : undefined;
-      const id = () => crypto.randomUUID();
-      if (main) await this.d.ws.change((w) => putMessage(w, main.id, { id: id(), role: "assistant", content: `**${task.name}**\n\n${result}`, at: this.clock(), model: "vps" }));
-      else { const chatId = id(); await this.d.ws.change((w) => putMessage(putMessage(w, chatId, { id: id(), role: "user", content: task.prompt, at: this.clock() }, { id: chatId, title: task.name, spaceId: task.spaceId }), chatId, { id: id(), role: "assistant", content: result, at: this.clock() })); }
+      const { name, prompt, spaceId } = task, fresh = () => crypto.randomUUID();
+      if (main) await this.d.ws.change((w) => done(putMessage(w, main.id, { id: fresh(), role: "assistant", content: `**${name}**\n\n${result}`, at: this.clock(), model: "vps" })));
+      else { const chatId = fresh(); await this.d.ws.change((w) => done(putMessage(putMessage(w, chatId, { id: fresh(), role: "user", content: prompt, at: this.clock() }, { id: chatId, title: name, spaceId }), chatId, { id: fresh(), role: "assistant", content: result, at: this.clock() }))); }
+      await this.setTaskRun(id);
     } catch (e) {
-      await this.d.ws.change((w) => ({ ...w, automations: w.automations.map((a) => (a.id === task.id ? { ...a, lastError: (e as Error).message.slice(0, 200) } : a)) }));
+      const error = (e as Error).message.slice(0, 200), again = TASK_AGAIN[tries];
+      if (again) {
+        await this.setTaskRun(id, { run: due, tries: tries + 1, next: this.clock() + again });
+        await this.d.ws.change((w) => ({ ...w, automations: w.automations.map((a) => (a.id === id ? { ...a, lastError: error } : a)) }));
+      } else { await this.d.ws.change((w) => done(w, error)); await this.setTaskRun(id); }
     }
     return true;
   }

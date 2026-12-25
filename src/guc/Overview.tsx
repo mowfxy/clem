@@ -6,7 +6,8 @@ import { sameCode } from "../../core/guc/codes";
 import type { GucSlot } from "../../core/guc/types";
 import { Icon } from "../Icons";
 import { gucPrefetch, useGuc } from "./useGuc";
-import { Problem, Skeleton, useNow } from "./GucHub";
+import { Problem, Skeleton } from "./GucHub";
+import { useNow } from "../useNow";
 
 type Go = (path: string) => void;
 /** Today's schedule from the copy the Schedule page uses. */

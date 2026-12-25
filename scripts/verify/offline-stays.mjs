@@ -47,6 +47,27 @@ try {
 
   const cold = await open(true);
   await cold.getByText("Can’t reach Clem.").waitFor({ timeout: 30000 });
+  // BUG-337: hovered, pressed or not, "Try again" keeps its words readable on its own fill.
+  const again = cold.getByRole("button", { name: "Try again" });
+  const contrast = () => again.evaluate((el) => {
+    const c = document.createElement("canvas"); c.width = c.height = 1;
+    const ctx = c.getContext("2d", { willReadFrequently: true }), chain = [];
+    for (let e = el; e; e = e.parentElement) chain.unshift(getComputedStyle(e).backgroundColor);
+    // The button's own fill is a gradient: the words are measured against each of its colors.
+    const fills = getComputedStyle(el).backgroundImage.match(/rgba?\([^)]*\)/g) || [null];
+    const drawn = (...colors) => { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 1, 1); for (const c of colors) if (c) { ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); } return ctx.getImageData(0, 0, 1, 1).data; };
+    const light = (p) => { const [r, g, b] = [...p].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    return Math.min(...fills.map((fill) => {
+      const [a, b] = [light(drawn(...chain, fill)), light(drawn(...chain, fill, getComputedStyle(el).color))].sort((x, y) => y - x);
+      return (a + 0.05) / (b + 0.05);
+    }));
+  });
+  for (const colorScheme of ["light", "dark"]) {
+    await cold.emulateMedia({ colorScheme }); await cold.mouse.move(2, 2); await cold.waitForTimeout(500);
+    assert.ok(await contrast() >= 4.5, colorScheme + ", at rest: " + await contrast());
+    await again.hover(); await cold.waitForTimeout(500);
+    assert.ok(await contrast() >= 4.5, colorScheme + ", hovered: " + await contrast());
+  }
   await cold.close();
   console.log("Offline check passed: the open workspace stays, a cold offline start still asks.");
 } finally {

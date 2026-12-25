@@ -65,12 +65,15 @@ export class UsageGuard {
   private calls = new Map<UsageSource, Entry[]>();
   private spent = new Map<UsageSource, Spent[]>();
   private blocked = new Map<UsageSource, number>();
+  /** What calls still running are expected to use: without it, several started together all fit a budget only one of them does. */
+  private inFlight = new Map<UsageSource, Set<Spent>>();
   private limits: Record<UsageSource, UsageLimits>; private now: () => number; private log?: (m: string) => void;
   constructor(limits: Record<UsageSource, UsageLimits> = LIMITS, now: () => number = Date.now, log?: (m: string) => void) { this.limits = limits; this.now = now; this.log = log; }
 
   /** Before a call: throws UsageBlocked when it would go over a limit; otherwise counts it. `key` is the request's
-   *  fingerprint, for loops; leave it out for calls whose requests always differ. */
-  begin(source: UsageSource, key?: string) {
+   *  fingerprint, for loops; leave it out for calls whose requests always differ. `expected`: the tokens it is known to
+   *  need (its input), held against the hour's budget until the function returned here is called, whether it worked or not. */
+  begin(source: UsageSource, key?: string, expected = 0): () => void {
     const t = this.now(), lim = this.limits[source];
     const calls = (this.calls.get(source) || []).filter((c) => t - c.at < HOUR);
     const spent = (this.spent.get(source) || []).filter((s) => t - s.at < HOUR);
@@ -89,14 +92,24 @@ export class UsageGuard {
     const minute = calls.filter((c) => t - c.at < MINUTE);
     if (minute.length >= lim.perMinute) refuse("rate", minute[0].at + MINUTE);
     if (calls.length >= lim.perHour) refuse("rate", calls[0].at + HOUR);
+    // A call that never came back stops counting after the hour, like everything else here.
+    const running = new Set([...(this.inFlight.get(source) || [])].filter((r) => t - r.at < HOUR));
+    this.inFlight.set(source, running);
+    const reserved = [...running].reduce((n, r) => n + r.tokens, 0);
     let total = spent.reduce((n, s) => n + s.tokens, 0);
-    if (total >= lim.tokensPerHour) {
+    if (total + reserved >= lim.tokensPerHour) {
+      // Held back only by calls still running: they are done soon, and use less or more than expected.
+      if (total < lim.tokensPerHour) refuse("tokens", t + MINUTE);
       // Free once enough of the hour's oldest spending has aged out.
       let i = 0;
       while (i < spent.length && total >= lim.tokensPerHour) total -= spent[i++].tokens;
       refuse("tokens", spent[Math.max(0, i - 1)].at + HOUR);
     }
     calls.push({ at: t, ...(key ? { key } : {}) });
+    if (!(expected > 0)) return () => {};
+    const held = { at: t, tokens: expected };
+    running.add(held);
+    return () => { this.inFlight.get(source)?.delete(held); };
   }
   /** After a call: what it used (as the provider counted it, or `estimate`d). */
   spend(source: UsageSource, tokens: number) {
@@ -108,10 +121,12 @@ export class UsageGuard {
   /** Runs `call` under the guard: counted before, its tokens after (`count` reads them from the result, else estimated
    *  from `input` and the text it returned). */
   async run<T>(source: UsageSource, input: string, call: () => Promise<T>, { key, count }: { key?: string; count?: (result: T) => number | undefined } = {}): Promise<T> {
-    this.begin(source, key);
-    const result = await call();
-    this.spend(source, count?.(result) ?? estimate(input, typeof result === "string" ? result : ""));
-    return result;
+    const done = this.begin(source, key, estimate(input));
+    try {
+      const result = await call();
+      this.spend(source, count?.(result) ?? estimate(input, typeof result === "string" ? result : ""));
+      return result;
+    } finally { done(); }
   }
   /** Calls and tokens of the last hour per source, for the log and the tests. */
   snapshot() {

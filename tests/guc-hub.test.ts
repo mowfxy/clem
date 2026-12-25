@@ -1,3 +1,4 @@
+import { urls } from "../core/guc/parse.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
@@ -252,4 +253,34 @@ test("the overview's day: the class on now, the next one, then the next day with
 test("the transcript's average weighs grades by hours and leaves out rows without one", () => {
   assert.deepEqual(transcriptAverage([{ numeric: 1, hours: 2 }, { numeric: 2.5, hours: 4 }, { numeric: null, hours: 3 }, { numeric: 1, hours: null }]), { average: 2, hours: 6, courses: 2 });
   assert.equal(transcriptAverage([]), undefined);
+});
+
+test("opening a file never waits behind GUC being read in the background, and a hover and the click after it are one download", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "clem-guc-test-")), pdf = new TextEncoder().encode("%PDF-1.4 fake"), url = "https://cms.guc.edu.eg/Uploads/1201/64/lecture-3.pdf";
+  const guc = fakeGuc(site(), { files: { [url]: pdf } }), waiting: (() => void)[] = [];
+  let slow = false;
+  // Every CMS page hangs while `slow`: the sync and the background reads then hold their connections' places.
+  const engine = await Engine.open("hub-slow", host({ temp }), { http: async (r, c) => { if (slow && !r.binary && r.url.startsWith("https://cms.guc.edu.eg/")) await new Promise<void>((go) => waiting.push(go)); return guc.http(r, c); }, sleep: noWait, memory: true, jobs: false, clock: FIXED });
+  let sync: Promise<unknown> | undefined, reads: Promise<unknown>[] = [];
+  try {
+    await engine.connect("student.name", "secret");
+    // The AI reading pages for a chat, on the connection background reads share.
+    const e = engine as unknown as { withReader(run: (c: { page(url: string): Promise<unknown> }) => Promise<unknown>): Promise<unknown> };
+    await e.withReader((c) => c.page(urls.course(1201, 64))); // one connection, open before the three below ask at once
+    slow = true;
+    sync = engine.sync();
+    reads = [1201, 1202, 1203].map((id) => e.withReader((c) => c.page(urls.course(id, 64))));
+    for (let i = 0; i < 200 && waiting.length < 3; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(waiting.length, 3, "the sync and the background reads are waiting for GUC");
+    const hover = engine.file("900301"), click = engine.file("900301");
+    const opened = await Promise.race([Promise.all([hover, click]), new Promise<"still waiting">((r) => setTimeout(() => r("still waiting"), 3000))]);
+    assert.notEqual(opened, "still waiting");
+    assert.equal((opened as { path: string }[])[0].path, (opened as { path: string }[])[1].path);
+    assert.equal((await engine.file("900301")).size, pdf.length, "opened again, it is already here");
+    assert.equal(guc.log.filter((r) => r.url === url && r.method === "GET").length, 1);
+  } finally {
+    slow = false; for (const go of waiting.splice(0)) go();
+    await Promise.allSettled([sync, ...reads]);
+    await engine.close(); await rm(temp, { recursive: true, force: true });
+  }
 });

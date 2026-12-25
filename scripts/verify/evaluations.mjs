@@ -102,8 +102,15 @@ try {
     const one = page.locator(".ev-form .lib-btn");
     await one.click();
     await page.waitForFunction(() => document.querySelectorAll(".ev-state.is-done").length === 1);
-    await row.nth(1).click(); await one.click();
+    // The doctor, with an answer changed by hand, is open again while the last course goes: the transcript opening leaves
+    // that rating where it is.
+    const answers = () => page.locator(".ev-form input:checked").evaluateAll((l) => l.map((i) => i.closest("label").innerText).join());
+    await row.nth(2).click(); await page.locator(".ev-form fieldset").first().locator("label").nth(1).click();
+    const rating = await answers(), who = await row.nth(2).innerText();
+    await row.nth(1).click(); await one.click(); await row.nth(2).click();
     await page.getByText("Your transcript is open. 2 still to do.").waitFor({ timeout: 20000 });
+    await page.waitForTimeout(600);
+    check(!!rating && await page.locator(".ev-form").count() === 1 && await answers() === rating && await row.nth(2).getAttribute("aria-expanded") === "true" && await row.nth(2).innerText() === who, `${theme}: the staff rating being filled in stays open with its answers`);
     check((await states()).join() === "Done,Done,Ready,Ready", `${theme}: the doctor and the TA are still filled in`);
     await page.screenshot({ path: join(out, `staff-${theme}.png`), fullPage: true });
     // Light: GUC errs on the first ones, as it does with many at once; the page waits and sends them by itself.

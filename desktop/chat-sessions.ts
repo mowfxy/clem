@@ -149,6 +149,9 @@ export class ChatSessions {
     const found = this.kept.get(key);
     return !!found && found.provider === want.provider && found.history === want.history && this.now() - found.at < keepFor(found.provider) && (found.context ?? 0) <= limit;
   }
+  /** The session kept for a chat, or the latest one kept under a prefix, without taking it: what may be got ready for the next message. */
+  waiting(key: string): Readonly<KeptSession> | undefined { return this.kept.get(key); }
+  latest(prefix: string): Readonly<KeptSession> | undefined { return [...this.kept].filter(([key]) => key.startsWith(prefix)).map(([, s]) => s).sort((a, b) => b.at - a.at)[0]; }
   /** Keeps a finished answer's session for the chat's next message (ending the one it replaces, if different). */
   keep(key: string, session: Omit<KeptSession, "at">) {
     const before = this.kept.get(key);

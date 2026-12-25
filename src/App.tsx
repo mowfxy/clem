@@ -20,7 +20,9 @@ import {hasCapacity,isBelowSwitchThreshold} from '../core/account-usage';
 import {studyRequest,studyInstructions,STUDY_SET_GUIDE} from '../core/study-request';
 import {studyStanding} from '../core/study-standing';
 import {MemoryConversation} from "./MemoryConversation";
-import {LocalAutomations,nextAutomation,firstAutomationRun} from "./LocalAutomations";
+import { get, set } from "idb-keyval";
+import {claimTask,dropTask,holdTask,taskDone,recordFailure,type TaskRuns} from "./task-runs";
+import {LocalAutomations,firstAutomationRun} from "./LocalAutomations";
 import {SettingsPopup} from "./SettingsPopup";
 import {answerOf,answerRange,quoteText,selectionEnd} from "./chat/selection-quote";
 import {SettingsCard,SettingRow,Switch,Keys} from "./settings/SettingsParts";
@@ -36,7 +38,8 @@ import {HorizonField} from "./glass/HorizonField";
 import {StudyHome} from "./glass/StudyHome";
 import {ProfileAvatar} from "./ProfileAvatar";
 import "./settings.css";
-import {cachedFileText,localSourceContext} from "./source-context";
+import { nextAccountRead } from "./account-polling";
+import { readAhead, cachedFileText,localSourceContext} from "./source-context";
 import {contextBudget} from "../core/context-budget";
 import {replayTurns,notReadyNotice,wordless,worded,filesNote,CUT_OFF_NOTE,WORDLESS} from "../core/chat-turns";
 import {essentials,applyEssentials} from "./essential-state";
@@ -131,7 +134,9 @@ type Carry = { attachments: string[]; drive: DriveItem[] };
  *  handed to a subject's chat, the note of what came before. */
 /** `into`: a hand-off's new subject or project chat (core/main-thread/handoff.ts). The turn runs there in the background,
  *  on that chat's own model, while the person stays where they are; its result comes back to the main thread. */
-type Turn = { mentions?: string[]; carried?: string; /** The id the handed message gets, so its own answer is found (finishHandoff). */ userId?: string; into?: { id: string; spaceId: string | null; model: string; reasoning?: string } };
+type Turn = { mentions?: string[]; carried?: string; /** The id the handed message gets, so its own answer is found (finishHandoff). */ userId?: string; into?: { id: string; spaceId: string | null; model: string; reasoning?: string };
+  /** Sent before the AIs were listed and held until they were (holdForModels), once: `userId` is its message, already in the chat. */
+  waited?: boolean; pointers?: FilePointer[] };
 /** A hand-off running in its subject or project chat: where its result goes when it ends (the main thread). Telegram
  *  never hands off: it is the main thread for managing the day and term (src/telegram/thread.ts). */
 type Handoff = { /** The thread doing it. */ chat: string; /** The chat its answer goes back to. */ back: string; space: string | null; name: string; task: string; /** Sent up to the main thread (clem.toMain): answered back as plain words. */ up?: boolean };
@@ -139,6 +144,8 @@ type Handoff = { /** The thread doing it. */ chat: string; /** The chat its answ
 // byte-stable for the CLIs' prompt caches; Telegram's main thread builds its guide from the same parts.
 /** The longest a message typed in the main thread waits for GUC's Now card (src/App.tsx gucNowQuick). */
 const GUC_NOW_WAIT_MS = 1200;
+/** The longest a message sent while Clem opens waits for the AIs to be listed (holdForModels). */
+const MODELS_WAIT_MS = 90_000;
 /** A Now card read this recently is used at once (src/App.tsx gucNowQuick). */
 const GUC_NOW_FRESH_MS = 60_000;
 const CONTINUE_AFTER_LIMIT = "Continue the task from where you stopped when the usage limit was reached.";
@@ -148,6 +155,16 @@ const planOf = (model?: string) => model?.startsWith("claude:") ? "Claude" : mod
 const MAX_CHAT_SOURCES = 400;
 /** Linked Drive folders listed since Clem opened: the desktop app keeps their listing, so a message waits less for it. */
 const listedFolders = new Set<string>();
+/** Linked Drive folders being listed now: a message sent meanwhile takes that listing instead of asking for another. */
+const listing = new Map<string, ReturnType<typeof driveFolder>>();
+function linkedFolder(id: string) {
+  let work = listing.get(id);
+  if (!work) {
+    work = driveFolder(id).then((list) => { listedFolders.add(id); return list; }).finally(() => { if (listing.get(id) === work) listing.delete(id); });
+    listing.set(id, work);
+  }
+  return work;
+}
 /** The longest a change waits before the workspace is written (streamed answers change it on every token). */
 const SAVE_MS = 400;
 /** A save that failed is tried again after this, and said until one goes through. */
@@ -445,7 +462,7 @@ function Workspace({offline=false}:{offline?:boolean}) {
   const inMain=savedSelection?.kind==='main';
   useEffect(()=>{if(inMain)setLong(false);},[inMain]);
   const organizerModel=state.organizer?.model&&models.some(m=>m.id===state.organizer!.model&&m.connected)?state.organizer.model:undefined;
-  const model=inMain?organizerModel||defaultModel:savedSelection?.model ?? defaultModel;
+  const model=inMain?organizerModel||defaultModel:savedSelection?.model || defaultModel;
   // Typing a message gets the chosen AI ready (its program started, its next session opened), so the answer starts sooner.
   const warmedAt=useRef(0);
   const reasoning=inMain?(organizerModel?state.organizer?.reasoning??(models.find(m=>m.id===model)?.defaultReasoningEffort||""):defaultReasoning):savedSelection?.reasoning ?? (savedSelection?.model ? models.find(m=>m.id===model)?.defaultReasoningEffort || "" : defaultReasoning);
@@ -611,6 +628,8 @@ function Workspace({offline=false}:{offline?:boolean}) {
   };
   const stopAll = () => { for (const c of controllers.current.values()) c.abort(); for (const c of asides.current) c.abort(); };
   const [apiReady, setApiReady] = useState(false);
+  /** Settles when the AIs were first listed (or could not be) for the person signed in now. */
+  const firstModels = useRef<Promise<Model[] | undefined>>(Promise.resolve(undefined));
   const [settingsTab, setSettingsTab] = useState("General");
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Which project, subject or chat Settings → Linked folders acts on: always one the person chose.
@@ -666,6 +685,21 @@ function Workspace({offline=false}:{offline?:boolean}) {
     setDraft(value);
     requestAnimationFrame(() => { const el = composer.current; if (!el || el.value !== value) return; el.focus({ preventScroll: true }); el.setSelectionRange(caret, caret); });
   } });
+  /** Reads ahead what a message sent from here takes from GUC and Drive, each kept as long as `send` would keep it, and
+   *  (once it is being typed) the text of its files. */
+  const readAt = useRef(new Map<string, number>());
+  const readyToSend = (typing = false) => {
+    if (!desktop || !ready) return;
+    const due = (key: string, ms: number) => { const now = Date.now(); if (now - (readAt.current.get(key) ?? 0) < ms) return false; readAt.current.set(key, now); return true; };
+    if (!activeSpace) { if (gucConnected && due("now", 40_000)) void gucNowQuick().catch(() => {}); }
+    else {
+      if (gucConnected && activeSpace.kind === "subject" && due("standing:" + activeSpace.id, 40_000)) void gucSetup.standing(activeSpace.id, 0, 40_000).catch(() => {});
+      if (activeSpace.drive) for (const d of [activeSpace.drive, ...(activeSpace.drives || [])].slice(0, 6)) if (due("drive:" + d.folderId, 90_000)) void linkedFolder(d.folderId).catch(() => {});
+    }
+    if (!typing || !due("files:" + draftKey, 5000)) return;
+    const s = stateRef.current, wanted = new Set([...attachments, ...(activeSpace?.sources || []), ...s.files.filter((f) => activeSpace && f.spaceId === activeSpace.id).map((f) => f.id)]);
+    void readAhead(s.files.filter((f) => wanted.has(f.id) && !f.remote && !f.type.startsWith("image/")).slice(0, MAX_CHAT_SOURCES), ownerRef.current);
+  };
   /** Everything that follows the box's text, run by <DraftKeeper> whenever the text or the App changes. */
   const keepDraft = (draft: string) => {
     useEffect(() => {
@@ -678,6 +712,8 @@ function Workspace({offline=false}:{offline?:boolean}) {
       putBack.current = restored;
       if (restored !== draft) setDraft(restored);
     }, [draftKey, draft]);
+    // ... and what it will need from GUC, Drive and the files, so sending it waits for none of them.
+    useEffect(() => { if (draft.trim() && draft !== putBack.current) readyToSend(true); }, [draft]);
     // Typing a message gets the chosen AI ready.
     useEffect(()=>{
       if(!desktop||!draft.trim()||draft===putBack.current||Date.now()-warmedAt.current<60_000||!models.some(m=>m.id===model&&m.connected))return;
@@ -780,7 +816,8 @@ function Workspace({offline=false}:{offline?:boolean}) {
     setState(local);
     setReady(true);
     // The desktop opening screen lifts once models are in, or after a few seconds if a provider is slow to answer.
-    void Promise.race([refreshModels(),new Promise(resolve=>setTimeout(resolve,6000))]).finally(bootDone);
+    firstModels.current=refreshModels();
+    void Promise.race([firstModels.current,new Promise(resolve=>setTimeout(resolve,6000))]).finally(bootDone);
   }
   const essentialData=JSON.stringify(essentials(state));
   useEffect(()=>{
@@ -794,23 +831,32 @@ function Workspace({offline=false}:{offline?:boolean}) {
     }).catch(e=>{if(active)setToast("Saved locally. "+e.message);});},2000);
     return()=>{active=false;clearTimeout(timer);};
   },[essentialData,ready,session.user?.id]);
-  async function refreshModels() {
+  /** The newest list read: one answered out of order (a slow read from before a sign-in) never replaces it. */
+  const modelsAsked = useRef({ sent: 0, shown: 0 });
+  async function refreshModels(): Promise<Model[] | undefined> {
+    const turn = ++modelsAsked.current.sent;
     try {
       const r = await fetch("/api/models");
       if (!r.ok) throw Error();
       const list: Model[] = await r.json();
       const offered=(desktop ? list : (list.length ? list : modelPlaceholders)).filter(m=>m.id!=='google').map(m=>m.id==='anthropic'?{...m,name:'Claude',connected:false}:m);
-      setModels(offered);
+      if (turn < modelsAsked.current.shown) return modelsRef.current;
+      modelsAsked.current.shown = turn;
+      // Usually nothing changed: the same list keeps every message and button on screen from being drawn again.
+      setModels((was) => JSON.stringify(was) === JSON.stringify(offered) ? was : offered);
       // The AI chosen in setup answers first.
       const chosen=firstAi.current;
       // Only from what the pickers show: a model left out of them could never answer.
       setDefaultModel((m) => offered.some(x=>x.id===m&&x.connected)?m:(chosen&&(offered.find(x=>x.connected&&x.isDefault&&modelOf(chosen,x.id))||offered.find(x=>x.connected&&modelOf(chosen,x.id)))?.id)||offered.find(x=>x.connected&&x.isDefault)?.id||offered.find(x=>x.connected)?.id||"");
       setApiReady(true);
+      return offered;
     } catch {
-      setApiReady(false);
+      if (turn >= modelsAsked.current.shown) setApiReady(false);
     }
   }
-  useEffect(()=>{const sync=()=>{if(!document.hidden)void refreshModels();};window.addEventListener('focus',sync);const timer=setInterval(sync,60000);return()=>{window.removeEventListener('focus',sync);clearInterval(timer);};},[]);
+  useEffect(()=>{const sync=()=>{if(!document.hidden)void refreshModels();};window.addEventListener('focus',sync);return()=>window.removeEventListener('focus',sync);},[]);
+  const accountUse=useRef('false/false');
+  const accountPoll=useRef<(background?:boolean)=>Promise<void>>(async()=>{});
   useEffect(()=>{
     if(!desktop||!ready||!session.user)return;
     let live=true,inFlight=false;
@@ -827,7 +873,7 @@ function Workspace({offline=false}:{offline?:boolean}) {
           void refreshModels();
         }
         observedActiveAccount.current=result.active;
-        // Polled every ten seconds (what the app keeps it for): an unchanged snapshot keeps the workspace from re-rendering.
+        // An unchanged snapshot keeps the workspace from re-rendering.
         const {resets:_,...snapshot}=result,seen=JSON.stringify(snapshot);
         if(seen!==lastAccountSnapshot.current){lastAccountSnapshot.current=seen;setAccountData(result);}
         if(result.resets?.length)for(const event of result.resets){const windows=[...new Set(event.windows.map(w=>w.endsWith('weekly')?'weekly':'short-window'))];notify({kind:'reset',title:'Usage limits reset',detail:event.email||windows.join(' and ')});}
@@ -835,13 +881,10 @@ function Workspace({offline=false}:{offline?:boolean}) {
       finally{inFlight=false;}
     };
     void poll();
-    // Every ten seconds while visible and when the window comes back; every 30 seconds in the background (or the tray), so
-    // usage and resets stay current.
-    let hiddenTick=0;
-    const timer=setInterval(()=>{if(!document.hidden||++hiddenTick%3===0)void poll(true);},10_000);
+    accountPoll.current=poll;
     const focus=()=>void poll();
     window.addEventListener('focus',focus);
-    return()=>{live=false;clearInterval(timer);window.removeEventListener('focus',focus);};
+    return()=>{live=false;accountPoll.current=async()=>{};window.removeEventListener('focus',focus);};
   },[ready,session.user?.id]);
   useEffect(()=>{
     if(!desktop||!ready||!session.user)return;
@@ -1094,6 +1137,23 @@ function Workspace({offline=false}:{offline?:boolean}) {
   const conversationTarget=chatId||draftChatId.current;
   const running=conversationTarget in runs;
   const anyRunning=Object.keys(runs).length>0;
+  // The accounts' usage and the list of AIs: read again when something can have changed them (src/account-polling.ts).
+  const watchingModels=settingsOpen&&settingsTab==="Models",noAi=!models.some(m=>m.connected);
+  useEffect(()=>{
+    if(!desktop||!ready||!session.user)return;
+    let timer=0;
+    const wait=()=>{timer=window.setTimeout(()=>void accountPoll.current(true).finally(()=>{if(timer)wait();}),nextAccountRead(accountDataRef.current,{watched:watchingModels&&!document.hidden,answering:anyRunning}));};
+    // Opening Models, starting an answer and finishing one each read them at once.
+    const use=`${watchingModels}/${anyRunning}`;
+    if(accountUse.current!==use){accountUse.current=use;if(accountDataRef.current)void accountPoll.current(true);}
+    wait();
+    return()=>{clearTimeout(timer);timer=0;};
+  },[ready,session.user?.id,watchingModels,anyRunning,accountData]);
+  useEffect(()=>{
+    if(!watchingModels&&!noAi)return;
+    const timer=setInterval(()=>{if(!document.hidden)void refreshModels();},60_000);
+    return()=>clearInterval(timer);
+  },[watchingModels,noAi]);
   // An answer in the main thread that finishes while the person isn't looking at it (another view, another window, the
   // tray) is told as Clem's own messages are: a toast that opens it and the same words on Telegram (desktop/main.ts
   // awayReply decides with the window's focus). Telegram's own turns are answered there already; Clem's own posts go
@@ -1305,7 +1365,7 @@ function Workspace({offline=false}:{offline?:boolean}) {
   // it ends. A subject chat's clem.toMain is the same, into the main thread, answered back as plain words.
   /** Each hand-off running or waiting, by the id of the message it sends (one thread can get several, one after another). */
   const handoffRuns = useRef(new Map<string, Handoff>());
-  const handoffQueue = useRef<{ prompt: string; carry: Carry; turn: Turn }[]>([]);
+  const handoffQueue = useRef<{ prompt: string; chat?: string; carry: Carry; turn: Turn }[]>([]);
   const [handoffTick, setHandoffTick] = useState(0);
   const connectedModel = (m?: string) => !!m && modelsRef.current.some((x) => x.id === m && x.connected);
   /** Where a carried note says the message came from. */
@@ -1600,14 +1660,36 @@ function Workspace({offline=false}:{offline?:boolean}) {
   // What `send` reads of the chat on screen. A hand-off turn (`turn.into`) reads its own chat instead, so it runs in the
   // background while the person stays where they are.
   const onScreen = { activeChat, chatId, spaceId, viewSpace, model, reasoning, panelFile, panelEdit, pointers, temporaryNext, running, long };
+  /** Holds a message sent before its AI was listed, showing that Clem is at it, then sends it again as the same message.
+   *  Stopping it (or writing another) leaves it in the chat unanswered, as stopping an answer that wrote nothing does. */
+  async function holdForModels(id: string, message: { prompt: string; carry: Carry; turn: Turn }) {
+    const controller = begin(id), signal = controller.signal, mark = uid();
+    updateChat(id, (c) => ({ ...c, messages: [...c.messages, { id: mark, role: "assistant", content: "" }] }));
+    status(id)("Getting your AI ready…");
+    const usable = (list?: Model[]) => { const chosen = message.turn.into?.model || stateRef.current.chats.find((c) => c.id === id && c.kind !== "main")?.model; return !!list?.some((m) => m.connected && (!chosen || m.id === chosen)); };
+    await Promise.race([
+      firstModels.current.then(async (first) => { if (!usable(first) && !signal.aborted) await refreshModels(); }),
+      new Promise<void>((done) => { signal.addEventListener("abort", () => done(), { once: true }); setTimeout(done, MODELS_WAIT_MS); }),
+    ]);
+    updateChat(id, (c) => ({ ...c, messages: c.messages.filter((m) => m.id !== mark) }));
+    if (!signal.aborted) {
+      // Its place in the box is long cleared; it goes to the chat it was written in, wherever the person is by now.
+      const { into } = message.turn, chat = stateRef.current.chats.find((c) => c.id === id);
+      if (chat?.messages.some((m) => m.id === message.turn.userId)) handoffQueue.current.push({ ...message, ...(into ? {} : { chat: id }) });
+      setHandoffTick((n) => n + 1);
+    }
+    end(id, controller);
+  }
   async function send(e?: FormEvent, override?: string, carry?: Carry, turn?: Turn) {
     e?.preventDefault();
     const into = turn?.into, here = onScreen;
-    const activeChat = into ? stateRef.current.chats.find((c) => c.id === into.id) : here.activeChat;
+    const found = into ? stateRef.current.chats.find((c) => c.id === into.id) : here.activeChat;
+    // A message that waited for the AIs is already in the chat: it takes its own place, so it is never there twice.
+    const activeChat = found && turn?.waited ? { ...found, messages: found.messages.filter((m) => m.id !== turn.userId) } : found;
     if (into && !activeChat) return;
     const chatId = into ? into.id : here.chatId, spaceId = into ? into.spaceId : here.spaceId;
     const viewSpace = into ? stateRef.current.spaces.find((s) => s.id === into.spaceId) : here.viewSpace;
-    const model = into ? into.model : here.model, reasoning = into ? into.reasoning || "" : here.reasoning;
+    const model = into ? into.model || defaultModel : here.model, reasoning = into ? into.reasoning || "" : here.reasoning;
     const panelFile = into ? null : here.panelFile, panelEdit = into ? false : here.panelEdit, pointers = into ? [] : here.pointers;
     const temporaryNext = into ? false : here.temporaryNext, running = into ? into.id in runs : here.running, long = into ? false : here.long;
     // A command typed mid-message is read as if it came first (see core/commands.ts).
@@ -1653,7 +1735,7 @@ function Workspace({offline=false}:{offline?:boolean}) {
     const messageId = uid();
     // The file open beside the chat can be changed in place: the AI decides when a message asks for that (clem.editOpen).
     const editable = !!panelFile && panelEdit && canEditInPanel(panelFile) && !isVisual && !long ? panelFile : null;
-    const pointed = carry ? [] : pointers;
+    const pointed = turn?.pointers ?? (carry ? [] : pointers);
     const pointerNote = pointed.length ? "\n\nThe user is pointing at these exact parts:\n" + pointed.map((p) => `- ${p.file === REPLY_SOURCE ? "From your earlier answer" : "In " + p.file}${p.page ? ", page " + p.page : ""}: ${p.text ? "“" + p.text + "”" : ""}${p.image ? (p.text ? " " : "") + "(an area of the page, attached as an image)" : ""}`).join("\n") : "";
     const user = {
       id: turn?.userId || uid(),
@@ -1699,7 +1781,8 @@ function Workspace({offline=false}:{offline?:boolean}) {
     const next = {
       ...chat,
       // The main thread's model is Clem's organizer, kept in settings, not on the chat.
-      ...(chat.kind === "main" ? {} : { model, reasoning }),
+      // With no AI known yet it is left open: an empty choice kept the chat without one after an AI was connected.
+      ...(chat.kind === "main" || !model ? {} : { model, reasoning }),
       messages: [...chat.messages, user],
       updated: Date.now(),
     };
@@ -1718,13 +1801,19 @@ function Workspace({offline=false}:{offline?:boolean}) {
       // The message has gone, so the box it was typed in keeps no draft of it. A message sent for the person (a retry, a
       // queued prompt) leaves what they are writing alone; a resent or continued one leaves the box's files too.
       if (override === undefined) { setDraft(""); drafts.current.delete(draftKey); }
-      if (!carry || turn) { setAttachments([]); setDriveRefs([]); setAttach(false); setPointers([]); }
-      if (override === undefined || turn) setMentions([]);
+      if ((!carry || turn) && !turn?.waited) { setAttachments([]); setDriveRefs([]); setAttach(false); setPointers([]); }
+      if (override === undefined || turn && !turn.waited) setMentions([]);
     }
     if (!into) setPanelEdit(true);
     // A subject's setup thread reads its own answers (core/guc/setup-flow.ts) until setup is done; then the AI answers.
     if (next.setup && !isVisual && desktop && await gucSetup.reply(next, prompt)) return;
     const modelReady=models.some((m) => m.id === model && m.connected);
+    // The AIs are listed a few seconds after Clem opens, and one slow to start can miss the first list. The message is in
+    // the chat; it waits for a fresh list and is then answered, once, instead of being refused with an AI connected.
+    if (desktop && !modelReady && !turn?.waited) {
+      void holdForModels(id, { prompt: typed, carry: { attachments: user.attachments, drive: pickedDrive }, turn: { ...turn, mentions: mentionIds, userId: user.id, waited: true, ...(pointed.length ? { pointers: pointed } : {}) } });
+      return "waiting" as const;
+    }
     // The model's AI program gets ready (connection opened, sign-in checked) while the files below are read.
     if (desktop && modelReady) void desktop.invoke({ action: "prepare", model }).catch(() => {});
     // Every visual is drawn by the connected model; it stays in the chat until the person saves it.
@@ -1854,23 +1943,25 @@ function Workspace({offline=false}:{offline?:boolean}) {
       // Where the student stands in the subject's course now (coming exams, the grade plan): the tutor aims from it.
       const gucStandingSoon = desktop && gucConnected && activeSpace?.kind === "subject" && !isVisual ? gucSetup.standing(activeSpace.id).catch(() => "") : Promise.resolve("");
       const gucNowSoon = desktop && gucConnected && chat.kind === "main" && !isVisual ? gucNowQuick() : Promise.resolve(null);
-      const listingSoon = new Map(desktop && cowork && !chatting && activeSpace?.drive ? [activeSpace.drive, ...(activeSpace.drives || [])].slice(0, 6).map((d) => [d.folderId, driveFolder(d.folderId).then((list) => { listedFolders.add(d.folderId); return list; })] as const) : []);
+      const listingSoon = new Map(desktop && cowork && !chatting && activeSpace?.drive ? [activeSpace.drive, ...(activeSpace.drives || [])].slice(0, 6).map((d) => [d.folderId, linkedFolder(d.folderId)] as const) : []);
       // A listing that fails is handled where it is awaited; one never awaited (a study request returns early) is not an error.
       listingSoon.forEach((p) => void p.catch(() => {}));
       if (!chatting) status(id)(desktop && !isVisual ? "Looking at your files…" : "Reading your files…");
       // Every readable file's full text also goes to the desktop app, which lets the model read what the excerpts left out.
       const library: { name: string; text: string }[] = [];
-      // The pictures and the text of the files are read side by side: neither needs the other.
+      // The pictures and the text of the files are read side by side: neither needs the other. In cowork the PDFs are only
+      // listed, which changes neither (no PDF goes whole, and only attached pictures are read), so they go beside them too.
       // PDFs are read the way each AI reads a PDF itself (chatPdfs): Claude takes the files, Grok opens their pages, ChatGPT sees them.
-      const pdfs = isVisual || chatting ? NO_PDF_VIEW() : await chatPdfs(scoped, prompt, model, controller.signal, [...user.attachments, ...(user.drive || []).map((r) => "drive_" + r.id), ...(user.context || [])], undefined, { listOnly: cowork });
-      const whole = pdfs.whole;
-      const [images, fileText] = await Promise.all([
+      const pdfsSoon = isVisual || chatting ? Promise.resolve(NO_PDF_VIEW()) : chatPdfs(scoped, prompt, model, controller.signal, [...user.attachments, ...(user.drive || []).map((r) => "drive_" + r.id), ...(user.context || [])], undefined, { listOnly: cowork });
+      const first = cowork ? NO_PDF_VIEW() : await pdfsSoon, whole = first.whole;
+      const [images, fileText, pdfs] = await Promise.all([
         // Cowork: only the pictures the person attached to this message; any page or file picture is a look away.
         desktop && !isVisual && !chatting ? conversationPictures(cowork
-          ? { files: stateRef.current.files, attached: user.attachments.filter((a) => stateRef.current.files.find((f) => f.id === a)?.type.startsWith("image/")), earlier: [], prompt, limit: 16 - pointerImages.length, skip: pdfs.handled, signal: controller.signal }
-          : { files: stateRef.current.files, attached: user.attachments, open: user.context?.[0], earlier: earlierFiles, prompt, limit: 16 - pointerImages.length, skip: pdfs.handled, signal: controller.signal }).catch((e) => { if (controller.signal.aborted) throw e; return []; }) : Promise.resolve([] as Awaited<ReturnType<typeof conversationPictures>>),
+          ? { files: stateRef.current.files, attached: user.attachments.filter((a) => stateRef.current.files.find((f) => f.id === a)?.type.startsWith("image/")), earlier: [], prompt, limit: 16 - pointerImages.length, skip: first.handled, signal: controller.signal }
+          : { files: stateRef.current.files, attached: user.attachments, open: user.context?.[0], earlier: earlierFiles, prompt, limit: 16 - pointerImages.length, skip: first.handled, signal: controller.signal }).catch((e) => { if (controller.signal.aborted) throw e; return []; }) : Promise.resolve([] as Awaited<ReturnType<typeof conversationPictures>>),
         // Flashcards and quizzes on a subject draw on all of its files, not only the ones the message names.
         chatting ? Promise.resolve("") : chatSources(scoped,prompt,controller.signal,model,library,undefined,whole,studyKind?Infinity:undefined,cowork),
+        pdfsSoon,
       ]);
       images.unshift(...pointerImages);
       // ChatGPT sees the chat's PDFs as page pictures (pdfView); conversationPictures left those PDFs out.
@@ -1918,7 +2009,7 @@ function Workspace({offline=false}:{offline?:boolean}) {
             // Cowork only lists the folder (kept by the desktop app, so usually at once), with no search of Drive's text;
             // a listing slow to come is not waited for, and the AI searches Drive itself if the request needs it.
             const found = cowork
-              ? await Promise.race([listingSoon.get(drive.folderId) ?? driveFolder(drive.folderId).then((list) => { listedFolders.add(drive.folderId); return list; }), new Promise<null>((done) => setTimeout(() => done(null), listedFolders.has(drive.folderId) ? 800 : 2500))])
+              ? await Promise.race([listingSoon.get(drive.folderId) ?? linkedFolder(drive.folderId), new Promise<null>((done) => setTimeout(() => done(null), listedFolders.has(drive.folderId) ? 800 : 2500))])
               : await driveFolder(drive.folderId, prompt);
             if (!found) return `This ${kind} is linked to the Google Drive folder "${drive.folderName}"; its file list is still loading. When the request needs its files, find them with {"kinetra":{"action":"find","query":"…"}} and attach them.`;
             const files = found.items.filter((i) => !i.folder);
@@ -2697,27 +2788,42 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
     if(!desktop||!ready||!apiReady)return;
     const tick=async()=>{
       if(automationBusy.current)return;
-      const task=stateRef.current.automations.find(a=>a.enabled&&a.nextRun&&a.nextRun<=Date.now());
-      if(!task)return;
+      if(!stateRef.current.automations.some(a=>a.enabled&&a.nextRun&&a.nextRun<=Date.now()))return;
+      automationBusy.current=true;
+      const owner=ownerRef.current,controller=new AbortController(),key='clem-task-runs:'+owner;automationAbort.current=controller;
+      let hold=0;
+      try{
       // While the VPS worker runs Clem's jobs it runs routines too (desktop/engine/vps/agent.ts): never both.
       if(await desktop!.invoke({action:'vpsRunsJobs'}).catch(()=>false))return;
-      automationBusy.current=true;
-      const owner=ownerRef.current,controller=new AbortController();automationAbort.current=controller;
-      patch(s=>({...s,automations:s.automations.map(a=>a.id===task.id?{...a,nextRun:nextAutomation(a.schedule,a.nextRun),lastRun:Date.now(),lastError:undefined}:a)}));
-      const claimed=stateRef.current;
+      const claim=claimTask(stateRef.current.automations,await get<TaskRuns>(key)??{});
+      if(!claim||owner!==ownerRef.current)return;
+      const {task,run}=claim,runs=async(change:(all:TaskRuns)=>TaskRuns)=>set(key,change(await get<TaskRuns>(key)??{}));
+      // Claimed on disk before it starts, and held while it answers, so nothing runs it twice; it counts as done only
+      // together with its posted answer (src/task-runs.ts).
+      await set(key,claim.runs);
+      hold=window.setInterval(()=>void runs(all=>holdTask(all,task.id)),5*60_000);
       try{
-        const persistence=saveQueue.current.then(()=>saveState(claimed,owner));saveQueue.current=persistence.catch(()=>{});await persistence;
-        controller.signal.throwIfAborted();if(owner!==ownerRef.current)return;
+        controller.signal.throwIfAborted();
         const chosen=models.find(m=>m.id===task.model&&m.connected);
         if(!chosen)throw Error('Selected model is not connected. Reconnect it before the next run.');
         const context=stateRef.current,space=context.spaces.find(s=>s.id===task.spaceId);
         const result=await desktopChat([{role:'system',content:'Complete this user-scheduled task. Do not claim external actions you cannot perform. User memory: '+(space?space.memory:context.memory)},{role:'user',content:task.prompt}],space?`${space.kind}:${space.id}`:`chat:${task.id}`,controller.signal,()=>{},{model:chosen.id});
+        if(owner!==ownerRef.current)return;
+        // Run elsewhere meanwhile (the VPS took over): its answer is the one that stays.
+        const current=stateRef.current.automations.find(a=>a.id===task.id);
+        if(current&&current.lastRun!==task.lastRun){await runs(all=>dropTask(all,task.id));return;}
         // A routine of a subject or project gets a chat there; one outside them posts its result in the main thread.
         const main=!task.spaceId?mainThreadOf(stateRef.current.chats):undefined;
-        if(owner===ownerRef.current&&main)updateChat(main.id,c=>({...c,updated:Date.now(),messages:[...c.messages,{id:uid(),role:'assistant',content:`**${task.name}**\n\n${result}`,at:Date.now(),model:chosen.id}]}));
-        else if(owner===ownerRef.current)patch(s=>({...s,chats:[{id:uid(),title:task.name,spaceId:task.spaceId,updated:Date.now(),messages:[{id:uid(),role:'user',content:task.prompt},{id:uid(),role:'assistant',content:result}]},...s.chats]}));
-      }catch(e){if(owner===ownerRef.current)patch(s=>({...s,automations:s.automations.map(a=>a.id===task.id?{...a,lastError:cleanError(e)}:a)}));}
-      finally{automationBusy.current=false;}
+        if(main)patch(s=>taskDone({...s,chats:s.chats.map(c=>c.id===main.id?{...c,updated:Date.now(),messages:[...c.messages,{id:uid(),role:'assistant' as const,content:`**${task.name}**\n\n${result}`,at:Date.now(),model:chosen.id}]}:c)},task.id,run));
+        else patch(s=>taskDone({...s,chats:[{id:uid(),title:task.name,spaceId:task.spaceId,updated:Date.now(),messages:[{id:uid(),role:'user',content:task.prompt},{id:uid(),role:'assistant',content:result}]},...s.chats]},task.id,run));
+        const posted=stateRef.current,persistence=saveQueue.current.then(()=>saveState(posted,owner));saveQueue.current=persistence.catch(()=>{});await persistence.catch(()=>{});
+        await runs(all=>dropTask(all,task.id));
+      }catch(e){
+        // Stopped by signing out or closing: the claim stays, and it is tried again once that runs out.
+        if(owner!==ownerRef.current||controller.signal.aborted)return;
+        await recordFailure<State>({read:async()=>await get<TaskRuns>(key)??{},write:all=>set(key,all),patch:change=>{if(owner===ownerRef.current)patch(change);}},task.id,run,cleanError(e));
+      }
+      }finally{clearInterval(hold);automationBusy.current=false;}
     };
     const timer=setInterval(()=>void tick(),15000);void tick();return()=>clearInterval(timer);
   },[ready,models,apiReady]);
@@ -3188,7 +3294,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   function modelOfChat(chat:Chat):{model:string;reasoning:string}{
     const effortOf=(id:string)=>models.find(m=>m.id===id)?.defaultReasoningEffort||"";
     if(chat.kind==='main'){const id=organizerModel||defaultModel;return {model:id,reasoning:organizerModel?state.organizer?.reasoning??effortOf(id):defaultReasoning};}
-    const id=chat.model??defaultModel;
+    const id=chat.model||defaultModel;
     return {model:id,reasoning:chat.reasoning??(chat.model?effortOf(id):defaultReasoning)};
   }
   /** Continues a task a usage limit stopped, in its own chat; `auto` when the reset time came rather than the person asking. */
@@ -3338,6 +3444,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   const hubRoute=parseHubRoute(route);
   const gucOverviewNow=useGuc<HubOverview>(desktop&&ready?{action:'gucOverview'}:null).data;
   const gucConnected=!!gucOverviewNow?.connected;
+  useEffect(() => { if (route === "/app") readyToSend(); }, [route, activeSpace?.id, chatId, gucConnected, ready]);
   // A new GUC term folds last term's standing in memory into a few lines (desktop/main.ts checkSemester): checked when
   // GUC connects and after each sync.
   useEffect(()=>{if(!desktop||!gucConnected)return;void desktop.invoke({action:'memorySemester'}).catch(()=>{});},[gucConnected,gucOverviewNow?.lastSync]);
@@ -3885,7 +3992,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
                     </>) : settingsTab === "Security" ? (
                       <SettingsCard><SecuritySettings/></SettingsCard>
                     ) : settingsTab === "Models" ? (
-                      <ModelsSettings key={accountRevision} locked={anyRunning} liveData={accountData} models={models} onConnect={()=>setModal("connect-model")} onRefresh={refreshModels}/>
+                      <ModelsSettings key={accountRevision} locked={anyRunning} liveData={accountData} models={models} onConnect={()=>setModal("connect-model")} onRefresh={async()=>{await refreshModels();}}/>
                     ) : settingsTab === "Connectors" ? (
                       <><SettingsCard>
                         <SettingRow lead={<span className="connector-tile"><DriveLogo size={22}/></span>} title="Google Drive" description="Only what you choose. Read live, never copied."><button className="secondary" onClick={()=>setModal("drive-access")}>Manage</button></SettingRow>

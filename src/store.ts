@@ -151,12 +151,15 @@ export async function saveState(state: State, ns = namespace) {
     await local("state", "PUT", JSON.stringify(state));
   } else await set(stateKey(ns), state);
 }
+/** Where a PDF's number of pages is kept (src/desktop/page-images.ts). */
+export const pageCountKey = (id: string, owner = namespace) => `clem-pages:${owner}:${id}`;
 export async function storeBlob(id: string, file: Blob, owner = namespace) {
   if (owner !== namespace) throw Error("Account changed. Try again.");
   if (desktop) await local("files/" + id, "PUT", file, owner);
   else await set(blobKey(id), file);
   // The file's text changed: drop its cached extracted text.
   await del(`clem-source:${owner}:${id}`);
+  await del(pageCountKey(id, owner));
 }
 export async function getBlob(id: string) {
   // GUC CMS files ("guc_<material>") are fetched by the engine for viewing; Google Drive files shown in chat are
@@ -202,6 +205,7 @@ export async function deleteBlob(id: string, owner = namespace) {
   await del(blobKey(id, owner));
   await del("clem-document-" + id);
   await del(`clem-source:${owner}:${id}`);
+  await del(pageCountKey(id, owner));
 }
 /** How many earlier versions of a file are kept for Undo. */
 export const VERSIONS_KEPT = 20;

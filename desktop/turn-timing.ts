@@ -3,6 +3,8 @@
  *  them, its file tools included (desktop/tool-status.ts StepCounter). `continued`: the answer went on the chat's kept
  *  CLI session (desktop/chat-sessions.ts), so the conversation so far was not sent again. */
 export type TurnStats = { steps: number; calls: number; broken: number; cliSteps?: number; cliCalls?: number; continued?: boolean; compacted?: boolean; tokens?: TokenTally;
+  /** Times a finished answer was sent back to be put right, by which check. What followed the first one took `totalMs` less `stages.sentBack`. */
+  sentBack?: { review?: number; unfinished?: number };
   /** Before the AI was asked: the window's own wait, Clem's preparation, and the thinking level chosen. */
   windowMs?: number; prepMs?: number; filesMs?: number; effort?: string;
   /** Milliseconds from the message's arrival to the end of each step of Clem's preparation (prepTimer): which one took the prep time. */

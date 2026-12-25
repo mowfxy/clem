@@ -1,7 +1,8 @@
 // Stands in for Google's Antigravity agent (antigravity-acp) in tests, matching its wire format: ACP over stdin and
 // stdout, its sign-in link printed to stderr, the model and thinking-level session settings, failed turns reported as
 // message text, and the /usage report its server writes itself.
-// FAKE_AGY = ok (default) | signed-out | limit | native | tools | permission | internal | stuck
+// FAKE_AGY = ok (default) | signed-out | limit | native | tools | permission | internal | stuck | silent | mute
+// silent: a turn ends right after its tool call with nothing written; asked for the reply, it writes one. mute: it never does.
 // internal: the first agent started for this home fails every prompt with JSON-RPC "Internal error"; later ones answer.
 // stuck: the first agent opens one conversation (Clem's own check), then fails every session/new the same way; later ones answer.
 import {stdin, stdout, stderr, env, exit} from 'node:process';
@@ -37,6 +38,12 @@ async function prompt(id, {sessionId, prompt: blocks}) {
   if (broken) return void stderr.write('harness: lost its language server\n', () => setTimeout(() => send({id, error: {code: -32603, message: 'Internal error'}}), 100));
   if (mode === 'limit') { say(sessionId, 'Usage Limit Reached\n\nYou have reached your current quota for this period. Your quota resets in 2 hours.'); return send({id, result: {stopReason: 'end_turn'}}); }
   update(sessionId, {sessionUpdate: 'agent_thought_chunk', content: {type: 'text', text: 'hmm'}});
+  if (mode === 'silent' || mode === 'mute') {
+    if (/write your reply/.test(text)) { if (mode === 'silent') say(sessionId, 'I tidied your notes.'); return send({id, result: {stopReason: 'end_turn'}}); }
+    update(sessionId, {sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Viewing notes.md', kind: 'read', status: 'pending', rawInput: {AbsolutePath: s.cwd + '/notes.md'}});
+    update(sessionId, {sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed'});
+    return send({id, result: {stopReason: 'end_turn'}});
+  }
   if (mode === 'tools' || mode === 'permission') {
     say(sessionId, 'I will look at the file first.');
     update(sessionId, {sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Viewing notes.md', kind: 'read', status: 'pending', rawInput: {AbsolutePath: s.cwd + '/notes.md'}});

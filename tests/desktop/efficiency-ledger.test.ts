@@ -9,6 +9,7 @@ import { codexTokens } from "../../desktop/codex-stream.ts";
 import { addTokens, turnTimer, type AnswerEntry, type TurnStats } from "../../desktop/turn-timing.ts";
 import { answerLedger, readLedger, summarizeLedger, LEDGER_FILE, LEDGER_MAX_BYTES } from "../../desktop/answer-ledger.ts";
 import { memoryPrint, memoryPrints, sourcePrint } from "../../desktop/chat-sessions.ts";
+import { runKinetraTurn } from "../../desktop/kinetra-turn.ts";
 import { composePrompt } from "../../desktop/prompt.ts";
 
 test("a Claude side job runs with no tools, one turn and Clem's few-line prompt instead of Claude Code's own", () => {
@@ -93,4 +94,15 @@ test("a memory line matched to a new message goes alone on a kept session; the l
   const prompt = composePrompt({ messages: [{ role: "user", content: "next" }], memories: [{ id: "m1", scope: "profile", key: "exam", text: "Has a DSA midterm on October 22", kind: "fact", confirmed: false, confidence: 0.6, source: { id: "chat:a", locator: "", at: "2026-10-28" }, createdAt: "2026-10-28T00:00:00Z", updatedAt: "2026-10-28T00:00:00Z" } as any], continued: true, rulesInSystem: true });
   assert.match(prompt, /<clem-memory[^>]*>\n[^\n]*\n- Has a DSA midterm on October 22/);
   assert.doesNotMatch(prompt, /Prefers SI units|name is/);
+});
+
+test("the ledger says when a check sent an answer back, and how long the better one took", async () => {
+  const entries: AnswerEntry[] = [], timer = turnTimer("claude", { record: (e) => entries.push(e) });
+  let asked = 0;
+  await runKinetraTurn("ask", "", async () => { if (asked++) await new Promise((done) => setTimeout(done, 30)); return asked > 1 ? "The better answer." : "The wrong answer."; }, async () => ({}), () => false,
+    { stateful: true, review: (answer) => answer === "The wrong answer." ? "Check that number." : undefined, stats: timer.stats });
+  timer.end();
+  assert.deepEqual(entries[0].sentBack, { review: 1 });
+  assert.ok(entries[0].totalMs - entries[0].stages!.sentBack >= 25);
+  assert.ok(!JSON.stringify(entries[0]).includes("answer."), "counts only");
 });

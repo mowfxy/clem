@@ -505,7 +505,7 @@ export async function handleAdmin(request, env, user, path, authorization) {
     need(staff, "admin");
     const tone = ["info", "success", "warning"].includes(body.tone) ? body.tone : "info";
     const link = body.link ? text(body.link, 300) : null;
-    if (link && !/^https:\/\/clem.m4labs.xyz\//.test(link)) throw new HttpError(400, "Links must point to clem.m4labs.xyz.");
+    if (link && !/^https:\/\/clem\.m4labs\.xyz\//.test(link)) throw new HttpError(400, "Links must point to clem.m4labs.xyz.");
     const announcement = { id: crypto.randomUUID(), title: text(body.title, 80), body: text(body.body, 400), tone, link, starts_at: now(), ends_at: days(body.days, 365) };
     await run(env, "INSERT INTO desktop_announcements(id,title,body,tone,link,starts_at,ends_at,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)", announcement.id, announcement.title, announcement.body, tone, link, announcement.starts_at, announcement.ends_at, staff.id, now());
     await audit(env, staff, "announcement.publish", announcement.id, announcement.title);

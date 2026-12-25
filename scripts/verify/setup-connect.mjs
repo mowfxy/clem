@@ -110,24 +110,25 @@ try {
     } finally { await close(); }
   }
   // "I'll do this later" with the sample ticked: the sample is added, but the workspace stays on Home and no Settings opens.
-  {
+  // BUG-367: neither does the choice an older setup left behind ("settings"), found after an update.
+  for (const [left, shot] of [[{ sample: true, later: true }, "later"], [{ sample: true, settings: "Models" }, "older"]]) {
     const { page, errors, close } = await openFixture(browser, { port: 5196 });
     try {
-      await page.evaluate(async () => {
-        localStorage.setItem("clem-after-setup", JSON.stringify({ sample: true, later: true }));
+      await page.evaluate(async (left) => {
+        localStorage.setItem("clem-after-setup", JSON.stringify(left));
         const { default: React } = await import("/node_modules/.vite/deps/react.js");
         const { default: ReactDOM } = await import("/node_modules/.vite/deps/react-dom_client.js");
         const { default: App } = await import("/src/App.tsx");
         window.__root.unmount();
         window.__root = ReactDOM.createRoot(document.getElementById("root"));
         window.__root.render(React.createElement(App, {}));
-      });
+      }, left);
       await page.waitForFunction(async () => (await import("/src/store.ts")).loadState().then((s) => s.spaces.some((x) => x.sample)));
       await page.waitForTimeout(500);
-      assert.equal(await page.locator(".settings-dialog").count(), 0, "no Settings window after setup");
+      assert.equal(await page.locator(".settings-dialog, .st-dialog").count(), 0, "no Settings window after setup");
       assert.equal(await page.locator(".sp-sample").count(), 0, "the sample is added, not opened");
       assert.equal(await page.evaluate(() => localStorage.getItem("clem-after-setup")), null, "acted on once");
-      await page.screenshot({ path: "test-results/setup-connect-later.png" });
+      await page.screenshot({ path: `test-results/setup-connect-${shot}.png` });
       assert.deepEqual(errors, []);
     } finally { await close(); }
   }

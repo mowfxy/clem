@@ -2,8 +2,8 @@
 // composer or a subject's People tab asks, never by the sync, and kept in memory only.
 import { EWS_AUTH, EWS_URL, EwsError } from "../../core/guc/ews.ts";
 import { directoryRequest, draftProblem, parseDirectory, parseSent, sendRequest, type MailDraft } from "../../core/guc/outbox.ts";
-import { coursePeople, optionsFor, parseProfile, parseStaffSlots, profileUrl, STAFF_URL, staffCourses, staffForm, type HubPeople, type MailPerson, type StaffSlot } from "../../core/guc/people.ts";
-import { samePerson } from "../../core/guc/names.ts";
+import { coursePeople, eachOnce, optionsFor, parseProfile, parseStaffSlots, profileUrl, STAFF_URL, staffCourses, staffForm, staffKey, unsure, type CoursePerson, type HubPeople, type MailPerson, type StaffSlot } from "../../core/guc/people.ts";
+import { samePerson, shorterName, untitled } from "../../core/guc/names.ts";
 import { portalBounce } from "../../core/guc/parse.ts";
 import type { GucCoursework, GucSlot } from "../../core/guc/types.ts";
 import { GucError } from "./errors.ts";
@@ -18,6 +18,9 @@ export class People {
   private taught?: { key: string; at: number; options: { id: string; name: string }[]; slots: StaffSlot[] | null };
   private reading?: { key: string; job: Promise<void> };
   private addresses = new Map<string, MailPerson>();
+  /** The address on each portal page that was read (null: it has none), and when GUC had none for someone. */
+  private pages = new Map<string, string | null>(); private none = new Map<string, number>();
+  private listed: CoursePerson[] = [];
   constructor(run: Run, now: () => number = Date.now) { this.run = run; this.now = now; }
 
   /** Everyone teaching these courses, the student's own marked. The portal is asked at most once a day (after a failure,
@@ -33,6 +36,26 @@ export class People {
     }
     const t = this.taught?.key === key ? this.taught : undefined;
     return coursePeople({ ...o, options: t?.options || [], taught: t?.slots ?? null });
+  }
+  /** The same people as the window lists them: each once, with their address when it is known. Only entries that could be
+   *  one person are looked up first. */
+  async staff(o: Parameters<People["teaching"]>[0]): Promise<HubPeople> {
+    const got = await this.teaching(o);
+    await this.lookUp(unsure(got.people));
+    const people = eachOnce(got.people.map((p) => { const address = this.addresses.get(staffKey(p))?.email || (this.none.has(staffKey(p)) ? null : undefined); return address === undefined ? p : { ...p, address }; }));
+    this.listed = people;
+    return { ...got, people };
+  }
+  /** Reads these teachers' addresses, those not known yet, for as long as a list may wait for them. */
+  private async lookUp(people: { id: string; name: string }[]) {
+    const asked = people.filter((p) => !this.addresses.has(staffKey(p)) && !(this.now() - (this.none.get(staffKey(p)) ?? -Infinity) < DAY)).slice(0, 8);
+    if (!asked.length) return;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      // Every page before the directory: an address on one teacher's page is never given to another of the same name.
+      Promise.all(asked.map((p) => p.id ? this.page(p.id).catch(() => null) : null)).then(() => Promise.all(asked.map((p) => this.address(p).catch(() => null)))),
+      new Promise((done) => { timer = setTimeout(done, 5_000); })]);
+    clearTimeout(timer);
   }
   private async read(key: string, codes: string[]) {
     const old = this.taught?.key === key ? this.taught : undefined;
@@ -54,35 +77,52 @@ export class People {
     }
   }
 
-  /** The directory's matches for what was typed. */
-  search(query: string): Promise<MailPerson[]> {
+  /** The directory's matches for what was typed, those who are one of the student's teachers marked: the directory often
+   *  writes fewer of their names, so it is the address that says so. */
+  async search(query: string): Promise<MailPerson[]> {
+    const found = await this.directory(query), staff = [...new Map(this.listed.map((p) => [staffKey(p), p])).values()];
+    const could = staff.filter((p) => found.some((f) => f.email === p.address || shorterName(f.name, p.name) || shorterName(p.name, f.name)));
+    await this.lookUp(could);
+    return found.map((f) => { const who = could.find((p) => (p.address || this.addresses.get(staffKey(p))?.email) === f.email); return who ? { ...f, staff: staffKey(who) } : f; });
+  }
+  private directory(query: string): Promise<MailPerson[]> {
     return this.run(async (client) => {
       const res = await client.send({ method: "POST", url: EWS_URL, ...directoryRequest(query), noRedirect: true });
       try { return parseDirectory(res.body); } catch (e) { throw ewsFailure(e); }
     });
   }
 
+  /** The address on a teacher's own portal page, null when it has none; read once. */
+  private async page(id: string): Promise<string | null> {
+    if (this.pages.has(id)) return this.pages.get(id)!;
+    const email = await this.run(async (client) => {
+      let page = await client.page(profileUrl(id));
+      const bounce = !page.unavailable && portalBounce(page.body, page.url);
+      if (bounce) page = await client.page(bounce);
+      if (page.unavailable) throw new GucError("unavailable", "profile");
+      return parseProfile(page.body) || null;
+    });
+    this.pages.set(id, email);
+    return email;
+  }
+
   /** One teacher's address: the one on their own portal page, else the single person in the directory with their name.
    *  Null when neither says for sure; it is never worked out from the name. */
   async address(person: { id: string; name: string }): Promise<MailPerson | null> {
-    const key = person.id || person.name, had = this.addresses.get(key);
+    const key = staffKey(person), had = this.addresses.get(key);
     if (had) return had;
-    let found: MailPerson | undefined;
+    let found: MailPerson | undefined, read = true;
     if (person.id) {
-      const email = await this.run(async (client) => {
-        let page = await client.page(profileUrl(person.id));
-        const bounce = !page.unavailable && portalBounce(page.body, page.url);
-        if (bounce) page = await client.page(bounce);
-        return page.unavailable ? undefined : parseProfile(page.body);
-      }).catch((e) => { if (e instanceof GucError && (e.kind === "auth" || e.kind === "offline")) throw e; return undefined; });
+      const email = await this.page(person.id).catch((e) => { if (e instanceof GucError && (e.kind === "auth" || e.kind === "offline")) throw e; read = false; return null; });
       if (email) found = { name: person.name, email };
     }
-    const words = person.name.replace(/^(dr|prof|eng)\.?\s+/i, "").split(/\s+/);
-    for (const n of [words.length, 3, 2]) {
-      if (found || n > words.length || (n === words.length && words.length < 2)) continue;
-      found = samePerson(person.name, await this.search(words.slice(0, n).join(" ")));
+    const words = untitled(person.name).split(" ");
+    for (const n of new Set([words.length, 3, 2])) {
+      if (found || n > words.length || words.length < 2) continue;
+      // A student can have a teacher's name, and an address on another teacher's page is that teacher's.
+      found = samePerson(person.name, (await this.directory(words.slice(0, n).join(" "))).filter((f) => !/@student\./.test(f.email) && ![...this.pages].some(([id, email]) => id !== person.id && email === f.email)));
     }
-    if (found) this.addresses.set(key, { ...found, name: person.name });
+    if (found) this.addresses.set(key, { ...found, name: person.name }); else if (read) this.none.set(key, this.now());
     return this.addresses.get(key) || null;
   }
 }

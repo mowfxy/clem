@@ -3,6 +3,7 @@ import type {Person} from './api';
 import type {Scene} from '../vectorFilm';
 import {Icon} from '../Icons';
 import {copyText} from '../clipboard';
+import {keepFresh} from './fresh';
 
 /** The portal draws from Clem's drawn icon set, the lab's first and shared set. */
 export function I({name,size=17}:{name:string;size?:number}){return <Icon name={name} size={size}/>;}
@@ -60,7 +61,6 @@ export function Modal({title,line,children,onClose,wide,className}:{title:string
   return <dialog ref={ref} className={`adm-modal ${wide?'wide':''} ${className||''}`} onClose={onClose} onClick={e=>{if(e.target===ref.current)onClose();}}><header><div><h2>{title}</h2>{line&&<p className="adm-modal-line">{line}</p>}</div><button className="adm-icon" aria-label="Close" onClick={onClose}><I name="close"/></button></header>{children}</dialog>;
 }
 
-const SYNC_MS=30_000;
 export function useLoad<T>(load:()=>Promise<T>,deps:unknown[]){
   const [data,setData]=useState<T|undefined>();
   const [error,setError]=useState('');
@@ -68,17 +68,9 @@ export function useLoad<T>(load:()=>Promise<T>,deps:unknown[]){
   const version=useRef(0);
   const reload=useCallback(async()=>{const v=++version.current;setLoading(true);setError('');try{const value=await load();if(v===version.current)setData(value);}catch(e){if(v===version.current)setError((e as Error).message);}finally{if(v===version.current)setLoading(false);}},deps);
   useEffect(()=>{void reload();},[reload]);
-  // Background sync: refresh quietly on a timer (browsers slow it to about once a minute in hidden tabs)
-  // and catch up at once when the tab is shown, focused or back online. Failures keep the last good data.
+  // Background sync: refresh quietly while the tab is on screen (fresh.ts). Failures keep the last good data.
   const sync=useCallback(async()=>{const v=version.current;try{const value=await load();if(v===version.current){setData(value);setError('');}}catch{/* Keep what is on screen. */}},deps);
-  useEffect(()=>{
-    let last=Date.now();
-    const run=()=>{last=Date.now();void sync();};
-    const timer=setInterval(run,SYNC_MS);
-    const wake=()=>{if(document.visibilityState==='visible'&&Date.now()-last>3000)run();};
-    document.addEventListener('visibilitychange',wake);addEventListener('focus',wake);addEventListener('online',wake);
-    return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',wake);removeEventListener('focus',wake);removeEventListener('online',wake);};
-  },[sync]);
+  useEffect(()=>keepFresh(()=>void sync()),[sync]);
   return {data,error,loading,reload};
 }
 

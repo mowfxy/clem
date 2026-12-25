@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { TOPIC_CHARS, cleanTopic, isLearned, isTopicKey, joinNotes, keptMark, liveNotes, markFor, noteUntil, notesMarks, notesOf, sameNote, sameSlot, sameTopic, sameWords, settle, topicKey, topicName, topicSlot } from "../core/memory-topics.ts";
+import { TOPIC_CHARS, chosenMark, cleanTopic, isChosen, isLearned, isTopicKey, joinNotes, keptMark, liveNotes, markFor, noteHash, noteUntil, notesMarks, notesOf, sameNote, sameSlot, sameTopic, sameWords, settle, topicKey, topicName, topicSlot } from "../core/memory-topics.ts";
 export type MemoryKind = "fact" | "preference" | "inference" | "temporary";
 export type Memory = {
   id: string;
@@ -22,7 +22,14 @@ export type Memory = {
  * `unsynced`: this file did not come from the last sync (it was missing, or new on this PC), so the sync baseline says
  * nothing about it: what is absent here was not deleted. A successful sync clears it.
  */
-export type MemoryState = { enabled: boolean; records: Memory[]; unsynced?: boolean; pending?: PendingNote[] };
+export type MemoryState = {
+  enabled: boolean; records: Memory[]; unsynced?: boolean; pending?: PendingNote[];
+  /** Messages whose learning is in these records although they are still on the waiting list (desktop/memory-queue.ts),
+   *  with the notes (their hashes) each one added. */
+  done?: { id: string; notes: string[] }[];
+  /** Changes asked for on Telegram while the VPS answered it that are carried out here (desktop/memory-tools.ts). */
+  applied?: string[];
+};
 /**
  * A weakness or strength Clem noticed once and is waiting to see again (holdUntilSeenAgain). It is not memory: it is never
  * sent to the AI, never synced, and goes after PENDING_DAYS, with its chat, or when memory is cleared or turned off.
@@ -549,14 +556,44 @@ export function topicGuide(scope: string) {
   return `This chat is a standalone chat outside any subject or project: use "space" only for facts about this chat's own task. ${BROAD}`;
 }
 /** The topics an extraction may add to, as the model reads them: this place's and the person's own, most recent first. */
-export function knownTopics(state: MemoryState, scope: string) {
-  return state.records
+export function knownTopics(state: MemoryState, scope: string, whole = false): { topic: string; notes: string; olderNotesNotShown?: number }[] {
+  const topics = state.records
     .filter((m) => !m.supersededBy && isTopicKey(m.key) && (m.scope === PROFILE_SCOPE || m.scope === scope))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 40)
-    .map((m) => ({ topic: topicName(m.key), notes: m.text.slice(0, 300) }));
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 40);
+  if (whole) return wholeTopics(topics);
+  return topics.map((m) => ({ topic: topicName(m.key), notes: m.text.slice(0, 300) }));
+}
+/** What all known topics may take together, and what each one has of it before any gets more (characters). */
+export const KNOWN_CHARS = 6000;
+const KNOWN_EACH = 150;
+/**
+ * The same topics with all their notes. A note is only corrected, or not said again, when the learning AI sees it, and the
+ * newest ones, the likeliest to be corrected, stand at a topic's end: cut from the front they were the ones left out.
+ * When everything together is too much, each topic keeps its newest notes, and says how many older ones it holds.
+ */
+function wholeTopics(topics: Memory[]) {
+  const lists = topics.map((m) => ({ topic: topicName(m.key), notes: notesOf(m.text), take: 0, size: 0 }));
+  let left = KNOWN_CHARS;
+  const fill = (t: (typeof lists)[number], most: number) => {
+    while (t.take < t.notes.length) {
+      const size = t.notes[t.notes.length - 1 - t.take].length + 2;
+      if (size > left || (t.size + size > most && t.take)) return;
+      t.take++; t.size += size; left -= size;
+    }
+  };
+  for (const t of lists) fill(t, KNOWN_EACH);
+  for (const t of lists) fill(t, KNOWN_CHARS);
+  return lists.map((t) => ({ topic: t.topic, notes: joinNotes(t.notes.slice(t.notes.length - t.take)), ...(t.take < t.notes.length ? { olderNotesNotShown: t.notes.length - t.take } : {}) }));
 }
 /** `key` is the topic's name; `replaces` is the note this one corrects. */
-export type Learned = { key: string; text: string; kind: "fact" | "preference"; about: "user" | "space"; until?: string; replaces?: string; kept?: boolean };
+export type Learned = { key: string; text: string; kind: "fact" | "preference"; about: "user" | "space"; until?: string; replaces?: string; kept?: boolean; /** Seen for the first time: the AI waits to see it again (learnMemories `chosen`). */ once?: boolean };
+/** Whether an answer is one the pass can use: a JSON object, its list of memories left out or empty when there is nothing. */
+export function isExtraction(raw: string) {
+  try {
+    const said = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+    return !!said && typeof said === "object" && !Array.isArray(said) && (said.memories === undefined || Array.isArray(said.memories));
+  } catch { return false; }
+}
 const NAME = /^[\p{L}\p{N}\p{M}_ .:&'’()/+-]{1,60}$/u;
 export function parseExtraction(raw: string): Learned[] {
   const json = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
@@ -571,6 +608,7 @@ export function parseExtraction(raw: string): Learned[] {
       ? [{ key: cleanTopic(topic), text: note.trim(), kind: m.kind === "preference" ? "preference" : "fact", about: m.about,
           ...(typeof m.replaces === "string" && m.replaces.trim() ? { replaces: m.replaces.trim().slice(0, 400) } : {}),
           ...(m.kept === true ? { kept: true } : {}),
+          ...(m.once === true ? { once: true } : {}),
           ...(typeof m.until === "string" && /^\d{4}-\d{2}-\d{2}$/.test(m.until) && Number.isFinite(Date.parse(m.until)) ? { until: m.until } : {}) }]
       : [];
   });
@@ -627,20 +665,25 @@ type Adding = {
   /** Memory before this save: only a note already there can be replaced by a new value (sameSlot), so two dates said in
    *  one message are two notes. */
   before?: MemoryState;
+  /** Only these notes (their hashes) may be replaced: the others came after the message this was learned from. */
+  known?: string[];
+  /** The learning AI's own choice stands (chosenMark). */
+  chosen?: boolean;
 };
+const older = (known: string[] | undefined, note: string) => !known || known.includes(noteHash(note));
 const sameList = (a: string[], b: string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const liveTopics = (state: MemoryState, scope: string) => state.records.filter((m) => m.scope === scope && isTopicKey(m.key) && !m.supersededBy);
 /** A full topic continues in a second part: "Exams (2)". */
 const partName = (name: string, part: number) => (part < 2 ? name : `${cleanTopic(name).slice(0, 54)} (${part})`);
 /** One new note in a topic: merged in, or a fresh record when the topic is new. */
 function addNote(state: MemoryState, add: Adding, note: string): MemoryState {
-  const mark = markFor(note, add.until, add.kept ? undefined : add.source.id);
+  const mark = markFor(note, add.until, add.kept ? undefined : add.source.id), chosen = add.chosen && !add.kept ? [chosenMark(note)] : [];
   for (let part = 1; ; part++) {
     const name = partName(add.name, part);
     const hold = liveTopics(state, add.scope).find((m) => sameTopic(topicName(m.key), name) && isPreference(m) === add.preference && (!add.sharedWith || sameList(m.sharedWith, add.sharedWith)));
     if (!hold) {
       const stamp = add.at || { createdAt: add.now, updatedAt: add.now };
-      const fresh = settle<Memory>({ id: randomUUID(), scope: add.scope, key: topicKey(name, add.preference), text: "", kind: add.preference ? "preference" : "fact", confirmed: add.kept, confidence: add.kept ? 1 : 0.7, source: add.source, ...stamp, derivedFrom: [], sharedWith: add.sharedWith || [] }, [note], mark ? [mark] : []);
+      const fresh = settle<Memory>({ id: randomUUID(), scope: add.scope, key: topicKey(name, add.preference), text: "", kind: add.preference ? "preference" : "fact", confirmed: add.kept, confidence: add.kept ? 1 : 0.7, source: add.source, ...stamp, derivedFrom: [], sharedWith: add.sharedWith || [] }, [note], [...(mark ? [mark] : []), ...chosen]);
       return { ...state, records: [...state.records, fresh] };
     }
     const notes = notesOf(hold.text), same = notes.find((n) => (add.exact ? sameWords(n, note) : sameNote(n, note)));
@@ -653,11 +696,11 @@ function addNote(state: MemoryState, add: Adding, note: string): MemoryState {
       // now keeps stops being learned, and keeps its date.
       const again = markFor(same, add.until, add.source.id);
       const marks = add.kept ? hold.derivedFrom.flatMap((d) => (notesMarks(same, [d]).length ? keptMark(d) || [] : [d])) : isLearned(same, hold.derivedFrom) && again ? [...hold.derivedFrom, again] : hold.derivedFrom;
-      const next = settle(hold, notes, marks);
+      const next = settle(hold, notes, add.chosen && !add.kept ? [...marks, chosenMark(same)] : marks);
       return put(next.confirmed ? next : { ...next, confidence: Math.min(0.95, hold.confidence + 0.1) });
     }
     if (joinNotes([...notes, note]).length > (add.chars || TOPIC_CHARS)) continue;
-    return put(settle(hold, [...notes, note], [...hold.derivedFrom, ...(mark ? [mark] : [])]));
+    return put(settle(hold, [...notes, note], [...hold.derivedFrom, ...(mark ? [mark] : []), ...chosen]));
   }
 }
 /** Files notes under their topic. A correction takes the note it replaces out, wherever in this scope it is. */
@@ -665,18 +708,18 @@ function addNotes(state: MemoryState, add: Adding) {
   for (const note of add.notes) state = addNote(state, add, note);
   // A new value for something already noted (a moved exam date, a mark that came in for a quiz they'd miss) replaces the
   // old note even when the AI left "replaces" out, so memory never holds both. Moving old memories changes nothing.
-  const older = new Set((add.before || state).records.flatMap((m) => notesOf(m.text)));
+  const had = new Set((add.before || state).records.flatMap((m) => notesOf(m.text)));
   if (!add.exact) for (const m of liveTopics(state, add.scope)) {
     if (isPreference(m) !== add.preference) continue;
-    const stale = notesOf(m.text).filter((n) => older.has(n) && !add.notes.some((fresh) => sameWords(fresh, n)) && add.notes.some((fresh) => sameSlot(n, fresh)));
+    const stale = notesOf(m.text).filter((n) => had.has(n) && older(add.known, n) && !add.notes.some((fresh) => sameWords(fresh, n)) && add.notes.some((fresh) => sameSlot(n, fresh)));
     if (stale.length) state = forgetNotes(state, m.id, stale);
   }
-  return add.replaces ? dropReplaced(state, add.scope, add.replaces, add.notes) : state;
+  return add.replaces ? dropReplaced(state, add.scope, add.replaces, add.notes, add.known) : state;
 }
 /** Takes the note a correction replaces out of this scope, wherever it is (but never one of the new notes). */
-function dropReplaced(state: MemoryState, scope: string, old: string, fresh: string[] = []) {
+function dropReplaced(state: MemoryState, scope: string, old: string, fresh: string[] = [], known?: string[]) {
   for (const m of liveTopics(state, scope)) {
-    const gone = notesOf(m.text).filter((n) => !fresh.some((f) => sameWords(f, n)) && (sameNote(n, old) || n.toLowerCase().includes(old.toLowerCase())));
+    const gone = notesOf(m.text).filter((n) => older(known, n) && !fresh.some((f) => sameWords(f, n)) && (sameNote(n, old) || n.toLowerCase().includes(old.toLowerCase())));
     if (gone.length) state = forgetNotes(state, m.id, gone);
   }
   return state;
@@ -737,15 +780,20 @@ const sameConcept = (a: string, b: string) => sameWords(conceptOf(a), conceptOf(
  * Holds a weakness or strength until another session shows the same concept. Returns `earlier`, the chat that showed it
  * first, once it has been seen twice: then it becomes memory, learned from both.
  */
-export function holdUntilSeenAgain(state: MemoryState, p: { scope: string; topic: string; note: string; source: string; now: string }) {
-  const at = Date.parse(p.now), mark = `${p.source}|${p.now.slice(0, 10)}`;
+export function holdUntilSeenAgain(state: MemoryState, p: { scope: string; topic: string; note: string; source: string; now: string; said?: string; only?: boolean }) {
+  const at = Date.parse(p.now), mark = `${p.source}|${(p.said || p.now).slice(0, 10)}`;
   const list = (state.pending || []).filter((x) => at - Date.parse(x.at) < PENDING_DAYS * DAY);
   const i = list.findIndex((x) => x.scope === p.scope && sameTopic(x.topic, p.topic) && sameConcept(x.note, p.note));
   if (i < 0) return { state: { ...state, pending: [...list, { scope: p.scope, topic: p.topic, note: p.note, seen: [mark], at: p.now }].slice(-PENDING_MAX) } };
   const held = list[i], seen = [...new Set([...held.seen, mark])];
-  if (sessions(seen) < 2) return { state: { ...state, pending: list.map((x, j) => (j === i ? { ...x, note: p.note, seen, at: p.now } : x)) } };
+  if (p.only || sessions(seen) < 2) return { state: { ...state, pending: list.map((x, j) => (j === i ? { ...x, note: p.note, seen, at: p.now } : x)) } };
   const earlier = held.seen.find((s) => s !== mark)!.split("|")[0];
   return { state: { ...state, pending: list.filter((_, j) => j !== i) }, earlier };
+}
+/** What was noticed once and waits, as the learning AI is shown it: when, and whether it was in this same chat. */
+export function noticedOnce(state: MemoryState, scope: string, source: string, day: string) {
+  return (state.pending || []).filter((x) => x.scope === scope || x.scope === PROFILE_SCOPE).slice(-20)
+    .map((x) => ({ topic: x.topic, note: x.note, seen: x.seen.map((s) => { const [chat, on] = s.split("|"); return on === day && chat === source ? "earlier today in this chat" : on + (chat === source ? " in this chat" : " in another chat"); }) }));
 }
 /** Takes waiting weaknesses out: those of one scope, those one chat showed, or all of them. */
 export function dropPending(state: MemoryState, which: { scope?: string; source?: string } = {}) {
@@ -839,6 +887,7 @@ export function cleanMemory(state: MemoryState, now = new Date().toISOString()):
     const topic = topicName(m.key);
     for (const n of notesOf(m.text)) {
       const learned = isLearned(n, m.derivedFrom);
+      if (isChosen(n, m.derivedFrom)) { if (!isPreference(m) && abilityNote(topic, n)) standing.push({ id: m.id, scope: m.scope, topic, note: n, chats: [] }); continue; }
       if (learned && transientNote(topic, n, isPreference(m))) { drop(m.id, n); continue; }
       if (isPreference(m) || !abilityNote(topic, n)) continue;
       const chats = [...new Set(notesMarks(n, m.derivedFrom).flatMap((x) => x.from || []))];
@@ -897,11 +946,14 @@ export function cleanMemory(state: MemoryState, now = new Date().toISOString()):
  * person keeps them; an explicit "remember that…" is the person's own instruction and is confirmed, and a
  * standing instruction ("from now on…", explicit: "preferences") confirms only the preferences it states.
  * A new item with the same key replaces the older learned one, so memory tracks change. Secrets are never kept.
+ * `known`, `said`: for a message learned later than it was said, the notes memory held then (their hashes) and when that
+ * was. `chosen`: what the AI returned is what is kept, with no word list after it; it marks a weakness seen for the first
+ * time itself (`once`), which then waits, and is shown to it again (noticedOnce). A note that came since is newer: this message neither replaces it nor adds its own older value beside it.
  */
-export function learnMemories(state: MemoryState, items: Learned[], context: { scope: string; sourceId: string; explicit: boolean | "preferences"; now?: string }) {
+export function learnMemories(state: MemoryState, items: Learned[], context: { scope: string; sourceId: string; explicit: boolean | "preferences"; now?: string; known?: string[]; said?: string; chosen?: boolean }) {
   if (!state.enabled) return state;
   const now = context.now || new Date().toISOString();
-  const before = state;
+  const before = state, known = context.known;
   for (const item of items) {
     if (looksSecret(item.text)) continue;
     const confirmed = context.explicit === true || (context.explicit === "preferences" && item.kind === "preference") || item.kept === true;
@@ -914,19 +966,27 @@ export function learnMemories(state: MemoryState, items: Learned[], context: { s
     // The person's own words, or a block that named no topic, carry an old-style key rather than a name.
     const name = OLD_KEY.test(item.key) || !item.key.trim() ? homeFor(state, scope, item.text, preference) : cleanTopic(item.key);
     const source = { id: context.sourceId, locator: confirmed ? "You asked Clem to remember this in a chat" : "Learned from your message in a chat", at: now };
-    const adding = { scope, preference, kept: confirmed, ...(until ? { until } : {}), now, before, source };
+    const adding = { scope, preference, kept: confirmed, ...(until ? { until } : {}), now, before, source, ...(known ? { known } : {}), ...(context.chosen ? { chosen: true } : {}) };
     const fresh: string[] = [];
     for (const raw of notesOf(shorten(item.text))) {
       // What Clem only noticed (the person did not ask to keep it) must be worth sending with every request.
-      if (!confirmed && !term && transientNote(name, raw, preference)) continue;
+      if (!context.chosen && !confirmed && !term && transientNote(name, raw, preference)) continue;
+      // A newer value came while this message waited: the older one is not put beside it.
+      if (known && liveTopics(before, scope).some((m) => isPreference(m) === preference && notesOf(m.text).some((n) => !older(known, n) && sameSlot(n, raw)))) continue;
       // Said before in other words: the note already there is reinforced (or kept), not joined by a twin; a wider note
       // takes the narrower one's place in its topic.
       const twin = twinOf(state, scope, preference, raw, name);
       if (twin?.relation === "same") { state = addNotes(state, { ...adding, name: twin.topic, notes: [twin.note] }); fresh.push(twin.note); continue; }
       if (twin?.relation === "wider") { state = addNotes(state, { ...adding, name: twin.topic, notes: [raw], replaces: twin.note }); fresh.push(raw); continue; }
+      if (context.chosen && !confirmed) {
+        // The AI's word: wait and see, or keep. Kept, it waits no more.
+        if (item.once) { state = holdUntilSeenAgain(state, { scope, topic: name, note: raw, source: context.sourceId, now, said: context.said, only: true }).state; continue; }
+        const pending = state.pending?.filter((x) => !(x.scope === scope && sameTopic(x.topic, name) && sameConcept(x.note, raw)));
+        if (pending && pending.length < state.pending!.length) { const { pending: _was, ...rest } = state; state = pending.length ? { ...rest, pending } : rest; }
+      }
       // A weakness or strength from one exchange is not evidence: it waits until a second session shows it too.
-      if (!confirmed && !term && !preference && abilityNote(name, raw)) {
-        const held = holdUntilSeenAgain(state, { scope, topic: name, note: raw, source: context.sourceId, now });
+      else if (!confirmed && !term && !preference && abilityNote(name, raw)) {
+        const held = holdUntilSeenAgain(state, { scope, topic: name, note: raw, source: context.sourceId, now, said: context.said });
         state = held.state;
         if (!held.earlier) continue;
         state = addNotes(state, { ...adding, name, notes: [raw], source: { ...source, id: held.earlier } });
@@ -935,7 +995,7 @@ export function learnMemories(state: MemoryState, items: Learned[], context: { s
       fresh.push(raw);
     }
     // A correction takes out the note it replaces even when the new note waits for more evidence (a weak spot now handled).
-    if (item.replaces) state = dropReplaced(state, scope, item.replaces, fresh);
+    if (item.replaces) state = dropReplaced(state, scope, item.replaces, fresh, known);
   }
   state = capLearned(state, Date.parse(now));
   // Keep learned memory bounded: the oldest unconfirmed items go first.
@@ -1183,15 +1243,18 @@ function partOf(note: string, words: string) {
   const n = list(note), w = list(words);
   return words.length >= 6 && ` ${n.join(" ")} `.includes(` ${w.join(" ")} `) && (w.length >= 3 || w.length * 3 >= n.length);
 }
+/** The AI may copy a line as it was shown ("Studies: 2nd-year physics", "inferred: …"): the note is the words after the label. */
+const unlabelled = (asked: string[]) => [...new Set(asked.flatMap((w) => [w, w.replace(/^(?:[^:]{1,60}:\s+)?(?:inferred:\s+)?/iu, "").replace(/\s*\(inferred\)$/iu, "")]).map((w) => w.replace(/[.\s]+$/u, "").trim()).filter((w) => w.length >= 3))];
+const matches = (note: string, words: string) => sameWords(note, words) || sameNote(note, words) || partOf(note, words);
+/** Whether a text says one of the things the person asked to forget. */
+export const saysAny = (text: string, asked: string[]) => asked.length > 0 && notesOf(text).some((n) => unlabelled(asked).some((w) => matches(n, w)));
 /**
  * Takes out every note the person asked to forget, wherever this chat can see it (about them, this space, or shared into
  * it), matched by its words. Returns the new state and what went, so the caller only claims what was really removed.
  */
 export function forgetWords(state: MemoryState, scope: string, asked: string[]) {
-  // The AI may copy a line as it was shown ("Studies: 2nd-year physics", "inferred: …"): the note is the words after the label.
-  asked = [...new Set(asked.flatMap((w) => [w, w.replace(/^(?:[^:]{1,60}:\s+)?(?:inferred:\s+)?/iu, "").replace(/\s*\(inferred\)$/iu, "")]).map((w) => w.replace(/[.\s]+$/u, "").trim()).filter((w) => w.length >= 3))];
+  asked = unlabelled(asked);
   const sees = (m: Memory) => !m.supersededBy && (m.scope === PROFILE_SCOPE || m.scope === scope || m.sharedWith.includes(scope));
-  const matches = (note: string, words: string) => sameWords(note, words) || sameNote(note, words) || partOf(note, words);
   const removed: string[] = [];
   let next = state;
   for (const m of state.records.filter(sees)) {

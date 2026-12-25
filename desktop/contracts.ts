@@ -1,4 +1,4 @@
-import { attachmentProblem, MAX_MAIL_FILES } from "../core/guc/mail-files.ts";
+import { attachmentProblem, MAX_MAIL_FILES, MAX_PEOPLE } from "../core/guc/mail-files.ts";
 import {syncSchemas} from "../core/sync.ts";
 import { z } from "zod";
 import { settingsPatch } from "../core/guc/settings.ts";
@@ -6,7 +6,7 @@ import { proPatch } from "../core/proactivity/settings.ts";
 import { vpsHostOk, vpsUserOk } from "../core/vps/types.ts";
 /** A Telegram message, or a tap that needs the agent or the workspace, for the main thread to answer. */
 /** A Telegram message or tap for the window to answer, or a briefing (`own`) for it to tell the person by itself. */
-export type TelegramTurn = { id: string; text: string } | { id: string; tap: import("../core/telegram/render.ts").Tap } | { id: string; own: { key: string; brief: string } };
+export type TelegramTurn = { id: string; text: string } | { id: string; tap: import("../core/telegram/render.ts").Tap } | { id: string; own: { key: string; brief: string; until?: number } };
 
 export type FolderDelta = { added: string[]; changed: string[]; removed: string[] };
 export type FolderEvent = FolderDelta & { folderId: string; scope: string; folder: string };
@@ -22,6 +22,7 @@ const proKey = z.string().min(1).max(300);
 const gucCourse = z.string().regex(/^\d{1,10}:\d{1,10}$/), gucId = z.string().regex(/^[\w-]{1,100}$/);
 /** An Exchange item or folder id (base64), or one of Exchange's own folder names. */
 const evalId = z.string().regex(/^[^\r\n]{1,100}$/);
+const mailTo = z.array(z.string().trim().email().max(320)).max(MAX_PEOPLE);
 const ewsId = z.string().regex(/^[\w+/=-]{1,1500}$/);
 /** The ids the window answers Telegram turns by: an inbox item, or a briefing Clem speaks by itself. */
 export const TG_ANSWER_ID = /^(?:[mt]\d{1,20}|own-[\w-]{1,60})$/;
@@ -104,7 +105,7 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("gucPeople") }),
   z.object({ action: z.literal("gucDirectory"), query: z.string().trim().min(2).max(100) }),
   z.object({ action: z.literal("gucAddress"), id: z.string().regex(/^\d{0,12}$/), name: z.string().trim().min(2).max(200) }),
-  z.object({ action: z.literal("gucMailSend"), id: z.string().uuid(), to: z.array(z.string().trim().email().max(320)).min(1).max(20), cc: z.array(z.string().trim().email().max(320)).max(20).optional(), subject: z.string().max(255), body: z.string().min(1).max(20000),
+  z.object({ action: z.literal("gucMailSend"), id: z.string().uuid(), to: mailTo, cc: mailTo.optional(), bcc: mailTo.optional(), subject: z.string().max(255), body: z.string().min(1).max(20000),
     attachments: z.array(z.object({ name: z.string().max(255), type: z.string().max(200), data: z.instanceof(Uint8Array) })).max(MAX_MAIL_FILES).refine(files => !attachmentProblem(files)).optional() }),
   /** The pictures a message keeps on other sites, when the person asks to see them. */
   z.object({ action: z.literal("gucMailPictures"), urls: z.array(z.string().url().max(4000)).min(1).max(60) }),
@@ -168,6 +169,8 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("tgComplete"), system: z.string().max(400_000), user: z.string().max(3_000_000), model: z.string().max(200).optional(), reasoning: z.string().max(40).optional(), source: z.enum(["briefing"]).optional() }),
   z.object({ action: z.literal("tgTool"), tool: z.record(z.string(), z.unknown()) }),
   z.object({ action: z.literal("tgMemory"), text: z.string().max(8000) }),
+  z.object({ action: z.literal("tgMemoryKit") }),
+  z.object({ action: z.literal("tgMemoryTool"), tool: z.record(z.string(), z.unknown()), turn: z.object({ text: z.string().max(4000), id: z.string().max(100).optional(), before: z.string().max(4000).optional(), opened: z.boolean().optional() }) }),
   z.object({ action: z.literal("awayReply"), chat: z.string().regex(/^[\w-]{1,100}$/), message: z.string().regex(/^[\w-]{1,100}$/), text: z.string().min(1).max(4000) }),
   z.object({ action: z.literal("tgAskPending") }),
   z.object({ action: z.literal("tgAskApprove"), at: z.number().int().min(0) }),
@@ -314,7 +317,7 @@ export const requestSchema = z.discriminatedUnion("action", [
       .refine((m) => m.reduce((n, x) => n + x.content.length, 0) <= 60_000_000, "This conversation is too large to send."),
   }),
   /** A message is about to be sent to this model: its AI program is made ready meanwhile (desktop/main.ts prepareFor). */
-  z.object({ action: z.literal("prepare"), model: z.string().regex(/^[a-zA-Z0-9._:-]{1,100}(?:\[[a-z0-9]{1,8}\])?$/).optional(), ahead: z.boolean().optional() }),
+  z.object({ action: z.literal("prepare"), model: z.string().regex(/^[a-zA-Z0-9._:-]{1,100}(?:\[[a-z0-9]{1,8}\])?$/).optional(), ahead: z.boolean().optional(), chat: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).optional() }),
   z.object({ action: z.literal("cancel"), id: z.string().uuid() }),
   z.object({ action: z.literal("memoryList"), scope: scopeSchema }),
   z.object({ action: z.literal("memoryAll") }),

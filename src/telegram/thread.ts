@@ -34,6 +34,7 @@ export function windowThreadDeps(w: WindowThread): ThreadDeps<State> {
       drop: (at) => w.invoke({ action: 'tgAskDrop', at }),
     },
     learned: (text) => w.invoke({ action: 'tgMemory', text }),
+    memory: async () => { const kit = await w.invoke({ action: 'tgMemoryKit' }); return kit && { ...kit, run: (tool, turn) => w.invoke({ action: 'tgMemoryTool', tool, turn }) }; },
     guc: async () => (w.guc?.() === false ? null : await w.invoke({ action: 'gucNow' }).catch(() => null)),
     model: w.model(),
     clock: w.clock,

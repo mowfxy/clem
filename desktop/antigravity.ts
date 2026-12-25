@@ -134,6 +134,8 @@ export const ANTIGRAVITY_IDLE_LIMIT = 3 * 60_000;
  * long as a chat keeps its session (desktop/chat-sessions.ts RESUMABLE_KEEP_MS).
  */
 const PROCESS_IDLE = 55 * 60_000;
+/** An agent started only to read the account (its models, its usage) closes this soon unless a message uses it. */
+const STATUS_IDLE = 3 * 60_000;
 /** A process that has held this many sessions is closed once idle, since the agent keeps every one in memory. */
 const PROCESS_SESSIONS = 40;
 
@@ -185,6 +187,8 @@ const inside = (root: string, path: string) => { const r = relative(resolve(root
 type Held = {cwd: string; folder: boolean; endpoint?: NativeEndpoint; route?: {id: string; native: AntigravityNative}; ended?: boolean; model?: string; effort?: string};
 type Live = {acp: AcpConnection; child: ChildProcessWithoutNullStreams; tier?: string; version?: string;
   sessions: Map<string, Held>; opened: number; idle?: ReturnType<typeof setTimeout>;
+  /** Until when it stays without an answer running: set by a message or its preparation, never by a status read. */
+  until?: number;
   /** Set when Clem ends the agent itself (idle, quitting, a failed start); otherwise it stopped on its own. */
   killed?: boolean;
   /** The promise `ready()` hands out for it, so a stuck agent can be replaced (retire). */
@@ -336,11 +340,13 @@ export class AntigravityProvider {
     if (!this.live) {
       const opening = this.open();
       this.live = opening;
-      opening.then((live) => { live.opening = opening; live.child.on('close', () => { if (this.live === opening) this.live = null; }); this.rest(live); }, () => { if (this.live === opening) this.live = null; });
+      opening.then((live) => { live.opening = opening; live.child.on('close', () => { if (this.live === opening) this.live = null; }); live.until ??= Date.now() + STATUS_IDLE; this.rest(live); }, () => { if (this.live === opening) this.live = null; });
     }
     return this.live;
   }
-  /** An idle agent is closed after a while (and sooner once it holds many sessions). */
+  /** A message runs, or is about to: the agent stays for it. Reading the account's status or usage is not a use. */
+  private use(live: Live) { live.until = Date.now() + PROCESS_IDLE; this.rest(live); }
+  /** An idle agent is closed a while after its last use (and sooner once it holds many sessions). */
   private rest(live: Live) {
     clearTimeout(live.idle);
     if (live.retired) {
@@ -351,7 +357,7 @@ export class AntigravityProvider {
       return;
     }
     if (this.active.size) return;
-    live.idle = setTimeout(() => { if (!this.active.size) this.kill(live); }, live.opened >= PROCESS_SESSIONS ? 5_000 : PROCESS_IDLE);
+    live.idle = setTimeout(() => { if (!this.active.size) this.kill(live); }, live.opened >= PROCESS_SESSIONS ? 5_000 : Math.max(5_000, (live.until ?? 0) - Date.now()));
     live.idle.unref?.();
   }
   /**
@@ -432,12 +438,17 @@ export class AntigravityProvider {
   private knownStatus() { return this.statusCache && Date.now() - this.statusCache.at < 24 * 60 * 60_000 ? this.statusCache.value : undefined; }
   private recheck() { if (this.statusCache && !this.recentStatus()) void this.status(true).catch(() => {}); }
   /** Gets this account ready for a message: the agent is started (it takes a few seconds) and its sign-in checked. */
-  prepare(ahead = false, spec?: AntigravitySpec) {
+  /** `goesOn`: the kept session the next message is likely to go on, reopened ahead when this agent does not hold it (after a restart). */
+  prepare(ahead = false, spec?: AntigravitySpec, goesOn?: string) {
     if (spec) this.lastSpec = spec;
     const check = ahead ? !this.recentStatus() : !this.knownStatus();
     const started = check ? this.status() : this.engine.installed() ? this.ready() : undefined;
     // Once the agent runs (signed in), the next message's session is opened ahead.
-    void started?.then(() => { if (this.statusCache?.value.connected !== false && this.lastSpec) this.fillSpare(this.lastSpec); }).catch(() => {});
+    void started?.then(() => {
+      if (this.statusCache?.value.connected === false) return;
+      void this.live?.then((live) => { this.use(live); if (goesOn && spec) void this.reopen(live, spec, goesOn).catch(() => {}); }, () => {});
+      if (this.lastSpec) this.fillSpare(this.lastSpec);
+    }).catch(() => {});
   }
   /** The rules a session is opened with (its system-prompt addition), and its tools. */
   private meta(spec: AntigravitySpec, endpoint: boolean) {
@@ -468,6 +479,22 @@ export class AntigravityProvider {
       if (!resume) live.opened++;
       return id;
     } catch (error) { held.endpoint?.close(); throw error; }
+  }
+  private reopening = new Map<string, Promise<unknown>>();
+  /** Whether the agent holds a session as an answer with this spec needs it: open, in its folder, with Clem's tools. */
+  private holds(live: Live, spec: AntigravitySpec, agent: string) {
+    const there = live.sessions.get(agent);
+    return !!there && !there.ended && (!spec.native || !!there.endpoint) && there.cwd === spec.cwd;
+  }
+  /** Reopens a kept session the agent does not hold; a message and its preparation share one try. */
+  private reopen(live: Live, spec: AntigravitySpec, session: string): Promise<unknown> {
+    const agent = this.agentIds.get(session);
+    if (!agent || live.acp.closed || this.holds(live, spec, agent)) return Promise.resolve();
+    const now = this.reopening.get(agent);
+    if (now) return now;
+    const opening = this.openSession(live, spec, agent).finally(() => { if (this.reopening.get(agent) === opening) this.reopening.delete(agent); });
+    this.reopening.set(agent, opening);
+    return opening;
   }
   /** Opens the next chat message's session ahead, unless one like it is ready (or opening) in the running agent. */
   private fillSpare(spec: AntigravitySpec) {
@@ -601,7 +628,7 @@ export class AntigravityProvider {
       if (this.loginChild !== opening) { this.kill(live); return; }
       this.loginChild = null; this.live = opening; this.statusCache = null; this.modelsAt = 0;
       live.child.on('close', () => { if (this.live === opening) this.live = null; });
-      this.rest(live);
+      this.use(live);
     }, () => { if (this.loginChild === opening) this.loginChild = null; this.statusCache = null; });
     return {started: true};
   }
@@ -633,6 +660,7 @@ export class AntigravityProvider {
     await mkdir(cwd, {recursive: true});
     let live: Live;
     try { live = await this.ready(); } catch (error) { this.statusCache = null; throw error instanceof SignedOut ? Error('Sign in to Gemini again in Settings → Models.') : error; }
+    this.use(live);
     clearTimeout(live.idle);
     const spec: AntigravitySpec = {cwd, system, folder: !!workspace, native: !!native};
     let agentSession: string | undefined;
@@ -689,9 +717,10 @@ export class AntigravityProvider {
       if (session?.resume) {
         agentSession = this.agentIds.get(session.id);
         if (!agentSession) throw new SessionLost('Gemini no longer has this session.');
-        const there = live.sessions.get(agentSession);
-        if (!there || there.ended || (native && !there.endpoint) || there.cwd !== cwd) {
-          try { await this.openSession(live, spec, agentSession); }
+        // One being reopened ahead is waited for; if that failed, this message tries once itself.
+        await this.reopening.get(agentSession)?.catch(() => {});
+        if (!this.holds(live, spec, agentSession)) {
+          try { await this.reopen(live, spec, session.id); }
           catch (error) { if (error instanceof AcpClosed) throw new Transient('Gemini stopped.', STOPPED_NOTE); throw new SessionLost('Gemini no longer has this session.'); }
         }
       } else {
@@ -794,7 +823,7 @@ export class AntigravityProvider {
       if (agentSession && this.dropped.has(agentSession)) this.release(agentSession);
       // The next chat message's session is opened once this answer is done (not beside it).
       if (native && workspace && !live.acp.closed) { this.lastSpec = spec; this.fillSpare(spec); }
-      this.rest(live);
+      this.use(live);
       this.recheck();
     }
   }

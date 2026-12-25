@@ -2,6 +2,7 @@ import { BRIEF_PREFIX } from "../core/chat-context.ts";
 import { goneParts, instructionsPrint, memoryPrints, sourcePrint } from "./chat-sessions.ts";
 import { contextPrint, renderBlocks, type Block } from "./context-blocks.ts";
 import type { Memory } from "./memory.ts";
+import { believed, memoryChanges } from "./memory-changes.ts";
 import { attachedSources, composePrompt, standingNote } from "./prompt.ts";
 
 /** Parts that hold only while something is there (a file is open, a folder is linked): a kept session that was sent one is
@@ -14,7 +15,7 @@ const PASSING = ["the file open beside the chat", "this folder's files", "attach
  * message is in named parts, each sent once per session and again only when it changes: a guide the session already holds
  * word for word is named, not repeated.
  */
-export function turnPrompt({ messages, sources = [], memories = [], memoryScope, name, blocks, rulesInSystem }: {
+export function turnPrompt({ messages, sources = [], memories = [], memoryScope, name, blocks, rulesInSystem, current }: {
   messages: { role: string; content: string; part?: string }[];
   sources?: { source: string; text: string }[];
   memories?: Omit<Memory, "embedding">[];
@@ -22,6 +23,8 @@ export function turnPrompt({ messages, sources = [], memories = [], memoryScope,
   name?: string;
   blocks: Block[];
   rulesInSystem?: boolean;
+  /** Every note there is now: a kept session is then told which topics it was given have changed (desktop/memory-changes.ts). */
+  current?: Omit<Memory, "embedding">[];
 }) {
   const memory = memoryPrints(name, memories);
   // Numbered when unnamed, as composePrompt counts them. A brief of the chat's older turns is one part wherever it stands.
@@ -36,6 +39,7 @@ export function turnPrompt({ messages, sources = [], memories = [], memoryScope,
     ...blocks.map(contextPrint), ...systems.map((s) => s.print), applies,
     ...PASSING.flatMap((part) => [...(here.includes(part) ? [] : [contextPrint({ part, text: "" })]), ...(names.includes(part) ? [] : [instructionsPrint("", part)])]),
     memory.name, ...memory.items, ...[...attachedSources(messages), ...sources].map(sourcePrint),
+    ...(current ? believed(memories) : []),
   ];
   const common = { messages, sources, memoryScope, rulesInSystem };
   const continuation = (sent: Set<string>) => {
@@ -43,8 +47,12 @@ export function turnPrompt({ messages, sources = [], memories = [], memoryScope,
     const again = systems.flatMap((s, i) => (sent.has(s.print) || sent.size && s.part === "earlier turns" ? [] : [i]));
     const held = again.some((i) => systems[i].name) || !sent.has(applies) ? systems.flatMap((s, i) => (s.name && !again.includes(i) ? [s.name] : [])) : [];
     const gone = [...goneParts(sent, "instructions", PASSING, names), ...goneParts(sent, "context", PASSING, here)];
+    const changed = current && memoryChanges(sent, memories, current);
+    // What the session holds after this message depends on what it held before.
+    if (changed) prints.splice(prints.length - believed(memories).length, Infinity, ...changed.prints);
     return composePrompt({
       ...common,
+      ...(changed?.told ? { memoryChanged: changed.told } : {}),
       unsent: (s) => !sent.has(sourcePrint(s)),
       memories: memories.filter((_, i) => !sent.has(memory.items[i])),
       name: sent.has(memory.name) ? undefined : name,

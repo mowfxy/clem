@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { gucNow, type FileText, type GucNow } from "../../core/guc/ai-tools.ts";
 import { CMS_BUDGET, CMS_FILES, best, bestParts, clipText, score, termsOf } from "../../core/guc/source-check.ts";
-import { cairo, materialFile, semesterOrder, type HubFile, type HubOverview } from "../../core/guc/hub.ts";
+import { cairo, endsAt, materialFile, semesterOrder, type HubFile, type HubOverview } from "../../core/guc/hub.ts";
 import { TRANSCRIPT_VERSION, cmsVodId, urls } from "../../core/guc/parse.ts";
 import { AUTH_RETRY_MS, PASSWORD_RECHECK_MS, PASSWORD_SAID } from "../../core/guc/password.ts";
 import { active, cronLines } from "../../core/guc/schedule-rules.ts";
@@ -34,7 +34,7 @@ import * as subjects from "./subjects.ts";
 import { addCorrection, dropItems, forgetRead, loadCorrections, putItem, storedItems, undoCorrection } from "./corrections.ts";
 import type { Correction } from "../../core/guc/corrections.ts";
 import type { GucDeadline } from "../../core/guc/types.ts";
-import { dueParts, previousSnapshot, syncGuc, type Part } from "./guc-sync.ts";
+import { dueParts, previousSnapshot, pulseState, syncGuc, type Part } from "./guc-sync.ts";
 import { keptYears, mergeYears, type KeptYear } from "./transcript-kept.ts";
 import type { EngineHost } from "./host.ts";
 import { Jobs } from "./jobs.ts";
@@ -69,9 +69,9 @@ export class Engine {
   private light?: Promise<GucStatus>;
   /** When the sync or light sync now running began (STUCK_MS). */
   private busySince = 0;
-  private reader?: GucClient;
+  private reader?: Promise<GucClient>;
   /** Its own GUC connection for opening files, so a file the person opens never waits behind background reads. */
-  private viewer?: GucClient;
+  private viewer?: Promise<GucClient>;
   /** CMS files fetched for viewing: kept in a temp folder for this session only, never in the workspace. */
   private temp = new Map<string, Promise<HubFile & { path: string }>>();
   /** Where newly saved CMS files go: the VPS when the host says files live there (and it is reachable), else this PC. */
@@ -208,31 +208,29 @@ export class Engine {
     // Coming up as the hub shows it (exam seats included, as kind "exam" with their hall and seat), but nothing done:
     // what is over is never handed to the organizer. What the person finished or removed goes apart (`settled`), so a
     // copy of it in a plan isn't reminded of either.
-    const settled = [...list.filter((d) => d.done), ...(await this.corrections()).flatMap((c) => (c.kind === "hide" && !c.patch?.target && !c.patch?.copy && c.before ? [c.before as GucDeadline] : []))]
-      .map((d) => ({ title: d.title, due: d.due, courseKey: d.courseKey }));
+    const settled = [...list.filter((d) => d.done), ...(await this.corrections()).flatMap((c) => (c.kind === "hide" && !c.patch?.target && !c.patch?.copy && c.before ? [{ ...(c.before as GucDeadline), how: "removed" as const }] : []))]
+      .map((d) => ({ title: d.title, due: d.due, courseKey: d.courseKey, how: "how" in d ? d.how : endsAt(d) <= this.clock() ? "over" as const : "done" as const }));
     return { slots, deadlines: list.filter((d) => !d.done), settled, courses, links, now };
   }
 
-  /** A request on the reader client (a message or a file read now). GUC can refuse one NTLM exchange of a live client
-   *  (a dropped connection reads as 401) or the client may hold a password since changed: one refusal is tried again
-   *  on a new client before it counts. */
-  /** As withReader, on the viewer's own connection (opening a file to look at it). */
-  private async withViewer<T>(run: (viewer: GucClient) => Promise<T>): Promise<T> {
-    this.viewer ||= new GucClient(await this.signIn(), this.http, this.sleep);
-    try { return await run(this.viewer); } catch (e) {
+  /** A request on one of the two clients kept between requests: `reader` (a message or a file read now) or `viewer` (a
+   *  file opened to look at it, on its own connection). Requests that start together share one client, so its limit of
+   *  two at once per host holds. GUC can refuse one NTLM exchange of a live client (a dropped connection reads as 401) or
+   *  the client may hold a password since changed: one refusal is tried again on a new client before it counts. */
+  private async withClient<T>(name: "reader" | "viewer", run: (client: GucClient) => Promise<T>): Promise<T> {
+    const open = () => this[name] ||= this.signIn().then((c) => new GucClient(c, this.http, this.sleep));
+    const mine = open();
+    // Dropped only if it is still the one that failed: the next request may have a new one already.
+    const drop = () => { if (this[name] === mine) this[name] = undefined; };
+    const client = await mine.catch((e) => { drop(); throw e; });
+    try { return await run(client); } catch (e) {
       if (!(e instanceof GucError && e.kind === "auth")) throw e;
-      this.viewer = new GucClient(await this.signIn(), this.http, this.sleep);
-      return run(this.viewer);
+      drop();
+      return run(await open());
     }
   }
-  private async withReader<T>(run: (reader: GucClient) => Promise<T>): Promise<T> {
-    this.reader ||= new GucClient(await this.signIn(), this.http, this.sleep);
-    try { return await run(this.reader); } catch (e) {
-      if (!(e instanceof GucError && e.kind === "auth")) throw e;
-      this.reader = new GucClient(await this.signIn(), this.http, this.sleep);
-      return run(this.reader);
-    }
-  }
+  private withViewer<T>(run: (viewer: GucClient) => Promise<T>) { return this.withClient("viewer", run); }
+  private withReader<T>(run: (reader: GucClient) => Promise<T>) { return this.withClient("reader", run); }
   private key() { return "guc-" + this.owner; }
   private credentials() { return this.host.secrets.get<Credentials>(this.key()); }
   /** The credentials for a request to GUC; none while the password is needed, so nothing hammers GUC into a lockout. */
@@ -338,12 +336,15 @@ export class Engine {
   /** A light sync of one course (just linked, "Check now", its scheduled check): its page only. */
   syncCourse(courseKey: string, progress?: (p: GucProgress) => void, client?: GucClient, out?: { result?: SyncResult }) {
     if (!this.running && !this.light) this.busySince = this.clock();
-    const job = Promise.allSettled([this.running, this.light]).then(() => this.run(progress, false, client, courseKey, out));
-    this.light = job.finally(() => { if (this.light === job) this.light = undefined; });
+    // Cleared before the caller hears of it, and only if it is still this read (as `sync`).
+    const job: Promise<GucStatus> = Promise.allSettled([this.running, this.light]).then(() => this.run(progress, false, client, courseKey, out)).finally(() => { if (this.light === job) this.light = undefined; });
+    this.light = job;
     return job;
   }
   /** The deadline reader: the main thread's model reads new course posts (core/guc/deadline-ai.ts). */
   private get deadlineReader() { return this.host.complete ? (ask: { system: string; user: string }) => this.organizer.complete(ask.system, ask.user) : undefined; }
+  /** Tests: a portal part's limit (PART_MS). */
+  private partMs?: number;
   /** One pulse: the parts of GUC that are due, nothing when none is or a sync is already running. */
   async pulse() {
     // A run that never finished (a request that hung past every timeout) doesn't stop GUC being read for days: past
@@ -354,10 +355,10 @@ export class Engine {
     }
     if (this.running || this.light) return null;
     this.busySince = this.clock();
-    const prev = await previousSnapshot(this.db, this.owner), now = this.clock();
-    const parts = dueParts(prev.seen.lastRead, now, Number(cairo(now).time.slice(0, 2)));
+    const seen = await pulseState(this.db, this.owner), now = this.clock();
+    const parts = dueParts(seen.lastRead, now, Number(cairo(now).time.slice(0, 2)));
     // This version reads more of the transcript than the one that read it last: now, not when its turn comes.
-    if (!parts.includes("transcript") && prev.seen.grades && !prev.seen.evaluate && prev.seen.transcript?.read?.v !== TRANSCRIPT_VERSION) parts.push("transcript");
+    if (!parts.includes("transcript") && seen.grades && !seen.evaluate && seen.transcript?.read?.v !== TRANSCRIPT_VERSION) parts.push("transcript");
     if (!parts.length) return null;
     const job: Promise<GucStatus> = this.run(undefined, false, undefined, undefined, undefined, parts).finally(() => { if (this.running === job) this.running = undefined; });
     this.running = job;
@@ -373,10 +374,10 @@ export class Engine {
       // A refused sign-in is the password only when the CMS home page refuses it too, asked once after a short wait.
       // When the home page takes it, the sync is tried once more; a page that still refuses is that page's trouble
       // (the portal or one course), never a reason to ask the person for a new password.
-      const result = await syncGuc({ db: this.db, owner: this.owner, client, initial, only, progress, parts, reader: this.deadlineReader, rules: !!this.host.ruleReader, now: new Date(this.clock()) }).catch(async (e) => {
+      const result = await syncGuc({ db: this.db, owner: this.owner, client, initial, only, progress, parts, reader: this.deadlineReader, rules: !!this.host.ruleReader, partMs: this.partMs, now: new Date(this.clock()) }).catch(async (e) => {
         if (asGucError(e).kind !== "auth") throw e;
         if (!(await this.passwordWorks(credentials))) throw e;
-        return syncGuc({ db: this.db, owner: this.owner, client: new GucClient(credentials, this.http, this.sleep), initial, only, progress, parts, reader: this.deadlineReader, rules: !!this.host.ruleReader, now: new Date(this.clock()) }).catch((again) => {
+        return syncGuc({ db: this.db, owner: this.owner, client: new GucClient(credentials, this.http, this.sleep), initial, only, progress, parts, reader: this.deadlineReader, rules: !!this.host.ruleReader, partMs: this.partMs, now: new Date(this.clock()) }).catch((again) => {
           throw asGucError(again).kind === "auth" ? new GucError("unavailable", "sign-in refused past the home page: " + (asGucError(again).detail || "")) : again;
         });
       });
@@ -389,7 +390,7 @@ export class Engine {
       if (!only) await this.db.query("update guc_account set last_sync = now(), last_error = null, stats = $2 where owner_id = $1", [this.owner, stats]);
       await this.db.query("delete from notifications_sent where owner_id = $1 and event_key like 'guc-error:%'", [this.owner]);
       this.host.log("info", `[guc] synced: ${stats.requests} requests, ${stats.skipped} unchanged, ${stats.events} new, ${stats.ms} ms`);
-      if (stats.events) void this.organizer.poke("sync").catch(() => {});
+      if (stats.events) void this.organizer.poke("sync").catch((e) => this.host.log("warn", "[organizer] sweep not queued (the next tick does it): " + (e as Error).message));
       // Routines waiting for exactly this kind of news run now, not at the next sweep.
       if (eventList.length) void this.links().then((links) => {
         const of = new Map(links.map((l) => [l.courseKey, l]));

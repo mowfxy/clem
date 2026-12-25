@@ -10,6 +10,7 @@ import { gradeCourses } from "../core/guc/match.ts";
 import { parseTranscriptGpa } from "../core/guc/parse.ts";
 import type { GucSnapshot } from "../core/guc/types.ts";
 import { turnText } from "../core/main-thread/context.ts";
+import { cardMessage } from "../core/telegram/render.ts";
 import { findTo, teachersNamed } from "../src/guc/mail-to.ts";
 import type { CoursePerson } from "../core/guc/people.ts";
 
@@ -124,4 +125,20 @@ test("who an email goes to: GUC's address for the one person it can be, a choice
   asked.length = 0;
   assert.deepEqual(await findTo("Sara <x@y.edu>", ask), { person: { name: "Sara", email: "x@y.edu" }, choices: [] });
   assert.deepEqual(asked, [], "an address given is used as it is");
+});
+
+test("an email card keeps Cc and Bcc, and one saved before them reads and saves the same", () => {
+  const old = { type: "email" as const, to: ["Nader Fekry"], subject: "Quiz", body: "Hello" };
+  assert.equal(cardBlock(readCard(JSON.stringify(old))!), "```clem-card\n" + JSON.stringify(old) + "\n```");
+  const card = readCard(JSON.stringify({ ...old, cc: "CSEN 301 TA; a@guc.edu.eg", bcc: ["Tala Example"] }));
+  assert.deepEqual(card, { ...old, cc: ["CSEN 301 TA", "a@guc.edu.eg"], bcc: ["Tala Example"] });
+  assert.deepEqual(cardsIn("Here.\n" + cardBlock(card!)), [card]);
+  assert.ok(readCard(JSON.stringify({ ...old, cc: null, bcc: [] })), "an empty one doesn't lose the email");
+  // The AI reads back what it drafted: the same words as before for an email without them.
+  assert.equal(turnText(cardBlock(old)), "[Email you drafted, shown with a Send button only they can press; you can't see whether they did. To Nader Fekry. Subject: Quiz\nHello]");
+  assert.match(turnText(cardBlock(card!)), /To Nader Fekry\. Cc CSEN 301 TA, a@guc\.edu\.eg\. Bcc Tala Example\. Subject: Quiz\nHello/);
+  assert.match(GUC_GUIDE, /"cc" and "bcc"/);
+  const shown = cardMessage(card!)!.html;
+  assert.match(shown, /To Nader Fekry\nCc CSEN 301 TA, a@guc\.edu\.eg\nBcc Tala Example/);
+  assert.doesNotMatch(cardMessage(old)!.html, /Cc|Bcc/);
 });

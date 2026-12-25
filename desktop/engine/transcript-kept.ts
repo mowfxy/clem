@@ -54,9 +54,21 @@ export async function mergeYears(db: Db, owner: string, theirs: KeptYear[]): Pro
   });
 }
 
-/** The transcript's rows, replaced as a whole. */
-export async function saveGrades(t: Db, owner: string, grades: GucGrade[]) {
-  const col = (f: (g: GucGrade) => unknown) => grades.map(f);
+/** Does a table hold exactly these rows (one array a column, the first its key)? */
+export async function inTable(t: Db, owner: string, table: string, cols: Record<string, string>, values: unknown[][]) {
+  const names = Object.keys(cols), [r] = await t.query<{ same: boolean }>(`select (select count(*) from ${table} where owner_id = $1) = cardinality($2::text[]) and not exists (
+    select 1 from unnest(${names.map((n, i) => `$${i + 2}::${cols[n]}[]`).join(", ")}) as x(${names.join(", ")}) where not exists (
+      select 1 from ${table} o where o.owner_id = $1 and o.${names[0]} = x.${names[0]} and (${names.map((n) => "o." + n).join(", ")}) is not distinct from (${names.map((n) => "x." + n).join(", ")}))) as same`, [owner, ...values]);
+  return !!r?.same;
+}
+const gradeList = (grades: GucGrade[]) => JSON.stringify(grades.map((g) => [g.id, g.semester, g.code, g.name, g.hours, g.numeric, g.letter]));
+
+/** The transcript's rows, replaced as a whole; left alone when they are what was there (`was`: the last snapshot's). */
+export async function saveGrades(t: Db, owner: string, grades: GucGrade[], was?: GucGrade[]) {
+  const rows = grades.filter((g, i) => grades.findIndex((x) => x.id === g.id) === i);
+  const col = (f: (g: GucGrade) => unknown) => rows.map(f);
+  if (was && gradeList(was) === gradeList(grades) && await inTable(t, owner, "guc_grades", { grade_id: "text", semester: "text", code: "text", name: "text", hours: "int", numeric_grade: "real", letter: "text" },
+    [col((g) => g.id), col((g) => g.semester), col((g) => g.code), col((g) => g.name), col((g) => g.hours), col((g) => g.numeric), col((g) => g.letter)])) return;
   await t.query("delete from guc_grades where owner_id = $1", [owner]);
   await t.query("insert into guc_grades select $1::text, * from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::int[], $7::real[], $8::text[]) on conflict do nothing",
     [owner, col((g) => g.id), col((g) => g.semester), col((g) => g.code), col((g) => g.name), col((g) => g.hours), col((g) => g.numeric), col((g) => g.letter)]);

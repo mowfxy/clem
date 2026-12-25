@@ -128,3 +128,16 @@ test("an attendance page Clem can't read keeps the last attendance and the rest 
     assert.equal((await engine.term()).attendance.length, 2, "the last attendance stays");
   } finally { await engine.close(); }
 });
+
+test("BUG-456: a course's sessions are listed by their date, whatever order the portal gives them in", async () => {
+  const { createElement } = await import("react"), { renderToStaticMarkup } = await import("react-dom/server");
+  const { privateParts } = await import("./private-parts.ts");
+  const { AttendanceSessions } = await privateParts<{ AttendanceSessions: (p: { a: object }) => never }>("src/guc/GucHub.tsx", ["AttendanceSessions"]);
+  // GUC lists practicals, then tutorials, then lectures: three runs, each by date.
+  const s = (session: string, status = "attended") => ({ session, status });
+  const a = { course: "X", sessions: [s("CSEN 701 Practical @2026.10.05 - Regular - Slot2 - 2h", "absent"), s("CSEN 701 Practical @2026.9.21 - Regular - Slot2 - 2h"), s("Orientation"), s("CSEN 701 Tutorial @2026.09.28 - Regular - Slot4 - 2h"),
+    s("CSEN 701 Lecture @2026.09.21 - Regular - Slot1 - 2h", "excused"), s("CSEN 701 Lecture @2026.10.12 - compensation - Slot3 - 2h")] };
+  const rows = [...renderToStaticMarkup(createElement(AttendanceSessions, { a })).matchAll(/<li class="is-(\w+)">.*?(?:<time>(.*?)<\/time>)?([^<>]*)<\/span>/g)].map((m) => [m[1], m[2] || "", m[3]]);
+  assert.deepEqual(rows, [["excused", "Mon 21 Sept", "Lecture, slot 1"], ["attended", "Mon 21 Sept", "Practical, slot 2"], ["attended", "Mon 28 Sept", "Tutorial, slot 4"], ["absent", "Mon 5 Oct", "Practical, slot 2"], ["attended", "Mon 12 Oct", "Lecture, slot 3, compensation"], ["attended", "", "Orientation"]]
+    .map(([st, d, w]) => [st, d.replace("Sept", new Date(Date.UTC(2026, 8, 1)).toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" })), w]));
+});

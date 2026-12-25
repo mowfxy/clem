@@ -116,6 +116,11 @@ try {
   await page.keyboard.press("Control+b");
   await page.waitForTimeout(450);
   assert.equal(await page.evaluate(() => Math.round(document.querySelector(".workspace").getBoundingClientRect().left)), 0);
+  // BUG-341: the page's content sits in the middle of the window, with no room left for the sidebar beside it.
+  await row("A long chat").evaluate((e) => e.click());
+  await page.waitForTimeout(400);
+  const middle = await page.evaluate(() => { const r = document.querySelector(".composer").getBoundingClientRect(), w = document.querySelector(".workspace"); return { off: (r.left + r.right) / 2 - w.clientWidth / 2, title: document.querySelector(".workspace-top").getBoundingClientRect().left }; });
+  assert.ok(Math.abs(middle.off) < 1.5 && middle.title < 60, "centred in the window: " + JSON.stringify(middle));
   await page.getByLabel("Open navigation").click();
   await page.waitForTimeout(450);
   assert.ok(await page.evaluate(() => document.querySelector(".workspace").getBoundingClientRect().left > 200), "the sidebar is back");
@@ -127,6 +132,17 @@ try {
   assert.ok((await read()) > normal, "Ctrl + makes answers larger");
   await page.keyboard.press("Control+0");
   assert.equal(await read(), normal);
+
+  // BUG-361: from a chat, its subject opens without a frame of the empty Home in between.
+  const frames = await page.evaluate(async () => {
+    const seen = [], look = () => seen.push(document.querySelector(".greeting-row") ? "home" : document.querySelector(".chat-view .message") ? "chat" : "subject");
+    const watch = new MutationObserver(look); watch.observe(document.body, { childList: true, subtree: true });
+    look(); document.querySelector(".top-space").click();
+    for (let i = 0; i < 40; i++) { await new Promise(requestAnimationFrame); look(); }
+    watch.disconnect(); return seen;
+  });
+  assert.ok(frames.includes("chat") && !frames.includes("home") && frames.at(-1) === "subject", "Home flashed: " + frames.join(" "));
+  await page.waitForFunction(() => location.hash.startsWith("#/app/space/"));
 
   // Files dragged onto a conversation attach to the next message, with an overlay while they are held over it.
   await row("A long chat").click();

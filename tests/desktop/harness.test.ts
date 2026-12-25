@@ -155,6 +155,71 @@ test("every concept diagram recipe renders, and bad diagrams explain what to fix
   assert.ok(kinetraInstructions.includes('"fn":"flowchart"') && kinetraInstructions.includes('"revise"'));
 });
 
+test("a call with a wrong or missing name is answered once with what to change and every valid choice", async () => {
+  const said = async (request: any) => { try { await kinetraCall(request); return ""; } catch (e) { return (e as Error).message; } };
+  const wrong = await said({ module: "clem", fn: "solveCirkuit", args: [{}] });
+  assert.match(wrong, /module "clem" has no function "solveCirkuit"/);
+  for (const name of ["solveCircuit", "flowchart", "chart"]) assert.ok(wrong.includes(name), name);
+  assert.match(wrong, /"module":M,"fn":F,"args":\[…\]/);
+  const unnamed = await said({ module: "clem", args: [{}] });
+  assert.match(unnamed, /the call has no "fn"/);
+  assert.ok(unnamed.includes("solveCircuit"));
+  const module = await said({ module: "electronics", fn: "x", args: [] });
+  assert.match(module, /no module "electronics"/);
+  for (const name of ["clem", "math/calculus"]) assert.ok(module.includes(name), name);
+  // None of them sends the model to the whole guide.
+  for (const message of [wrong, unnamed, module]) assert.doesNotMatch(message, /"help"/);
+});
+
+test("a flowchart's branches keep to their own lines, and no label is cut or covers another or a step", async () => {
+  const { flowchart } = await import("../../desktop/kinetra-diagrams.ts");
+  const question = "Has the person already confirmed the change now?"; // four lines in a diamond, the most it holds
+  const svg = flowchart({
+    direction: "right", // five layers: too many to go across, so it runs down the page
+    nodes: [
+      { id: "s", label: "Read the request", shape: "start" },
+      { id: "q1", label: question, shape: "decision" }, { id: "q2", label: "Is a file attached?", shape: "decision" },
+      { id: "a", label: "Apply it" }, { id: "b", label: "Ask once, in plain words, and wait for the answer before anything is changed" }, { id: "c", label: "Open the file and read the pages it names" }, { id: "d", label: "Answer from memory" },
+      { id: "j", label: "Check the result" }, { id: "e", label: "Say what was done", shape: "end" },
+    ],
+    edges: [
+      { from: "s", to: "q1", label: "plan" }, { from: "s", to: "q2", label: "question" },
+      { from: "q1", to: "a", label: "yes" }, { from: "q1", to: "b", label: "no" }, { from: "q2", to: "c", label: "yes, one" }, { from: "q2", to: "d", label: "no file" },
+      { from: "a", to: "j" }, { from: "b", to: "j" }, { from: "c", to: "j" }, { from: "d", to: "j" }, { from: "j", to: "e" },
+    ],
+  });
+  type Box = { left: number; right: number; top: number; bottom: number };
+  const box = (points: number[][]): Box => ({ left: Math.min(...points.map((p) => p[0])), right: Math.max(...points.map((p) => p[0])), top: Math.min(...points.map((p) => p[1])), bottom: Math.max(...points.map((p) => p[1])) });
+  const meet = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const at = (tag: string, name: string) => Number(new RegExp(` ${name}="([-\\d.]+)"`).exec(tag)![1]);
+  const rects = [...svg.matchAll(/<rect x=[^>]+>/g)].map(([tag]) => ({ label: !tag.includes("stroke"), ...box([[at(tag, "x"), at(tag, "y")], [at(tag, "x") + at(tag, "width"), at(tag, "y") + at(tag, "height")]]) }));
+  const diamonds = [...svg.matchAll(/<polygon points="([^"]+)"/g)].map((m) => box(m[1].split(" ").map((p) => p.split(",").map(Number))));
+  const labels = rects.filter((r) => r.label), steps = [...rects.filter((r) => !r.label), ...diamonds];
+  assert.deepEqual([labels.length, steps.length], [6, 9]);
+  labels.forEach((l, i) => {
+    assert.ok(!steps.some((s) => meet(l, s)), `label ${i + 1} covers a step`);
+    assert.ok(!labels.some((o, j) => j !== i && meet(l, o)), `label ${i + 1} covers another label`);
+  });
+  // Lines: each path's sideways stretch, with the point it starts from. Two steps' branches never share one.
+  const railsOf = (svg: string) => [...svg.matchAll(/<path d="(M[^"]+)" fill="none"/g)].flatMap(([, d]) => {
+    const points = d.split(/ ?[ML]/).filter(Boolean).map((p) => p.trim().split(" ").map(Number));
+    return points.slice(1).flatMap((p, i) => (p[1] === points[i][1] && p[0] !== points[i][0] ? [{ from: points[0].join(), y: p[1], left: Math.min(p[0], points[i][0]), right: Math.max(p[0], points[i][0]) }] : []));
+  });
+  const rails = railsOf(svg);
+  assert.ok(rails.length >= 8);
+  // Two like steps side by side that both lead to the same two: their branches have to pass each other.
+  const crossed = railsOf(flowchart({
+    direction: "down", nodes: [{ id: "s", label: "Start" }, { id: "p", label: "Ask" }, { id: "q", label: "Read" }, { id: "x", label: "Write" }, { id: "y", label: "Check" }],
+    edges: [{ from: "s", to: "p" }, { from: "s", to: "q" }, { from: "p", to: "x" }, { from: "p", to: "y" }, { from: "q", to: "x" }, { from: "q", to: "y" }],
+  }));
+  assert.ok(crossed.length >= 4);
+  for (const drawn of [rails, crossed]) for (const a of drawn) for (const b of drawn) if (a.from !== b.from && a.y === b.y) assert.ok(a.right <= b.left || b.right <= a.left, `two steps' branches run along the same line at ${a.y}`);
+  // The branches' own labels sit off the shared line.
+  for (const l of labels) assert.ok(!rails.some((r) => r.y > l.top && r.y < l.bottom && r.left < l.right && l.left < r.right), "a label sits on a branch line");
+  const words = [...svg.matchAll(/<tspan[^>]*>([^<]*)<\/tspan>/g)].map((m) => m[1]).join(" ");
+  assert.ok(words.includes(question) && words.includes("before anything is changed") && !words.includes("…"), words);
+});
+
 test("concept diagrams with a non-numeric size fall back to the default instead of drawing at NaN", async () => {
   const d = await import("../../desktop/kinetra-diagrams.ts");
   const width = "wide" as unknown as number;

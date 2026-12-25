@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNow } from '../useNow';
 import type { Chat, Space, StudySet } from '../../core/types';
 import { localDay, type SpacePlan } from '../../core/plans';
 import { dueBySubject } from '../../core/study-due';
@@ -20,12 +21,6 @@ const KIND: Record<string, string> = { quiz: 'Quiz', exam: 'Exam', assignment: '
 /** The opening plays once per launch: the first Home after the app starts. Read without changing it while rendering
  *  (React may render twice), set once Home has mounted. */
 let opened = false;
-
-function useNow(every = 60_000) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), every); return () => clearInterval(t); }, [every]);
-  return now;
-}
 
 function Panel({ title, icon, className = '', action, children }: { title: string; icon: string; className?: string; action?: React.ReactNode; children: React.ReactNode }) {
   return <section className={`sw ${className}`} aria-label={title}>

@@ -365,7 +365,7 @@ test("engine: a watch fires once, through its own line and a push", async () => 
     assert.equal(h.notices.length, 1);
     await event(engine, "ann:10", "new_announcement", "New announcement in PHYS 101", "Midterm room for group 2 is C7.03.");
     await o.sweep("event");
-    assert.equal((await o.inbox()).posts.length, 1, "once");
+    assert.equal((await o.watches()).find((x) => x.id === w.id)?.fired, 1, "the watch fires once; the second room is told as the news it is");
     assert.equal((await o.watches()).find((x) => x.id === w.id)?.live, false);
     const w2 = await o.tool({ action: "clem.watch", text: "watch for grades in Physics", repeat: true }) as { id: string };
     assert.deepEqual(await o.tool({ action: "clem.unwatch", id: w2.id }), { ok: true, stopped: "watch for grades in Physics" }, "stopped by text");
@@ -747,4 +747,74 @@ test("engine: \"undo that\" lifts the person's latest correction of what Clem sy
     assert.match(String((await o.tool({ action: "clem.undo" }) as { error?: string }).error), /hasn't changed anything/);
     assert.ok(CALENDAR_GUIDE.includes("Never answer that something is synced automatically"), "the main thread's guide says it can correct");
   } finally { await engine.close(); }
+});
+
+test("BUG-487: mornings that take an overdue task move that one entry, and it is never copied or rolled on without end", () => {
+  let state: Workspace = { spaces: [space("phys", "Physics")], files: [], memory: "", automations: [],
+    plans: [{ id: "p1", spaceId: "phys", title: "Physics plan", start: "2026-11-01", created: 1, updated: 1, rev: 1, tasks: [{ id: "t1", title: "Problem set", due: "2026-11-13" }] }] } as unknown as Workspace;
+  const done = new Set<string>(), asked: string[] = [];
+  let day = SUN;
+  for (let n = 0; n < 6; n++) {
+    const now = T(day, "07:30"), snap = snapshotOf({ spaces: state.spaces, plans: state.plans } as Parameters<typeof snapshotOf>[0], now);
+    const facts: Facts = { now, snap, prev: snap, slots: [], deadlines: [], events: [] }, plan = planSweep("morning", facts, { done, lastDay: "2026-11-01" });
+    // The model takes everything it is offered, every morning.
+    const taken = readReply(JSON.stringify({ levels: [], take: plan.proposed.map((_, i) => i) }), plan, snap, done).actions;
+    for (const a of taken) {
+      done.add(actionKey(a));
+      if (a.type === "note") { asked.push(a.text); continue; }
+      const r = applyAction(state, a, { now }); assert.ok(!("error" in r)); state = r.state;
+    }
+    const tasks = state.plans![0].tasks;
+    assert.deepEqual(tasks.map((t) => [t.id, t.title]), [["t1", "Problem set"]], `one task with that title on ${day}`);
+    day = new Date(Date.parse(day) + 864e5).toISOString().slice(0, 10);
+  }
+  assert.equal(state.plans![0].tasks[0].due, "2026-11-16", "moved twice, then left where it is");
+  assert.equal(asked.filter((t) => /Problem set/.test(t)).length, 1, "and asked about once");
+});
+
+test("BUG-491: a routine's next run hands the AI what it said last time and when, and the same words are not said again", async () => {
+  const clock = { t: T(SUN, "08:00") };
+  const { engine, h, o } = await engineWith(empty(), clock, () => '{"say":"Two sheets are open: Physics 4 and Math 2.","important":false}');
+  try {
+    const made = await o.tool({ action: "clem.routine", title: "Open work", instructions: "Tell me what is still open.", trigger: { type: "schedule", cron: "0 8 * * *" } }) as { ok?: boolean; id?: string; error?: string };
+    assert.equal(made.error, undefined);
+    const id = (await o.routines())[0].id;
+    await o.runRoutine(id, { kind: "schedule" });
+    assert.doesNotMatch(h.calls[0].user, /Last time you told them/, "a first run has nothing to repeat");
+    clock.t = T("2026-11-16", "08:00");
+    const again = await o.runRoutine(id, { kind: "schedule" }) as { said?: string; result?: string };
+    assert.match(h.calls.at(-1)!.user, /\n\nLast time you told them \(2026-11-15 08:00\): Two sheets are open: Physics 4 and Math 2\.$/);
+    assert.equal(again.said, undefined, "word for word what was said yesterday");
+    assert.match(String(again.result), /nothing worth saying/);
+    assert.equal((await o.inbox()).posts.filter((p) => /Two sheets/.test(p.content)).length, 1);
+  } finally { await engine.close(); }
+});
+
+test("BUG-493: a rule's change waits for the AI: left, it never reaches the plan; taken, it is applied and can be undone", async () => {
+  const plan = () => ({ id: "p1", spaceId: "phys", title: "Physics plan", start: "2026-11-01", created: 1, updated: 1, rev: 1, tasks: [{ id: "t1", title: "Problem set 2", due: "2026-11-13" }] });
+  for (const answer of ["leaves", "unreadable", "none", "takes"] as const) {
+    const clock = { t: T(SUN, "07:30") }, ws = empty(); ws.plans.push(plan());
+    const { engine, h, o } = await engineWith(ws, clock, () => answer === "unreadable" ? "Sure, I'd move it." : `{"message":"Problem set 2 is still open.","levels":[],"take":${answer === "takes" ? "[0]" : "[]"}}`);
+    if (answer === "none") h.complete = async () => { throw Error("no model answers"); };
+    try {
+      await o.sweep("morning");
+      if (h.calls.length) assert.match(h.calls[0].user, /Proposed \(changes to their plan and files; yours to take or leave\):\n0\. Moved “Problem set 2”/, "the AI is shown the change before anything happens");
+      const apply = (await o.inbox()).apply;
+      if (answer !== "takes") { assert.deepEqual(apply, [], `${answer}: nothing to apply`); continue; }
+      assert.equal(apply.length, 1);
+      const before: Workspace = { spaces: ws.spaces, plans: ws.plans, files: [], memory: "", automations: [] } as unknown as Workspace, r = applyAction(before, apply[0].action, { now: clock.t });
+      assert.ok(!("error" in r) && r.undo);
+      assert.equal(r.state.plans![0].tasks[0].due, SUN);
+      await o.ack({ results: [{ key: apply[0].key, ok: true, undo: r.undo }] } as Parameters<typeof o.ack>[0]);
+      const back = undoAction(r.state, r.undo!);
+      assert.deepEqual([back.plans![0].tasks[0].due, back.plans![0].tasks[0].time], ["2026-11-13", undefined], "undone: as the person had it");
+      assert.ok(await o.undo(apply[0].key), "the engine offers the undo");
+    } finally { await engine.close(); }
+  }
+});
+
+test("a mail's subject counts without its sender, and a greeting is still read by the AI", () => {
+  const mail = (subject: string, detail: string) => importance({ key: "m", kind: "new_mail", title: "Email from Dr. A: " + subject, detail });
+  assert.deepEqual(mail("Thank you", "Thank you all for the lovely term, see you around."), { level: "digest", why: "Unclear.", ambiguous: true });
+  assert.equal(mail("Submit the report", "By hand, in my office on the third floor.").level, "notify");
 });

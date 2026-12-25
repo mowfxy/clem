@@ -88,11 +88,19 @@ export function DriveFolderView({ space, files, driveSync, actions, onItems, mor
   const incoming = uploads.filter((u) => u.folder === hereId);
   const failed = uploads.filter((u) => u.error);
 
+  /** What the last drop left out. Apart from `error`, which saving the files dropped with it, and the reading of the
+   *  folder that follows, both clear. */
+  const [leftOut, setLeftOut] = useState("");
+  useEffect(() => setLeftOut(""), [folderId]);
+  /** What was just changed here is newer than a reading that started before it: that one is left out, and the reading
+   *  that follows the change shows Drive's own answer. */
+  const overtake = () => { if (held.current) { request.current++; setBusy(false); } };
   /** One file into Drive: its row shows at once; once Drive has it, it joins the listing in the folder it landed on. */
   function send(upload: Upload) {
     setUploads((all) => [...all.filter((u) => u.key !== upload.key), { ...upload, error: undefined }]);
     void actions.onAddToDrive(upload.folder, upload.input).then((item) => {
       setUploads((all) => all.filter((u) => u.key !== upload.key));
+      overtake();
       setItems((all) => { if (!all) return all; const next = [...all.filter((x) => x.id !== item.id), { ...item, path: pathOf(upload.folder) || undefined }]; onItems?.(next); return next; });
       setTimeout(() => void load(true), 1500);
     }, (e) => setUploads((all) => all.map((u) => u.key === upload.key ? { ...u, error: (e as Error).message || "Not saved to Google Drive" } : u)));
@@ -121,7 +129,7 @@ export function DriveFolderView({ space, files, driveSync, actions, onItems, mor
     if (moving.folder && (dest === own || dest.startsWith(own + " / "))) { setError("A folder can't go inside itself."); return; }
     const moved = (dest ? dest + " / " : "") + moving.name;
     const next = all.map((i) => i.id === id ? { ...i, path: dest || undefined } : moving.folder && (i.path === own || i.path?.startsWith(own + " / ")) ? { ...i, path: moved + i.path!.slice(own.length) } : i);
-    setItems(next); onItems?.(next); setError("");
+    overtake(); setItems(next); onItems?.(next); setError("");
     void moveInDrive(folderId, id, to).then(() => void load(true), (e) => { setError(`${moving.name} was not moved: ${(e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "")}`); void load(true); });
   }
   // What is dropped is read during the drop itself; the browser empties it right after.
@@ -133,7 +141,7 @@ export function DriveFolderView({ space, files, driveSync, actions, onItems, mor
       ? entries.filter((i) => !i.webkitGetAsEntry?.()?.isDirectory).map((i) => i.getAsFile()).filter((f): f is File => !!f)
       : Array.from(e.dataTransfer.files);
     const clem = e.dataTransfer.getData("application/x-clem-file");
-    if (folders) setError("Folders are not copied to Drive yet; drop the files inside them.");
+    setLeftOut(folders ? "Folders are not copied to Drive yet; drop the files inside them." : "");
     // Several selected Clem files travel together as one comma-separated list.
     return { local, clem: clem ? clem.split(",").filter(Boolean) : [] };
   };
@@ -144,7 +152,7 @@ export function DriveFolderView({ space, files, driveSync, actions, onItems, mor
     onDragLeave: (e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver((o) => (o === key ? null : o)); },
     onDrop: (e: DragEvent) => { if (!accepts(e) || connected === false) return; e.preventDefault(); e.stopPropagation(); setOver(null);
       const driveId = e.dataTransfer.getData(DRIVE_ITEM);
-      if (driveId) { move(driveId, key); return; }
+      if (driveId) { setLeftOut(""); move(driveId, key); return; }
       const { local, clem } = dropped(e); save(key, local, clem); },
   });
 
@@ -169,7 +177,7 @@ export function DriveFolderView({ space, files, driveSync, actions, onItems, mor
         line={extras ? `${space.driveFiles!.length} file${space.driveFiles!.length === 1 ? "" : "s"} from elsewhere in Drive` : items ? `${allFiles.length} file${allFiles.length === 1 ? "" : "s"} in Google Drive` : "Google Drive"} />
       <div className="gd-space-actions">
         {!extras && connected !== false && <button onClick={() => picker.current?.click()} aria-description={`Add files from this PC to ${at ? parts[parts.length - 1] : folderName} in Drive`}><Icon name="plus" size={13} /> Add files</button>}
-        <input ref={picker} type="file" multiple hidden onChange={(e) => { const chosen = Array.from(e.target.files || []); e.target.value = ""; save(hereId, chosen, []); }} />
+        <input ref={picker} type="file" multiple hidden onChange={(e) => { const chosen = Array.from(e.target.files || []); e.target.value = ""; setLeftOut(""); save(hereId, chosen, []); }} />
         <Menu label="Google Drive folder options" items={[
           ...(busy ? [] : [{ label: "Refresh", run: () => void load(true) }]),
           { label: "Choose files from it in Google Drive", run: choose },
@@ -184,6 +192,7 @@ export function DriveFolderView({ space, files, driveSync, actions, onItems, mor
       {parts.map((p, i) => { const path = parts.slice(0, i + 1).join(" / "), id = (items || []).find((x) => x.folder && full(x) === path)?.id || folderId;
         return <span className="gd-crumb-wrap" key={i}><span className="gd-chev"><Icon name="right" size={12} /></span><button className={"gd-crumb" + (i === parts.length - 1 ? " here" : "") + (over === id && i < parts.length - 1 ? " over" : "")} onClick={() => setAt(path)} {...(i < parts.length - 1 ? target(id) : {})}>{p}</button></span>; })}
     </nav>}
+    {leftOut && <p className="gd-error" role="status">{leftOut}</p>}
     {connected === false && <p className="gd-space-empty">Google Drive is disconnected. Connect it in Settings → Connectors to see this folder.</p>}
     {error && <p className="gd-error">{error} {/^(Reconnect Google Drive|Clem now opens only)/.test(error) && <button className="gd-retry" onClick={() => void connectDrive().catch((e) => setError((e as Error).message))}>Reconnect</button>} {/^Clem no longer has access/.test(error) && <button className="gd-retry" disabled={choosing} onClick={choose}>{choosing ? "Finish in your browser…" : "Choose it again"}</button>} {!busy && <button className="gd-retry" onClick={() => void load(true)}>Try again</button>}</p>}
     {reconnect && <p className="gd-reconnect">Clem saves into your own Drive folders, which needs one more permission from Google.

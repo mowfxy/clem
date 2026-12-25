@@ -60,7 +60,7 @@ export function SubjectStudy({
   const card = session?.[0];
 
   // Cards fall due as time passes (missed ones come back within minutes), so the count keeps up while the page is open.
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 30_000); return () => clearInterval(t); }, []);
   useEffect(() => { if (session && !card) setNow(Date.now()); }, [session, card]);
   function start() {
     const at = Date.now();

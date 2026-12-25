@@ -66,6 +66,10 @@ export function codexFailureMessage(error: unknown): string {
   return "Codex could not complete this request. Please try again.";
 }
 
+/** How long a thread opened ahead for a new chat's first message waits for it. */
+export const SPARE_THREAD_MS = 5 * 60_000;
+type SpareThread = { key: string; server: AppServer; thread: Promise<string>; endpoint: NativeEndpoint; route: { call?: NativeCall }; mcp: Record<string, unknown>; idle?: ReturnType<typeof setTimeout> };
+
 export class Codex {
   /** Every chat that is answering right now. Chats run side by side on the shared connection. */
   private turns = new Map<string, {cancelled:boolean}>();
@@ -88,9 +92,13 @@ export class Codex {
     if (this.server && !this.server.dead) return this.server;
     if (this.serverStart) return this.serverStart;
     this.serverStart = (async () => {
+      // Started before the models were ever listed: it lists them itself (readModels), so Codex's own copy goes first.
+      const lists = !this.catalog;
+      if (lists) await this.dropModelsCache();
       // The shell is off unless a thread turns it on for its folder (codex-stream.ts folderThread).
       const server = this.adopt(new AppServer(await this.start(["app-server", "-c", 'cli_auth_credentials_store="file"', "-c", 'forced_login_method="chatgpt"', "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", 'windows.sandbox="unelevated"', "-c", `web_search="${WEB_SEARCH}"`])));
       this.server = server;
+      if (lists) this.unlisted = server;
       try { await server.ready; } catch (error) { server.close(); if (this.server === server) this.server = null; throw error; }
       return server;
     })().finally(() => { this.serverStart = null; });
@@ -110,8 +118,59 @@ export class Codex {
   }
   /** Replacements started since the last answer that went through: a Codex that dies at every start is not restarted forever. */
   private respawns = 0;
-  /** Starts the connection ahead of the first message, so the first reply is not slowed by startup. */
-  prepare(_ahead = false) { this.warm(); }
+  /** Starts the connection ahead of the first message, so the first reply is not slowed by startup. `newChat`: a chat's
+   *  first message is being typed or sent, so its thread is opened too, with the settings the last one had. */
+  prepare(_ahead = false, newChat = false) { this.warm(); if (newChat) void this.fillSpare().catch(() => {}); }
+  /** What the last new chat's thread was opened with (its tool endpoint aside). */
+  private lastThread?: { folder: NonNullable<TurnSession["folder"]>; model?: string };
+  private spare: SpareThread | null = null;
+  private sparing = false;
+  private threadKey(folder: TurnSession["folder"], model?: string) { return JSON.stringify([folder, model, new Date().toDateString()]); }
+  private async fillSpare() {
+    const like = this.lastThread;
+    if (!like || this.sparing) return;
+    const key = this.threadKey(like.folder, like.model);
+    this.sparing = true;
+    try {
+      const server = await this.connection();
+      const now = this.spare;
+      if (now?.key === key && now.server === server) { this.restSpare(now); return; }
+      this.dropSpare();
+      const route: { call?: NativeCall } = {}, endpoint = await this.toolsFor(route), mcp = codexMcpConfig(endpoint);
+      const thread = openThread(server, { keep: true, folder: like.folder, mcp }, { model: like.model });
+      const spare: SpareThread = this.spare = { key, server, thread, endpoint, route, mcp };
+      thread.then(() => { if (this.spare === spare) this.restSpare(spare); }, () => { if (this.spare === spare) { this.spare = null; endpoint.close(); } });
+    } finally { this.sparing = false; }
+  }
+  private restSpare(spare: SpareThread) {
+    clearTimeout(spare.idle);
+    spare.idle = setTimeout(() => { if (this.spare === spare) this.dropSpare(); }, SPARE_THREAD_MS);
+    spare.idle.unref?.();
+  }
+  /** Removes the thread nobody wrote on, with its endpoint and saved copy. */
+  private dropSpare() {
+    const spare = this.spare;
+    this.spare = null;
+    if (!spare) return;
+    clearTimeout(spare.idle);
+    spare.endpoint.close();
+    void spare.thread.then((id) => this.forget(id), () => {});
+  }
+  /** The thread opened ahead, when it was opened exactly as this message would open its own on this connection. */
+  private async takeSpare(folder: TurnSession["folder"], model?: string) {
+    const spare = this.spare;
+    if (!spare || spare.server !== this.server || spare.server.dead || spare.key !== this.threadKey(folder, model)) return undefined;
+    this.spare = null;
+    clearTimeout(spare.idle);
+    const id = await spare.thread.catch(() => "");
+    if (id && !spare.server.dead) return { id, spare };
+    spare.endpoint.close();
+    return undefined;
+  }
+  /** A tool endpoint whose calls go to the answer running on its thread. */
+  private toolsFor(route: { call?: NativeCall }) {
+    return kinetraMcp.open((request) => route.call ? route.call(request) : Promise.resolve({ result: { error: "This answer has finished." }, pictures: [] }));
+  }
   warm() {
     void this.connection().then(() => this.scheduleIdle()).catch(() => {});
     if (!this.catalog) void this.models().catch(() => {});
@@ -204,11 +263,50 @@ export class Codex {
     });
     return this.catalogRequest;
   }
+  /** The warm connection, while it has not listed the models: it started without Codex's own copy of the list. */
+  private unlisted: AppServer | null = null;
+  /** Codex keeps its own copy of the model list in this account's home and goes on serving it for days, so a model
+   *  released after the account was linked never shows up. Dropping it makes the next Codex started ask OpenAI again. */
+  private dropModelsCache() { return rm(join(this.home, "models_cache.json"), { force: true }).catch(() => {}); }
+  private listed(m: any) {
+    return {
+      id: m.model,
+      name: m.displayName || m.model,
+      provider: "OpenAI",
+      connected: true,
+      context: 32000,
+      specialties: [],
+      tools: [],
+      description: m.description || "",
+      reasoningEfforts: m.supportedReasoningEfforts || [],
+      defaultReasoningEffort: m.defaultReasoningEffort,
+      isDefault: m.isDefault,
+    };
+  }
+  /** The first listing after a start, on the warm connection: no second Codex, and no program just to check the sign-in. */
+  private async listOn(server: AppServer): Promise<any[]> {
+    const account = await server.request("account/read", { refreshToken: false }, 20000);
+    if (account?.account?.type !== "chatgpt") return [];
+    const models: any[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page === 0 || cursor; page++) {
+      if (page >= 20) throw Error("Model catalog too large.");
+      const result = await server.request("model/list", { limit: 100, includeHidden: false, ...(cursor ? { cursor } : {}) }, 20000);
+      for (const m of result.data) if (!m.hidden && m.model) models.push(this.listed(m));
+      cursor = result.nextCursor || undefined;
+    }
+    this.catalog = { at: Date.now(), models };
+    return models;
+  }
   private async readModels(): Promise<any[]> {
+    const warm = this.serverStart ? await this.serverStart.catch(() => null) : this.server;
+    if (warm && !warm.dead && warm === this.unlisted) {
+      this.unlisted = null;
+      // Any trouble there, and the listing runs on a Codex of its own, as every later one does.
+      try { return await this.listOn(warm); } catch { /* below */ }
+    }
     if (!(await this.status())) return [];
-    // Codex keeps its own copy of the model list in this account's home and goes on serving it for days, so a model
-    // released after the account was linked never shows up. Dropping it makes this listing ask OpenAI again.
-    await rm(join(this.home, "models_cache.json"), { force: true }).catch(() => {});
+    await this.dropModelsCache();
     const child = await this.start(["app-server"]);
     const lines = createInterface({ input: child.stdout });
     return new Promise((resolve, reject) => {
@@ -262,19 +360,7 @@ export class Codex {
           }
           for (const m of message.result.data) {
             if (m.hidden || !m.model) continue;
-            models.push({
-              id: m.model,
-              name: m.displayName || m.model,
-              provider: "OpenAI",
-              connected: true,
-              context: 32000,
-              specialties: [],
-              tools: [],
-              description: m.description || "",
-              reasoningEfforts: m.supportedReasoningEfforts || [],
-              defaultReasoningEffort: m.defaultReasoningEffort,
-              isDefault: m.isDefault,
-            });
+            models.push(this.listed(m));
           }
           if (message.result.nextCursor) {
             if (id > 20) throw Error("Model catalog too large.");
@@ -487,11 +573,14 @@ export class Codex {
     if (this.server?.worn && this.server.idle && !this.inUse) { this.server.close(); this.server = null; }
   }
   private closeServer() {
+    if (this.spare && !this.inUse) this.dropSpare();
     if (this.server && !this.inUse) { this.server.close(); this.server = null; }
   }
   async logout() {
     this.accountCache = null;
     this.catalog = null;
+    this.lastThread = undefined;
+    this.dropSpare();
     this.server?.close();
     this.server = null;
     this.loginProcess?.kill();
@@ -516,6 +605,7 @@ export class Codex {
     this.active.get(id)?.kill();
   }
   stop() {
+    clearTimeout(this.spare?.idle); this.spare?.endpoint.close(); this.spare = null;
     for(const turn of this.turns.values())turn.cancelled=true;
     for (const control of this.controls.values()) control.interrupt?.();
     for (const child of this.inspections) child.kill();
@@ -551,7 +641,7 @@ export class Codex {
     const openTools=async()=>{
       if((pdf||tools)&&!endpoint){
         const r:{call?:NativeCall}={};
-        endpoint=await kinetraMcp.open(request=>r.call?r.call(request):Promise.resolve({result:{error:"This answer has finished."},pictures:[]}));
+        endpoint=await this.toolsFor(r);
         route=r;
         session.mcp=codexMcpConfig(endpoint);
       }
@@ -581,14 +671,21 @@ export class Codex {
       // `retracted`: a rejected answer was taken off the screen and nothing has been shown since.
       let shown=false,retracted=false;
       const answer=await runKinetraTurn<{path:string}>(kept?keep!.continuation(kept.sent):prompt,guide,async(input,followUp,looked,call)=>{
+        // A new chat's thread may have been opened ahead: same settings, and an endpoint of its own.
+        let opened=false;
+        if(!followUp&&!endpoint&&keep&&folder&&(pdf||tools)){
+          this.lastThread={folder,model:selection?.model};
+          const ready=await this.takeSpare(folder,selection?.model);
+          if(ready){({endpoint,route}=ready.spare);session.mcp=ready.spare.mcp;session.resume=undefined;session.threadId=ready.id;opened=true;}
+        }
         await openTools();
         // While a call runs Codex sends nothing, so the turn's inactivity limit is kept from firing.
         if(route){const native=inlinePictures(call,path=>readFile(path));route.call=request=>keepingAlive(()=>native(request),()=>this.controls.get(id)?.alive?.());}
         // A first step (or one after a lost thread) opens a new thread; the others go on the current one.
-        if(!followUp){session.threadId=undefined;session.resume=undefined;}
-        const continuing=(!!session.threadId||!!session.resume)&&!ownSent;
+        if(!followUp&&!opened){session.threadId=undefined;session.resume=undefined;}
+        const continuing=(!!session.threadId||!!session.resume)&&!ownSent&&!opened;
         // A new thread learns that requests go to the tool (a continued one already has it in its history).
-        if(endpoint&&!session.threadId&&!session.resume)input=NATIVE_NOTE+input;
+        if(endpoint&&(opened||!session.threadId&&!session.resume))input=NATIVE_NOTE+input;
         let output="",delivered=0;
         // A lead-in shown before a tool ran ("Let me calculate that.") is its own paragraph, never glued to the answer.
         const show=(end:number)=>{if(end<=delivered)return;emit({id,type:"delta",text:(shown&&!delivered?"\n\n":"")+output.slice(delivered,end)});delivered=end;shown=true;retracted=false;};
@@ -599,7 +696,7 @@ export class Codex {
             output+=event.text||"";
             // Hold tool envelopes (and anything that may still become one), but stream ordinary prose immediately.
             if(!mayBeTool(output))show(shownLength(output));
-          },[...(ownSent&&followUp?[]:images),...looked.map(p=>p.path)],selection,session,turn);
+          },[...(ownSent&&followUp?[]:images),...looked.map(p=>p.path)],selection,session,turn,opened);
         }catch(error){
           // The kept thread is gone (the app-server restarted or forgot it): the message starts a new one with everything.
           if(continuing&&!turn.cancelled&&!output)throw new SessionLost((error as Error)?.message||"Codex no longer has this thread.");
@@ -713,11 +810,12 @@ export class Codex {
     selection?: { model?: string; reasoning?: string },
     session: TurnSession = {},
     turn: {cancelled:boolean} = {cancelled:false},
+    opened = false,
   ) {
     this.starting = Number(this.starting) + 1;
     let server: AppServer;
     try {
-      const [connected] = await Promise.all([this.connection(), session.threadId ? undefined : this.validate(selection)]);
+      const [connected] = await Promise.all([this.connection(), session.threadId && !opened ? undefined : this.validate(selection)]);
       server = connected;
       if(turn.cancelled)throw Error("Request cancelled");
     } finally {
@@ -727,7 +825,8 @@ export class Codex {
     this.controls.set(id, control);
     try {
       let wrote = false;
-      const fresh = !session.threadId && !session.resume;
+      // One opened ahead has carried nothing yet: like a new one, the message can open another.
+      const fresh = opened || !session.threadId && !session.resume;
       const run = (on: AppServer) => streamTurn(on,session,prompt,selection,images,text=>{wrote=true;emit({id,type:"delta",text});},()=>turn.cancelled,control,undefined,status=>emit({id,type:"status",text:status}));
       try { await run(server); }
       catch (error) {

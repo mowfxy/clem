@@ -38,6 +38,59 @@ test("inbox: a waiting pull looks every second and checks 'seen' far less often"
   assert.ok(Date.now() - at < LOOK_MS + 500, "picked up within a look");
 });
 
+test("inbox and drops: a pull that waits while nothing comes sorts nothing, and writes 'seen' only when it is due", async () => {
+  const env = workerEnv(), tg = fakeTelegram();
+  const p = await call(env, tg, "u1", "/telegram/pair", {});
+  await hook(env, tg, msg(42, p.code));
+  const pull = (path: string) => call(env, tg, "u1", path);
+  await pull("/telegram/inbox"); await pull("/telegram/drops"); // "seen" is fresh from here on
+  const ran: string[] = [], prepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = ((sql: string) => { ran.push(sql); return prepare(sql); }) as typeof env.DB.prepare;
+  const realNow = Date.now; let ahead = 0; Date.now = () => realNow() + ahead;
+  // Every look is a second (or two) of a made-up clock.
+  const wait = (path: string) => handleTelegram(new Request("https://w" + path + "?wait=50"), env, { id: "u1" }, path, { client: tg.client, sleep: async (ms: number) => { ahead += ms; } }).then((r: Response) => r.json());
+  const sorts = (sql: string) => env.DB.db.prepare("EXPLAIN QUERY PLAN " + sql).all(...Array((sql.match(/\?/g) || []).length).fill(1)).some((r) => /ORDER BY/.test(String(r.detail)));
+  try {
+    assert.deepEqual(await wait("/telegram/inbox"), { paired: true, items: [] });
+    assert.ok(ran.filter((s) => /FROM telegram_inbox/.test(s)).length >= 50, "it still looks every second");
+    assert.deepEqual(await wait("/telegram/drops"), { paired: true, items: [] });
+    assert.ok(ran.filter((s) => /FROM telegram_drops/.test(s)).length >= 25, "it still looks every two seconds");
+    assert.deepEqual(ran.filter((s) => /^SELECT/.test(s) && sorts(s)), [], "a sort costs a row read on every look");
+    assert.ok(ran.filter((s) => /SET last_seen=/.test(s)).length <= 1 && ran.filter((s) => /laptops SET seen=/.test(s)).length <= 1);
+    assert.equal(ran.filter((s) => /^INSERT/.test(s)).length, 0);
+    // Paired with another chat while the engine pulls: it is still online there.
+    const again = await call(env, tg, "u1", "/telegram/pair", {});
+    await hook(env, tg, msg(43, again.code)); tg.calls.length = 0;
+    await hook(env, tg, msg(43, "hello"));
+    assert.equal(tg.said().length, 0, "no 'your Clem isn't online' note");
+    env.DB.db.exec("DELETE FROM telegram_inbox");
+    // Pulled back to back for ten minutes, the engine is never taken for offline.
+    for (let i = 0; i < 12; i++) {
+      await wait("/telegram/inbox"); await wait("/telegram/drops");
+      const link = env.DB.db.prepare("SELECT last_seen FROM telegram_links").get()!, laptop = env.DB.db.prepare("SELECT seen FROM telegram_laptops").get()!;
+      assert.ok(Date.now() - Number(link.last_seen) < 120_000 && Date.now() - Number(laptop.seen) < 120_000);
+    }
+  } finally { Date.now = realNow; }
+});
+
+test("inbox and drops: many waiting at once are handed out oldest first, as many as one pull takes", async () => {
+  const env = workerEnv(), tg = fakeTelegram();
+  const p = await call(env, tg, "u1", "/telegram/pair", {});
+  await hook(env, tg, msg(42, p.code));
+  await hook(env, tg, msg(42, "/send"));
+  for (let i = 0; i < 24; i++) await hook(env, tg, msg(42, "message " + i));
+  for (let i = 0; i < 53; i++) { const m = msg(42, "") as any; m.message.document = { file_id: "f" + i, file_name: `${i}.pdf`, file_size: 10 }; await hook(env, tg, m); }
+  // The rows are stored by id as text, not in the order they came: mixed lengths show the difference.
+  env.DB.db.exec("UPDATE telegram_inbox SET created_at=created_at-1000*CAST(substr(id,2) AS INTEGER)");
+  const texts = (r: any) => r.items.map((x: any) => x.text), names = (r: any) => r.items.map((x: any) => x.name);
+  const newest = Array.from({ length: 24 }, (_, i) => "message " + (23 - i));
+  assert.deepEqual(texts(await call(env, tg, "u1", "/telegram/inbox")), newest.slice(0, 20));
+  assert.deepEqual(texts(await call(env, tg, "u1", "/telegram/inbox")), newest.slice(20));
+  const files = Array.from({ length: 53 }, (_, i) => i + ".pdf");
+  assert.deepEqual(names(await call(env, tg, "u1", "/telegram/drops")), files.slice(0, 50));
+  assert.deepEqual(names(await call(env, tg, "u1", "/telegram/drops")), files.slice(50));
+});
+
 test("relay: each reply logs its time (inbox, answer, send) in milliseconds, never the words", async () => {
   const env = workerEnv(), tg = fakeTelegram(), lines: string[] = [];
   const h = Object.assign(fakeHost(), { account: account(env, tg, "owner-1"), converse: async () => { await new Promise((ok) => setTimeout(ok, 30)); return { text: "Sheet 3 is due tomorrow." }; } });

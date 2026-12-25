@@ -1,3 +1,6 @@
+import {mkdtempSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
@@ -34,7 +37,7 @@ test('a refused window shows as used up even when a share was reported',()=>{
 });
 
 function fake(lines:any[],code=1){
-  const provider:any=new ClaudeProvider('fixture','C:/fixture');
+  const provider:any=new ClaudeProvider('fixture',mkdtempSync(join(tmpdir(),'clem-claude-')));
   provider.status=async()=>({connected:true});
   provider.readUsage=async()=>({});
   provider.start=async()=>{

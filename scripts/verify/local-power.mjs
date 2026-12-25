@@ -16,7 +16,7 @@ const { page, errors, close } = await openFixture(browser, {
 const pdfText = (id) => page.evaluate(async (id) => {
   const store = await import("/src/store.ts"), { openPdf, pageItems } = await import("/src/pdf/pdf-edit.ts");
   const pdf = await openPdf(new Uint8Array(await (await store.getBlob(id)).arrayBuffer()));
-  return (await pageItems(pdf)).flat().map((i) => i.str).join(" ");
+  return (await pageItems(pdf)).flat().map((i) => i.str).join(" ").replace(/\s+/g, " "); // a heading can come out word by word, with spaces between
 }, id);
 try {
   // Linked folders: browse, read, ask for a change, apply.

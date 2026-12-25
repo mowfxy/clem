@@ -2,7 +2,7 @@
 // GUC's staff pages or its directory, or is one the person or a mail gave. Two people who fit are offered, never guessed.
 import { normCode, sameCode } from "../../core/guc/codes.ts";
 import type { CoursePerson, HubPeople, MailPerson } from "../../core/guc/people";
-import { samePerson } from "../../core/guc/names.ts";
+import { samePerson, untitled } from "../../core/guc/names.ts";
 import type { DesktopRequest } from "../../desktop/contracts";
 import { EMAIL_SHAPE, matches } from "./people-match.ts";
 
@@ -35,6 +35,8 @@ export async function findTo(text: string, ask: Ask): Promise<Found> {
   const staff = teachersNamed(typed, (await ask<HubPeople>({ action: "gucPeople" }).catch(() => ({ people: [] as CoursePerson[], complete: false }))).people);
   if (staff.length > 1) return { choices: staff.slice(0, 8) };
   if (staff.length === 1) { const person = await addressOf(staff[0], ask); if (person) return { person, choices: [] }; }
+  // GUC gives no sure address for that teacher: those in the directory who could be them are offered, not picked.
+  if (staff.length === 1) return { choices: (await ask<MailPerson[]>({ action: "gucDirectory", query: untitled(staff[0].name).split(" ").slice(0, 2).join(" ") }).catch(() => [])).slice(0, 8) };
   if (normCode(typed)) return { choices: [] };
   const found = await ask<MailPerson[]>({ action: "gucDirectory", query: bare(typed) }), one = samePerson(bare(typed), found);
   return one ? { person: one, choices: [] } : { choices: found.slice(0, 8) };

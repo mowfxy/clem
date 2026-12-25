@@ -30,7 +30,9 @@ export function SlashField({ value, onChange, onEnter, placeholder, inSubject, i
   onMention?: (space: MentionSpace) => void;
   onFocus?: () => void;
 }) {
-  const [caret, setCaret] = useState(value.length);
+  const [caret, moveCaret] = useState(value.length), caretNow = useRef(caret);
+  // The box also says where its caret is after every key; the same place again would draw everything once more.
+  const setCaret = (at: number) => { if (at === caretNow.current) return; caretNow.current = at; moveCaret(at); };
   // The "/word" being typed just before the caret, if any (only one command per message).
   const typed = /(^|\s)\/([a-z-]*)$/i.exec(value.slice(0, caret));
   // A finished command is a known "/name" followed by a space or the end that the caret is not still typing.
