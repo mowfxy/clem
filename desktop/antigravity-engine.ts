@@ -32,6 +32,7 @@ export function googleSignInUrl(text: string) {
  */
 export function replyProblem(text: string): {kind: 'limit' | 'error' | 'transient' | 'signed-out'; message: string; resetsAt?: number; note?: string} | null {
   const t = text.trim();
+  if (rawServiceError(t)) return replyProblem('Agent execution error: ' + t);
   if (/^Usage Limit Reached\b/.test(t)) {
     const delay = t.match(/(?:in|after)\s+((?:\d+\s+(?:day|hour|minute|second)s?(?:,?\s*(?:and\s+)?)?)+)/i)?.[1];
     let seconds = 0;
@@ -40,9 +41,9 @@ export function replyProblem(text: string): {kind: 'limit' | 'error' | 'transien
   }
   if (/^Agent connection was lost\b/.test(t)) return {kind: 'transient', message: 'Gemini lost its connection to Google. Check your internet connection, then send your message again.', note: 'Gemini lost its connection to Google; trying again…'};
   if (/^Agent execution error:/.test(t)) {
-    if (/RESOURCE_EXHAUSTED|QUOTA|rate limit|\b429\b/i.test(t)) return {kind: 'limit', message: 'Your Google AI plan has no Gemini usage left right now. Try again later or pick another model.'};
+    if (/RESOURCE_EXHAUSTED|Resource has been exhausted|QUOTA|rate limit|\b429\b/i.test(t)) return {kind: 'limit', message: 'Your Google AI plan has no Gemini usage left right now. Try again later or pick another model.'};
     if (/UNAUTHENTICATED|\b401\b|invalid_grant|sign in|logged out/i.test(t)) return {kind: 'signed-out', message: 'Sign in to Gemini again in Settings → Models.'};
-    if (/UNAVAILABLE|\b50[234]\b|overloaded|DEADLINE_EXCEEDED|timed? ?out|connection/i.test(t)) return {kind: 'transient', message: 'Gemini is busy right now. Try again in a moment.', note: 'Gemini is busy; trying again in a moment…'};
+    if (/UNAVAILABLE|\b50[234]\b|overloaded|DEADLINE_EXCEEDED|Deadline expired|timed? ?out|connection/i.test(t)) return {kind: 'transient', message: 'Gemini is busy right now. Try again in a moment.', note: 'Gemini is busy; trying again in a moment…'};
     if (/SUBSCRIPTION_REQUIRED|not eligible|ineligible/i.test(t)) return {kind: 'error', message: 'Google says this account has no Gemini plan. Check your Google AI plan, or pick another model.'};
     // Anything else (an internal error, a malformed tool call) is usually Google's for a moment: tried again, with its reason.
     const reason = t.replace(/^Agent execution error:\s*/, '');
@@ -50,6 +51,17 @@ export function replyProblem(text: string): {kind: 'limit' | 'error' | 'transien
   }
   return null;
 }
+/**
+ * Google's own error, handed on by the agent as if it were the reply: its service's fixed sentence for a status, alone in
+ * the message, or the client's "Error 400, Message: …, Status: …". This is what a stream Google breaks off partway leaves.
+ */
+const RAW_ERRORS = [
+  /^Error \d{3}, Message: [^\n]*, Status: [A-Z_]+(?:, Details: [^\n]*)?$/,
+  /^(?:Request contains an invalid argument|Internal error encountered|An internal error has occurred|The service is currently unavailable|The model is overloaded|Resource has been exhausted(?: \(e\.g\. check quota\))?|Deadline expired before operation could complete|The operation was cancelled)\.(?: Please (?:re)?try[^\n]{0,160})?$/,
+];
+export const rawServiceError = (text: string) => RAW_ERRORS.some((error) => error.test(text.trim()));
+/** What a turn Google cut off partway is asked, in the same conversation. */
+export const CARRY_ON = 'The connection to the model dropped before you finished. Carry on from where you stopped: keep the work already done, do only what is left, then write your whole reply to the person (what you wrote before the drop is not shown).';
 /** An error's first line, short enough for the status line under an answer. */
 export function shortReason(detail: string) {
   return detail.split(/\r?\n/).map((l) => l.trim()).find(Boolean)?.replace(/\s+/g, ' ').slice(0, 80).replace(/[.\s]+$/, '') || 'no reason given';

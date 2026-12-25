@@ -106,7 +106,23 @@ try {
   assert.ok(!spill.text.includes("And the helix") && !spill.text.includes("winds once"), "the selection stays in the answer: " + JSON.stringify(spill.text.slice(-60)));
   assert.ok(spill.lit.every((t) => t?.startsWith("Picking")), "only the answer's own formulas light up");
   assert.ok(!(await reply()).includes("helix?"), "nor does the quote");
-  assert.equal(await page.evaluate(() => document.querySelectorAll("[data-selecting]").length), 0, "the lock is gone once the mouse is up");
+
+  // 2c. No painted frame shows the highlight in another message, dragging down past the answer or up past it, and a
+  // triple-click on the answer's last paragraph stays in it.
+  await page.evaluate(() => { window.__out = 0; window.__on = true; const home = [...document.querySelectorAll(".message.assistant .message-text")].find((e) => e.textContent.includes("Picking the interval")); const look = () => { const s = getSelection(); if (s.rangeCount && !s.isCollapsed) { const r = document.createRange(); r.selectNodeContents(home); if (r.comparePoint(s.focusNode, s.focusOffset)) window.__out++; } if (window.__on) requestAnimationFrame(() => setTimeout(look, 0)); }; look(); });
+  const start = await page.locator(".message.assistant p", { hasText: "The rule of thumb" }).boundingBox();
+  for (const dy of [420, -700]) {
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.mouse.move(start.x + 200, start.y + 10); await page.mouse.down();
+    for (let i = 1; i <= 40; i++) { await page.mouse.move(start.x + 200, Math.max(60, Math.min(780, start.y + 10 + dy * i / 40))); await page.waitForTimeout(8); }
+    await page.mouse.up(); await page.waitForTimeout(100);
+  }
+  const lastLine = await page.locator(".message.assistant p", { hasText: "That closes" }).boundingBox();
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await page.mouse.click(lastLine.x + 30, lastLine.y + lastLine.height / 2, { clickCount: 3 }); await page.waitForTimeout(150);
+  const triple = await page.evaluate(() => { window.__on = false; return { text: getSelection().toString().trim(), out: window.__out }; });
+  assert.equal(triple.text, "That closes the helix example.", "a triple-click takes the paragraph");
+  assert.equal(triple.out, 0, "no frame shows the highlight outside the answer");
 
   // 3. A selection that starts in the middle of a word keeps exactly that part.
   await page.evaluate(() => getSelection().removeAllRanges());

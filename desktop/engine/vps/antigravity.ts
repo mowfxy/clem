@@ -17,7 +17,7 @@ import { rootCertificates } from "node:tls";
 import { pipeline } from "node:stream/promises";
 import { Unzip, UnzipInflate } from "fflate";
 import { AcpConnection } from "../../acp.ts";
-import { ANTIGRAVITY_REGISTRY, ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, replyProblem } from "../../antigravity-engine.ts";
+import { ANTIGRAVITY_REGISTRY, ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, replyProblem, rawServiceError, CARRY_ON } from "../../antigravity-engine.ts";
 
 /** How the PC names a Gemini model (desktop/antigravity.ts ANTIGRAVITY_PREFIX). */
 const ANTIGRAVITY_PREFIX = "antigravity:";
@@ -302,9 +302,9 @@ export function antigravityModel(data: string, o: { start?: Parameters<typeof op
   const me = {};
   type Kept = { l: Live; session: string };
   /** One message on a conversation of the agent, its text when it answered. */
-  const ask = async (l: Live, session: string, text: string) => {
-    let out = "";
-    l.text.set(session, (t) => { out += t; });
+  const ask = async (l: Live, session: string, text: string, tries = 2): Promise<string> => {
+    let out = "", broke = "";
+    l.text.set(session, (t) => { if (rawServiceError(t)) broke = t; else { broke = ""; out += t; } });
     try { await l.acp.request("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, STEP_MS); }
     catch (e) {
       l.acp.notify("session/cancel", { sessionId: session });
@@ -314,7 +314,9 @@ export function antigravityModel(data: string, o: { start?: Parameters<typeof op
     } finally { l.text.delete(session); }
     // A turn that failed comes back as a message of its own ("Usage Limit Reached", "Agent execution error: …"): it is
     // an error, never an answer handed on as if Gemini had said it.
-    const problem = replyProblem(out);
+    // Google cut the stream off partway: the conversation holds the work so far, so it goes on there.
+    if (broke && tries > 0 && replyProblem(broke)?.kind === "transient") return ask(l, session, CARRY_ON, tries - 1);
+    const problem = replyProblem(broke || out);
     if (problem) throw problem.kind === "signed-out" ? new SignedOutAgy("Gemini on your VPS is signed out. Set up the AI again in Settings.") : Error(problem.message.replace(/ Try again later or pick another model\.| Check Gemini in Settings → Models\.| Check your Google AI plan, or pick another model\./, ""));
     if (!out.trim()) throw Error("Gemini on your VPS gave an empty answer.");
     return out.trim();

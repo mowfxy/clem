@@ -5,16 +5,18 @@
  * browser painted a selection box per piece at a different height and the highlight jumped up and down along the line.
  * The pieces' own highlight is hidden (src/chat/chat.css) and any formula the selection touches is marked
  * `data-selected`, which paints one band over the whole formula, level with the text around it. How far the band reaches
- * above and below a formula is measured before a drag starts (it needs probe elements in the page), so nothing in the
- * answer is added or removed while the pointer is moving; that used to change the page under the selection every frame.
+ * above and below a formula is measured once, while the pointer rests over its message (it needs probe elements in the
+ * page), so a press adds and removes nothing; a formula not measured by then is measured when it is first selected.
  *
  * Inline code is treated the same way: its pill is set in a smaller monospace face, so the browser's highlight on it was
  * shorter than the text's on either side and the selected line read as a row of uneven blocks. A selected code span is
  * marked too and painted as one band the height of the line, so a selected line is one even strip.
  *
- * One message at a time: a drag that starts in a message's text keeps to that message (`data-selecting`, chat.css).
- * Dragging past an answer's end used to land in the gap between messages, which the browser read as the start of the
- * next one, and the highlight leapt over the whole next question and answer.
+ * One message at a time: a drag that starts in a message's text keeps to that message. Dragging past an answer's end
+ * used to land in the gap between messages, which the browser read as the start of the next one, and the highlight leapt
+ * over the whole next question and answer. The selection's end is brought back before the frame is painted. (It was kept
+ * in with user-select on the whole chat, which restyled every message on each press and again on release: a double-click
+ * did that twice, and in a long chat it took most of a second.)
  */
 let marked = new Set<HTMLElement>();
 let pending = 0;
@@ -58,7 +60,6 @@ function measure(formulas: HTMLElement[]) {
 /** Text is highlighted over its whole line box; an inline formula's band is padded out to the same height. */
 function mark(formula: HTMLElement) {
   if (isDisplay(formula)) { formula.setAttribute('data-selected', ''); return; }
-  if (reach.get(formula)?.width !== innerWidth) measure([formula]); // not measured before the drag (keyboard selection)
   const r = reach.get(formula);
   if (!r) return;
   // Code that wraps keeps the browser's highlight, which follows each line; a formula is always banded.
@@ -81,11 +82,21 @@ function covers(range: Range, el: HTMLElement) {
   return range.compareBoundaryPoints(Range.START_TO_START, whole) <= 0 && range.compareBoundaryPoints(Range.END_TO_END, whole) >= 0;
 }
 
-/** A formula the selection may paint: not in a message locked out of the current drag. */
-const selectable = (formula: HTMLElement) => !formula.closest('.messages[data-selecting] .message:not([data-selecting])');
+/** The message text the pointer was pressed in, while it is held down. */
+let pressed: HTMLElement | null = null;
+/** Brings the end of a drag that left the message it began in back to that message's edge. */
+function keepInside() {
+  const selection = document.getSelection();
+  if (!pressed || !selection?.focusNode || !pressed.contains(selection.anchorNode)) return;
+  const inside = document.createRange();
+  inside.selectNodeContents(pressed);
+  const side = inside.comparePoint(selection.focusNode, selection.focusOffset);
+  if (side) selection.extend(pressed, side > 0 ? pressed.childNodes.length : 0);
+}
 
 function update() {
   pending = 0;
+  keepInside();
   const selection = document.getSelection();
   const next = new Set<HTMLElement>();
   if (selection && !selection.isCollapsed) {
@@ -97,34 +108,36 @@ function update() {
       const within = scope.closest<HTMLElement>(PIECES);
       // A selection inside one code span is part of a word: the browser's own highlight shows exactly which letters.
       if (within) { if (!isCode(within)) next.add(within); continue; }
-      for (const piece of scope.querySelectorAll<HTMLElement>(PIECES)) if (range.intersectsNode(piece) && selectable(piece) && (!isCode(piece) || covers(range, piece))) next.add(piece);
+      for (const piece of scope.querySelectorAll<HTMLElement>(PIECES)) if (range.intersectsNode(piece) && (!isCode(piece) || covers(range, piece))) next.add(piece);
     }
   }
   for (const formula of marked) if (!next.has(formula)) unmark(formula);
-  for (const formula of next) if (!marked.has(formula)) mark(formula);
+  const added = [...next].filter((formula) => !marked.has(formula));
+  measure(added);
+  added.forEach(mark);
   marked = next;
 }
 
-document.addEventListener('selectionchange', () => { if (!pending) pending = requestAnimationFrame(update); });
+const soon = () => { if (!pending) pending = requestAnimationFrame(update); };
+document.addEventListener('selectionchange', soon);
 
-let locked: HTMLElement | null = null;
-function unlock() {
-  if (!locked) return;
-  locked.removeAttribute('data-selecting');
-  locked.closest('.messages')?.removeAttribute('data-selecting');
-  locked = null;
-}
 document.addEventListener('pointerdown', (e) => {
-  unlock();
-  if (e.button !== 0 || e.shiftKey) return; // shift-click extends a selection made earlier, wherever it is
-  const target = e.target instanceof Element ? e.target : null;
-  const message = target?.closest<HTMLElement>('.messages .message');
-  if (!message || !target?.closest('.message-text')) return;
-  measure([...message.querySelectorAll<HTMLElement>('.message-text .katex, .message-text :not(pre) > code')]);
-  locked = message;
-  message.setAttribute('data-selecting', '');
-  message.closest('.messages')?.setAttribute('data-selecting', '');
+  // Shift-click extends a selection made earlier, wherever it is.
+  pressed = e.button === 0 && !e.shiftKey && e.target instanceof Element ? e.target.closest<HTMLElement>('.messages .message .message-text') : null;
 }, true);
-addEventListener('pointerup', unlock, true);
-addEventListener('pointercancel', unlock, true);
-addEventListener('blur', unlock);
+// The browser moves the selection's end right after this event, and the frame's own callbacks run before it is painted.
+document.addEventListener('pointermove', () => { if (pressed) soon(); }, { capture: true, passive: true });
+const release = () => { keepInside(); pressed = null; };
+addEventListener('pointerup', release, true);
+addEventListener('pointercancel', release, true);
+addEventListener('blur', release);
+
+// A message's formulas and code are measured while the pointer is over it and nothing else is going on.
+let over: Element | null = null, resting = 0;
+document.addEventListener('pointerover', (e) => {
+  const message = e.target instanceof Element ? e.target.closest('.messages .message') : null;
+  if (!message || message === over) return;
+  over = message;
+  cancelIdleCallback(resting);
+  resting = requestIdleCallback(() => { if (!pressed && message.isConnected) measure([...message.querySelectorAll<HTMLElement>('.message-text .katex, .message-text :not(pre) > code')]); });
+}, { capture: true, passive: true });

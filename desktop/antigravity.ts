@@ -6,7 +6,7 @@ import {extname, join, relative, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {AcpClosed, AcpConnection, AcpError} from './acp.ts';
 import {endTreeNow} from './agent-sweep.ts';
-import {ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, replyProblem, couldNot, lasting, shortReason, type AntigravityEngine} from './antigravity-engine.ts';
+import {ANTIGRAVITY_URL_MARKER, ANTIGRAVITY_URL_PRINTED, googleSignInUrl, parseAntigravityLevels, parseAntigravityModels, replyProblem, rawServiceError, CARRY_ON, couldNot, lasting, shortReason, type AntigravityEngine} from './antigravity-engine.ts';
 export {parseAntigravityLevels, parseAntigravityModels} from './antigravity-engine.ts';
 import {inlinePictures, keepingAlive, kinetraMcp, NATIVE_NOTE, SERVER_NAME, type NativeEndpoint} from './kinetra-mcp.ts';
 import {SessionLost, Transient, UsageLimit} from './kinetra-turn.ts';
@@ -154,6 +154,8 @@ function friendly(detail: string) {
   return couldNot(detail);
 }
 const MIME: Record<string, string> = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.bmp': 'image/bmp', '.gif': 'image/gif'};
+/** How often a turn whose stream Google broke off is asked to go on (CARRY_ON). */
+const BROKEN_STREAM_TRIES = 2;
 /** Where one turn's PDFs sit in the agent's working folder: kept for the whole turn, so a later step can open more pages. */
 /**
  * Videos Gemini watches itself: the agent reads a video file from its working folder with view_file (it takes no
@@ -666,7 +668,7 @@ export class AntigravityProvider {
     let agentSession: string | undefined;
     let held: Held | undefined;
     const counter = new StepCounter();
-    let stepKey = randomUUID(), fresh = true, segment = '', last = '', said = '', timedOut = false, thoughts = '', wrote = false;
+    let stepKey = randomUUID(), fresh = true, segment = '', last = '', said = '', timedOut = false, thoughts = '', wrote = false, broke = '';
     let timer: ReturnType<typeof setTimeout> | undefined;
     let rejectIdle: (error: Error) => void = () => {};
     const idle = new Promise<never>((_, reject) => { rejectIdle = reject; });
@@ -677,6 +679,9 @@ export class AntigravityProvider {
         case 'agent_message_chunk': {
           const piece = update.content?.type === 'text' ? String(update.content.text || '') : '';
           if (!piece) return;
+          // Google's error in place of the reply is never shown as words of the answer; the turn is carried on below.
+          if (rawServiceError(piece)) { broke = piece.trim(); return; }
+          broke = '';
           if (!wrote) emit({id, type: 'stage', stage: 'text'});
           wrote = true;
           segment += piece;
@@ -696,6 +701,7 @@ export class AntigravityProvider {
         }
         case 'tool_call': {
           wrote = true;
+          broke = '';
           // Text before a tool call was a note on the work; the reply is what the agent writes after its last tool.
           if (segment.trim()) last = segment;
           segment = ''; fresh = true;
@@ -793,6 +799,21 @@ export class AntigravityProvider {
         throw this.failure(live, error, 'prompt', wrote);
       }
       if (result?.stopReason === 'cancelled') throw Error('Request cancelled');
+      // Google broke the stream off partway: the agent reports that as its message and ends the turn, with all its work
+      // still in the conversation. It is asked to go on there, so nothing is done twice; only if that fails too does the
+      // step start over (or say what went wrong).
+      for (let again = 0; broke && again < BROKEN_STREAM_TRIES && replyProblem(broke)?.kind === 'transient'; again++) {
+        console.warn('[antigravity] turn broke off:', broke.slice(0, 300));
+        emit({id, type: 'status', text: 'Gemini was cut off; picking up where it stopped…'});
+        // The half reply leaves the screen: the whole one is written again.
+        if (segment.trim()) emit({id, type: 'retract'});
+        said = ''; broke = ''; segment = ''; last = ''; fresh = true;
+        touch();
+        try { result = await Promise.race([live.acp.request('session/prompt', {sessionId: agentSession, prompt: [{type: 'text', text: CARRY_ON}]}), idle]); }
+        catch (error) { if (timedOut) throw error; throw this.failure(live, error, 'prompt', wrote); }
+        if (result?.stopReason === 'cancelled') throw Error('Request cancelled');
+      }
+      if (broke) segment = broke;
       // A turn that ended on its tools without a word for the person (the model saw its work as done) is asked once for
       // the reply, on the same session, instead of failing an answer whose work is done.
       if (!segment.trim() && !last.trim() && counter.calls && result?.stopReason !== 'refusal') {
