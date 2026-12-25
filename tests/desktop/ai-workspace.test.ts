@@ -269,8 +269,13 @@ test("an unchanged answer copies nothing and leaves the manifest alone", async (
 test("a path naming a drive, a network share or a folder above reaches nothing outside the working folder", () => {
   const root = resolve("/clem-test/work/person"), inside = (path: string) => workspacePath(root, path);
   // C: and other drives, shares in either slash, device paths, and climbing out with "..", whichever system this runs on.
-  for (const path of ["C:/Windows/win.ini", "c:\\Windows\\win.ini", "D:notes.txt", "Z:/", "\\\\server\\share\\a.pdf", "//server/share/a.pdf", "\\\\?\\C:\\Windows\\win.ini", "\\\\.\\C:", "../other/a.pdf", "..\\other\\a.pdf", "Subjects/../../other/a.pdf", "Files\\..\\..\\a.pdf", "./../a.pdf", "/etc/passwd", "..", ".", "", "   "])
+  for (const path of ["C:/Windows/win.ini", "c:\\Windows\\win.ini", "D:notes.txt", "Z:/", "\\\\server\\share\\a.pdf", "//server/share/a.pdf", "\\\\?\\C:\\Windows\\win.ini", "\\\\.\\C:", "../other/a.pdf", "Subjects/../../other/a.pdf", "./../a.pdf", "/etc/passwd", "..", ".", "", "   "])
     assert.equal(inside(path), null, path);
+  // Backslashes climb on Windows; elsewhere they are letters in a file's name, and the path stays in the folder.
+  for (const path of ["..\\other\\a.pdf", "Files\\..\\..\\a.pdf"]) {
+    if (process.platform === "win32") assert.equal(inside(path), null, path);
+    else assert.ok(inside(path)!.startsWith(root + "/"), path);
+  }
   // A sibling folder whose name only starts the same is outside too.
   assert.equal(inside("../person2/a.pdf"), null);
   for (const notText of [undefined, null, 5, {}, ["a.pdf"]]) assert.equal(workspacePath(root, notText), null);
