@@ -1,28 +1,25 @@
 # Production status
 
-## Current release: Clem 0.4.0 for Windows
+## Current release: Clem 0.4.1 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.4.0**, released 25 December 2026 (commit `c9ca675`) |
+| Version | **0.4.1**, released 25 December 2026 (commit `8db9459`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.4.0.exe`, 256.8 MB, SHA-256 `33192a9fb6b195a37bc8fc4a5f27b9443b14bc2fed6b0ebc3db068b3c2d9ecee` |
+| Installer | `Clem-Setup-0.4.1.exe`, 256.7 MB, SHA-256 `fca25820bf2426530acfa131e9a1eea8c1d0949631e9a9d6a74f4b0d2d8dce26` |
 | Signing | Clem signs the update feed. The installer has no Windows publisher signature and SmartScreen may warn. |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
 
-**Changes in 0.4.0**
+**Changes in 0.4.1**
 
-- News is told in the order it was written and survives a crash or a handover; a mark that isn't there is not a grade. The PC and the VPS share what each has judged. Migration 043 numbers GUC events.
-- Jobs start when they are due instead of being looked for; the window and the account Worker do less when nothing changed.
-- Mail lists a TA or doctor once, with the address, and has Cc and Bcc, which the AI can fill in.
-- The AI is made ready while the person types. Claude usage comes only from what Claude Code reports.
-- Every message waits on disk until it is learned from. Better recall is built and off by default (`CLEM_MEMORY_*`), like `CLEM_NEWS_FACTS`, `CLEM_MORNING_NEWS` and `CLEM_AI_SWITCHES`.
+- A message waiting for Telegram (quiet hours, or Telegram out of reach) is dropped once the person has seen or answered it in the app. What they haven't seen is still sent, once.
+- A teacher whose mark has all their names and whose schedule has only the first and last is listed once, with the address, and either name finds them. Names that could be someone else stay apart.
 
 **Release checks**
 
-PR #266 passed the Linux and Windows checks, with the migrations and the job queue on real Postgres 16. All 1,335 unit tests and 620 desktop tests passed locally, and the packaged app started in the smoke test. The AI evaluation (docs/overhaul/EVALUATION.md) ran on GPT-5.6 Luna for the cases whose input changed; it was not run on Gemini or Claude. Not checked with real accounts. The JavaScript budget went from 655 to 660 KB for one lazy chunk and from 1,970 to 1,975 KB in total.
+[mowfxy/clem PR 268](https://github.com/mowfxy/clem/pull/268) passed the Linux and Windows checks. All 1,345 unit tests and 620 desktop tests passed locally. Not checked with a real Telegram chat or GUC account.
 
 **Account Worker:** deployed 25 December 2026 with 0.4.0 (`npm run db:admin` run first, for two indexes). All its secrets are set, `FILE_GATE_SECRET` included. `ENGINE_TOKEN_IDLE_DAYS`, `ENGINE_TOKEN_SCOPE` and `PROVIDER_FRESH_MINUTES` are off, and `cloudflare/cleanup-indexes.sql` has not been run.
 
@@ -31,6 +28,16 @@ PR #266 passed the Linux and Windows checks, with the migrations and the job que
 **Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
 
 ## History
+
+### 25 December 2026, version 0.4.0
+
+- News is told in the order it was written and survives a crash or a handover; a mark that isn't there is not a grade. The PC and the VPS share what each has judged. Migration 043 numbers GUC events.
+- Jobs start when they are due instead of being looked for; the window and the account Worker do less when nothing changed.
+- Mail lists a TA or doctor once, with the address, and has Cc and Bcc, which the AI can fill in.
+- The AI is made ready while the person types. Claude usage comes only from what Claude Code reports.
+- Every message waits on disk until it is learned from. Better recall is built and off by default (`CLEM_MEMORY_*`), like `CLEM_NEWS_FACTS`, `CLEM_MORNING_NEWS` and `CLEM_AI_SWITCHES`.
+
+PR #266 passed the Linux and Windows checks, with the migrations and the job queue on real Postgres 16. All 1,335 unit tests and 620 desktop tests passed locally, and the packaged app started in the smoke test. The AI evaluation (docs/overhaul/EVALUATION.md) ran on GPT-5.6 Luna for the cases whose input changed; it was not run on Gemini or Claude. Not checked with real accounts. The JavaScript budget went from 655 to 660 KB for one lazy chunk and from 1,970 to 1,975 KB in total.
 
 ### 24 December 2026, version 0.3.98
 
