@@ -1614,7 +1614,7 @@ void app.whenReady().then(async () => {
     awayTold.add(message);
     const engine = await rawEngineFor(owner);
     const s = await engine.organizer.settings();
-    engine.organizer.present(presenceNow());
+    await engine.organizer.present(presenceNow());
     // As every message Clem says in the main thread: once per key and channel, Telegram only while paired. The person
     // asked, so quiet hours don't hold it (loud).
     const got = await engine.organizer.push("reply:" + message, "Clem", text, { chat, message }, s, { channels: ["push", "telegram"], loud: true });

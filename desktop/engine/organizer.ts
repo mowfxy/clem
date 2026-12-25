@@ -97,6 +97,9 @@ export function nextRing(at: number, repeat: "daily" | "weekly", now: number) {
 }
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
+/** How long the person looks at the main thread before what waits counts as seen: a glance doesn't, and a message the
+ *  VPS said has reached this PC by then. The desktop says where they are every PRESENCE_EVERY_MS. */
+const LOOKED_MS = 15_000;
 export class Organizer {
   private db: Db; private owner: string; private host: EngineHost; private guc: () => Promise<GucFacts>; private clock: () => number;
   private jobs?: Jobs;
@@ -107,7 +110,15 @@ export class Organizer {
    *  starts it as "closed"). Never set (tests, older hosts): every channel asked for, as before. */
   where?: Presence;
   /** The desktop says where the person is now (stamped with this engine's clock, so the two machines' clocks don't matter). */
-  present(p: { main?: unknown }) { this.where = { main: p?.main === true, at: this.clock() }; }
+  async present(p: { main?: unknown }) {
+    const now = this.clock(), main = p?.main === true;
+    this.looking = main ? (this.where && reach(this.where, now) === "app" && this.looking) || now : undefined;
+    this.where = { main, at: now };
+    // What waits for Telegram or a toast was in front of them all this while: told, as when it is said while they read.
+    if (this.looking && now - this.looking >= LOOKED_MS) await this.dropSeen(now - LOOKED_MS).catch((e) => this.host.log("warn", "[organizer] seen messages: " + (e as Error).message));
+  }
+  /** Since when the person has been looking at the main thread without a break. */
+  private looking?: number;
   /** The engine's corrections of what Clem synced (desktop/engine/corrections.ts), so "undo that" reaches them too. */
   corrections?: { recent(since: number): Promise<{ id: string; label: string; at: number }[]>; undo(id: string): Promise<unknown> };
   private timer?: ReturnType<typeof setTimeout>;
@@ -671,7 +682,7 @@ export class Organizer {
     if (ch === "telegram" && !(await this.telegram?.paired().catch(() => false))) return "off";
     if ((await this.db.query("select 1 from notifications_sent where owner_id = $1 and event_key = $2 and channel = $3", [this.owner, key, ch])).length) return "sent-before";
     // Held (again): a row already queued moves to its new time, so a failed retry from flush is not dropped.
-    const later = (at: number) => this.db.query("insert into notify_queue (owner_id, event_key, channel, payload, due_at) values ($1, $2, $3, $4, $5) on conflict (owner_id, event_key, channel) do update set due_at = excluded.due_at, payload = excluded.payload", [this.owner, key, ch, { title, body, open, ...(cards ? { cards } : {}) }, new Date(at)]);
+    const later = (at: number) => this.db.query("insert into notify_queue (owner_id, event_key, channel, payload, due_at) values ($1, $2, $3, $4, $5) on conflict (owner_id, event_key, channel) do update set due_at = excluded.due_at, payload = excluded.payload || jsonb_build_object('at', coalesce(notify_queue.payload->'at', excluded.payload->'at'))", [this.owner, key, ch, { title, body, open, at: now, ...(cards ? { cards } : {}) }, new Date(at)]);
     if (inQuiet(s, now) && !loud) { await later(quietEnd(s, now)); return "deferred"; }
     const fresh = await this.db.query("insert into notifications_sent (owner_id, event_key, channel) values ($1, $2, $3) on conflict do nothing returning 1", [this.owner, key, ch]);
     if (!fresh.length) return "sent-before";
@@ -774,12 +785,31 @@ export class Organizer {
     await this.push(due.key, said.title, said.body, { route: "#" + PASSWORD_ROUTE }, s, { channels: passwordChannels(s), cards: card });
     return due.kind;
   }
-  /** Sends what quiet hours held back, once each. A row leaves the queue only once its push went (or was sent before,
+  /** Drops the waiting main-thread messages the person has seen in Clem, and notes them as told, which the other machine
+   *  hears too (organizer-sync.ts `sent`). Seen: said by `until`, with the main thread in front of them since, or
+   *  before something they wrote there in the app. Words from Telegram don't count: it is what Telegram missed. */
+  private async dropSeen(until = 0) {
+    const rows = await this.db.query<{ event_key: string; channel: Outward; payload: { open?: Open; at?: number }; due_at: Date }>("select event_key, channel, payload, due_at from notify_queue where owner_id = $1 and payload->'open'->>'chat' is not null", [this.owner]);
+    if (!rows.length) return;
+    const w = await this.host.workspace?.().catch(() => null) as { chats?: { id: string; messages?: { id?: string; role?: string; at?: number; via?: string }[] }[] } | null | undefined;
+    for (const r of rows) {
+      const messages = w?.chats?.find((c) => c.id === r.payload.open!.chat)?.messages || [];
+      // One an older version left has no time: it was said before it was due.
+      const at = Number(messages.find((m) => m.id && m.id === r.payload.open!.message)?.at || r.payload.at) || +new Date(r.due_at);
+      if (at > until && !messages.some((m) => m.role === "user" && !m.via && Number(m.at) > at)) continue;
+      await this.db.tx(async (t) => {
+        await t.query("insert into notifications_sent (owner_id, event_key, channel, sent_at) values ($1, $2, $3, $4) on conflict do nothing", [this.owner, r.event_key, r.channel, new Date(this.clock())]);
+        await t.query("delete from notify_queue where owner_id = $1 and event_key = $2 and channel = $3", [this.owner, r.event_key, r.channel]);
+      });
+    }
+  }
+  /** Sends what quiet hours held back, once each, but not what the person has seen in Clem meanwhile (dropSeen). A row leaves the queue only once its push went (or was sent before,
    *  or its channel is off): one that failed waits for its next time, and one a crash or restart interrupted is still
    *  there for the next flush. */
   async flush() {
     const s = await this.settings();
     if (inQuiet(s, this.clock())) return 0;
+    await this.dropSeen().catch((e) => this.host.log("warn", "[organizer] seen messages: " + (e as Error).message));
     const rows = await this.db.query<{ event_key: string; channel: Outward; payload: { title: string; body: string; open: Open; cards?: string }; due_at: Date }>("select event_key, channel, payload, due_at from notify_queue where owner_id = $1 and due_at <= $2 order by due_at", [this.owner, new Date(this.clock())]);
     let sent = 0;
     for (const r of rows) {
