@@ -5,7 +5,7 @@
 // desktop/engine/people.ts.
 import * as cheerio from "cheerio";
 import { normCode, sameCode } from "./codes.ts";
-import { fullName, nameKey, nameWords, shorterName, staffKey } from "./names.ts";
+import { addressFits, fullName, middleLeftOut, nameKey, nameWords, shorterName, staffKey } from "./names.ts";
 import { PORTAL, formFields } from "./parse.ts";
 import { WEEK_DAYS } from "./hub.ts";
 import type { GucCoursework, GucSlot } from "./types.ts";
@@ -18,8 +18,8 @@ const line = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** One person teaching one course. `yours`: they teach (or marked) the student's own group. `id` is the portal's staff
  *  id; empty when they are known only from a mark. `address`: their email when it is known, null when GUC has none, absent
- *  when it wasn't looked up. */
-export type CoursePerson = { id: string; name: string; courseKey: string; code: string; role: "Lecturer" | "TA"; teaches: string[]; yours: boolean; address?: string | null };
+ *  when it wasn't looked up. `aka`: how else their name is written (on marks, often with all their names). */
+export type CoursePerson = { id: string; name: string; courseKey: string; code: string; role: "Lecturer" | "TA"; teaches: string[]; yours: boolean; address?: string | null; aka?: string[] };
 /** `complete`: the portal's schedule was read; otherwise these are only the names on the student's marks. */
 export type HubPeople = { people: CoursePerson[]; complete: boolean };
 /** Someone in the university's mail directory. `staff`: the teacher they are (`staffKey`), when the address proves it. */
@@ -97,7 +97,7 @@ export function coursePeople(o: { courses: Course[]; options: Option[]; taught: 
 }
 const firstTheirs = (a: CoursePerson, b: CoursePerson) => Number(b.yours) - Number(a.yours) || Number(b.role === "Lecturer") - Number(a.role === "Lecturer") || a.name.localeCompare(b.name);
 
-type Known = { id: string; name: string; address?: string | null; courses: Set<string> };
+type Known = { id: string; name: string; address?: string | null; courses: Set<string>; yours: Set<string> };
 /** One address on two pages is one person when their names agree too: a department's shared mailbox is not. */
 function sameMailbox(a: Known, b: Known) {
   if (!a.address || a.address !== b.address) return false;
@@ -106,17 +106,31 @@ function sameMailbox(a: Known, b: Known) {
 }
 /** Each teacher once in a course, and under one id and name in all of them: the entry with an email stays and takes what
  *  the others knew. Two entries are one person only on proof: one address, or one whole name. With one name, two addresses
- *  are two people; so are two portal ids nobody has looked up yet, or with only two names and no course in common. */
+ *  are two people; so are two portal ids nobody has looked up yet, or with only two names and no course in common.
+ *  The portal writes "Nader Sample" where a mark says "Nader Fekry Aly Sample" (owner, 2026-12-25): in one course that is
+ *  one person when nobody else there could be either, and the address has no name in it that isn't theirs. */
 export function eachOnce(people: CoursePerson[]): CoursePerson[] {
   const known = new Map<string, Known>();
   const keyOf = (p: CoursePerson) => p.id || "=" + (fullName(p.name) || p.name);
   for (const p of people) {
-    const k = known.get(keyOf(p)) || { id: p.id, name: p.name, address: p.address, courses: new Set<string>() };
-    known.set(keyOf(p), { ...k, address: k.address ?? p.address, courses: k.courses.add(p.courseKey) });
+    const k = known.get(keyOf(p)) || { id: p.id, name: p.name, address: p.address, courses: new Set<string>(), yours: new Set<string>() };
+    known.set(keyOf(p), { ...k, address: k.address ?? p.address, courses: k.courses.add(p.courseKey), yours: p.yours ? k.yours.add(p.courseKey) : k.yours });
   }
   const best = (a: Known, b: Known) => Number(!!b.address) - Number(!!a.address) || Number(!!b.id) - Number(!!a.id);
   const groups: Known[][] = [];
   const join = (k: Known, group?: Known[]) => { if (group) group.push(k); else groups.push([k]); };
+  const meet = (a: Known, b: Known) => [...a.courses].some((c) => b.courses.has(c));
+  /** The person `k` is with middle names left out or written, when only one fits and only `k`'s names fit them. */
+  const middleOut = (k: Known) => {
+    const fits = groups.filter((g) => g.some((x) => meet(x, k) && middleLeftOut(x.name, k.name))), who = fits[0]?.[0];
+    if (fits.length !== 1 || who.address === undefined) return undefined;
+    // Two portal ids: both teach the student's own group, and GUC has an address for only one of them.
+    if (k.id && who.id && !(who.address && k.address === null && [...k.yours].some((c) => who.yours.has(c)))) return undefined;
+    if (who.address && !addressFits(who.address, nameWords(k.name).length > nameWords(who.name).length ? k.name : who.name)) return undefined;
+    // "Nader Sample" beside both Nader Fekry Sample and Nader Adel Sample is neither for sure.
+    const others = [...known.values()].filter((x) => x !== k && !fits[0].includes(x) && meet(x, who) && middleLeftOut(x.name, who.name));
+    return others.every((x) => fullName(x.name) === fullName(k.name) || middleLeftOut(x.name, k.name)) ? fits[0] : undefined;
+  };
   // Those with an address first, then those with an id, then the names on marks.
   for (const k of [...known.values()].sort(best)) {
     const mailbox = groups.find((g) => g.some((x) => sameMailbox(x, k)));
@@ -125,14 +139,15 @@ export function eachOnce(people: CoursePerson[]): CoursePerson[] {
     const meets = (g: Known[]) => g.some((x) => [...x.courses].some((c) => k.courses.has(c)));
     const near = named.filter(meets), pick = named.length === 1 ? named[0] : near.length === 1 ? near[0] : undefined;
     const proven = pick && (!k.id || !pick[0].id || (k.address === null && pick[0].address !== undefined && (long || meets(pick))));
-    join(k, proven ? pick : undefined);
+    join(k, proven ? pick : named.length ? undefined : middleOut(k));
   }
   const one = new Map(groups.flatMap((g) => g.map((k) => [k, g[0]] as const)));
+  const names = new Map(groups.map((g) => [g[0], [...new Map(g.map((k) => [fullName(k.name) || k.name, k.name])).values()].filter((n) => fullName(n) !== fullName(g[0].name))]));
   const out = new Map<string, Map<string, CoursePerson>>();
   for (const p of people) {
     const who = one.get(known.get(keyOf(p))!)!, course = out.get(p.courseKey) || new Map<string, CoursePerson>(), key = staffKey(who), had = course.get(key);
     out.set(p.courseKey, course.set(key, {
-      ...p, id: who.id, name: who.name, ...(who.address !== undefined ? { address: who.address } : {}),
+      ...p, id: who.id, name: who.name, ...(who.address !== undefined ? { address: who.address } : {}), ...(names.get(who)!.length ? { aka: names.get(who)! } : {}),
       role: had?.role === "Lecturer" ? had.role : p.role, yours: p.yours || !!had?.yours, teaches: [...new Set([...(had?.teaches || []), ...p.teaches])],
     }));
   }

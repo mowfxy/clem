@@ -244,7 +244,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
         // The organizer's own state, exchanged with the PC whenever it is connected (desktop/engine/organizer-sync.ts).
         if (path === "worker.orgState") return exportState(engine!.db, config.owner);
         if (path === "worker.orgMerge") { const n = await mergeState(engine!.db, config.owner, args[0] as OrganizerState); if (n && engine!.isRunner) void engine!.organizer.rearm().then(() => engine!.organizer.ring()).catch((e) => log("warn", "[worker] merged state: " + (e as Error).message)); return { changed: n }; }
-        if (path === "worker.presence") { engine!.organizer.present((args[0] || {}) as { main?: unknown }); return { notices: takeNotices() }; }
+        if (path === "worker.presence") { await engine!.organizer.present((args[0] || {}) as { main?: unknown }); return { notices: takeNotices() }; }
         // What the worker left off the VPS at its limit (the PC fetches CMS files among them by itself).
         if (path === "worker.waiting") return { items: (await waiting.items()).filter((i) => !i.item.startsWith("pc:")), cms: (await waiting.items()).filter((i) => i.item.startsWith("cms:") || i.item.startsWith("pc:")) };
         // The person said in words, with the PC off, to keep (or stop keeping) copies of files on the VPS: the PC applies it.

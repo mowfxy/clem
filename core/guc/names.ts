@@ -31,6 +31,25 @@ export function shorterName(part: string, whole: string) {
   for (const w of b) if (w === a[at]) at++;
   return at === a.length;
 }
+/** One name is the other with only middle names left out: "Nader Sample" and "Nader Fekry Aly Sample". The first and the
+ *  last are the same. It says they could be one person, not that they are. */
+export function middleLeftOut(a: string, b: string) {
+  const x = nameWords(a), y = nameWords(b);
+  return x.length > 1 && y.length > 1 && x.at(-1) === y.at(-1) && x.length !== y.length && (shorterName(a, b) || shorterName(b, a));
+}
+/** How many letters apart two spellings are ("ali" and "aly": 1). */
+function apart(a: string, b: string) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + Number(a[i - 1] !== b[j - 1])); row = next; }
+  return row[b.length];
+}
+/** Whether an address can be this person's: every name written in it is one of theirs, give or take how it is spelled
+ *  ("nader.ali-sample@…" for Nader Fekry Aly Sample). One with another name in it ("nader.adel-sample@…") can't. */
+export function addressFits(email: string, name: string) {
+  const names = nameWords(name), all = names.join("");
+  return email.split("@")[0].toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2)
+    .every((w) => all.includes(w) || names.some((n) => apart(w, n) <= (Math.min(w.length, n.length) > 5 ? 2 : 1)));
+}
 
 /** The one person in `found` who is `name`: their whole name, or, as the directory often writes it, at least three of
  *  their names in order. Two names alone fit too many people, and two people who fit is nobody (the person chooses). */

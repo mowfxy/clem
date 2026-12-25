@@ -4,7 +4,7 @@ import { normCode, sameCode } from "../../core/guc/codes.ts";
 import type { CoursePerson, HubPeople, MailPerson } from "../../core/guc/people";
 import { samePerson, untitled } from "../../core/guc/names.ts";
 import type { DesktopRequest } from "../../desktop/contracts";
-import { EMAIL_SHAPE, matches } from "./people-match.ts";
+import { EMAIL_SHAPE, named as isNamed } from "./people-match.ts";
 
 export type Found = { person?: MailPerson; /** People it could be, for the person to pick from. */ choices: (CoursePerson | MailPerson)[] };
 type Ask = <T>(request: DesktopRequest) => Promise<T>;
@@ -14,7 +14,7 @@ const bare = (s: string) => s.replace(/\b(dr|prof|professor|doctor|eng|mr|mrs|ms
 export function teachersNamed(text: string, people: CoursePerson[]): CoursePerson[] {
   const code = normCode(text);
   const once = (list: CoursePerson[]) => list.filter((p, i) => list.findIndex((x) => (x.id || x.name) === (p.id || p.name)) === i);
-  if (!code) return once(people.filter((p) => matches(bare(text), p.name)));
+  if (!code) return once(people.filter((p) => isNamed(bare(text), p)));
   const role = /\b(lecturer|doctor|dr|prof(?:essor)?)s?\b/i.test(text) ? "Lecturer" : /\b(tas?|tutors?|assistants?|instructors?)\b/i.test(text) ? "TA" : undefined;
   const course = people.filter((p) => sameCode(p.code, code)), named = course.filter((p) => !role || p.role === role), list = named.length ? named : course;
   const own = list.filter((p) => p.yours);
