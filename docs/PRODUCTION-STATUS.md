@@ -1,28 +1,30 @@
 # Production status
 
-## Current release: Clem 0.3.99 for Windows
+## Current release: Clem 0.4.0 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.3.99**, released 24 December 2026 (commit `80671d0`) |
+| Version | **0.4.0**, released 25 December 2026 (commit `c9ca675`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.3.99.exe`, 256.6 MB, SHA-256 `b7393a55998d34bdb3db01cc90a2f056250c0e75ac72f9d1122d7fca3324bf66` |
+| Installer | `Clem-Setup-0.4.0.exe`, 256.8 MB, SHA-256 `33192a9fb6b195a37bc8fc4a5f27b9443b14bc2fed6b0ebc3db068b3c2d9ecee` |
 | Signing | Clem signs the update feed. The installer has no Windows publisher signature and SmartScreen may warn. |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
 
-**Changes in 0.3.99**
+**Changes in 0.4.0**
 
-- A skill opens as a page inside Settings (Overview and Files) instead of a second pop-up.
-- A skill downloads as a zip holding `<name>/SKILL.md`. Import takes such a zip (one skill or several), a `SKILL.md`, or the older JSON.
-- Each skill says when to use it. The AI reads that line and judges by meaning; skills without one get it written by the AI after Clem opens. It syncs inside the description (`core/skill-when.ts`), so the account Worker and older versions accept it.
+- News is told in the order it was written and survives a crash or a handover; a mark that isn't there is not a grade. The PC and the VPS share what each has judged. Migration 043 numbers GUC events.
+- Jobs start when they are due instead of being looked for; the window and the account Worker do less when nothing changed.
+- Mail lists a TA or doctor once, with the address, and has Cc and Bcc, which the AI can fill in.
+- The AI is made ready while the person types. Claude usage comes only from what Claude Code reports.
+- Every message waits on disk until it is learned from. Better recall is built and off by default (`CLEM_MEMORY_*`), like `CLEM_NEWS_FACTS`, `CLEM_MORNING_NEWS` and `CLEM_AI_SWITCHES`.
 
 **Release checks**
 
-PR #264 passed the Linux and Windows checks. All 1,153 unit tests and 530 desktop tests passed locally. Chromium checked the skill page, the zip out and in, bad files, deleting, and what a chat sends, with sample data and scripted replies. The total JavaScript budget went from 1,960 to 1,970 KB. The packaged app started in the smoke test. Clem's signature on the feed was verified and the three GitHub asset hashes matched the local files. The lines a live model writes for existing skills are still to be confirmed.
+PR #266 passed the Linux and Windows checks, with the migrations and the job queue on real Postgres 16. All 1,335 unit tests and 620 desktop tests passed locally, and the packaged app started in the smoke test. The AI evaluation (docs/overhaul/EVALUATION.md) ran on GPT-5.6 Luna for the cases whose input changed; it was not run on Gemini or Claude. Not checked with real accounts. The JavaScript budget went from 655 to 660 KB for one lazy chunk and from 1,970 to 1,975 KB in total.
 
-**Account Worker:** deployed 14 December 2026 with 0.3.78 (email two-step enforced on the server, Telegram pairing limits, usage reports, Send to computer; `npm run db:telegram` run first). `FILE_GATE_SECRET` is still not set on it: no account has email two-step on (`clem_security` is empty), so nobody is locked out, but it must be set to the website's value (the one Supabase's `clem_private.file_gate_key` holds, not `.env.local`'s, which differs) before anyone turns email two-step on.
+**Account Worker:** deployed 25 December 2026 with 0.4.0 (`npm run db:admin` run first, for two indexes). All its secrets are set, `FILE_GATE_SECRET` included. `ENGINE_TOKEN_IDLE_DAYS`, `ENGINE_TOKEN_SCOPE` and `PROVIDER_FRESH_MINUTES` are off, and `cloudflare/cleanup-indexes.sql` has not been run.
 
 **Checked on every change (CI, `.github/workflows/checks.yml`):** unit and integration tests, Electron main-process tests, desktop and server typechecks, the website build and the JavaScript budget (`scripts/check-performance-budget.mjs`), on Linux. Also the Windows app, packaged as a release packages it and started from `Clem.exe`, with the desktop bridge checked (`npm run desktop:smoke`).
 
