@@ -48,7 +48,7 @@ export class People {
   }
   /** Reads these teachers' addresses, those not known yet, for as long as a list may wait for them. */
   private async lookUp(people: { id: string; name: string }[]) {
-    const asked = people.filter((p) => !this.addresses.has(staffKey(p)) && !(this.now() - (this.none.get(staffKey(p)) ?? -Infinity) < DAY)).slice(0, 8);
+    const asked = people.filter((p) => !this.addresses.has(staffKey(p)) && !(this.now() - (this.none.get(staffKey(p)) ?? -Infinity) < DAY)).slice(0, 16);
     if (!asked.length) return;
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([

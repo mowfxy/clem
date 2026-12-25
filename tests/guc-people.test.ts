@@ -8,6 +8,7 @@ import { openRequest, parseOpen } from "../core/guc/mailbox.ts";
 import { requestSchema } from "../desktop/contracts.ts";
 import { mailName } from "../core/guc/mail-files.ts";
 import { draftProblem, parseDirectory, sendRequest } from "../core/guc/outbox.ts";
+import { teachersNamed } from "../src/guc/mail-to.ts";
 import { coursePeople, eachOnce, parseProfile, parseStaffSlots, profileUrl, STAFF_URL, staffCourses, staffForm } from "../core/guc/people.ts";
 import type { CoursePerson } from "../core/guc/people.ts";
 import { samePerson } from "../core/guc/names.ts";
@@ -156,6 +157,30 @@ test("a teacher listed twice is one person, the entry with the email, with what 
   // The same address proves a shorter or Arabic spelling.
   assert.equal(eachOnce([cp("1", "Nader Fekry Sample", "A", { address: "n@guc.edu.eg" }), cp("", "Nader Sample", "A", { address: "n@guc.edu.eg" })]).length, 1);
   assert.equal(eachOnce([cp("1", "Nader Fekry", "A", { address: "n@guc.edu.eg" }), cp("2", "نادر فكري", "A", { address: "n@guc.edu.eg" })]).length, 1);
+});
+
+test("the name on a mark with all their names and the portal's short one are one person, who keeps the email", () => {
+  for (const [short, long, address] of [["Nader Sample", "Nader Fekry Aly Mohamed Sample", "nader.ali-sample@guc.edu.eg"], ["Tala Example", "Tala Hassan Example", "tala.hassan-example@guc.edu.eg"], ["Rana Test", "Rana Mostafa Test", "rana.test@guc.edu.eg"]]) {
+    const out = eachOnce([cp("1", short, "A", { yours: true, address }), cp("1", short, "B", { address }), cp("", long, "A", { yours: true, address: null })]);
+    assert.deepEqual(out.map((p) => [p.id, p.name, p.courseKey, p.address, p.aka]), [["1", short, "A", address, [long]], ["1", short, "B", address, [long]]]);
+    // The other way round, and under two portal ids that both teach the student's group.
+    assert.equal(eachOnce([cp("1", long, "A", { yours: true, address }), cp("", short, "A", { yours: true })]).length, 1);
+    assert.equal(eachOnce([cp("1", short, "A", { yours: true, address }), cp("2", long, "A", { yours: true, address: null })]).length, 1);
+    // Typed or written by the AI either way, the email goes to that one address.
+    assert.deepEqual([short, long, "Eng. " + long].map((n) => teachersNamed(n, out).map((p) => p.address)), [[address], [address], [address]]);
+  }
+});
+
+test("a short name that could be someone else stays apart", () => {
+  const n = (...list: CoursePerson[]) => eachOnce(list).length, short = (o = {}) => cp("1", "Nader Sample", "A", { yours: true, address: "nader.sample@guc.edu.eg", ...o });
+  assert.equal(n(short(), cp("", "Nader Fekry Sample", "A"), cp("", "Nader Adel Sample", "A")), 3, "two people it could be");
+  assert.equal(n(short(), cp("2", "Nader Aly Sample", "A", { address: "nader.aly@guc.edu.eg" }), cp("", "Nader Fekry Sample", "A")), 3, "one of them known");
+  assert.equal(n(short({ address: "nader.adel-sample@guc.edu.eg" }), cp("", "Nader Fekry Sample", "A")), 2, "an address with another name in it");
+  assert.equal(n(short(), cp("", "Nader Fekry Sample", "B")), 2, "no course in common");
+  assert.equal(n(short(), cp("", "Nader Sample Fekry", "A")), 2, "another last name");
+  assert.equal(n(short(), cp("2", "Nader Fekry Sample", "A", { address: "n.fekry@guc.edu.eg" })), 2, "two addresses");
+  assert.equal(n(short(), cp("2", "Nader Fekry Sample", "A", { address: null })), 2, "two ids, and one doesn't teach their group");
+  assert.equal(n(short({ address: undefined }), cp("", "Nader Fekry Sample", "A")), 2, "not looked up yet");
 });
 
 test("two people are never made one, and no one is given another's email", () => {
