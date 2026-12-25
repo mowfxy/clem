@@ -138,3 +138,21 @@ test("files the folder's .gitignore or .clemignore leave out cannot be read or c
     assert.ok((await locate(folders, "src/app.py")).exists);
   } finally { await rm(base, { recursive: true, force: true }); }
 });
+
+test("a linked folder written in another letter case, or with a trailing separator, is still that folder", { skip: process.platform !== "win32" && "Windows ignores letter case; other systems do not" }, async () => {
+  const { base, root, folders } = await workspace();
+  try {
+    for (const path of [root.toUpperCase(), root.toLowerCase(), root + "\\", root + "/", root.toUpperCase() + "\\"]) {
+      const linked = [{ ...folders[0], path }];
+      assert.equal((await locate(linked, "src/app.py")).absolute.toLowerCase(), join(root, "src", "app.py").toLowerCase(), path);
+    }
+    // A change made and undone through it reaches the same file.
+    const linked = [{ ...folders[0], path: root.toUpperCase() + "\\" }];
+    const change = await applyChange(linked, "chat:a", { path: "src/app.py", find: "x = 1", replace: "x = 5" });
+    assert.equal(await readFile(join(root, "src", "app.py"), "utf8"), "x = 5\ny = 2\n");
+    await undoChange(linked, change);
+    assert.equal(await readFile(join(root, "src", "app.py"), "utf8"), "x = 1\ny = 2\n");
+    // Another folder is still another folder.
+    await assert.rejects(locate([{ ...folders[0], path: root + "x" }], "src/app.py"), /not in a linked folder/);
+  } finally { await rm(base, { recursive: true, force: true }); }
+});

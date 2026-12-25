@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { reasoningHeadline, streamCodex } from "../../desktop/codex-stream.ts";
 import { Codex, codexFailureMessage } from "../../desktop/codex.ts";
 function fake() {
@@ -270,4 +273,25 @@ test("the account and its usage are read through the warm connection, with no pr
   codex.server = null;
   await assert.rejects(codex.account(true), /no program should start/);
   assert.equal(starts, 1);
+});
+
+test("BUG-088: Codex answers from the account's own saved sign-in, whatever the person's own Codex is set to", async () => {
+  const cp = process.getBuiltinModule("node:child_process"), module = process.getBuiltinModule("node:module"), real = cp.spawn;
+  const home = join(mkdtempSync(join(tmpdir(), "clem-codex-")), "account"), started: { args: string[]; home?: string }[] = [];
+  cp.spawn = ((_file: string, args: string[], options: any) => {
+    started.push({ args, home: options.env.CODEX_HOME });
+    const p = fake();
+    p.stdin.on("data", (data: Buffer) => { for (const line of data.toString().split("\n").filter(Boolean)) { const m = JSON.parse(line); if (m.id !== undefined) p.stdout.write(JSON.stringify({ id: m.id, result: { data: [] } }) + "\n"); } });
+    if (args.includes("login")) setTimeout(() => { p.stdout.write("Logged in using ChatGPT"); setTimeout(() => p.emit("close", 0), 20); }, 20);
+    return p;
+  }) as any;
+  module.syncBuiltinESMExports();
+  const codex: any = new Codex("codex-fixture", home, join(home, "work"));
+  try { await codex.connection(); assert.equal(await codex.status(), true); }
+  finally { codex.stop(); cp.spawn = real; module.syncBuiltinESMExports(); }
+  const server = started.find((s) => s.args.includes("app-server"))!;
+  // The subcommand reads its own overrides, not the ones before it.
+  const own = server.args.slice(server.args.indexOf("app-server") + 1);
+  for (const setting of ['cli_auth_credentials_store="file"', 'forced_login_method="chatgpt"']) assert.equal(own[own.indexOf(setting) - 1], "-c", setting);
+  for (const s of started) { assert.equal(s.home, home); assert.ok(s.args.includes('cli_auth_credentials_store="file"')); }
 });

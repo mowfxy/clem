@@ -470,6 +470,7 @@ html:root body .email-card .email-text,html:root body .email-card .email-text:fo
 .email-row:focus-within,.email-card .gm-row:focus-within{border-bottom-color:color-mix(in srgb,var(--ink) 34%,transparent)}
 .email-pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 16px;font-size:12.5px;color:var(--ember)}
 html:root body .email-pick button{height:30px;min-height:0;padding:0 12px;border:0;border-radius:9px;background:color-mix(in srgb,var(--ink) 10%,transparent);color:var(--ink);font:400 var(--text-label)/1 var(--sans)}
+.email-pick button small{margin-left:7px;font-size:11.5px;color:var(--muted)}
 html:root body .email-pick button:hover{background:color-mix(in srgb,var(--ink) 17%,transparent)}
 .email-card footer{align-items:center}
 .md .email-card .email-error{flex:1;min-width:0;margin:0;padding:0 8px 0 6px;font:400 12.5px/16px var(--sans);color:var(--ember)}

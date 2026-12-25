@@ -32,10 +32,13 @@ export async function open(k, userId, id, sealed) {
   return unpack(new Uint8Array(plain));
 }
 
-export async function handleProviders(request, env, user, path) {
+/** `recent(minutes)`: whether this session signed in that lately. PROVIDER_FRESH_MINUTES (unset: off) asks for it here. */
+export async function handleProviders(request, env, user, path, recent = () => false) {
   if (path !== "/providers" && !path.startsWith("/providers/")) return undefined;
   try {
     if (path === "/providers" && request.method === "GET") {
+      const minutes = Number(env.PROVIDER_FRESH_MINUTES);
+      if (minutes > 0 && !recent(minutes)) return json({ error: "Sign in to Clem again to bring your connected accounts to this PC.", code: "FRESH_SIGN_IN" }, 403);
       const { results } = await env.DB.prepare("SELECT id,kind,label,hash,sealed,updated_at FROM provider_links WHERE user_id=? ORDER BY created_at").bind(user.id).all();
       const k = await key(env);
       const items = [];

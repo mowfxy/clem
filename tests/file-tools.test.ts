@@ -88,3 +88,31 @@ test('a long PDF is seen by the pages a question is about, rarer words first',()
   assert.deepEqual(relevantPages(book.text,'the and for',4),[]);
   assert.deepEqual(relevantPages('no page markers here','Thevenin',4),[]);
 });
+
+test('BUG-096: in a library of 400 files the last one is listed, found and read, and the request may carry them all',async()=>{
+  const {requestSchema}=await import('../desktop/contracts.ts');
+  const library:LibraryFile[]=Array.from({length:400},(_,i)=>({name:`Sheet ${i+1}.txt`,text:`Sheet number ${i+1}. ${i===399?'The Zeeman effect splits lines.':'Nothing special.'}`}));
+  const listed=(fileTool(library,{action:'files'}) as any);
+  assert.equal(listed.files.length,400);assert.equal(listed.files[399].name,'Sheet 400.txt');assert.equal(listed.more,undefined);
+  assert.equal((readFile(library,{file:'Sheet 400.txt'}) as any).text,library[399].text);
+  assert.equal((searchFiles(library,{query:'Zeeman'}) as any).results[0].file,'Sheet 400.txt');
+  const request={action:'chat',id:crypto.randomUUID(),scope:'chat:c1',messages:[{role:'user',content:'What does the last sheet say?'}],library};
+  const read=requestSchema.safeParse(request);
+  assert.ok(read.success,read.success?'':JSON.stringify(read.error.issues.slice(0,3)));
+  assert.equal((read.data as any).library.length,400);
+  assert.equal(requestSchema.safeParse({...request,library:[...library,{name:'one more.txt',text:'x'}]}).success,false,'the limit is 400, not none');
+});
+
+test('BUG-098: with room for 20,000 characters, three long sources each give some of their text, not only the first',async()=>{
+  const {sourceExcerpts}=await import('../core/source-context.ts');
+  const long=(word:string)=>Array.from({length:1500},(_,i)=>`${word} paragraph ${i} explains one more point.`).join('\n');
+  const sources=[{name:'One.txt',text:long('Alpha')},{name:'Two.txt',text:long('Bravo')},{name:'Three.txt',text:long('Carol')}];
+  for(const focus of [[],[0]]){
+    const block=sourceExcerpts(sources,'Check the answer against the notes',20_000,focus);
+    assert.ok(block.length<=20_000,`${block.length} characters`);
+    for(const [name,word] of [['One.txt','Alpha'],['Two.txt','Bravo'],['Three.txt','Carol']]){
+      assert.ok(block.includes(`[Source: ${name}; text offset`),`${name} is in the block`);
+      assert.ok(block.split(`${word} paragraph`).length>10,`${name} gives real text`);
+    }
+  }
+});

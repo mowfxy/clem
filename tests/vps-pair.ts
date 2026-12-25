@@ -37,7 +37,8 @@ export async function startPair(o: { complete?: Complete; disk?: () => Promise<D
   const key = randomBytes(32), rpc = randomBytes(16).toString("hex"), port = await freePort();
   await writeFile(join(data, "secrets", secretFile("rpc")), seal(key, "rpc", rpc));
   const { backend: wb } = await openPglite();
-  const worker = await startWorker({ config: { owner: OWNER, accountService: "http://127.0.0.1:9" }, key, env: { CLEM_DATA: data, CLEM_FILES: files, CLEM_PORT: String(port), CLEM_HOOK_PORT: "0", PATH: process.env.PATH }, migrations: "desktop/engine/migrations", backend: wb, beat: 3_600_000, complete: o.complete, disk: o.disk, clock: o.clock });
+  // Without a stand-in the worker would look for a signed-in CLI on this PC: a test must never reach a real AI.
+  const worker = await startWorker({ config: { owner: OWNER, accountService: "http://127.0.0.1:9" }, key, env: { CLEM_DATA: data, CLEM_FILES: files, CLEM_PORT: String(port), CLEM_HOOK_PORT: "0", PATH: process.env.PATH }, migrations: "desktop/engine/migrations", backend: wb, beat: 3_600_000, complete: o.complete || (async () => ""), disk: o.disk, clock: o.clock });
   const { backend: db0, db } = await openPglite();
   await migrate(db0, "desktop/engine/migrations");
   const engine = { db, runner: async () => {}, telegram: { start() {}, post: async () => {} }, organizer: { announce: async () => {} } } as unknown as Engine;

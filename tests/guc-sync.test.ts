@@ -286,7 +286,7 @@ test("the new announcement reader takes over silently: whole posts, read state a
 });
 
 test("a sync that hangs doesn't stop GUC being read: after STUCK_MS the next pulse goes on (the VPS, Nov 17-21)", async () => {
-  let now = FIXED();
+  let now = Date.now(); // when a part was last read is kept in real time
   const pages = site(), guc = fakeGuc(pages), logs: string[] = [], h = { ...host(), log: (_l: string, m: string) => { logs.push(m); } };
   const engine = await Engine.open("owner-stuck", h, { http: guc.http, sleep: noWait, memory: true, jobs: false, clock: () => now });
   try {
@@ -363,5 +363,117 @@ test("after an update that reads more of the transcript, the next pulse reads th
     assert.deepEqual((await engine.term()).gpa, had);
     guc.log.length = 0; await engine.pulse();
     assert.ok(!guc.log.some((r) => r.url === urls.transcript), "then back to its own pace");
+  } finally { await engine.close(); }
+});
+
+/** GUC with some of its pages held: a request `held` answers yes to waits until `release`. */
+function slowGuc(pages = site()) {
+  const guc = fakeGuc(pages), waiting: (() => void)[] = [], state = { held: (_: Parameters<Http>[0]) => false };
+  const http: Http = async (r, c) => { if (state.held(r)) await new Promise<void>((go) => waiting.push(go)); return guc.http(r, c); };
+  return { http, log: guc.log, state, waiting, release: () => { state.held = () => false; for (const go of waiting.splice(0)) go(); } };
+}
+const until = async (done: () => boolean) => { for (let i = 0; i < 400 && !done(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(done(), "waited too long"); };
+
+for (const from of ["sync", "pulse"] as const) test(`a ${from} given up as stuck that ends late leaves its replacement running: no third one starts beside it`, async () => {
+  let now = Date.now(); // when a part was last read is kept in real time
+  const guc = slowGuc(), engine = await Engine.open("owner-late-" + from, host(), { http: guc.http, sleep: noWait, memory: true, jobs: false, clock: () => now });
+  try {
+    await engine.connect("student.name", "secret");
+    const home = (r: { url: string }) => r.url === urls.home;
+    guc.state.held = home;
+    now += 6 * 3600e3;
+    const first = engine[from]();
+    await until(() => guc.waiting.length === 1);
+    now += STUCK_MS + 60_000;
+    const second = engine.pulse();
+    await until(() => guc.waiting.length === 2);
+    // The stuck one gets its answer at last, while the second still waits for its own.
+    guc.state.held = () => false; guc.waiting.shift()!(); await first;
+    guc.state.held = home;
+    const asked = guc.log.length;
+    now += 6 * 60_000;
+    const pulsed = await Promise.race([engine.pulse(), new Promise((r) => setTimeout(() => r("a third one started"), 500))]);
+    assert.equal(pulsed, null, "a pulse leaves the running one alone");
+    const joined = engine.sync();
+    assert.equal(joined, engine.sync(), "asking for a sync joins the one that runs");
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(guc.waiting.length, 1); assert.equal(guc.log.length, asked, "nothing else is asked of GUC meanwhile");
+    guc.release();
+    assert.ok(await second); await joined;
+    assert.equal((await engine.status()).syncing, false);
+    now += 6 * 3600e3;
+    assert.ok(await engine.pulse(), "and the next pulse reads GUC as usual");
+  } finally { guc.release(); await engine.close(); }
+});
+
+test("after one course is read by itself, the next pulse reads GUC as usual", async () => {
+  let now = Date.now(); // when a part was last read is kept in real time
+  const guc = fakeGuc(site()), engine = await Engine.open("owner-light", host(), { http: guc.http, sleep: noWait, memory: true, jobs: false, clock: () => now });
+  try {
+    await engine.connect("student.name", "secret");
+    now += 6 * 3600e3;
+    await engine.syncCourse("1201:64");
+    now += 60_000;
+    assert.ok(await engine.pulse(), "the course's own read is over, so nothing holds the pulse back");
+  } finally { await engine.close(); }
+});
+
+/** What a later sync has to bring in although one part of GUC fails: a moved class, a new post, a new mail and a mark. */
+async function besides(owner: string, failing: (r: Parameters<Http>[0]) => ReturnType<typeof answer> | undefined) {
+  const pages = site(), guc = fakeGuc(pages);
+  let on = false;
+  const http: Http = async (r, c) => (on && failing(r)) || guc.http(r, c);
+  const engine = await Engine.open(owner, host(), { http, sleep: noWait, memory: true, jobs: false, clock: FIXED });
+  await engine.connect("student.name", "secret");
+  const slots = async () => (await engine.db.query<{ room: string }>("select * from guc_schedule_slots")).map((s) => JSON.stringify(s)).join();
+  const before = { courses: (await engine.db.query("select 1 from guc_courses")).length, grades: (await engine.db.query("select 1 from guc_grades")).length, exams: (await engine.overview()).counts.exams };
+  const schedule = fixture("schedule"), room = /\b[A-Z]\d\.\d{2,3}\b/.exec(schedule)![0];
+  pages[urls.schedule] = schedule.replaceAll(room, "Z9.999");
+  pages[urls.course(1202, 64)] = (pages[urls.course(1202, 64)] as string).replace("Lectures start in week 1", "Lectures moved to Sunday");
+  pages[EWS_URL] = fakeEws([{ id: "AAMk1", subject: "Welcome back", from: "Student Affairs", at: "2026-09-01T08:00:00Z", body: "Classes start Saturday." }, { id: "AAMk2", subject: "Library hours", from: "Library", at: "2026-11-13T08:00:00Z", body: "Open late." }]);
+  on = true;
+  const status = await engine.sync().catch((e) => ({ failed: String(e) }) as never);
+  return { engine, status: status as Awaited<ReturnType<Engine["sync"]>> & { failed?: string }, before, saved: { slots: await slots(), mail: (await engine.overview()).counts.mail } };
+}
+const answer = (status: number, body = "") => ({ status, headers: {}, body });
+async function restSaved(r: Awaited<ReturnType<typeof besides>>, missed: string[] | "told" | undefined) {
+  try {
+    if (missed === "told") assert.match(r.status.failed!, /course list|site_changed|changed/i, "the person is still told about the course list");
+    else { assert.equal(r.status.failed, undefined); assert.deepEqual(r.status.stats?.missed, missed); }
+    assert.match(r.saved.slots, /Z9\.999/, "the moved class is saved");
+    assert.equal(r.saved.mail, 2, "the new mail is saved");
+    assert.ok((await r.engine.db.query("select 1 from guc_announcements where body like '%moved to Sunday%'")).length > 0, "the other course is read");
+    assert.deepEqual({ courses: (await r.engine.db.query("select 1 from guc_courses")).length, grades: (await r.engine.db.query("select 1 from guc_grades")).length, exams: (await r.engine.overview()).counts.exams }, r.before, "what was read before stays");
+  } finally { await r.engine.close(); }
+}
+test("a course list Clem can't read, a grade request that fails, or a course page that fails leaves the rest of GUC read and saved", async () => {
+  await restSaved(await besides("owner-list", (r) => (r.url === urls.home ? answer(200, "<html><body><h1>A page nobody expected</h1></body></html>") : undefined)), "told");
+  await restSaved(await besides("owner-marks", (r) => (r.url === portalUrls.grades && r.method === "POST" ? answer(500) : undefined)), ["grades"]);
+  await restSaved(await besides("owner-page", (r) => (r.url === urls.course(1203, 64) ? answer(500) : undefined)), undefined);
+});
+test("a CMS home page that answers with an error leaves the rest of GUC read and saved", async () => {
+  await restSaved(await besides("owner-home", (r) => (r.url === urls.home ? answer(500) : undefined)), ["courses"]);
+});
+
+test("requests that start together share one connection to GUC, also when it is refused: never more than two at once", async () => {
+  const guc = fakeGuc(site()); let live = 0, most = 0, refuse = 0; const clients = new Set<unknown>();
+  const http: Http = async (r, c) => { live++; most = Math.max(most, live); await new Promise((ok) => setTimeout(ok, 5)); live--; if (refuse > 0) { refuse--; return answer(401); } return guc.http(r, c); };
+  const engine = await Engine.open("owner-together", host(), { http, sleep: noWait, memory: true, jobs: false, clock: FIXED });
+  try {
+    await engine.connect("student.name", "secret");
+    const e = engine as any, ask = (kind: string) => e[kind]((client: GucClient) => { clients.add(client); return client.page(urls.schedule); });
+    for (const kind of ["withReader", "withViewer"]) {
+      clients.clear(); most = 0;
+      await Promise.all(Array.from({ length: 6 }, () => ask(kind)));
+      assert.deepEqual([clients.size, most], [1, 2], kind);
+      clients.clear(); most = 0; refuse = 2;
+      await Promise.all(Array.from({ length: 6 }, () => ask(kind)));
+      assert.equal(clients.size, 2, kind + ": the refused client and one new one");
+    }
+    // A sign-in that failed isn't kept.
+    const secrets = e.host.secrets, get = secrets.get;
+    e.reader = undefined; secrets.get = async () => undefined;
+    await assert.rejects(ask("withReader")); secrets.get = get;
+    await ask("withReader");
   } finally { await engine.close(); }
 });

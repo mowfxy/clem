@@ -151,7 +151,7 @@ test("worker: Telegram stays off until its secrets and bot name are set", async 
   assert.equal(tg.calls.length, 0);
 });
 
-test("worker: an inbox pull writes last_seen at most once a minute (D1's daily write limit), yet always clears an offline note", async () => {
+test("worker: an inbox pull writes last_seen at most every 75 seconds (D1's daily write limit), yet always clears an offline note", async () => {
   const env = ENV(), tg = fakeTelegram();
   const p = await call(env, tg, "u1", "/telegram/pair", {});
   await hook(env, tg, msg(42, p.code));
@@ -165,9 +165,9 @@ test("worker: an inbox pull writes last_seen at most once a minute (D1's daily w
   env.DB.db.prepare("UPDATE telegram_links SET offline_noted=? WHERE user_id='u1'").run(Date.now());
   await call(env, tg, "u1", "/telegram/inbox", undefined, "?wait=0");
   assert.equal(seen().offline_noted, 0, "back online: the offline note is cleared at once");
-  env.DB.db.prepare("UPDATE telegram_links SET last_seen=? WHERE user_id='u1'").run(Date.now() - 61_000);
+  env.DB.db.prepare("UPDATE telegram_links SET last_seen=? WHERE user_id='u1'").run(Date.now() - 76_000);
   await call(env, tg, "u1", "/telegram/inbox", undefined, "?wait=0");
-  assert.ok(Date.now() - seen().last_seen < 5000, "a minute old: refreshed, well inside the 2-minute offline window");
+  assert.ok(Date.now() - seen().last_seen < 5000, "75 s old: refreshed, well inside the 2-minute offline window");
 });
 
 test("limits: Cloudflare's rate-limit binding when present (no D1 write), the D1 counter otherwise", async () => {

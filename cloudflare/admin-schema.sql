@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS desktop_activity (
  user_id TEXT PRIMARY KEY, email TEXT NOT NULL DEFAULT '', first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS desktop_activity_email ON desktop_activity(email);
+CREATE INDEX IF NOT EXISTS desktop_activity_email_lower ON desktop_activity(lower(email));
 CREATE TABLE IF NOT EXISTS desktop_moderation (
  user_id TEXT PRIMARY KEY, status TEXT NOT NULL CHECK(status IN ('active','suspended')), reason TEXT NOT NULL DEFAULT '',
  until TEXT, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -48,6 +49,7 @@ CREATE TABLE IF NOT EXISTS desktop_audit_log (
 CREATE INDEX IF NOT EXISTS desktop_audit_log_time ON desktop_audit_log(created_at);
 -- A person's history (portal person page, staff email repeat check) is looked up by target.
 CREATE INDEX IF NOT EXISTS desktop_audit_log_target ON desktop_audit_log(target,created_at);
+CREATE INDEX IF NOT EXISTS desktop_audit_log_mail ON desktop_audit_log(created_at) WHERE action='email.send';
 -- Anonymous usage counts sent by the desktop app once in a while: which provider and model a person chose and how many
 -- messages per day. Never message content. `hours` is 24 comma-separated counts by the person's local hour.
 -- `device` is a short hash naming the reporting PC, so each PC's running totals are kept apart and summed.

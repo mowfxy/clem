@@ -281,6 +281,23 @@ test("usage from several PCs adds up without double counting resends", async () 
   }
 });
 
+test("a report after a long break counts its recent days; only the days past the window are left out", async () => {
+  const { env, database } = setup(), original = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({ id: "member-id", email: "member@example.com", email_confirmed_at: "2026-09-19" })) as any;
+  const send = (days: unknown[]) => worker.fetch(new Request("https://account.example/usage", { method: "POST", headers: { Authorization: "Bearer x.e30.y", "Content-Type": "application/json" }, body: JSON.stringify({ device: "named-device-1", days }) }), env);
+  const day = (ago: number) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
+  const used = (ago: number, turns: number) => ({ day: day(ago), rows: [{ provider: "claude", model: "opus", reasoning: "", turns, images: 0 }] });
+  try {
+    assert.equal((await send([used(40, 9), used(3, 4), used(0, 2)])).status, 200);
+    assert.deepEqual(database.prepare("SELECT day,turns FROM desktop_usage ORDER BY day").all().map((r: any) => [r.day, r.turns]), [[day(3), 4], [day(0), 2]]);
+    // A day that is wrong, rather than old, is still refused.
+    assert.equal((await send([{ ...used(0, 1), day: "yesterday" }])).status, 400);
+    assert.equal((await send([used(-3, 1)])).status, 400);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("sync accepts collections above 1 MB that core/sync allows", async () => {
   const { env } = setup(), original = globalThis.fetch;
   globalThis.fetch = (async () => Response.json({ id: "sync-big", email: "a@example.test", email_confirmed_at: "2026-09-20" })) as any;

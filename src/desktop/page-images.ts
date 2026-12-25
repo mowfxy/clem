@@ -1,4 +1,5 @@
-import { getBlob } from "../store";
+import { get, set } from "idb-keyval";
+import { getBlob, pageCountKey } from "../store";
 import type { StoredFile } from "../../core/types";
 import { exactFile, namedPages, pageScores, relevantPages } from "../../core/file-tools";
 
@@ -274,6 +275,17 @@ async function excerptPdf(bytes: Uint8Array, pages: number[]) {
   return new Uint8Array(await out.save());
 }
 
+/** How many pages a stored PDF has, kept so it isn't opened again for every message. Dropped when its bytes are replaced
+ *  (src/store.ts storeBlob). A Drive file has no kept count: it can change in Drive without Clem being told. */
+const countStamp = (file: StoredFile) => `${file.size}:${file.updated || file.created}`;
+const countKept = (file: StoredFile) => !file.remote && !/^(?:drive|guc|mail)_/.test(file.id);
+async function keptPageCount(file: StoredFile) {
+  if (!countKept(file)) return undefined;
+  const kept = await get<{ stamp: string; count: number }>(pageCountKey(file.id)).catch(() => undefined);
+  return kept?.stamp === countStamp(file) ? kept.count : undefined;
+}
+const keepPageCount = async (file: StoredFile, count: number) => { if (countKept(file)) await set(pageCountKey(file.id), { stamp: countStamp(file), count }).catch(() => {}); };
+
 export async function pdfView({ files, current, earlier, related = [], prompt, provider, model, text, given, wholePages = wholePageBudget(model), after, signal, listOnly = false }: {
   files: StoredFile[];
   /** PDFs of this message (attached, open beside the chat, Drive files added to it), first. */
@@ -371,19 +383,31 @@ export async function pdfView({ files, current, earlier, related = [], prompt, p
     }
   };
 
+  // Every AI with its own folder reads a PDF there as drawn (Claude Code and Grok open it natively; Codex looks at its
+  // pages), as when a PDF is sent to the CLI: it is only told the PDF is there, never which pages to trust its text for.
+  if (listOnly) {
+    const pdfs = [...new Set([...current, ...earlier])].flatMap((id) => { const file = files.find((f) => f.id === id); return file && isPdfFile(file) && !done.has(id) ? [file] : []; });
+    const counts = new Map<string, number>();
+    let next = 0;
+    // A few side by side, listed in the order they were given.
+    await Promise.all(Array.from({ length: 3 }, async () => {
+      for (let file; (file = pdfs[next++]);) {
+        signal?.throwIfAborted();
+        const one = file, known = given?.has(one.id) ? undefined : await keptPageCount(one);
+        if (known) counts.set(one.id, known);
+        else await open(one, async (_, __, count) => { counts.set(one.id, count); if (!given?.has(one.id)) await keepPageCount(one, count); });
+      }
+    }));
+    signal?.throwIfAborted();
+    for (const file of pdfs) if (counts.has(file.id)) { view.notes.push(`"${file.name}" (${plural(counts.get(file.id)!)})`); view.handled.push(file.id); }
+    return view;
+  }
   for (const id of [...new Set([...current, ...earlier])]) {
     signal?.throwIfAborted();
     const file = files.find((f) => f.id === id);
     if (!file || !isPdfFile(file) || done.has(id)) continue;
     const isCurrent = current.includes(id);
     await open(file, async (data, pdf, count) => {
-      // Every AI with its own folder reads a PDF there as drawn (Claude Code and Grok open it natively; Codex looks at its
-      // pages), as when a PDF is sent to the CLI: it is only told the PDF is there, never which pages to trust its text for.
-      if (listOnly) {
-        view.notes.push(`"${file.name}" (${plural(count)})`);
-        view.handled.push(file.id);
-        return;
-      }
       const info = await survey(file, pdf, await pdfjs(), signal).catch((e) => { if (signal?.aborted) throw e; return null; });
       const body = await text(file).catch(() => "");
       // The pages whose text cannot stand in for them. A PDF without usable text (a scan not read yet) is all such pages.
@@ -408,7 +432,6 @@ export async function pdfView({ files, current, earlier, related = [], prompt, p
     });
   }
 
-  if (listOnly) return view;
   // The person's other PDFs: scored by their text first (cheap, and kept), so only the best few are opened.
   const seen = new Set([...current, ...earlier, ...done]);
   const scored: { file: StoredFile; where: string; pages: { page: number; score: number }[] }[] = [];

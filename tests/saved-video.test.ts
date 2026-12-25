@@ -74,3 +74,15 @@ test('pasted links: a video, a playlist, or a video inside a playlist',()=>{
   assert.equal(mix?.video?.id,'abcdefghijk');
   assert.equal(mix?.playlist,undefined);
 });
+
+test('saving a playlist stops when the disk is full: the rest is not tried, what was saved stays, and one that saved nothing says why',async()=>{
+  const list=Array.from({length:12},(_,i)=>({id:`playlistv${String(i).padStart(2,'0')}`,title:`Lecture ${i+1}`,channel:'C',durationSec:60}));
+  const run=(room:number)=>{const tried:string[]=[];return {tried,done:saveVideos(list,{place:'bio',playlist:{id:'PLxxxxxxxxxx',title:'Course'},existing:[],store:async id=>{const nth=tried.push(id);await new Promise(r=>setTimeout(r,1));if(nth>room)throw Error('There is not enough space on the disk.');}})};};
+  const some=run(4),{files}=await some.done;
+  assert.equal(files.length,4);
+  assert.deepEqual(files.map(f=>f.id).sort(),some.tried.slice(0,4).sort(),'the ones stored are the ones listed');
+  assert.ok(some.tried.length<=6,`two are saved at a time, so at most one more was under way: ${some.tried.length} tried`);
+  const none=run(0);
+  await assert.rejects(()=>none.done,/not enough space/);
+  assert.ok(none.tried.length<=2);
+});

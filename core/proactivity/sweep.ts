@@ -7,6 +7,7 @@
 // messages, one per thing (`sweepMessages`); without a model, or where its words name something it was not given, the
 // rules' own sentences say it (say.ts). Nothing changed: no model call and no message. Pure; the engine
 // (desktop/engine/organizer.ts) runs it.
+import { knownText, type Known } from "./known.ts";
 import { cairo } from "../guc/hub.ts";
 import { parseModelJson } from "../model-json.ts";
 import { renderNow, type NowCard } from "../main-thread/context.ts";
@@ -80,7 +81,7 @@ export function shortGroup(group?: string) {
 const KIND: Record<ChangeKind, string> = { new_announcement: "course post", new_mail: "email", new_grade: "grade", new_material: "new file", file_saved: "file saved", deadline_added: "new deadline", deadline_changed: "deadline moved", schedule_changed: "timetable", slot_cancelled: "class cancelled", slot_moved: "class moved", slot_added: "class added", room_changed: "room changed", exam_posted: "exam seat", attendance_warning: "attendance warning" };
 
 /** Decides a sweep. `done`: keys of actions already taken or offered; `lastDay`: the Cairo day this kind last ran. */
-export function planSweep(kind: SweepKind, f: rules.Facts, o: { done: Set<string>; lastDay?: string; now?: NowCard; model?: boolean; voice?: boolean; mutes?: Mute[]; watches?: WatchRow[] }): SweepPlan {
+export function planSweep(kind: SweepKind, f: rules.Facts, o: { done: Set<string>; lastDay?: string; now?: NowCard; model?: boolean; voice?: boolean; mutes?: Mute[]; watches?: WatchRow[]; /** The `newsFacts` switch: what Clem already knows about this news. */ known?: Known }): SweepPlan {
   const c = cairo(f.now), today = c.ymd;
   const rated = f.events.map((change) => ({ change, ...importance(change, o.mutes) }));
   const diff = [...diffSnapshots(f.prev, f.snap), ...rated.filter((r) => r.level !== "silent").map((r) => r.change.title)];
@@ -144,7 +145,7 @@ export function planSweep(kind: SweepKind, f: rules.Facts, o: { done: Set<string
     const code = codeOf(ch), sp = name(ch.subjectId), course = sp && code && flat(sp) !== flat(code) ? `${sp} (${code})` : sp || code;
     const mail = ch.kind === "new_mail" ? cleanMail(ch.title) : undefined, hit = plan.hits.find((h) => h.change.key === ch.key);
     return [KIND[ch.kind] + (certainKeys.has(ch.key) ? " (certain)" : ""), course, mail ? `subject "${mail.subject}"${mail.sender ? ` from ${mail.sender}` : ""}` : ch.kind === "new_announcement" ? "" : ch.title,
-      hit ? `they asked to hear: "${hit.watch.text.slice(0, 160)}"` : ""].filter(Boolean).join(" · ");
+      hit ? `they asked to hear: "${hit.watch.text.slice(0, 160)}"` : "", o.known?.notes.get(ch.key) ? `known: ${o.known.notes.get(ch.key)}` : ""].filter(Boolean).join(" · ");
   };
   // Their own classes in the courses this news is about, so a table by group can be read for their row.
   const codes = [...new Set(plan.rate.map(codeOf).filter((x): x is string => !!x))].slice(0, 4);
@@ -160,6 +161,7 @@ export function planSweep(kind: SweepKind, f: rules.Facts, o: { done: Set<string
       classes.length ? "Their classes:\n" + classes.join("\n") : "",
       inBrief.length ? "In the brief (what is on, and what you planned, did or noticed):\n" + inBrief.map((l) => "- " + l).join("\n") : "",
       plan.proposed.length ? "Proposed (changes to their plan and files; yours to take or leave):\n" + plan.proposed.map((a, i) => `${i}. ${describe(a, name)}`).join("\n") : "",
+      plan.rate.length && knownText(o.known) ? "What Clem already knows (facts to judge the news with; the level is yours):\n\n" + knownText(o.known) : "",
       plan.rate.length ? "News:\n" + rateLines(plan.rate, label) : "",
       plan.maybe.length ? "Watches:\n" + plan.maybe.map((m, i) => `${i}. They asked: "${m.watch.text}" · Change: ${m.change.title}: ${m.change.detail.slice(0, 200)}`).join("\n") : "",
       unsure.length ? "Unfiled files:\n" + unsure.map((x) => `- ${x.id}: ${x.name}`).join("\n") : "",

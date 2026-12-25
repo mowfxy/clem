@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {brotliDecompressSync} from 'node:zlib';
+import {load} from 'cheerio';
 import express from 'express';
 import type {AddressInfo} from 'node:net';
 
@@ -165,4 +168,82 @@ test('emails the newest staff reply on a case, once, for any staff role',async()
   recent=true;
   assert.equal((await call('/case-reply',{caseId:'case-7f1a2b3c'},'support')).status,409);
   assert.equal(outbox.length,1);
+});
+
+test('an unsubscribe link works only for its own address, and never on a server without a signing secret',async()=>{
+  const {emailRouter,unsubscribeToken}=await import('../server/emails.ts');
+  const site=express();site.use(emailRouter);
+  const listening=site.listen(0);
+  const go=(email:string,token:string,method:string)=>realFetch(`http://127.0.0.1:${(listening.address() as AddressInfo).port}/unsubscribe?e=${encodeURIComponent(email)}&t=${token}`,{method});
+  const saved=process.env.SESSION_SECRET;
+  const optOuts=()=>queries.filter(q=>q.sql.startsWith('INSERT INTO clem_email_optout')).map(q=>q.params[0]);
+  try{
+    const mine=unsubscribeToken('ava@example.test');
+    // Opening the link only asks (mail scanners open links); the button does it.
+    assert.equal((await go('ava@example.test',mine,'GET')).status,200);
+    assert.deepEqual(optOuts(),[]);
+    assert.equal((await go('Ava@Example.test',mine,'POST')).status,200);
+    assert.deepEqual(optOuts(),['ava@example.test']);
+    for(const [email,token] of [['ben@example.test',mine],['ava@example.test',mine.slice(1)],['ava@example.test',''],['',mine]])for(const method of ['GET','POST'])
+      assert.equal((await go(email,token,method)).status,400,`${method} ${email||'(no address)'}`);
+    // Without the secret anyone could work out the token (it would be signed with an empty one).
+    for(const secret of [undefined,'']){
+      if(secret===undefined)delete process.env.SESSION_SECRET;else process.env.SESSION_SECRET=secret;
+      for(const method of ['GET','POST'])assert.equal((await go('ava@example.test',unsubscribeToken('ava@example.test'),method)).status,400);
+    }
+    assert.deepEqual(optOuts(),['ava@example.test']);
+  }finally{process.env.SESSION_SECRET=saved;listening.close();}
+});
+
+/** How wide a character is in a WOFF2 font, as a share of its size (its hmtx and cmap tables). */
+function widthIn(file:string){
+  const data=readFileSync(new URL(file,import.meta.url)),tables=new Map<number,{at:number;length:number}>();
+  let o=48,at=0;
+  const number=()=>{let v=0;for(;;){const c=data[o++];v=v*128+(c&127);if(!(c&128))return v;}};
+  for(let i=0;i<data.readUInt16BE(12);i++){
+    const flags=data[o++],tag=flags&63,version=flags>>6;if(tag===63)o+=4;
+    let length=number();if(tag===10||tag===11?version===0:version!==0)length=number();
+    tables.set(tag,{at,length});at+=length;
+  }
+  const plain=brotliDecompressSync(data.subarray(o,o+data.readUInt32BE(20)));
+  const table=(tag:number)=>plain.subarray(tables.get(tag)!.at,tables.get(tag)!.at+tables.get(tag)!.length);
+  const cmap=table(0),head=table(1),hhea=table(2),hmtx=table(3);
+  const glyph=(code:number)=>{
+    for(let i=0;i<cmap.readUInt16BE(2);i++){
+      const sub=cmap.subarray(cmap.readUInt32BE(8+i*8));
+      if(sub.readUInt16BE(0)!==4)continue;
+      const segments=sub.readUInt16BE(6)/2;
+      for(let s=0;s<segments;s++){
+        const end=sub.readUInt16BE(14+s*2),start=sub.readUInt16BE(16+segments*2+s*2);
+        if(code>end||code<start)continue;
+        const delta=sub.readUInt16BE(16+segments*4+s*2),where=16+segments*6+s*2,range=sub.readUInt16BE(where);
+        return range?(sub.readUInt16BE(where+range+(code-start)*2)+delta)&65535:(code+delta)&65535;
+      }
+    }
+    throw Error('no glyph');
+  };
+  return (character:string)=>hmtx.readUInt16BE(Math.min(glyph(character.charCodeAt(0)),hhea.readUInt16BE(34)-1)*4)/head.readUInt16BE(18);
+}
+
+test('every email shows its words without an animation, with open spaces between a headline’s words',async()=>{
+  const mails=await import('../server/email-layout.ts');
+  const all:Record<string,string>=Object.fromEntries(Object.keys(mails.templates).map(name=>[name,mails.templateHtml(name)]));
+  all.welcome=mails.welcomeEmail('Ava').html;all['welcome-m4labs']=mails.m4labsWelcomeEmail('Ava').html;all.code=mails.codeEmail('123456').html;
+  all['app-update']=mails.updateEmail('9.9.9','Something changed','https://example.test/').html;all['case-reply']=mails.caseReplyEmail('A question','An answer','Ava').html;
+  const serif=widthIn('../public/fonts/MowafySerif-Regular.woff2'),clear=/opacity\s*:\s*0*(?:\.0+)?(?![.\d])/;
+  assert.ok(serif('n')>.4&&serif('n')<.8,'the font was read');
+  for(const [name,html] of Object.entries(all)){
+    const $=load(html);
+    // A phone that pauses animations shows their first frame: one that starts invisible stays invisible.
+    assert.doesNotMatch($('style').text(),/@keyframes|animation|opacity|visibility/,name);
+    $('body *').each((_,el)=>{const style=$(el).attr('style')||'';if(!/display\s*:\s*none/.test(style))assert.doesNotMatch(style,clear,name);});
+    const h1=$('h1'),style=h1.attr('style')!;
+    assert.match(h1.text().trim(),/\S \S/,name);
+    if(!/Mowafy Serif/.test(style))continue;
+    const size=Number(/font-size:([\d.]+)px/.exec(style)![1]);
+    const extra=(property:string)=>{const m=new RegExp(property+':(-?[\\d.]+)(px|em)').exec(style);return m?Number(m[1])/(m[2]==='px'?size:1):0;};
+    // Typefaces set their word space at about a fifth to a quarter of the size; at 0.13 "Confirm your email" read as one word.
+    const space=serif(' ')+extra('letter-spacing')+extra('word-spacing');
+    assert.ok(space>=.16,`${name}: the headline's word space is ${space.toFixed(3)} em`);
+  }
 });

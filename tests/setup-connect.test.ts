@@ -38,3 +38,17 @@ test("each AI gets one state and button, found ones first, Gemini first when not
   assert.ok(modelOf("claude", "claude:sonnet") && !modelOf("chatgpt", "claude:sonnet"));
   assert.ok(modelOf("grok", "grok:grok-4") && modelOf("antigravity", "antigravity:gemini-3") && modelOf("chatgpt", "gpt-5.5"));
 });
+
+test("BUG-367: the setup's last choice is handed over once, whole, and an unreadable one opens the workspace as usual", async () => {
+  // Landing on Home (and never in Settings) for "later" and for an old stored `settings` value: scripts/verify/setup-connect.mjs.
+  const { afterSetup } = await import("../src/after-setup.ts");
+  const kept = new Map<string, string>(), was = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) } });
+  try {
+    assert.equal(afterSetup.take(), null);
+    afterSetup.set({ sample: true, later: true });
+    assert.deepEqual(afterSetup.take(), { sample: true, later: true }, "later says so, and asks for no page of its own");
+    assert.equal(afterSetup.take(), null, "acted on once");
+    for (const bad of ["{", "null", "7", '"Models"']) { kept.set("clem-after-setup", bad); assert.equal(afterSetup.take(), null); assert.equal(kept.size, 0); }
+  } finally { if (was) Object.defineProperty(globalThis, "localStorage", was); else delete (globalThis as any).localStorage; }
+});

@@ -102,7 +102,7 @@ export function cardMessage(card: ClemCard, c: RenderContext = {}): TgMessage | 
       };
     }
     case "email":
-      return { html: lines([`<b>${esc(card.subject || "Email draft")}</b>`, `To ${esc(card.to.join(", "))}`, "\n" + esc(cut(card.body, 3000)), "\n<i>A draft. Open Clem on your computer to send it.</i>"]), buttons: [] };
+      return { html: lines([`<b>${esc(card.subject || "Email draft")}</b>`, `To ${esc(card.to.join(", "))}`, card.cc?.length ? `Cc ${esc(card.cc.join(", "))}` : "", card.bcc?.length ? `Bcc ${esc(card.bcc.join(", "))}` : "", "\n" + esc(cut(card.body, 3000)), "\n<i>A draft. Open Clem on your computer to send it.</i>"]), buttons: [] };
     case "announcement":
       return { html: lines([`<b>${esc(card.title)}</b>`, card.detail ? esc(cut(card.detail, 1500)) : ""]), buttons: [[open("#" + hubPath("announcements", card.id))]] };
     case "grade":

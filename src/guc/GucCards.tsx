@@ -3,6 +3,7 @@
 // engine (src/guc/subject.ts), never a copy frozen in the message. Edits show at once and are written back behind.
 // The same cards sit on the subject page and in Settings → Connectors → GUC.
 import { useEffect, useState, type ReactNode } from "react";
+import { useNow } from "../useNow";
 import type { ClemCard, FileSavedCard, NewCoursesCard, NewsCard, SettingsUpdateCard } from "../../core/guc/cards";
 import { hubPath, relativeDue, weekLabel, type HubCourse } from "../../core/guc/hub";
 import { SAVE_KINDS, SAVE_LABELS, describeSaveRules, hasFilters } from "../../core/guc/rules";
@@ -124,13 +125,12 @@ export function SaveRules({ subjectId, setup = false, actions }: { subjectId: st
 }
 
 // ---------- When to check ----------
-function useNow(every = 30_000) { const [now, setNow] = useState(Date.now()); useEffect(() => { const t = setInterval(() => setNow(Date.now()), every); return () => clearInterval(t); }, [every]); return now; }
 /** "Sun 15 Nov, 12:00" on Cairo's clock. */
 const runLabel = (t: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(t).replace(/^(\w+) (\d+ \w+),? /, "$1 $2, ");
 /** One time on every GUC day (Friday too or not), nothing else: what the Daily button makes or "every day at 8pm". */
 const isDaily = (c: CheckSchedule) => c.mode === "custom" && !c.every && !c.during && new Set(c.times.map((t) => t.day)).size === c.times.length && new Set(c.times.map((t) => t.time)).size === 1 && GUC_DAYS.every((d) => c.times.some((t) => t.day === d));
 export function CheckSchedule({ subjectId, setup = false, actions }: { subjectId: string; setup?: boolean; actions?: GucActions }) {
-  const v = useSubject(subjectId), now = useNow(), [checking, setChecking] = useState(false);
+  const v = useSubject(subjectId), now = useNow(30_000), [checking, setChecking] = useState(false);
   if (!v.data) return <Loading icon="clock" />;
   const { check } = v.data.settings, after = v.data.suggested.mode === "after_lectures", waiting = setup && pendingStep(v.data) === "check";
   const daily = isDaily(check) ? check.times[0].time : "20:00", custom = check.mode === "custom" && !isDaily(check);

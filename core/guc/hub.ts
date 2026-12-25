@@ -60,6 +60,9 @@ export function markText(mark: string | number | null | undefined): string {
 
 /** Whether the portal has posted this mark: it lists an assessment as "/ 10" before anyone marks it. */
 export const isMarked = (mark: string | null | undefined) => /[A-Za-z0-9]/.test((mark || "").replace(/^\s*\/.*$/, ""));
+/** A grade event that names no mark ("Quiz 2 · Question1 · / 10"): versions before 2026-12-17 wrote one for a column
+ *  still waiting for its mark. A 0 is a mark. */
+export const noMark = (e: { kind: string; detail: string }) => e.kind === "new_grade" && e.detail.includes(" · ") && !isMarked(e.detail.split(" · ").pop());
 
 /** Winter 2025 → Spring 2026 → Summer 2026 → Winter 2026: year, then term (winter is the autumn term). */
 export function semesterOrder(label: string) {

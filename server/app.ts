@@ -54,10 +54,8 @@ app.use((req, res, next) => {
   if (req.path === "/api/email/unsubscribe") { next(); return; }
   const origin = req.get("origin");
   const allowed = new Set([
-    "http://127.0.0.1:5173",
-    "http://localhost:5173",
-    "http://127.0.0.1:4173",
-    "http://localhost:4173",
+    // Local development only: on the real site a page some program serves on the person's own computer is another site.
+    ...(process.env.VERCEL_ENV === "production" ? [] : ["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:4173", "http://localhost:4173"]),
     process.env.APP_URL,
     process.env.VERCEL_URL && `https://${process.env.VERCEL_URL}`,
     process.env.VERCEL_PROJECT_PRODUCTION_URL &&
@@ -505,6 +503,16 @@ async function requireDriveUser(req: express.Request, res: express.Response) {
   if (!rows.length || rows[0].disabled) { res.status(401).json({error: "Sign in again."}); return null; }
   return user;
 }
+/** One request to Google that must start answering in time: a connection that hangs would otherwise hold the request
+ *  until the host ends it with no words for the person. Only the wait for the answer is limited, so a large file read
+ *  by a slow reader still arrives whole. */
+async function google(url: string | URL, init: RequestInit, slow: string, ms = 20_000) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
+  try { return await fetch(url, { ...init, signal: stop.signal }); }
+  catch (error) { console.error("Google did not answer", (error as Error).name); throw new Error(slow); }
+  finally { clearTimeout(timer); }
+}
+const GOOGLE_SLOW = "Google Drive is not answering right now. Try again in a moment.";
 app.delete("/api/drive/connection", async (req, res) => {
   const user = await requireDriveUser(req, res); if (!user) return;
   const saved = await credential(user.id, "drive");
@@ -570,7 +578,7 @@ app.get("/api/drive/callback", async (req, res) => {
     return void driveDone(res, !!state.desktop, "Nothing was chosen.", "Return to Clem.");
   }
   const picked = [...new Set(String(req.query.picked_file_ids || "").split(",").filter((id) => DRIVE_ID.test(id)))].slice(0, 1000);
-  const response = await fetch("https://oauth2.googleapis.com/token", {
+  const response = await google("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -580,7 +588,7 @@ app.get("/api/drive/callback", async (req, res) => {
       redirect_uri: process.env.APP_URL + "/api/drive/callback",
       grant_type: "authorization_code",
     }),
-  });
+  }, "Google is not answering right now. Connect Drive again in a moment.");
   if (!response.ok)
     throw new Error("Google authorization failed. Reconnect Drive.");
   const token = await response.json();
@@ -678,7 +686,7 @@ app.get("/api/drive/files", async (req, res) => {
     pageSize: "50",
     ...(req.query.page ? { pageToken: String(req.query.page) } : {}),
   }).toString();
-  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  const r = await google(url, { headers: { Authorization: `Bearer ${token}` } }, GOOGLE_SLOW);
   if (!r.ok) throw new Error("Google Drive could not list these files.");
   res.json(await r.json());
 });
@@ -688,9 +696,10 @@ app.get("/api/drive/file/:id", async (req, res) => {
   const id = String(req.params.id);
   if (!/^[\w-]{1,150}$/.test(id)) throw new Error("Invalid Drive file.");
   const token = (await driveToken(u.id)).access_token;
-  const meta = await fetch(
+  const meta = await google(
     `https://www.googleapis.com/drive/v3/files/${id}?fields=id,name,mimeType,size`,
     { headers: { Authorization: `Bearer ${token}` } },
+    GOOGLE_SLOW,
   );
   if (!meta.ok) throw new Error("Drive file unavailable.");
   const m = await meta.json();
@@ -705,7 +714,7 @@ app.get("/api/drive/file/:id", async (req, res) => {
   const url = format
     ? `https://www.googleapis.com/drive/v3/files/${id}/export?mimeType=${encodeURIComponent(format.mime)}`
     : `https://www.googleapis.com/drive/v3/files/${id}?alt=media`;
-  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  const r = await google(url, { headers: { Authorization: `Bearer ${token}` } }, GOOGLE_SLOW);
   if (!r.ok || !r.body)
     throw new Error("This Drive file cannot be downloaded.");
   res.setHeader("Content-Type", format?.mime || m.mimeType);
@@ -750,7 +759,8 @@ app.post("/api/drive/upload", express.raw({ type: () => true, limit: "4mb" }), a
     body,
     Buffer.from(`\r\n--${boundary}--`),
   ]);
-  const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` }, body: payload });
+  // Not tried again here: the file may have been saved with only the answer lost, and a second try would save it twice.
+  const r = await google("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` }, body: payload }, "Google Drive did not confirm the file in time. Check the folder before saving it again.", 45_000);
   if (r.status === 403) { res.status(403).json({ error: "Reconnect Google Drive to let Clem save files there." }); return; }
   if (!r.ok) { res.status(502).json({ error: "Google Drive did not accept the file." }); return; }
   res.json(await r.json());

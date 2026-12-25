@@ -42,6 +42,8 @@ const one = (v: string | string[] | undefined) => Array.isArray(v) ? v[0] : v;
 
 export class GucClient {
   requests = 0;
+  /** No request starts past this time (ms): a portal part's limit (guc-sync.ts). */
+  until?: number;
   /** Session cookies per host (the portal ties its sTo bounce token to ASP.NET_SessionId), only for this client's run. */
   private cookies = new Map<string, Map<string, string>>();
   private active = new Map<string, number>();
@@ -71,6 +73,7 @@ export class GucClient {
       let response: HttpResponse | undefined, failure: unknown;
       try {
         for (let attempt = 0; attempt < (request.once ? 1 : 3); attempt++) {
+          if (this.until && Date.now() > this.until) throw new GucError("unavailable", "too slow");
           if (attempt) await this.sleep(500 * 2 ** (attempt - 1));
           this.requests++;
           const jar = this.cookies.get(new URL(url).host), cookie = jar && [...jar].map(([k, v]) => k + "=" + v).join("; ");

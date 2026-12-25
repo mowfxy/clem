@@ -57,6 +57,21 @@ test("run counts the call before and its tokens after, estimated from the text w
   assert.equal(g.snapshot().side?.tokens, 42);
 });
 
+test("calls started together share the hour's budget: the ones still running count, and stop counting when they end or fail", async () => {
+  const c = clock(), g = new UsageGuard({ ...only({ tokensPerHour: 250 }), telegram: LIMITS.telegram }, c.now), input = "x".repeat(400); // 100 tokens each
+  const open: ((failed?: boolean) => void)[] = [];
+  const start = () => g.run("side", input, () => new Promise<string>((done, fail) => open.push((failed) => (failed ? fail(Error("offline")) : done("")))));
+  const first = start(), second = start(), third = start();
+  await assert.rejects(start(), (e: unknown) => e instanceof UsageBlocked && e.why === "tokens" && e.retryAt === c.now() + 60_000);
+  // The person's own messages have no budget to share.
+  for (let i = 0; i < 20; i++) g.begin("telegram", undefined, 1e9);
+  open[0](true); await assert.rejects(first, /offline/);
+  const fourth = start();
+  open.slice(1).forEach((end) => end());
+  await Promise.all([second, third, fourth]);
+  assert.equal(g.snapshot().side!.tokens, 300);
+});
+
 test("a refused call never runs", async () => {
   const g = new UsageGuard(only({ perMinute: 1 }), () => 0);
   let ran = 0;

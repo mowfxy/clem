@@ -35,6 +35,13 @@ export type EngineHost = {
   /** Clem speaking by itself (desktop/telegram-thread.ts ownTurn): a briefing from the organizer for the main thread's AI,
    *  which writes the messages (put in the main thread) and may act first. Throws when no AI could answer. */
   speak?(own: { key: string; brief: string }): Promise<{ messages: { id: string; text: string }[] }>;
+  /** The messages a briefing (by its key) already has in the main thread: written before a crash or restart, so they are
+   *  notified rather than written again. Absent: the host can't tell, and `speak` answers a known key with none. */
+  spoken?(key: string): Promise<{ id: string; text: string }[]>;
+  /** Changes in what the AI is asked, or when, that are off until the owner turns them on. `morningNews`: news that
+   *  isn't urgent and comes in quiet hours is written when they end, not at night to be sent in the morning. `newsFacts`: the AI that judges and tells
+   *  news also gets what Clem already knows about it (core/proactivity/known.ts). */
+  switches?: { morningNews?: boolean; newsFacts?: boolean };
   /** Shows a route or a chat's message in Clem (a tap on Open in Clem). */
   open?(o: { route?: string; chat?: string; message?: string }): void;
   /** Where newly saved CMS files go (the VPS store while files live there and it is reachable); left out: this PC. */

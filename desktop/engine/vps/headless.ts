@@ -120,7 +120,8 @@ let guides: { telegram: string; own: string } | undefined;
  *  deadline reader or a scheduled task (both "reader"-sized; a scheduled task names itself "job"). */
 export function sourceOf(system: string): UsageSource {
   guides ??= { telegram: telegramGuide(), own: ownGuide() };
-  if (system === guides.telegram) return "telegram";
+  // With a memory switch on, the guide goes on after its usual end (desktop/memory-tools.ts memoryGuide).
+  if (system.startsWith(guides.telegram)) return "telegram";
   if (system === guides.own) return "briefing";
   if (system === ORGANIZER_GUIDE) return "sweep";
   if (system === ROUTINE_SYSTEM || system.startsWith("Complete this user-scheduled task.")) return "job";

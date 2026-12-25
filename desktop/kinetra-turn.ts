@@ -1,8 +1,9 @@
-import type { TurnStats } from "./turn-timing.ts";
+import { markStage, type TurnStats } from "./turn-timing.ts";
 import { unbackedClaim } from "../core/claims.ts";
 import { GUC_ACTIONS } from "../core/guc/ai-tools.ts";
 import { TELEGRAM_ACTIONS } from "../core/telegram/guide.ts";
 import { VPS_ACTIONS } from "../core/vps/tools.ts";
+import { memoryActions, memorySwitches } from "../core/memory-switches.ts";
 import { CLEM_ACTIONS } from "../core/proactivity/tools.ts";
 import { WS_ACTIONS } from "../core/workspace/tools.ts";
 import { EDIT_ACTIONS } from "../core/workspace-edit.ts";
@@ -65,7 +66,9 @@ export function toolRequest(text: string): Record<string, unknown> | null {
   }
 }
 // Kinetra's own actions, the file tools (core/file-tools.ts) and GUC's (core/guc/ai-tools.ts); ws.* run only on the VPS worker.
-export const ACTIONS = new Set(["call", "pdf", "docx", "pptx", "xlsx", "file", "image", "open", "recipes", "api", "skill", "help", "files", "read", "search", "look", "regions", "crop", "editpdf", "find", "attach", "batch", ...GUC_ACTIONS, "clem.watch", "clem.unwatch", "clem.handoff", "clem.threads", "clem.toMain", "clem.editOpen", "clem.studySet", ...EDIT_ACTIONS, ...CLEM_ACTIONS, ...TELEGRAM_ACTIONS, ...VPS_ACTIONS, ...WS_ACTIONS]);
+export const ACTIONS = new Set(["call", "pdf", "docx", "pptx", "xlsx", "file", "image", "open", "recipes", "api", "skill", "help", "files", "read", "search", "look", "regions", "crop", "editpdf", "find", "attach", "batch", ...GUC_ACTIONS, "clem.watch", "clem.unwatch", "clem.handoff", "clem.threads", "clem.toMain", "clem.editOpen", "clem.studySet", ...EDIT_ACTIONS, ...CLEM_ACTIONS, ...TELEGRAM_ACTIONS, ...VPS_ACTIONS, ...WS_ACTIONS, ...memoryActions(memorySwitches())]);
+/** Actions a turn has only while a switch is on where it runs (the worker learns its switches from the PC). */
+export const allowActions = (names: string[]) => { for (const n of names) ACTIONS.add(n); };
 const START = /(?:```(?:json)?\s*)?\{\s*"kinetra"\s*:/g;
 /** Index just past the JSON object that opens at `start`, or -1 when it never closes. Strings are skipped. */
 function objectEnd(text: string, start: number) {
@@ -364,7 +367,7 @@ export const BATCH_NOTE = "Your last steps each asked for one request. Each step
 /** Requests that only read or compute: quick, and never depend on a file being made. */
 /** A result with a note for the model added to it. */
 const withNote = (r: any, note: string) => r && typeof r === "object" && !Array.isArray(r) ? { ...r, note: typeof r.note === "string" ? r.note + " " + note : note } : { result: r, note };
-const QUICK = new Set(["call", "read", "search", "files", "look", "regions", "crop", "recipes", "find", "help", "api", "skill", "open", ...GUC_ACTIONS.filter((a) => a !== "guc.settings" && a !== "guc.evaluate"), "clem.calendar", "clem.reminders", "vps.service_status", "vps.read_file"]);
+const QUICK = new Set(["call", "read", "search", "files", "look", "regions", "crop", "recipes", "find", "help", "api", "skill", "open", ...GUC_ACTIONS.filter((a) => a !== "guc.settings" && a !== "guc.evaluate"), "clem.calendar", "clem.reminders", "memory.search", "vps.service_status", "vps.read_file"]);
 // editpdf makes or revises a file like the others: two at once would both read the same stored edits and Undo copy.
 const IN_ORDER = new Set(["pdf", "docx", "pptx", "xlsx", "file", "image", "editpdf", "look", "open", "attach"]);
 /**
@@ -473,6 +476,11 @@ export async function runKinetraTurn<Picture = unknown>(
   options: { stateful?: boolean; limit?: number; spill?: SpillResult; unfinished?: () => string | undefined; review?: (answer: string, history: { request: any; result: any }[]) => string | undefined | Promise<string | undefined>; sentBack?: (why: SentBack) => void; stats?: TurnStats; continued?: boolean; fresh?: string; freshInstructions?: string } = {},
 ) {
   const { limit = 3_000_000, unfinished, review, sentBack, stats = { steps: 0, calls: 0, broken: 0 } } = options;
+  const backAgain = (why: "review" | "unfinished") => {
+    markStage(stats, "sentBack");
+    (stats.sentBack ??= {})[why] = (stats.sentBack[why] || 0) + 1;
+    sentBack?.(why);
+  };
   let continued = !!(options.continued && options.stateful);
   const reviewed = new Set<string>();
   const claimed = new Set<string>();
@@ -644,7 +652,7 @@ export async function runKinetraTurn<Picture = unknown>(
           claimed.add(claim);
           calls++;
           rejected = text;
-          sentBack?.("review");
+          backAgain("review");
           history.push({ request: { answer: "not accepted yet" }, result: { error: claim } });
           continue;
         }
@@ -653,7 +661,7 @@ export async function runKinetraTurn<Picture = unknown>(
         reviewed.add(problem);
         calls++;
         rejected = text;
-        sentBack?.("review");
+        backAgain("review");
         history.push({ request: { answer: "not accepted yet" }, result: { error: problem } });
         continue;
       }
@@ -662,7 +670,7 @@ export async function runKinetraTurn<Picture = unknown>(
       if (stale >= 2) return text;
       calls++;
       rejected = text;
-      sentBack?.("unfinished");
+      backAgain("unfinished");
       history.push({ request: { answer: "not accepted yet" }, result: { error: gap } });
       continue;
     }

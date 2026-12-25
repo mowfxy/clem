@@ -15,6 +15,7 @@ import { unwritten } from "../../desktop/pdf-document.ts";
 import { runKinetraTurn, SessionLost, unsupportedFlag } from "../../desktop/kinetra-turn.ts";
 import { fileGuidesFor } from "../../desktop/file-guides.ts";
 import { brandFont } from "../../core/print-fonts.ts";
+import { drawnWith } from "./drawing-window.ts";
 
 // pptx-deck and deck-review open Chromium only when a deck is drawn: bundled with electron left out, their checks run here.
 let deck: { deckProblems: (spec: any) => string[]; deckReview: (spec: any) => string[]; themes: Record<string, any>; staticFindings: (slides: any[], W: number, H: number) => { slide: number; problem: string }[]; capturePage: (contents: any, rect: any, tries?: number) => Promise<any> };
@@ -237,4 +238,12 @@ test("a chat request may say how long the window spent preparing it, within boun
   assert.equal(chat({ queuedMs: -1 }).success, false);
   assert.equal(chat({ queuedMs: 1.5 }).success, false);
   assert.equal(chat({ queuedMs: 4_000_000 }).success, false);
+});
+
+test("BUG-161: two pictures asked for together each come back with their own drawing", async () => {
+  const { rasterizer } = await drawnWith<{ rasterizer: () => Promise<any> }>(`export { rasterizer } from "./desktop/rasterize.ts";`);
+  const raster = await rasterizer(), svg = (word: string) => `<svg viewBox="0 0 100 50"><text>${word}</text></svg>`;
+  const words = ["resistor", "capacitor", "inductor"], shots = await Promise.all(words.map((w) => raster.svg(svg(w))));
+  shots.forEach((shot, i) => assert.deepEqual(words.filter((w) => Buffer.from(shot.png).toString().includes(w)), [words[i]]));
+  await raster.close();
 });

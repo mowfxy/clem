@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile, utimes, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { mirrorFor, mirroredId, syncMirror, workspaceLane, workspaceNote, workspacePath, workspaceRelative, newOutputs, safeName, spaceFolders, ATTACHMENTS } from "../../desktop/ai-workspace.ts";
 import { officeText } from "../../desktop/office-text.ts";
 import { zipSync, strToU8 } from "fflate";
@@ -264,4 +264,39 @@ test("an unchanged answer copies nothing and leaves the manifest alone", async (
     assert.equal(await (await import("node:fs/promises")).readFile(at(root, "Files/a.txt"), "utf8"), "hello");
     await remove(source, { force: true });
   } finally { await remove(root, { recursive: true, force: true }); }
+});
+
+test("a path naming a drive, a network share or a folder above reaches nothing outside the working folder", () => {
+  const root = resolve("/clem-test/work/person"), inside = (path: string) => workspacePath(root, path);
+  // C: and other drives, shares in either slash, device paths, and climbing out with "..", whichever system this runs on.
+  for (const path of ["C:/Windows/win.ini", "c:\\Windows\\win.ini", "D:notes.txt", "Z:/", "\\\\server\\share\\a.pdf", "//server/share/a.pdf", "\\\\?\\C:\\Windows\\win.ini", "\\\\.\\C:", "../other/a.pdf", "..\\other\\a.pdf", "Subjects/../../other/a.pdf", "Files\\..\\..\\a.pdf", "./../a.pdf", "/etc/passwd", "..", ".", "", "   "])
+    assert.equal(inside(path), null, path);
+  // A sibling folder whose name only starts the same is outside too.
+  assert.equal(inside("../person2/a.pdf"), null);
+  for (const notText of [undefined, null, 5, {}, ["a.pdf"]]) assert.equal(workspacePath(root, notText), null);
+  // Inside, every way of writing the same file gives that file.
+  const file = join(root, "Subjects", "Physics", "a.pdf");
+  for (const path of ["Subjects/Physics/a.pdf", "./Subjects/Physics/a.pdf", " Subjects/Physics/a.pdf ", "Subjects/Maths/../Physics/a.pdf"]) assert.equal(inside(path), file, path);
+  if (process.platform === "win32") assert.equal(inside(file.toUpperCase())?.toLowerCase(), file.toLowerCase(), "its own full path, in any letter case");
+  assert.equal(workspaceRelative(root, "//server/share/a.pdf"), null);
+});
+
+test("while one chat's answer is running, another chat's sync leaves its attachments, made files, text and outputs alone", async () => {
+  const root = await mkdtemp(join(tmpdir(), "clem-ws-"));
+  try {
+    // A temporary chat (not among the kept chats) is answering in its own lane.
+    const lane = "chat-running", running = new Set([lane]), at = { state, scope: "workspace", blob: (id: string) => join(root, "no-blob-" + id) };
+    const sync = async (o: Partial<Parameters<typeof mirrorFor>[0]> & { lane: string }) => { const plan = mirrorFor({ ...at, ...o }); await syncMirror(root, plan.files, plan.keep, o.lane); };
+    await sync({ lane, running, attached: [{ name: "sheet.pdf", data: strToU8("pdf") }], library: [{ name: "drive notes.txt", text: "words" }] });
+    await writeFile(join(root, "Outputs", lane, "table.csv"), "a,b");
+    const its = [`Attachments/${lane}/sheet.pdf`, `_text/Attachments/${lane}/drive notes.txt.txt`, `Outputs/${lane}/table.csv`];
+    for (const path of its) assert.ok(existsSync(join(root, path)), path);
+    // Chat 2 is sent a message meanwhile.
+    await sync({ chat: "chat2", lane: workspaceLane("chat2", "r"), running, attached: [{ name: "other.pdf", data: strToU8("new") }] });
+    for (const path of its) assert.ok(existsSync(join(root, path)), path + " stays while its answer runs");
+    // Once that answer is over and the chat is gone, its attachments go with the next sync; made outputs are never touched here.
+    running.delete(lane);
+    await sync({ chat: "chat2", lane: workspaceLane("chat2", "r"), running });
+    assert.deepEqual(its.map((path) => existsSync(join(root, path))), [false, false, true]);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

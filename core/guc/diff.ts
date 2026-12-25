@@ -107,7 +107,7 @@ export function diffSnapshots(prev: GucSnapshot, next: GucSnapshot, seen: Seen, 
   if (seen.portal) {
     const courseOf = (code: string) => (code ? next.courses.filter((c) => sameCode(c.code, code)).sort((a, b) => b.seasonId - a.seasonId)[0]?.key : undefined);
     const oldMid = new Map((prev.midterms || []).map((m) => [m.id, m.grade]));
-    for (const m of next.midterms || []) if (m.grade && oldMid.get(m.id) !== m.grade) {
+    for (const m of next.midterms || []) if (isMarked(m.grade) && oldMid.get(m.id) !== m.grade) {
       const courseKey = courseOf(m.code);
       events.push({ kind: "new_grade", key: `mid:${m.id}:${m.grade}`, ...(courseKey ? { courseKey } : {}), title: `Midterm grade out: ${m.code || m.course}`, detail: `${m.course} · ${markText(m.grade)}` });
     }

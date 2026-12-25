@@ -11,7 +11,7 @@ export type MailFolder = { id: string; name: string; unread: number; total: numb
 export type MailRow = { id: string; from: string; to?: string; subject: string; received: string; preview: string; attachments: boolean; read: boolean };
 export type MailPage = { items: MailRow[]; /** Where the next page starts; absent on the last one. */ next?: number };
 export type MailFile = { id: string; name: string; type: string; size: number };
-export type MailOpen = { id: string; from: string; to: string[]; cc: string[]; subject: string; received: string; read: boolean; /** Safe to draw in a sandboxed frame (cleanMail). */ html: string; /** Pictures on other sites, not loaded until asked. */ remote: number; files: MailFile[] };
+export type MailOpen = { id: string; from: string; to: string[]; cc: string[]; /** Only on what the person sent themself. */ bcc?: string[]; subject: string; received: string; read: boolean; /** Safe to draw in a sandboxed frame (cleanMail). */ html: string; /** Pictures on other sites, not loaded until asked. */ remote: number; files: MailFile[] };
 
 export const PAGE_ROWS = 50;
 /** Exchange's own folders, in the order the menu lists them (the person's own go before Junk and Deleted). */
@@ -46,7 +46,7 @@ ${o.unread ? '<m:Restriction><t:IsEqualTo><t:FieldURI FieldURI="message:IsRead"/
 }
 
 export const openRequest = (id: string) => request("GetItem", `<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:BodyType>HTML</t:BodyType>
-<t:AdditionalProperties>${fields(["item:Subject", "item:DateTimeReceived", "item:Body", "item:Attachments", "message:From", "message:Sender", "message:ToRecipients", "message:CcRecipients", "message:IsRead"])}</t:AdditionalProperties></m:ItemShape>
+<t:AdditionalProperties>${fields(["item:Subject", "item:DateTimeReceived", "item:Body", "item:Attachments", "message:From", "message:Sender", "message:ToRecipients", "message:CcRecipients", "message:BccRecipients", "message:IsRead"])}</t:AdditionalProperties></m:ItemShape>
 <m:ItemIds><t:ItemId Id="${esc(id)}"/></m:ItemIds></m:GetItem>`);
 
 /** Attachments' bytes; one that is itself an email comes as its .eml text. */
@@ -111,7 +111,7 @@ export function parseOpen(xml: string) {
   });
   const body = kid($, el, "Body"), text = body.text();
   return {
-    id, from: people("From")[0] || people("Sender")[0] || "Unknown sender", to: people("ToRecipients"), cc: people("CcRecipients"),
+    id, from: people("From")[0] || people("Sender")[0] || "Unknown sender", to: people("ToRecipients"), cc: people("CcRecipients"), ...(people("BccRecipients").length ? { bcc: people("BccRecipients") } : {}),
     subject: kid($, el, "Subject").text().trim() || "(no subject)", received: kid($, el, "DateTimeReceived").text().trim(), read: /^true$/i.test(kid($, el, "IsRead").text().trim()),
     body: /^text$/i.test(body.attr("BodyType") || "") ? `<div style="white-space:pre-wrap">${esc(text)}</div>` : text, files,
   };

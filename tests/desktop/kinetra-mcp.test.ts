@@ -9,6 +9,7 @@ import { kinetraMcp, claudeMcpConfig, codexMcpConfig, toolResult, NATIVE_NOTE, M
 import { runKinetraTurn, MAX_CALLS, MAX_PARALLEL } from "../../desktop/kinetra-turn.ts";
 import { ClaudeProvider, claudeArgs } from "../../desktop/claude.ts";
 import { Codex } from "../../desktop/codex.ts";
+import { GrokProvider } from "../../desktop/grok.ts";
 
 after(() => kinetraMcp.close());
 
@@ -306,4 +307,35 @@ test("the tool's description says when to choose it over the CLI's own tools, an
   assert.match(kinetraToolSpec.description, /every PDF, Word, PowerPoint or Excel file, every figure or chart/);
   assert.match(kinetraToolSpec.description, /never make these with your own file, shell or code tools/);
   assert.match(kinetraToolSpec.description, /\{"action":"help"\}/);
+});
+
+test("BUG-016: the token of an answer's tool server is on no AI's command line", async () => {
+  const open = kinetraMcp.open.bind(kinetraMcp), tokens: string[] = [], lines: Record<string, string> = {};
+  kinetraMcp.open = async (...args) => { const endpoint = await open(...args); tokens.push(endpoint.token); return endpoint; };
+  const call = async () => ({ result: "ok", pictures: [] });
+  const folder = () => mkdtempSync(join(tmpdir(), "clem-token-"));
+  try {
+    const claude: any = new ClaudeProvider("fixture", folder());
+    claude.status = async () => ({ connected: true });
+    const runs = fakeClaude(claude, async () => "Done.");
+    await claude.run("c", "Hello", "claude:sonnet", undefined, () => {}, [], { id: "00000000-0000-4000-8000-000000000001", resume: false }, call);
+    lines.claude = runs[0].args.join(" ");
+    assert.ok(runs[0].mcpFile!.startsWith(join(claude.root, "workspace")), "its file is in the account's own folder");
+
+    const codex: any = new Codex("fixture", "fixture", "fixture");
+    codex.models = async () => [];
+    codex.start = async (args: string[]) => { lines.codex = args.join(" "); return fakeCodex(); };
+    await codex.run("a", "solve it", () => {}, [], undefined, undefined, undefined, async () => ({}));
+    codex.stop();
+
+    const grok: any = new GrokProvider(folder(), folder());
+    grok.knownStatus = () => ({ installed: true, connected: true, models: ["grok-4.6"] });
+    let env: Record<string, string> = {};
+    grok.attempt = async (_id: string, args: string[], _emit: unknown, extra: Record<string, string>) => { lines.grok = args.join(" "); env = extra; return { code: 0, out: JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done." }), err: "" }; };
+    await grok.run("g", "Hello", "grok:grok-4.6", () => {}, [], undefined, undefined, { native: call });
+    assert.ok(tokens.includes(env.CLEM_KINETRA_TOKEN), "Grok gets it in its environment");
+  } finally { kinetraMcp.open = open; }
+  assert.equal(tokens.length, 3);
+  assert.deepEqual(Object.keys(lines), ["claude", "codex", "grok"]);
+  for (const [name, line] of Object.entries(lines)) for (const token of tokens) assert.ok(line && !line.includes(token), name);
 });

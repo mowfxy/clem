@@ -131,3 +131,30 @@ test("the person's routines run on the worker as the window runs them, once, and
   assert.equal((await ws.opsAfter(null))!.ops.filter((o) => o.t === "put" && o.kind === "automation").length, 1);
   await backend.close();
 });
+
+test("a scheduled task that fails is tried again, and its answer comes once; after the last try it waits for its next time", async () => {
+  const { WorkerAgent } = await import("../desktop/engine/vps/agent.ts"), { WorkerState } = await import("../desktop/engine/vps/state.ts");
+  const { backend, db } = await openPglite(); await migrate(backend, "desktop/engine/migrations");
+  let now = Date.parse("2026-11-16T07:00:00Z"), fails = 1, asked = 0; const due = now - 1000;
+  const ws = new WorkerWorkspace({ db, owner: "o1", clock: () => now });
+  await ws.receive(leanState({ ...base(), automations: [{ id: "a1", name: "Words", prompt: "Three words.", schedule: "daily", enabled: true, spaceId: null, nextRun: due }] }) as any);
+  const open = () => new WorkerAgent({ owner: "o1", ws, files: "/nowhere", clock: () => now, state: new WorkerState(db, "o1"), engine: () => ({}) as any, complete: async () => { asked++; if (fails-- > 0) throw Error("no model"); return "Lucid."; } });
+  const task = async () => (await ws.state())!.automations[0] as any, posts = async () => (await ws.state())!.chats[0].messages.filter((m: any) => /Lucid/.test(m.content)).length;
+  await open().routines();
+  assert.equal((await task()).lastError, "no model"); assert.equal((await task()).nextRun, due, "still due");
+  assert.equal(await open().routines(), false, "not at once, also after a restart");
+  now += 6 * 60_000; await open().routines();
+  assert.equal(await posts(), 1); assert.ok((await task()).nextRun > now); assert.ok(!(await task()).lastError);
+  now = (await task()).nextRun + 1000; fails = 99; asked = 0;
+  for (let i = 0; i < 20; i++) { await open().routines(); now += 5 * 60_000; }
+  assert.equal(asked, 4, "once and three times more"); assert.ok((await task()).nextRun > now); assert.equal((await task()).lastError, "no model");
+  await backend.close();
+});
+
+test("what Clem said by itself is found again by its key", async () => {
+  const { WorkerAgent } = await import("../desktop/engine/vps/agent.ts");
+  const ws = { state: async () => ({ chats: [{ id: "main", kind: "main", messages: [{ id: "m1", content: "Quiz moved.", own: "sweep:event:x" }, { id: "m2", content: "Hi" }] }] }) } as any;
+  const agent = new WorkerAgent({ owner: "o1", ws, files: "/nowhere", engine: () => ({}) as any, complete: async () => "" });
+  assert.deepEqual(await agent.spoken("sweep:event:x"), [{ id: "m1", text: "Quiz moved." }]);
+  assert.deepEqual(await agent.spoken("other"), []);
+});

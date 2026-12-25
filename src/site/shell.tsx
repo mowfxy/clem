@@ -1,3 +1,4 @@
+import { loadJson } from './load';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MARK_PATH } from '../../core/mark';
 import { applyTheme } from '../theme/theme';
@@ -14,8 +15,7 @@ let releaseOnce: Promise<Release> | undefined;
 /** What /desktop-release.json says about the current Windows installer, fetched once per visit. A failed fetch is
  *  forgotten, so trying again asks the server afresh. */
 function loadRelease() {
-  releaseOnce ??= fetch('/desktop-release.json', { cache: 'no-store' })
-    .then((r) => (r.ok ? r.json() : Promise.reject(Error(`HTTP ${r.status}`))))
+  releaseOnce ??= loadJson('/desktop-release.json', { cache: 'no-store' })
     .then((r: Release) => (r?.version && r.url ? r : Promise.reject(Error('No release listed'))))
     .catch((e) => { releaseOnce = undefined; throw e; });
   return releaseOnce;
@@ -219,7 +219,7 @@ export function useReleaseNotes() {
   const [notes, setNotes] = useState<ReleaseNote[] | null>(null);
   useEffect(() => {
     let live = true;
-    const get = (url: string) => fetch(url, { headers: { Accept: 'application/vnd.github+json' } }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))));
+    const get = (url: string) => loadJson(url, { headers: { Accept: 'application/vnd.github+json' } });
     // GitHub first; the copy saved with the last deploy (scripts/site/releases.mjs) if GitHub can't be reached.
     notesOnce ??= get(RELEASES_API).catch(() => get('/releases.json'))
       .then((list: { tag_name?: string; published_at?: string; body?: string; html_url: string; draft?: boolean; prerelease?: boolean }[]) =>

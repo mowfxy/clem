@@ -47,7 +47,7 @@ function draw(name: string, bytes: Uint8Array) {
   if (run.status !== 0 && run.status !== 3) run = attempt(file, dir);
   const text = /TEXT:(".*")/.exec(run.stdout)?.[1];
   const log = `exit ${run.status ?? run.signal}\n${run.stdout ?? ""}\n${run.stderr ?? ""}`.slice(-3000);
-  return { status: run.status, fallback: run.status === 3, text: text ? (JSON.parse(text) as string) : log, images: readdirSync(dir).filter((f) => f.endsWith(".png")) };
+  return { dir, status: run.status, fallback: run.status === 3, text: text ? (JSON.parse(text) as string) : log, images: readdirSync(dir).filter((f) => f.endsWith(".png")) };
 }
 // The script ends its own Electron after 60s, so a hung one never outlives the attempt.
 const attempt = (file: string, dir: string) =>
@@ -90,4 +90,23 @@ test("a file that cannot be drawn falls back to the text view instead of showing
   const out = draw("broken.docx", strToU8("this is not a zip file"));
   assert.equal(out.fallback, true);
   assert.match(out.text, /FALLBACK/);
+});
+
+test("two shapes with different gradients are each painted with their own", async () => {
+  const shape = (id: number, x: number, from: string, to: string) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="S${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x}" y="457200"/><a:ext cx="3657600" cy="4000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="${from}"/></a:gs><a:gs pos="100000"><a:srgbClr val="${to}"/></a:gs></a:gsLst><a:lin ang="0" scaled="0"/></a:gradFill></p:spPr></p:sp>`;
+  const deck = zip({
+    "ppt/presentation.xml": `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ${NS}><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/></p:presentation>`,
+    "ppt/_rels/presentation.xml.rels": rels('<Relationship Id="rId1" Type="x/slide" Target="slides/slide1.xml"/>'),
+    "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ${NS}><p:cSld><p:spTree>${shape(2, 457200, "FF0000", "990000")}${shape(3, 5029200, "0000FF", "000099")}</p:spTree></p:cSld></p:sld>`,
+    "ppt/slides/_rels/slide1.xml.rels": rels(""),
+  });
+  const out = draw("gradients.pptx", deck);
+  assert.equal(out.status, 0, out.text);
+  const { loadImage, createCanvas } = await import("@napi-rs/canvas");
+  const picture = await loadImage(join(out.dir, out.images[0])), page = createCanvas(picture.width, picture.height).getContext("2d");
+  page.drawImage(picture, 0, 0);
+  const at = (x: number) => [...page.getImageData(Math.round(picture.width * x), Math.round(picture.height / 2), 1, 1).data].slice(0, 3);
+  const [red, , blueInRed] = at(0.25), [redInBlue, , blue] = at(0.75);
+  assert.ok(red > 120 && blueInRed < 60, `the left shape is red: ${at(0.25)}`);
+  assert.ok(blue > 120 && redInBlue < 60, `the right shape is blue: ${at(0.75)}`);
 });

@@ -34,10 +34,26 @@ export class HttpError extends Error {
   }
 }
 
+/** A request's text, at most `max` characters: reading stops as soon as it is certainly more, whatever length the sender
+ *  claimed, so an oversized body never fills this Worker's memory. */
+export async function readText(request, max, tooLarge = "Request is too large.") {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let raw = "", done = false;
+  while (!done && raw.length <= max) {
+    const part = await reader.read();
+    done = part.done;
+    raw += decoder.decode(part.value, { stream: !done });
+  }
+  if (raw.length <= max) return raw;
+  await reader.cancel().catch(() => {});
+  throw new HttpError(413, tooLarge);
+}
+
 /** Reads a bounded JSON body; route handlers never see oversized or malformed payloads. */
 export async function readJson(request, max = 64000) {
-  const raw = await request.text();
-  if (raw.length > max) throw new HttpError(413, "Request is too large.");
+  const raw = await readText(request, max);
   try {
     const value = JSON.parse(raw || "{}");
     if (!value || typeof value !== "object" || Array.isArray(value)) throw Error();

@@ -33,11 +33,11 @@ const driveScript = () => {
       window.driveCalls.push({ ...r, data: r.data ? r.data.length : undefined });
       switch (r.action) {
         case "driveStatus": return { connected: true, checked: true };
-        case "driveFolder": return { items: items.map((i) => ({ ...i })), hits: [], checked: Date.now() };
+        case "driveFolder": { const now = items.map((i) => ({ ...i })); if (window.holdListing) await window.holdListing; return { items: now, hits: [], checked: Date.now() }; }
         case "driveUpload": { await new Promise((ok) => setTimeout(ok, 1500)); const id = "drive-new-" + window.driveCalls.length.toString().padStart(6, "0"); const parent = items.find((i) => i.id === r.folder); items.push({ id, name: r.name, mimeType: r.type, size: r.data.length, modified: new Date().toISOString(), ...(parent ? { path: parent.name } : {}) }); return { id, modifiedTime: new Date().toISOString() }; }
         case "driveUpdate": { await new Promise((ok) => setTimeout(ok, 800)); const f = items.find((i) => i.id === r.id); f.modified = new Date().toISOString(); return { id: r.id, modifiedTime: f.modified }; }
         case "driveRename": { const f = items.find((i) => i.id === r.id); f.name = r.name; f.modified = new Date().toISOString(); return { id: r.id, name: r.name, modifiedTime: f.modified }; }
-        case "driveMove": { await new Promise((ok) => setTimeout(ok, 300)); const full = (i) => (i.path ? i.path + " / " : "") + i.name; const m = items.find((i) => i.id === r.id), to = items.find((i) => i.id === r.to); const own = full(m), dest = to ? full(to) : ""; for (const i of items) if (m.folder && i.path && (i.path === own || i.path.startsWith(own + " / "))) i.path = (dest ? dest + " / " : "") + m.name + i.path.slice(own.length); if (dest) m.path = dest; else delete m.path; return { ok: true }; }
+        case "driveMove": { await (window.holdMove || new Promise((ok) => setTimeout(ok, 300))); const full = (i) => (i.path ? i.path + " / " : "") + i.name; const m = items.find((i) => i.id === r.id), to = items.find((i) => i.id === r.to); const own = full(m), dest = to ? full(to) : ""; for (const i of items) if (m.folder && i.path && (i.path === own || i.path.startsWith(own + " / "))) i.path = (dest ? dest + " / " : "") + m.name + i.path.slice(own.length); if (dest) m.path = dest; else delete m.path; return { ok: true }; }
         case "driveTrash": items.splice(items.findIndex((i) => i.id === r.id), 1); return { ok: true };
         default: return {};
       }
@@ -184,7 +184,13 @@ try {
   // Drag to move inside Drive: a file onto a folder card, a folder into another folder, and back up by the path.
   await page.setViewportSize({ width: 1440, height: 1500 });
   const card = (name) => drive.locator(".sp-folder", { hasText: name });
+  // The folder is being read when the file is moved: that older reading must not put it back.
+  await page.evaluate(() => { window.holdListing = new Promise((ok) => { window.freeListing = ok; }); window.holdMove = new Promise((ok) => { window.freeMove = ok; }); });
+  await drive.getByRole("button", { name: "Google Drive folder options" }).click(); await page.getByRole("menuitem", { name: "Refresh" }).click();
   await row("Lecture notes").dragTo(card("Past papers"));
+  await page.evaluate(() => { window.freeListing(); window.holdListing = null; }); await page.waitForTimeout(300);
+  assert.equal(await row("Lecture notes").count(), 0, "a reading from before the move does not put the file back");
+  await page.evaluate(() => { window.freeMove(); window.holdMove = null; });
   await page.waitForFunction(() => window.driveCalls.some((c) => c.action === "driveMove"));
   assert.deepEqual((await calls("driveMove")).map((c) => [c.id, c.to, c.root]), [["drive-doc-000001", "drive-sub-000001", DRIVE.folderId]]);
   await page.waitForFunction(() => !document.querySelector(".gd-space > .sp-file-list")?.textContent?.includes("Lecture notes"), null, { timeout: 3000 });

@@ -64,6 +64,8 @@ export class ProviderAccounts {
     const r = await this.registry(owner);
     return this.client(owner, r.active);
   }
+  /** Clem's own name for the active account, the same at every start. */
+  async activeId(owner: string) { return (await this.registry(owner)).active; }
   async list(owner: string, refresh = false) {
     const r = await this.registry(owner);
     const accounts = await Promise.all(

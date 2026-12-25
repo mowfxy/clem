@@ -4,9 +4,9 @@
 //   sealed in telegram_inbox; anyone else is told politely that the bot only talks to paired Clem accounts.
 // - /telegram/* (the person's Supabase sign-in): pair, unpair and status for the window; inbox, ack, send, typing and
 //   file for their engine (desktop now, a VPS later), which answers with Clem's own agent.
-import { Bot, InputFile } from "grammy";
+import { Bot, GrammyError, HttpError as TelegramUnreachable, InputFile } from "grammy";
 import { CODE_TTL_MS, TG_FETCH_LIMIT, TG_FILE_LIMIT, TG_PHOTO_LIMIT, TG_TEXT_LIMIT, TRIES_PER_MINUTE, canIssue, codeHash, deepLink, keyboardOk, newCode, readCode } from "../core/telegram/pairing.ts";
-import { HttpError, json, limit, readJson } from "./lib/http.js";
+import { HttpError, json, limit, readJson, readText } from "./lib/http.js";
 import { key as vaultKey, open, seal } from "./provider-vault.js";
 
 export const NOT_PAIRED = "Hi! I only talk to paired Clem accounts. To pair this chat, open Clem and tap Connect Telegram (in your main thread or Settings → Channels → Telegram), then tap Start here.";
@@ -16,13 +16,13 @@ export const OFFLINE = "Got it. Your Clem isn't online right now, so I'll answer
 /** How long an engine may go without pulling before a message is answered with OFFLINE (at most once an hour). */
 const OFFLINE_AFTER = 120_000, LEASE_MS = 120_000;
 // D1's free plan allows 100k row writes a day, and an engine pulls around the clock: "seen" is written only when it is
-// a minute old (well inside OFFLINE_AFTER) or an offline note needs clearing, and a token's last_used once an hour.
-const SEEN_EVERY = 60_000, USED_EVERY = 3600_000;
-/** How often a waiting pull looks at the inbox (a read of an index that is empty while nothing waits), and how often
- *  it checks "seen" meanwhile (well inside OFFLINE_AFTER with SEEN_EVERY). */
+// this old (well inside OFFLINE_AFTER) or an offline note needs clearing, and a token's last_used once an hour.
+const SEEN_EVERY = 75_000, USED_EVERY = 3600_000;
+/** How often a waiting pull looks at the inbox (nothing read while nothing waits: `oldest` below), and how soon a "seen"
+ *  D1 refused is tried again. The pull knows when "seen" was last written, so it writes exactly when that is due. */
 export const LOOK_MS = 1000, SEEN_CHECK = 20_000;
 // Both are bookkeeping: a write D1 refuses (its daily limit) never stops the inbox or the engine's sign-in.
-const seen = (env, userId) => env.DB.prepare("UPDATE telegram_links SET last_seen=?,offline_noted=0 WHERE user_id=? AND (last_seen<? OR offline_noted<>0)").bind(now(), userId, now() - SEEN_EVERY).run().catch((e) => console.error("Seen not recorded", e?.message));
+const seen = (env, userId) => env.DB.prepare("UPDATE telegram_links SET last_seen=?,offline_noted=0 WHERE user_id=? AND (last_seen<=? OR offline_noted<>0)").bind(now(), userId, now() - SEEN_EVERY).run().catch((e) => console.error("Seen not recorded", e?.message));
 
 /** Wrong pairing codes a minute, over every chat, before codes have to wait. */
 const FAILED_PAIRS = "tgpair-failed", FAILS_PER_MINUTE = 40;
@@ -31,21 +31,33 @@ const now = () => Date.now();
 const secretOk = (a, b) => { if (!a || !b || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
 const configured = (env) => !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET && env.TELEGRAM_BOT_USERNAME);
 
+/** How long Telegram gets to answer. Shorter than an engine waits for this Worker (20 s), so a reply that failed here is
+ *  known to have failed before the engine sends it again; a file takes as long as its upload. */
+const TELEGRAM_S = 15, UPLOAD_S = 150;
 /** The bot, with what it needs known up front (no getMe call). `client` lets tests hand grammY a fake Telegram API. */
-export function botFor(env, client) {
+export function botFor(env, client, timeoutSeconds = TELEGRAM_S) {
   const id = Number(String(env.TELEGRAM_BOT_TOKEN).split(":")[0]) || 1;
   const botInfo = { id, is_bot: true, first_name: "Clem", username: env.TELEGRAM_BOT_USERNAME, can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: false, can_connect_to_business: false, has_main_web_app: false };
-  return new Bot(env.TELEGRAM_BOT_TOKEN, { botInfo, client });
+  return new Bot(env.TELEGRAM_BOT_TOKEN, { botInfo, client: { timeoutSeconds, ...client } });
 }
 
 const linkOfChat = (env, chatId) => env.DB.prepare("SELECT user_id,from_id,last_seen,offline_noted FROM telegram_links WHERE chat_id=?").bind(chatId).first();
-const linkOf = (env, userId) => env.DB.prepare("SELECT chat_id,from_id,name,created_at,last_seen FROM telegram_links WHERE user_id=?").bind(userId).first();
+const linkOf = (env, userId) => env.DB.prepare("SELECT chat_id,from_id,name,created_at,last_seen,offline_noted FROM telegram_links WHERE user_id=?").bind(userId).first();
 /** Early access: "approved" (let in, or an owner), "requested" (signed up) or "none". Read for status and pairing only:
  *  the inbox, which engines pull all day, needs the pairing and nothing more. */
 async function accessOf(env, userId) {
   const row = await env.DB.prepare("SELECT (SELECT 1 FROM desktop_owner_grants WHERE user_id=?) AS owner, (SELECT approved_at FROM telegram_access WHERE user_id=?) AS approved, (SELECT requested_at FROM telegram_access WHERE user_id=?) AS requested").bind(userId, userId, userId).first();
   return row?.owner || row?.approved ? "approved" : row?.requested ? "requested" : "none";
 }
+/** Up to `max` rows of `sql` (it has no ORDER BY or LIMIT of its own), first ones first by `order` (its SQL) and `compare` (the same in
+ *  JavaScript). D1 counts one row read for a sort even when nothing matches, and a pull looks all day long: up to `max`
+ *  rows are read unsorted and sorted here, and only more than that are sorted by D1. */
+async function oldest(env, sql, order, compare, max, ...values) {
+  const some = (await env.DB.prepare(sql + " LIMIT ?").bind(...values, max + 1).all()).results;
+  if (some.length <= max) return some.sort(compare);
+  return (await env.DB.prepare(`${sql} ORDER BY ${order} LIMIT ?`).bind(...values, max).all()).results;
+}
+const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const nameOf = (from) => (from?.username ? "@" + from.username : [from?.first_name, from?.last_name].filter(Boolean).join(" ")).slice(0, 80);
 
 /** Keeps one thing a paired chat sent, once per Telegram update (a redelivered update changes nothing). */
@@ -79,7 +91,7 @@ export function fileOf(m, at = now()) {
   if (m.video_note) return named(m.video_note, "Video note", "video/mp4", "mp4");
   return null;
 }
-const laptopOf = async (env, userId) => (await env.DB.prepare("SELECT armed_until,seen,cleanup,hinted,noted FROM telegram_laptops WHERE user_id=?").bind(userId).first()) || { armed_until: 0, seen: 0, cleanup: "[]", hinted: 0, noted: 0 };
+const laptopOf = async (env, userId) => (await env.DB.prepare("SELECT 1 AS known,armed_until,seen,cleanup,hinted,noted FROM telegram_laptops WHERE user_id=?").bind(userId).first()) || { known: false, armed_until: 0, seen: 0, cleanup: "[]", hinted: 0, noted: 0 };
 const ensureLaptop = (env, userId) => env.DB.prepare("INSERT OR IGNORE INTO telegram_laptops(user_id) VALUES(?)").bind(userId).run();
 /** Remembers a message to delete from the chat once the PC has the files. */
 async function toClean(env, userId, ...ids) {
@@ -159,13 +171,22 @@ export function wire(bot, env) {
       const minute = Math.floor(now() / 60000);
       const failed = await env.DB.prepare("SELECT count FROM desktop_rate_limits WHERE key=? AND expires>=?").bind(FAILED_PAIRS, minute).first();
       if ((failed?.count || 0) >= FAILS_PER_MINUTE) return void await ctx.reply("Too many tries. Wait a minute, then send the code again.");
-      // Single use: the code is deleted as it is read, so a second message with it finds nothing.
-      const row = await env.DB.prepare("DELETE FROM telegram_pairings WHERE hash=? AND expires_at>? RETURNING user_id").bind(await codeHash(code, env.TELEGRAM_WEBHOOK_SECRET), now()).first();
+      const hash = await codeHash(code, env.TELEGRAM_WEBHOOK_SECRET), t = now();
+      let row = await env.DB.prepare("SELECT user_id FROM telegram_pairings WHERE hash=? AND expires_at>?").bind(hash, t).first();
+      // An engine already pulling stays "online" through a change of chat: its pull writes "seen" only when that is due.
+      const before = row && await linkOf(env, row.user_id);
+      if (row) {
+        // All of it or none of it, each part only while the code still stands: a second message with the same code finds it
+        // used, and a database that fails half-way leaves the old pairing and the code as they were.
+        const still = "EXISTS(SELECT 1 FROM telegram_pairings WHERE hash=? AND expires_at>?)";
+        const [, linked] = await env.DB.batch([
+          env.DB.prepare(`DELETE FROM telegram_links WHERE (chat_id=? OR user_id=?) AND ${still}`).bind(chatId, row.user_id, hash, t),
+          env.DB.prepare(`INSERT INTO telegram_links(user_id,chat_id,from_id,name,created_at,last_seen) SELECT ?,?,?,?,?,? WHERE ${still}`).bind(row.user_id, chatId, ctx.from.id, nameOf(ctx.from), t, before?.last_seen || 0, hash, t),
+          env.DB.prepare("DELETE FROM telegram_pairings WHERE user_id=?").bind(row.user_id),
+        ]);
+        if (linked.meta?.changes === 0) row = null;
+      }
       if (!row) { await limit(env, FAILED_PAIRS, FAILS_PER_MINUTE); return void await ctx.reply(BAD_CODE); }
-      const before = await linkOf(env, row.user_id);
-      await env.DB.prepare("DELETE FROM telegram_links WHERE chat_id=? OR user_id=?").bind(chatId, row.user_id).run();
-      await env.DB.prepare("INSERT INTO telegram_links(user_id,chat_id,from_id,name,created_at) VALUES(?,?,?,?,?)").bind(row.user_id, chatId, ctx.from.id, nameOf(ctx.from), now()).run();
-      await env.DB.prepare("DELETE FROM telegram_pairings WHERE user_id=?").bind(row.user_id).run();
       // The chat it was paired with is told, so a pairing the person didn't make is seen.
       if (before && before.chat_id !== chatId) await bot.api.sendMessage(before.chat_id, `Another Telegram chat${nameOf(ctx.from) ? ` (${nameOf(ctx.from)})` : ""} is now paired with your Clem, so it answers there. If that wasn't you, pair this chat again from Clem.`).catch(() => {});
       return void await ctx.reply(PAIRED);
@@ -182,8 +203,9 @@ export function wire(bot, env) {
     if (!text) return void await ctx.reply("I can read text messages here for now. Send files to Clem on your PC.");
     await keep(env, link.user_id, "m" + ctx.update.update_id, "message", { text: text.slice(0, 4000), messageId: ctx.message.message_id, at: ctx.message.date * 1000 });
     if (now() - link.last_seen > OFFLINE_AFTER && now() - link.offline_noted > 3600_000) {
-      await env.DB.prepare("UPDATE telegram_links SET offline_noted=? WHERE user_id=?").bind(now(), link.user_id).run();
-      await ctx.reply(OFFLINE);
+      // The message is kept by now: nothing after this may make Telegram bring it again.
+      const noted = await env.DB.prepare("UPDATE telegram_links SET offline_noted=? WHERE user_id=?").bind(now(), link.user_id).run().catch(() => null);
+      if (noted) await ctx.reply(OFFLINE);
     }
   });
   bot.on("callback_query:data", async (ctx) => {
@@ -195,25 +217,37 @@ export function wire(bot, env) {
   return bot;
 }
 
-/** POST /webhooks/telegram. Always 200 once the secret matches, so Telegram doesn't resend a failed update forever. */
+/** How long after it was written a message that couldn't be kept is asked for again. */
+const RETRY_MS = 10 * 60_000;
+export const NOT_KEPT = "I couldn't take that in just now. Please send it again in a little while.";
+export const TAP_AGAIN = "That didn't go through. Tap it again in a moment.";
+/** POST /webhooks/telegram. 200 once the secret matches, except when the database failed on a message only just written:
+ *  Telegram then sends it again (everything here is safe to do twice: rows are kept by update id). Past RETRY_MS, and for a
+ *  button, the person is told instead, so nothing is lost without a word and nothing is resent forever. */
 export async function telegramWebhook(request, env, client) {
   if (!configured(env)) return json({ error: "Not found" }, 404);
   if (!secretOk(request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "", env.TELEGRAM_WEBHOOK_SECRET)) return json({ error: "Forbidden" }, 403);
-  const raw = await request.text();
-  if (raw.length > 1_000_000) return json({ ok: true });
   let update;
-  try { update = JSON.parse(raw); } catch { return json({ ok: true }); }
+  try { update = JSON.parse(await readText(request, 1_000_000)); } catch { return json({ ok: true }); }
   try { await wire(botFor(env, client), env).handleUpdate(update); }
-  catch (error) { console.error("Telegram update failed", error?.message); }
+  catch (error) {
+    const cause = error?.error ?? error, api = botFor(env, client).api;
+    console.error("Telegram update failed", cause?.message);
+    // Telegram refusing or not answering: what the person sent is already dealt with.
+    if (cause instanceof GrammyError || cause instanceof TelegramUnreachable) return json({ ok: true });
+    if (update.callback_query) await api.answerCallbackQuery(update.callback_query.id, { text: TAP_AGAIN }).catch(() => {});
+    else if (update.message?.chat?.type === "private") {
+      if (now() - update.message.date * 1000 < RETRY_MS) return json({ error: "Not kept yet." }, 503);
+      await api.sendMessage(update.message.chat.id, NOT_KEPT).catch(() => {});
+    }
+  }
   return json({ ok: true });
 }
 
 /** Ends a pairing: the link, what waits and any code. Staff use it too (admin.js). */
 export async function unpair(env, userId) {
   const link = await linkOf(env, userId);
-  await env.DB.prepare("DELETE FROM telegram_links WHERE user_id=?").bind(userId).run();
-  await env.DB.prepare("DELETE FROM telegram_inbox WHERE user_id=?").bind(userId).run();
-  await env.DB.prepare("DELETE FROM telegram_pairings WHERE user_id=?").bind(userId).run();
+  await env.DB.batch(["telegram_links", "telegram_inbox", "telegram_pairings"].map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE user_id=?`).bind(userId)));
   await env.DB.prepare("DELETE FROM telegram_drops WHERE user_id=?").bind(userId).run().catch(() => {});
   await env.DB.prepare("DELETE FROM telegram_laptops WHERE user_id=?").bind(userId).run().catch(() => {});
   return link;
@@ -235,19 +269,20 @@ export async function handleTelegram(request, env, user, path, o = {}) {
   try {
     if (!configured(env)) return path === "/telegram" ? json({ configured: false, paired: null }) : json({ error: "Telegram isn't set up on Clem's server yet." }, 503);
     const t = now();
+    // ENGINE_TOKEN_SCOPE=relay (unset: off): a relay token carries messages, and only the person's own sign-in manages pairing.
+    if (o.engine && env.ENGINE_TOKEN_SCOPE === "relay" && ["/telegram/pair", "/telegram/unpair", "/telegram/join"].includes(path)) return json({ error: "Do this from Clem on your PC." }, 403);
     if (path === "/telegram" && request.method === "GET") {
       const link = await linkOf(env, user.id);
       return json({ configured: true, bot: env.TELEGRAM_BOT_USERNAME, access: link ? "approved" : await accessOf(env, user.id), paired: link ? { name: link.name, since: link.created_at, online: t - link.last_seen < OFFLINE_AFTER } : null });
     }
     if (path === "/telegram/inbox" && request.method === "GET") {
-      if (!(await linkOf(env, user.id))) return json({ paired: false, items: [] });
+      const paired = await linkOf(env, user.id);
+      if (!paired) return json({ paired: false, items: [] });
       const wait = Math.min(50, Math.max(0, Number(new URL(request.url).searchParams.get("wait")) || 0)) * 1000;
       const sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
-      for (const end = t + wait, seenAt = { t: -Infinity }; ;) {
-        // Checked every SEEN_CHECK of a pull (one can last 50 s), written at most once a minute (SEEN_EVERY): the inbox
-        // itself is looked at every LOOK_MS, so a message waits about half a second for its engine, not one and a half.
-        if (now() - seenAt.t >= SEEN_CHECK) { seenAt.t = now(); await seen(env, user.id); }
-        const { results } = await env.DB.prepare("SELECT id,kind,sealed,created_at FROM telegram_inbox WHERE user_id=? AND lease_until<? ORDER BY created_at,id LIMIT 20").bind(user.id, now()).all();
+      for (let end = t + wait, seenDue = paired.offline_noted ? 0 : paired.last_seen + SEEN_EVERY; ;) {
+        if (now() >= seenDue) seenDue = now() + ((await seen(env, user.id)) ? SEEN_EVERY : SEEN_CHECK);
+        const results = await oldest(env, "SELECT id,kind,sealed,created_at FROM telegram_inbox WHERE user_id=? AND lease_until<?", "created_at,id", (a, b) => a.created_at - b.created_at || byId(a, b), 20, user.id, now());
         if (results.length || now() >= end) {
           const k = await vaultKey(env), items = [];
           for (const r of results) {
@@ -342,14 +377,14 @@ export async function handleTelegram(request, env, user, path, o = {}) {
       if (!file || typeof file === "string") return json({ error: "No file." }, 400);
       if (file.size > TG_FILE_LIMIT) return json({ error: "Telegram takes files up to 50 MB." }, 413);
       const name = String(file.name || "file").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 120) || "file";
-      const bytes = new Uint8Array(await file.arrayBuffer()), extra = caption ? { caption } : {};
+      const upload = botFor(env, o.client, UPLOAD_S).api, bytes = new Uint8Array(await file.arrayBuffer()), extra = caption ? { caption } : {};
       // A visual Clem drew (as=photo) shows inline as a photo; Telegram takes photos up to 10 MB and refuses some
       // shapes, so anything it won't take as a photo still arrives, as a file.
       if (String(form.get("as") || "") === "photo" && file.size <= TG_PHOTO_LIMIT) {
-        const photo = await api.sendPhoto(link.chat_id, new InputFile(bytes, name), extra).catch(() => null);
+        const photo = await upload.sendPhoto(link.chat_id, new InputFile(bytes, name), extra).catch(() => null);
         if (photo) return json({ ok: true, messageId: photo.message_id });
       }
-      const sent = await api.sendDocument(link.chat_id, new InputFile(bytes, name), extra);
+      const sent = await upload.sendDocument(link.chat_id, new InputFile(bytes, name), extra);
       return json({ ok: true, messageId: sent?.message_id });
     }
     return json({ error: "Not found" }, 404);
@@ -372,10 +407,11 @@ async function drops(request, env, user, path, o) {
   if (path === "/telegram/drops" && request.method === "GET") {
     const wait = Math.min(50, Math.max(0, Number(new URL(request.url).searchParams.get("wait")) || 0)) * 1000;
     const sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
-    await ensureLaptop(env, user.id);
-    for (const end = now() + wait, seenAt = { t: -Infinity }; ;) {
-      if (now() - seenAt.t >= SEEN_CHECK) { seenAt.t = now(); await env.DB.prepare("UPDATE telegram_laptops SET seen=?,noted=0 WHERE user_id=? AND seen<?").bind(now(), user.id, now() - SEEN_EVERY).run().catch(() => {}); }
-      const { results } = await env.DB.prepare("SELECT id,sealed FROM telegram_drops WHERE user_id=? AND claimed=1 AND lease_until<? AND (grp='' OR grp NOT IN (SELECT grp FROM telegram_drops WHERE user_id=? AND grp<>'' AND created_at>?)) ORDER BY length(id),id LIMIT 50").bind(user.id, now(), user.id, now() - ALBUM_SETTLE_MS).all();
+    const laptop = await laptopOf(env, user.id);
+    if (!laptop.known) await ensureLaptop(env, user.id);
+    for (let end = now() + wait, seenDue = laptop.noted ? 0 : laptop.seen + SEEN_EVERY; ;) {
+      if (now() >= seenDue) seenDue = now() + (await env.DB.prepare("UPDATE telegram_laptops SET seen=?,noted=0 WHERE user_id=? AND (seen<=? OR noted<>0)").bind(now(), user.id, now() - SEEN_EVERY).run().then(() => SEEN_EVERY, () => SEEN_CHECK));
+      const results = await oldest(env, "SELECT id,sealed FROM telegram_drops WHERE user_id=? AND claimed=1 AND lease_until<? AND (grp='' OR grp NOT IN (SELECT grp FROM telegram_drops WHERE user_id=? AND grp<>'' AND created_at>?))", "length(id),id", (a, b) => a.id.length - b.id.length || byId(a, b), 50, user.id, now(), user.id, now() - ALBUM_SETTLE_MS);
       if (results.length || now() >= end) {
         const k = await vaultKey(env), items = [];
         for (const r of results) {
@@ -394,9 +430,12 @@ async function drops(request, env, user, path, o) {
     const row = id && await env.DB.prepare("SELECT sealed FROM telegram_drops WHERE user_id=? AND id=? AND claimed=1").bind(user.id, id).first();
     if (!row) return json({ error: "Gone." }, 410);
     const f = JSON.parse(await open(await vaultKey(env), user.id, "tgd-" + id, row.sealed));
-    const info = await botFor(env, o.client).api.getFile(f.fileId).catch(() => null);
+    // "Gone" makes the PC forget the file and clear it from the chat, so only Telegram itself saying so counts; anything
+    // else is a hiccup, and the PC tries again.
+    const info = await botFor(env, o.client).api.getFile(f.fileId).catch((e) => { if (e instanceof GrammyError && (e.error_code === 400 || e.error_code === 404)) return null; throw e; });
     if (!info?.file_path) return json({ error: "Telegram no longer has this file." }, 410);
-    const r = await (o.client?.fetch || fetch)(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${info.file_path}`);
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), TELEGRAM_S * 1000);
+    const r = await (o.client?.fetch || fetch)(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${info.file_path}`, { signal: stop.signal }).finally(() => clearTimeout(timer));
     if (!r.ok || !r.body) return json({ error: "Couldn't fetch the file from Telegram." }, 502);
     return new Response(r.body, { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" } });
   }
@@ -457,8 +496,11 @@ export async function handleEngineTokens(request, env, user, path) {
 export async function engineUser(env, token) {
   const [id, secret] = String(token || "").split(".");
   if (!/^[a-f0-9]{32}$/.test(id || "") || !/^[a-f0-9]{64}$/.test(secret || "")) return null;
-  const row = await env.DB.prepare("SELECT user_id,hash FROM engine_tokens WHERE id=?").bind(id).first();
+  const row = await env.DB.prepare("SELECT user_id,hash,created_at,last_used FROM engine_tokens WHERE id=?").bind(id).first();
   if (!row || !secretOk(await sha(secret), row.hash)) return null;
-  await env.DB.prepare("UPDATE engine_tokens SET last_used=? WHERE id=? AND (last_used IS NULL OR last_used<?)").bind(now(), id, now() - USED_EVERY).run().catch((e) => console.error("Token use not recorded", e?.message));
+  // ENGINE_TOKEN_IDLE_DAYS (unset: off): a token nothing has used for that long is over. A running worker uses its own daily.
+  const idle = Number(env.ENGINE_TOKEN_IDLE_DAYS) * 864e5;
+  if (idle > 0 && now() - (row.last_used || row.created_at) > idle) return null;
+  if (!(row.last_used >= now() - USED_EVERY)) await env.DB.prepare("UPDATE engine_tokens SET last_used=? WHERE id=? AND (last_used IS NULL OR last_used<?)").bind(now(), id, now() - USED_EVERY).run().catch((e) => console.error("Token use not recorded", e?.message));
   return { id: row.user_id };
 }

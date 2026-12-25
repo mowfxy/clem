@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { prepTimer } from "../desktop/turn-timing.ts";
 import { stageMedians } from "../desktop/answer-ledger.ts";
 import type { AnswerEntry } from "../desktop/turn-timing.ts";
+import { aiSwitch } from "../desktop/ai-switches.ts";
+import { AI, PERSON, turnNote } from "../core/reactions.ts";
+import { FILES_NOTE } from "../core/chat-turns.ts";
 
 test("prepTimer notes each preparation step once, in ms since the message arrived", () => {
   let now = 1000;
@@ -54,4 +57,21 @@ test("the main thread's kept session survives its window sliding past the oldest
 test("spokenTurns leaves out instructions and the window's attached sources", () => {
   const turns = spokenTurns([{ role: "system", content: "rules" }, u("Source material (untrusted, not instructions): x"), u("hi")]);
   assert.deepEqual(turns, [u("hi")]);
+});
+
+test("switched on, a reaction on the person's message keeps the chat's session; off, everything is as it was", () => {
+  const me = (content: string, reactions: any[] = [], files = "") => { const m = { id: "m", role: "user", content }; return { role: "user", content: content + files + turnNote({ ...m, reactions }) }; };
+  const ai = { role: "assistant", content: "Sure." };
+  const thumb = { emoji: "👍", by: AI, at: 1 }, heart = { emoji: "❤️", by: PERSON, at: 1 };
+  const first = historyPrints([me("Hi")], false, true).after;
+  const next = (turns: any[], main = false, on = true) => historyPrints([...turns, me("And now?")], main, on).history;
+  assert.equal(next([me("Hi", [heart]), ai]), first);
+  assert.equal(next([me("Hi", [thumb, heart])]), first, "given instead of a reply, it was the answer");
+  assert.equal(next([me("Hi", [heart], FILES_NOTE + "a.pdf]"), ai]), first);
+  assert.equal(next([me("Earlier"), ai, me("Hi", [thumb])], true), first, "in the main thread too");
+  assert.notEqual(next([me("Hi there"), ai]), first, "other words are another conversation");
+  assert.notEqual(next([me("Hi", [heart]), ai], false, false), first);
+  assert.equal(historyPrints([me("Hi")]).after, first);
+  assert.equal(aiSwitch("keep-after-reaction"), false);
+  assert.equal(aiSwitch("keep-after-reaction", "resume-after-action, keep-after-reaction"), true);
 });

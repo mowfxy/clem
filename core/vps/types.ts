@@ -44,8 +44,14 @@ export const WORKER_SECRETS = [
   { name: "model", what: "A model API key you typed for the worker (Clem never reads keys from your CLIs)", when: "you added one" },
   { name: "rpc", what: "The token the desktop uses to talk to the worker through the SSH tunnel", when: "always" },
   { name: "main-memory", what: "What Clem has learned about you and how you want answers (as in Settings → Memory), so Telegram answers from your VPS know it too", when: "background jobs are on" },
+  { name: "memory-notes", what: "The notes Clem has learned about you, one by one, with your subjects' and projects', so Clem on your VPS can look them up while your PC is off", when: "a memory feature that needs them there is on" },
+  { name: "memory-changes", what: "What you asked Clem on Telegram to remember or forget while your PC was off, until your PC has it", when: "remembering on Telegram is on and your PC is off" },
   { name: "host-ssh", what: "A key of the worker's own that signs in to this server as you, accepted only from the server itself, so a change you approve on Telegram runs on the server and not inside Clem's container", when: "the worker runs in Docker" },
 ] as const;
 /** The sealed secret holding what Clem learned about the person (desktop/memory.ts memoryLines for the main thread),
  *  sent by the PC so the worker's Telegram answers know it as the PC's do. */
 export const MAIN_MEMORY = "main-memory";
+/** The sealed secret holding the notes themselves, for the memory features that are on (desktop/memory-tools.ts). */
+export const MEMORY_NOTES = "memory-notes";
+/** The worker's own sealed list of what the person asked to remember or forget there, until the PC has taken it. */
+export const MEMORY_CHANGES = "memory-changes";

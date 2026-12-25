@@ -8,7 +8,7 @@ import {
   ownerEligible,
   verifySignature,
 } from "./account-policy.js";
-import { corsHeaders, HttpError, json, lemon, limit, limitFast, readJson } from "./lib/http.js";
+import { corsHeaders, HttpError, json, lemon, limit, limitFast, readJson, readText } from "./lib/http.js";
 import {
   complimentary,
   hasActiveSubscription,
@@ -57,6 +57,12 @@ export async function verifiedUser(env, authorization, at = Date.now()) {
   return user;
 }
 
+/** Whether this session signed in (or passed a second step) within `minutes`. Supabase confirmed the token before this. */
+export function signedInWithin(authorization, minutes, at = Date.now()) {
+  const steps = tokenClaims(authorization).amr;
+  return Array.isArray(steps) && steps.some((s) => Number(s?.timestamp) * 1000 > at - minutes * 60_000);
+}
+
 const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 /**
  * Email two-step for the account service, always on for people who turned it on. Their synced notes, skills and memory,
@@ -93,8 +99,7 @@ export async function emailChecked(request, env, user, authorization, at = Date.
 }
 
 async function webhook(request, env) {
-  const raw = await request.text();
-  if (raw.length > 256000) return json({ error: "Payload too large" }, 413);
+  const raw = await readText(request, 256000, "Payload too large");
   if (
     !(await verifySignature(
       raw,
@@ -103,8 +108,10 @@ async function webhook(request, env) {
     ))
   )
     return json({ error: "Invalid signature" }, 401);
-  const event = JSON.parse(raw);
-  if (event.data?.type !== "subscriptions") return json({ received: true });
+  let event;
+  // Signed but unreadable stays unreadable: refused for good, not asked for again.
+  try { event = JSON.parse(raw); } catch { return json({ error: "Invalid payload" }, 400); }
+  if (event?.data?.type !== "subscriptions") return json({ received: true });
   if (!/^\d+$/.test(String(event.data.id)))
     return json({ error: "Invalid subscription" }, 400);
   // Retrieve authoritative current state: duplicates and out-of-order deliveries cannot restore stale access.
@@ -150,14 +157,19 @@ export default {
     for (const [key, value] of Object.entries(cors)) headers.set(key, value);
     return new Response(response.body, { status: response.status, headers });
   },
-  async scheduled(_event, env) {
-    await env.DB.prepare("DELETE FROM desktop_rate_limits WHERE expires<?")
-      .bind(Math.floor(Date.now() / 60000) - 60)
-      .run();
-    await env.DB.prepare("DELETE FROM telegram_sent WHERE at<?").bind(Date.now() - 864e5).run().catch(() => {});
-    await purgeDrops(env);
-    await setCommands(env);
-    await purgeMailRecords(env);
+  /** Hourly. One step failing (a table not there yet, D1 busy) never keeps the others from running. */
+  async scheduled(event, env) {
+    const at = event?.scheduledTime || Date.now();
+    const steps = {
+      limits: () => env.DB.prepare("DELETE FROM desktop_rate_limits WHERE expires<?").bind(Math.floor(at / 60000) - 60).run(),
+      sent: () => env.DB.prepare("DELETE FROM telegram_sent WHERE at<?").bind(at - 864e5).run(),
+      drops: () => purgeDrops(env),
+      commands: () => setCommands(env),
+      // Kept for weeks, so once a day is enough: it reads every mail record there is.
+      ...(new Date(at).getUTCHours() === 3 ? { mail: () => purgeMailRecords(env, at) } : {}),
+    };
+    for (const [name, step] of Object.entries(steps))
+      try { await step(); } catch (error) { console.error("Hourly cleanup step failed", name, error?.message); }
   },
 };
 
@@ -209,25 +221,27 @@ async function route(request, env) {
         if (claims.sub !== user.id || claims.aal !== "aal2")
           return json({ error: "Authenticator verification required" }, 403);
       }
-      const emailOk = await emailChecked(request, env, user, authorization);
+      // What is true of this account, asked at the same time: each answer is a trip to D1, and every call waits for them.
+      const [emailOk, granted, moderated] = await Promise.all([
+        emailChecked(request, env, user, authorization),
+        env.DB.prepare("SELECT user_id FROM desktop_owner_grants WHERE user_id=?").bind(user.id).first(),
+        suspension(env, user.id),
+      ]);
       if (!emailOk && emailProofNeeded(path, request.method, env, authorization))
         return json({ error: "Confirm the code we emailed you before continuing.", code: "EMAIL_MFA" }, 403);
       // Recorded once and then only read: a write D1 refuses (its daily limit) must not stop the owner signing in.
-      if (ownerEligible(user))
-        await env.DB.prepare(
+      let grant = granted;
+      if (!grant && ownerEligible(user))
+        grant = await env.DB.prepare(
           "INSERT OR IGNORE INTO desktop_owner_grants(user_id,granted_at) VALUES(?,?)",
         )
           .bind(user.id, new Date().toISOString())
           .run()
-          .catch((error) => console.error("Owner grant not recorded", error?.message));
-      const grant = await env.DB.prepare(
-        "SELECT user_id FROM desktop_owner_grants WHERE user_id=?",
-      )
-        .bind(user.id)
-        .first();
-      const suspended = grant ? null : await suspension(env, user.id);
+          .then(() => ({ user_id: user.id }), (error) => void console.error("Owner grant not recorded", error?.message));
+      const suspended = grant ? null : moderated;
       if (path.startsWith("/admin/")) {
-        if (!(await limit(env, "admin:" + user.id, 240)))
+        // Counted by Cloudflare where it can be: an open portal asks every half minute, and each count was a D1 write.
+        if (!(await limitFast(env, "RL_ADMIN_IP", "admin:" + user.id, 240)))
           return json({ error: "Try again shortly." }, 429);
         // A suspended staff member loses the portal too (and so cannot lift their own suspension).
         if (suspended) return json({ error: "This account is suspended. Contact support@m4labs.xyz." }, 403);
@@ -246,7 +260,7 @@ async function route(request, env) {
       if (supportResponse) return supportResponse;
       const usageResponse = await handleUsage(request, env, user, path);
       if (usageResponse) return usageResponse;
-      const providerResponse = await handleProviders(request, env, user, path);
+      const providerResponse = await handleProviders(request, env, user, path, (minutes) => signedInWithin(authorization, minutes));
       if (providerResponse) return providerResponse;
       const engineTokenResponse = await handleEngineTokens(request, env, user, path);
       if (engineTokenResponse) return engineTokenResponse;
@@ -258,20 +272,14 @@ async function route(request, env) {
           return json({ error: "Only skills and memory can be synced." }, 400);
         if (request.method === "GET") {
           // A device that already has this revision gets a short answer instead of the whole payload again.
-          const since = Number(new URL(request.url).searchParams.get("since"));
-          if (Number.isSafeInteger(since) && since > 0) {
-            const current = await env.DB.prepare(
-              "SELECT revision FROM desktop_sync WHERE user_id=? AND kind=?",
-            )
-              .bind(user.id, kind)
-              .first();
-            if (current?.revision === since) return json({ revision: since, unchanged: true });
-          }
+          const asked = Number(new URL(request.url).searchParams.get("since"));
+          const since = Number.isSafeInteger(asked) && asked > 0 ? asked : 0;
           const row = await env.DB.prepare(
-            "SELECT revision,payload FROM desktop_sync WHERE user_id=? AND kind=?",
+            "SELECT revision,CASE WHEN revision=? THEN NULL ELSE payload END AS payload FROM desktop_sync WHERE user_id=? AND kind=?",
           )
-            .bind(user.id, kind)
+            .bind(since, user.id, kind)
             .first();
+          if (row && row.revision === since) return json({ revision: since, unchanged: true });
           return json(
             row
               ? { revision: row.revision, data: JSON.parse(await unpack(row.payload)) }
@@ -357,8 +365,6 @@ async function route(request, env) {
               409,
             );
       }
-      const comp = !grant && (await complimentary(env, user.id));
-      const paid = hasActiveSubscription(await subscriptionsFor(env, user.id));
       // Clem is free: every signed-in account that is not suspended has access.
       const active = !suspended;
       if (path === "/entitlement") {
@@ -373,9 +379,11 @@ async function route(request, env) {
         // Two-step by email is on and this sign-in has not passed it (or its 12 hours are up): the app asks for the
         // emailed code before opening, as it does for an authenticator.
         if (!emailOk) return json({ active: false, reason: "email_mfa" });
+        if (grant) return json({ active, reason: "owner" });
+        const [comp, rows] = await Promise.all([complimentary(env, user.id), subscriptionsFor(env, user.id)]);
         return json({
           active,
-          reason: grant ? "owner" : comp ? "complimentary" : paid ? "subscription" : "free",
+          reason: comp ? "complimentary" : hasActiveSubscription(rows) ? "subscription" : "free",
         });
       }
       if (path === "/username") {
@@ -533,6 +541,8 @@ async function route(request, env) {
       return json({ error: "Not found" }, 404);
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message, ...(error.code && { code: error.code }) }, error.status);
+      // What failed and where, never who or what they sent.
+      console.error("Account request failed", request.method, new URL(request.url).pathname.split("/").slice(0, 3).join("/"), error?.message);
       return json(
         {
           error:

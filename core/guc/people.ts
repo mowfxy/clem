@@ -5,7 +5,7 @@
 // desktop/engine/people.ts.
 import * as cheerio from "cheerio";
 import { normCode, sameCode } from "./codes.ts";
-import { nameKey } from "./names.ts";
+import { fullName, nameKey, nameWords, shorterName, staffKey } from "./names.ts";
 import { PORTAL, formFields } from "./parse.ts";
 import { WEEK_DAYS } from "./hub.ts";
 import type { GucCoursework, GucSlot } from "./types.ts";
@@ -17,12 +17,14 @@ const P = "ContentPlaceHolderright_ContentPlaceHoldercontent_", F = "ctl00$ctl00
 const line = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** One person teaching one course. `yours`: they teach (or marked) the student's own group. `id` is the portal's staff
- *  id; empty when they are known only from a mark. */
-export type CoursePerson = { id: string; name: string; courseKey: string; code: string; role: "Lecturer" | "TA"; teaches: string[]; yours: boolean };
+ *  id; empty when they are known only from a mark. `address`: their email when it is known, null when GUC has none, absent
+ *  when it wasn't looked up. */
+export type CoursePerson = { id: string; name: string; courseKey: string; code: string; role: "Lecturer" | "TA"; teaches: string[]; yours: boolean; address?: string | null };
 /** `complete`: the portal's schedule was read; otherwise these are only the names on the student's marks. */
 export type HubPeople = { people: CoursePerson[]; complete: boolean };
-/** Someone in the university's mail directory. */
-export type MailPerson = { name: string; email: string; title?: string };
+/** Someone in the university's mail directory. `staff`: the teacher they are (`staffKey`), when the address proves it. */
+export type MailPerson = { name: string; email: string; title?: string; staff?: string };
+export { staffKey } from "./names.ts";
 
 type Option = { id: string; name: string };
 /** The page's course list, from its script. */
@@ -89,9 +91,63 @@ export function coursePeople(o: { courses: Course[]; options: Option[]; taught: 
       if (known) found.set(known[0], { ...known[1], yours: true });
       else found.set(nameKey(name), { id: "", name, courseKey: course.key, code: course.code, role: "TA", teaches: [], yours: true });
     }
-    out.push(...[...found.values()].sort((a, b) => Number(b.yours) - Number(a.yours) || Number(b.role === "Lecturer") - Number(a.role === "Lecturer") || a.name.localeCompare(b.name)));
+    out.push(...[...found.values()].sort(firstTheirs));
   }
   return { people: out, complete: o.taught !== null };
+}
+const firstTheirs = (a: CoursePerson, b: CoursePerson) => Number(b.yours) - Number(a.yours) || Number(b.role === "Lecturer") - Number(a.role === "Lecturer") || a.name.localeCompare(b.name);
+
+type Known = { id: string; name: string; address?: string | null; courses: Set<string> };
+/** One address on two pages is one person when their names agree too: a department's shared mailbox is not. */
+function sameMailbox(a: Known, b: Known) {
+  if (!a.address || a.address !== b.address) return false;
+  const x = nameWords(a.name), y = nameWords(b.name), arabic = (w: string[]) => /\p{Script=Arabic}/u.test(w.join(""));
+  return arabic(x) !== arabic(y) || fullName(a.name) === fullName(b.name) || x.filter((w) => y.includes(w)).length >= 2;
+}
+/** Each teacher once in a course, and under one id and name in all of them: the entry with an email stays and takes what
+ *  the others knew. Two entries are one person only on proof: one address, or one whole name. With one name, two addresses
+ *  are two people; so are two portal ids nobody has looked up yet, or with only two names and no course in common. */
+export function eachOnce(people: CoursePerson[]): CoursePerson[] {
+  const known = new Map<string, Known>();
+  const keyOf = (p: CoursePerson) => p.id || "=" + (fullName(p.name) || p.name);
+  for (const p of people) {
+    const k = known.get(keyOf(p)) || { id: p.id, name: p.name, address: p.address, courses: new Set<string>() };
+    known.set(keyOf(p), { ...k, address: k.address ?? p.address, courses: k.courses.add(p.courseKey) });
+  }
+  const best = (a: Known, b: Known) => Number(!!b.address) - Number(!!a.address) || Number(!!b.id) - Number(!!a.id);
+  const groups: Known[][] = [];
+  const join = (k: Known, group?: Known[]) => { if (group) group.push(k); else groups.push([k]); };
+  // Those with an address first, then those with an id, then the names on marks.
+  for (const k of [...known.values()].sort(best)) {
+    const mailbox = groups.find((g) => g.some((x) => sameMailbox(x, k)));
+    if (mailbox || k.address) { join(k, mailbox); continue; }
+    const name = fullName(k.name), long = nameWords(k.name).length > 2, named = name ? groups.filter((g) => g.some((x) => fullName(x.name) === name)) : [];
+    const meets = (g: Known[]) => g.some((x) => [...x.courses].some((c) => k.courses.has(c)));
+    const near = named.filter(meets), pick = named.length === 1 ? named[0] : near.length === 1 ? near[0] : undefined;
+    const proven = pick && (!k.id || !pick[0].id || (k.address === null && pick[0].address !== undefined && (long || meets(pick))));
+    join(k, proven ? pick : undefined);
+  }
+  const one = new Map(groups.flatMap((g) => g.map((k) => [k, g[0]] as const)));
+  const out = new Map<string, Map<string, CoursePerson>>();
+  for (const p of people) {
+    const who = one.get(known.get(keyOf(p))!)!, course = out.get(p.courseKey) || new Map<string, CoursePerson>(), key = staffKey(who), had = course.get(key);
+    out.set(p.courseKey, course.set(key, {
+      ...p, id: who.id, name: who.name, ...(who.address !== undefined ? { address: who.address } : {}),
+      role: had?.role === "Lecturer" ? had.role : p.role, yours: p.yours || !!had?.yours, teaches: [...new Set([...(had?.teaches || []), ...p.teaches])],
+    }));
+  }
+  return [...out.values()].flatMap((course) => [...course.values()].sort(firstTheirs));
+}
+/** The teachers whose address decides whether two entries are one person: one whole name under two portal ids, or a mark
+ *  in the same course that leaves out some of a name. */
+export function unsure(people: CoursePerson[]): { id: string; name: string }[] {
+  const out = new Map<string, { id: string; name: string }>();
+  for (const a of people) for (const b of people) {
+    if (a === b || (a.id ? a.id === b.id : !b.id)) continue;
+    const same = !!fullName(a.name) && fullName(a.name) === fullName(b.name);
+    if (a.id && b.id ? same : a.courseKey === b.courseKey && !same && (shorterName(a.name, b.name) || shorterName(b.name, a.name))) for (const p of [a, b]) out.set(staffKey(p), { id: p.id, name: p.name });
+  }
+  return [...out.values()];
 }
 /** The portal's ids for one course code ("CSEN 301: Data Structures", "CSEN301 Data…"). */
 export const optionsFor = (code: string, options: Option[]) => options.filter((x) => sameCode(normCode(x.name) || x.name.split(/[:\-–]/)[0], code)).map((x) => x.id);
@@ -99,7 +155,9 @@ export const optionsFor = (code: string, options: Option[]) => options.filter((x
 /** The address on a staff member's page. */
 export function parseProfile(html: string): string | undefined {
   const $ = cheerio.load(html), a = $(`#${P}HyperLinkEmail`);
-  const said = [a.text(), (a.attr("href") || "").replace(/^mailto:/i, "")].map(line).find((s) => EMAIL.test(s));
-  return said?.toLowerCase();
+  // Written as text, as a link ("mailto:a%40b?subject="), or several in a row: the first whole address counts.
+  const plain = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+  const said = [a.text(), plain((a.attr("href") || "").trim().replace(/^mailto:/i, "").replace(/\?.*$/, ""))];
+  return said.flatMap((s) => s.split(/[\s,;<>\u200b-\u200f\ufeff]+/)).find((s) => EMAIL.test(s))?.toLowerCase();
 }
 export const EMAIL = /^[\w.!#$%&'*+/=?^`{|}~-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;

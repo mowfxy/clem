@@ -192,3 +192,27 @@ test("bad routines are refused with a reason the AI can fix", async () => {
     assert.match(String((await o.tool({ action: "clem.routines" }) as { text: string }).text), /No routines yet/);
   } finally { await e.close(); }
 });
+
+test("with thousands of webhook callers, the one heard from longest ago is forgotten and an active one stays over its limit", async () => {
+  const server = await serveHooks({ port: 0, host: "127.0.0.1", target: async () => async () => ({ status: 202 }) });
+  // Requests handed to the server as if from many addresses: only the socket's address differs.
+  const call = (address: string) => new Promise<number>((resolve) => {
+    const req = Object.assign((async function* () { yield Buffer.from("{}"); })(), { url: "/hook/rt12345", method: "POST", headers: { "x-clem-key": "k", "content-type": "application/json" }, socket: { remoteAddress: address } });
+    let status = 0;
+    server.emit("request", req, { writeHead: (s: number) => { status = s; }, end: () => resolve(status) });
+  });
+  const many = async (from: number, count: number) => { for (let i = from; i < from + count; i++) await call(`10.${i >> 16}.${(i >> 8) & 255}.${i & 255}`); };
+  try {
+    await call("192.0.2.1");
+    for (let i = 0; i < 30; i++) assert.equal(await call("192.0.2.9"), 202);
+    assert.equal(await call("192.0.2.9"), 429);
+    // Exactly full: nobody forgotten yet but the oldest on the next new caller.
+    await many(0, 4999);
+    assert.equal(await call("192.0.2.9"), 429, "still over its limit with the list full");
+    // Going past the cap one by one never clears the callers heard from since.
+    for (let i = 0; i < 29; i++) await call("192.0.2.77");
+    await many(10_000, 200);
+    assert.equal(await call("192.0.2.77"), 202, "its 30th in the minute");
+    assert.equal(await call("192.0.2.77"), 429, "an active caller's count outlives the ones after it");
+  } finally { server.close(); }
+});

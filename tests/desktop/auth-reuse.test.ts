@@ -80,3 +80,25 @@ test("the email-code proof is kept for its own sign-in session and sent to the a
     assert.equal(store.get("email-proof"), null);
   } finally { globalThis.fetch = realFetch; }
 });
+
+/** The real sign-in client over a saved session whose hour is over, and an account server that `answers` its refresh. */
+async function expired(answers: () => Response | Promise<Response>) {
+  const jwt = (claims: object) => ["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", Buffer.from(JSON.stringify(claims)).toString("base64url"), "c2ln"].join(".");
+  const past = Math.floor(Date.now() / 1000) - 600, user = { id: "u1", email: "sam@example.test", factors: [] };
+  const key = "auth-" + Buffer.from("sb-127-auth-token").toString("hex");
+  const store = new Map<string, unknown>([[key, JSON.stringify({ access_token: jwt({ sub: "u1", exp: past, aal: "aal1", session_id: "s1" }), refresh_token: "r1", token_type: "bearer", expires_in: 3600, expires_at: past, user })]]);
+  const vault = { read: async (k: string, fallback: unknown) => store.get(k) ?? fallback, write: async (k: string, v: unknown) => { store.set(k, v); } };
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => answers()) as typeof fetch;
+  const auth = new DesktopAuth(vault as any, { url: "http://127.0.0.1:9", key: "k", service: "" });
+  try { await auth.initialize(); return { user: await auth.user(false), saved: !!store.get(key) }; }
+  finally { await auth.client?.auth.stopAutoRefresh(); globalThis.fetch = real; }
+}
+
+test("BUG-072: a sign-in that could not be renewed for lack of network is kept; only a refusal ends it", { timeout: 120_000 }, async () => {
+  const offline = await expired(() => { throw new TypeError("fetch failed"); });
+  assert.equal(offline.user?.id, "u1", "still signed in on this PC");
+  assert.ok(offline.saved, "and the session waits for the network");
+  const refused = await expired(() => Response.json({ code: "refresh_token_not_found", message: "Invalid Refresh Token" }, { status: 400 }));
+  assert.deepEqual(refused, { user: null, saved: false });
+});

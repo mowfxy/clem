@@ -179,3 +179,18 @@ test("the pages shown for figures: where each printed, and the page before when 
   assert.deepEqual(figurePages([spot(3, 770), spot(5, 400)]), [2, 3, 5]);
   assert.deepEqual(figurePages([spot(1, 770)]), [1]);
 });
+
+test("in every layout the accent colour is one real colour, never defined by itself, so bars and tints keep it", () => {
+  const seen = new Set<string>();
+  for (const kind of ["notes", "study guide", "handout", "worksheet", "report", "memo", "proposal", "letter", "paper", "essay", "lab report", "article"]) for (const own of [undefined, { accent: "#0b5394" }]) {
+    const page = documentHtml(spec({ kind, summary: "In short.", ...(own ? { design: own } : {}) }) as any, []);
+    seen.add(/<body class="layout-(\w+)/.exec(page)![1]);
+    const css = [...page.matchAll(/<style>([^]*?)<\/style>/g)].map((m) => m[1]).join("");
+    const rules = [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)].map((m) => ({ on: m[1].trim(), accent: [...m[2].matchAll(/--accent\s*:\s*([^;]+)/g)].map((v) => v[1].trim()) })).filter((r) => r.accent.length);
+    // Defined on the body only: once by the page design, and once more by the document's own colour when it has one.
+    assert.ok(rules.length >= 1 && rules.length <= 2 && rules.every((r) => r.on === "body" && r.accent.length === 1), kind + ": " + JSON.stringify(rules));
+    for (const r of rules) assert.match(r.accent[0], /^#[0-9a-f]{6}$/i, kind);
+    if (own) assert.equal(rules.at(-1)!.accent[0], own.accent, kind);
+  }
+  for (const layout of ["notes", "business"]) assert.ok(seen.has(layout), layout + " was drawn; seen " + [...seen]);
+});

@@ -17,8 +17,8 @@ import { readMail } from "./guc-mail.ts";
 import { withOpened } from "./guc-read.ts";
 import { emptySnapshot, type GucCourse, type GucDeadline, type GucEvent, type GucProgress, type GucSnapshot, type GucSyncStats } from "../../core/guc/types.ts";
 import type { Db } from "./db.ts";
-import { GucError } from "./errors.ts";
-import { keepYears, keptYears, saveGrades, withKeptYears } from "./transcript-kept.ts";
+import { GucError, asGucError } from "./errors.ts";
+import { inTable, keepYears, keptYears, saveGrades, withKeptYears } from "./transcript-kept.ts";
 import { fetchFile, fileSize, type Fetched, type GucClient, type PageMemo } from "./guc-client.ts";
 
 type Previous = { data: GucSnapshot; pages: Record<string, PageMemo>; seen: Seen };
@@ -27,6 +27,12 @@ export type SyncResult = GucSyncStats & { eventList: GucEvent[]; warnings: strin
 export async function previousSnapshot(db: Db, owner: string): Promise<Previous> {
   const [row] = await db.query<{ data: GucSnapshot; pages: Record<string, PageMemo>; seen: Seen }>("select data, pages, seen from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
   return row ? { data: { ...emptySnapshot(), ...row.data }, pages: row.pages, seen: { ...row.seen } } : { data: emptySnapshot(), pages: {}, seen: { courses: [], grades: false, schedule: false } };
+}
+
+/** When each part was last read, and what else a pulse needs to know what is due, without loading the snapshot. */
+export async function pulseState(db: Db, owner: string): Promise<Pick<Seen, "lastRead" | "grades" | "evaluate" | "transcript">> {
+  const [row] = await db.query<{ last: Seen["lastRead"] | null; grades: boolean | null; evaluate: Seen["evaluate"] | null; transcript: Seen["transcript"] | null }>("select seen->'lastRead' as last, seen->'grades' as grades, seen->'evaluate' as evaluate, seen->'transcript' as transcript from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
+  return { lastRead: row?.last ?? undefined, grades: !!row?.grades, evaluate: row?.evaluate ?? undefined, transcript: row?.transcript ?? undefined };
 }
 
 export async function linkedCourses(db: Db, owner: string) {
@@ -64,6 +70,10 @@ export const READER_MS = 60_000, READERS_AT_ONCE = 2, READER_TRIES = 3, READER_W
 export const FILES_PER_SYNC = 3, FILE_MAX_BYTES = 8 * 1024 * 1024, FILE_TRIES = 3;
 /** How long one course page may hold up the sync; a slower one is read again next pulse. */
 export const PAGE_MS = 45_000;
+/** How long one portal part (up to 16 pages, one after the other) may take. Past it no more of its pages are asked for:
+ *  what was there stays and the part is read again on the next pulse, instead of a slow portal holding back the mail and
+ *  the course pages for ten minutes. */
+export const PART_MS = 120_000;
 const within = <T,>(p: Promise<T>, ms: number) => new Promise<T>((resolve, reject) => { const t = setTimeout(() => reject(new Error("timeout")), ms); p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); }); });
 /** `fn` over `items`, at most `n` at a time. */
 async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
@@ -73,7 +83,7 @@ async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
 
 /** `mail: false` leaves the Inbox out (tests, and a person who turned it off). `parts`: read only these (a pulse);
  *  every part when left out. */
-export async function syncGuc(o: { db: Db; owner: string; client: GucClient; initial?: boolean; only?: string; now?: Date; progress?: (p: GucProgress) => void; mail?: boolean; parts?: Part[]; /** The main thread's model, to read deadlines (core/guc/deadline-ai.ts): the only thing that decides Coming up. */ reader?: (ask: { system: string; user: string }) => Promise<string | null>; /** Tests only (EngineHost.ruleReader): the rule extractor stands in when the model doesn't answer. */ rules?: boolean; /** How long one model call may take (READER_MS). */ readerMs?: number }): Promise<SyncResult> {
+export async function syncGuc(o: { db: Db; owner: string; client: GucClient; initial?: boolean; only?: string; now?: Date; progress?: (p: GucProgress) => void; mail?: boolean; parts?: Part[]; /** The main thread's model, to read deadlines (core/guc/deadline-ai.ts): the only thing that decides Coming up. */ reader?: (ask: { system: string; user: string }) => Promise<string | null>; /** Tests only (EngineHost.ruleReader): the rule extractor stands in when the model doesn't answer. */ rules?: boolean; /** How long one model call may take (READER_MS). */ readerMs?: number; /** One portal part's limit (PART_MS). */ partMs?: number }): Promise<SyncResult> {
   const { db, owner, client } = o, started = Date.now(), now = o.now || new Date(), before = client.requests;
   const prev = await previousSnapshot(db, owner);
   const pages: Record<string, PageMemo> = { ...prev.pages }, warnings: string[] = [];
@@ -93,7 +103,14 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
 
   if (!o.only) {
     say("courses", 0, 1, "Checking your courses…");
-    const home = want("courses") || !next.courses.length ? await client.page(urls.home, pages[urls.home]) : undefined;
+    // A home page that answers with an error (or "available from…") keeps the last list too, and is asked for again on
+    // the next pulse. Only a wrong password or no connection stops the sync.
+    const noList = (why: string) => { missed.push("courses"); warnings.push("courses: " + why); return undefined; };
+    const home = want("courses") || !next.courses.length ? await client.page(urls.home, pages[urls.home]).then((p) => (p.unavailable ? noList("unavailable") : p), (e) => {
+      const error = asGucError(e);
+      if (error.kind === "auth" || error.kind === "offline") throw e;
+      return noList(error.kind + (error.detail ? " " + error.detail : ""));
+    }) : undefined;
     if (home) readAt("courses");
     if (!home || home.unchanged) { if (home) skipped++; }
     else {
@@ -105,8 +122,10 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
     // Every other page is optional: "available from…" or a broken layout keeps what was there. Only a wrong password
     // or no connection stops the sync.
     const part = async (key: string, read: () => Promise<boolean | undefined>, mark?: () => void) => {
+      client.until = Date.now() + (o.partMs ?? PART_MS);
       try { const r = await read(); if (r) changed++; else skipped++; if (r !== undefined) mark?.(); }
       catch (e) { if (e instanceof GucError && (e.kind === "auth" || e.kind === "offline")) throw e; missed.push(key); warnings.push(key + ": " + ((e as GucError).kind || (e as Error).name) + ((e as GucError).detail ? " " + (e as GucError).detail : "")); }
+      finally { client.until = undefined; }
     };
     say("schedule", 0, 1, "Reading your schedule…");
     if (want("schedule")) await part("schedule", async () => {
@@ -334,13 +353,14 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
     if (cur?.seen?.mailRead?.length) seen.mailRead = [...new Set([...(seen.mailRead || []), ...cur.seen.mailRead])].slice(-500);
     if (next.mail) next.mail = withOpened(next.mail, seen.mailRead);
     await keepYears(t, owner, client.username, next.grades, kept, now);
-    if (changed) await save(t, owner, next, { switched, edits: announcementEdits(prev.data.announcements, next.announcements) });
+    if (changed) await save(t, owner, next, prev.data, { switched, edits: announcementEdits(prev.data.announcements, next.announcements) });
     await events(t, owner, eventList);
     // A pulse that found nothing new only moves the latest snapshot's memos and read times (no new row every few minutes).
     const quiet = !!o.parts && !changed && !eventList.length && (await t.query("update guc_snapshots set pages = $2, seen = $3 where owner_id = $1 and id = (select max(id) from guc_snapshots where owner_id = $1) returning 1", [owner, pages, { ...seen, lastRead }])).length > 0;
     if (!quiet) await t.query("insert into guc_snapshots (owner_id, pages, data, seen, stats) values ($1, $2, $3, $4, $5)", [owner, pages, next, { ...seen, lastRead }, stats]);
     await t.query("delete from guc_snapshots where owner_id = $1 and id not in (select id from guc_snapshots where owner_id = $1 order by id desc limit 5)", [owner]);
   });
+  const saved = sameJson([pages, seen]);
   say("saved", 1, 2, "Reading deadlines…");
 
   // ---------- Second step: deadlines ----------
@@ -446,8 +466,10 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
   seen.announcements = { v: ANNOUNCEMENT_VERSION, courses: [...annRead] };
   const before2 = { ...emptySnapshot(), courses: next.courses, deadlines: prev.data.deadlines }, after2 = { ...emptySnapshot(), courses: next.courses, deadlines: next.deadlines };
   const deadlineEvents = diffSnapshots(before2, after2, { courses: prev.seen.courses, grades: false, schedule: false, deadlines: prev.seen.deadlines, announcements: prev.seen.announcements }, at);
-  if (jobs.size || sameJson(next.deadlines) !== sameJson(prev.data.deadlines) || sameJson(seen.deadlines) !== sameJson(prev.seen.deadlines)) await db.tx(async (t) => {
-    await saveDeadlines(t, owner, next.deadlines);
+  const news = sameJson([pages, seen]) !== saved || sameJson(next.deadlines) !== sameJson(prev.data.deadlines);
+  if (jobs.size || news) await db.tx(async (t) => {
+    await saveDeadlines(t, owner, next.deadlines, prev.data.deadlines);
+    if (!news) return;
     await events(t, owner, deadlineEvents);
     await t.query("update guc_snapshots set pages = $2, seen = $3, data = jsonb_set(data, '{deadlines}', $4::jsonb) where owner_id = $1 and id = (select max(id) from guc_snapshots where owner_id = $1)", [owner, pages, { ...seen, lastRead }, JSON.stringify(next.deadlines)]);
   });
@@ -459,17 +481,20 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
   return { ...stats, eventList, warnings };
 }
 
-/** Events, once each (a key already there is skipped). */
-async function events(t: Db, owner: string, list: GucEvent[]) {
-  if (list.length) await t.query("insert into guc_events (owner_id, event_key, kind, course_key, title, detail) select $1::text, * from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[]) on conflict do nothing",
+/** Events, once each (a key already there is skipped), dated as they are written, not when the transaction began: a sweep
+ *  that read later events in between would have moved past them. Numbered (`seq`) in the order given here. */
+export async function events(t: Db, owner: string, list: GucEvent[]) {
+  if (list.length) await t.query("insert into guc_events (owner_id, event_key, kind, course_key, title, detail, created_at) select $1::text, k, kind, course, title, detail, statement_timestamp() from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[]) with ordinality as x(k, kind, course, title, detail, n) order by n on conflict do nothing",
     [owner, ...columns(list, (e) => e.key, (e) => e.kind, (e) => e.courseKey ?? null, (e) => e.title, (e) => e.detail)]);
 }
-/** The tracked items (Coming up's rows besides exam seats), replaced as a whole. */
-async function saveDeadlines(t: Db, owner: string, list: GucDeadline[]) {
+/** The tracked items (Coming up's rows besides exam seats), replaced as a whole when any of them changed. */
+async function saveDeadlines(t: Db, owner: string, list: GucDeadline[], was: GucDeadline[]) {
+  const cols = columns(lastOf(list), (d) => d.id, (d) => d.courseKey, (d) => d.title, (d) => d.due, (d) => d.source, (d) => d.note ?? null, (d) => d.kind ?? null, (d) => d.place ?? null, (d) => d.covers ?? null, (d) => d.timeKnown ?? null, (d) => d.either ?? null, (d) => d.ref ?? null, (d) => d.sent ?? null);
+  if (sameJson(list) === sameJson(was) && await inTable(t, owner, "guc_deadlines", { deadline_id: "text", course_key: "text", title: "text", due: "timestamptz", source: "text", note: "text", kind: "text", place: "text", covers: "text", time_known: "bool", either: "text", source_ref: "text", sent_at: "timestamptz" }, cols)) return;
   await t.query("delete from guc_deadlines where owner_id = $1", [owner]);
   await t.query(`insert into guc_deadlines (owner_id, deadline_id, course_key, title, due, source, note, kind, place, covers, time_known, either, source_ref, sent_at)
     select $1::text, * from unnest($2::text[], $3::text[], $4::text[], $5::timestamptz[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::bool[], $12::text[], $13::text[], $14::timestamptz[]) on conflict do nothing`,
-    [owner, ...columns(lastOf(list), (d) => d.id, (d) => d.courseKey, (d) => d.title, (d) => d.due, (d) => d.source, (d) => d.note ?? null, (d) => d.kind ?? null, (d) => d.place ?? null, (d) => d.covers ?? null, (d) => d.timeKnown ?? null, (d) => d.either ?? null, (d) => d.ref ?? null, (d) => d.sent ?? null)]);
+    [owner, ...cols]);
 }
 
 /** JSON with object keys sorted: the database (jsonb) keeps keys in its own order. */
@@ -481,14 +506,30 @@ const lastOf = <T extends { id: string }>(rows: T[]) => [...new Map(rows.map((r)
 
 /** Writes the normalized rows, one statement per table (not one per row); announcements and materials keep when they
  *  were first seen and read. */
-async function save(t: Db, owner: string, s: GucSnapshot, o: { switched: Set<string>; edits: Map<string, AnnouncementEdit> }) {
-  await t.query("delete from guc_courses where owner_id = $1", [owner]);
-  await t.query("insert into guc_courses select $1::text, * from unnest($2::text[], $3::int[], $4::int[], $5::text[], $6::text[], $7::text[], $8::bool[])",
-    [owner, ...columns(s.courses, (c) => c.key, (c) => c.id, (c) => c.seasonId, (c) => c.season, (c) => c.code, (c) => c.name, (c) => c.active)]);
-  await t.query("delete from guc_schedule_slots where owner_id = $1", [owner]);
-  await t.query("insert into guc_schedule_slots select $1::text, * from unnest($2::text[], $3::text[], $4::int[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[]) on conflict do nothing",
-    [owner, ...columns(s.slots, (x) => x.id, (x) => x.day, (x) => x.period, (x) => x.start, (x) => x.end, (x) => x.code, (x) => x.name, (x) => x.type, (x) => x.group, (x) => x.location)]);
-  await saveGrades(t, owner, s.grades);
+async function save(t: Db, owner: string, s: GucSnapshot, was: GucSnapshot, o: { switched: Set<string>; edits: Map<string, AnnouncementEdit> }) {
+  // A table is written only when its part of GUC changed: a sync that found one new post leaves the rest alone. What did
+  // change is written as a whole, in the page's order, as it always was (lists read without an order of their own keep it).
+  const courses = columns(s.courses, (c) => c.key, (c) => c.id, (c) => c.seasonId, (c) => c.season, (c) => c.code, (c) => c.name, (c) => c.active);
+  if (!(sameJson(s.courses) === sameJson(was.courses) && await inTable(t, owner, "guc_courses", { course_key: "text", course_id: "int", season_id: "int", season: "text", code: "text", name: "text", active: "bool" }, courses))) {
+    await t.query("delete from guc_courses where owner_id = $1", [owner]);
+    await t.query("insert into guc_courses select $1::text, * from unnest($2::text[], $3::int[], $4::int[], $5::text[], $6::text[], $7::text[], $8::bool[])", [owner, ...courses]);
+  }
+  const slots = columns(s.slots.filter((x, i, a) => a.findIndex((y) => y.id === x.id) === i), (x) => x.id, (x) => x.day, (x) => x.period, (x) => x.start, (x) => x.end, (x) => x.code, (x) => x.name, (x) => x.type, (x) => x.group, (x) => x.location);
+  if (!(sameJson(s.slots) === sameJson(was.slots) && await inTable(t, owner, "guc_schedule_slots", { slot_id: "text", day: "text", period: "int", starts: "text", ends: "text", code: "text", name: "text", kind: "text", grp: "text", location: "text" }, slots))) {
+    await t.query("delete from guc_schedule_slots where owner_id = $1", [owner]);
+    await t.query("insert into guc_schedule_slots select $1::text, * from unnest($2::text[], $3::text[], $4::int[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[]) on conflict do nothing", [owner, ...slots]);
+  }
+  await saveGrades(t, owner, s.grades, was.grades);
+  await saveAnnouncements(t, owner, s, was, o);
+  const files = columns(lastOf(s.materials), (m) => m.id, (m) => m.courseKey, (m) => m.week, (m) => m.title, (m) => m.kind, (m) => m.url);
+  if (sameJson(s.materials) === sameJson(was.materials) && await inTable(t, owner, "guc_materials", { material_id: "text", course_key: "text", week: "text", title: "text", kind: "text", url: "text" }, files)) return;
+  await t.query("delete from guc_materials where owner_id = $1 and not (material_id = any($2::text[]))", [owner, s.materials.map((m) => m.id)]);
+  await t.query("insert into guc_materials (owner_id, material_id, course_key, week, title, kind, url) select $1::text, * from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) on conflict (owner_id, material_id) do update set week = excluded.week, title = excluded.title, kind = excluded.kind, url = excluded.url", [owner, ...files]);
+}
+async function saveAnnouncements(t: Db, owner: string, s: GucSnapshot, was: GucSnapshot, o: { switched: Set<string>; edits: Map<string, AnnouncementEdit> }) {
+  const posts = lastOf(s.announcements);
+  if (!o.switched.size && sameJson(s.announcements) === sameJson(was.announcements)
+    && await inTable(t, owner, "guc_announcements", { announcement_id: "text", position: "int" }, columns(posts, (a) => a.id, (a) => a.order ?? null))) return;
   // Announcements keep when they were first seen and read. A post new to the table takes them from what it replaces:
   // an edit that changed nothing material (spacing, punctuation) keeps the old post's; a course read again by a new
   // reader (`switched`) gets them from the old rows it is made of (inherited, below). Anything else is new: now, unread.
@@ -497,19 +538,15 @@ async function save(t: Db, owner: string, s: GucSnapshot, o: { switched: Set<str
   const keep = new Map<string, { first: string | null; read: string | null }>();
   for (const a of s.announcements) {
     if (byId.has(a.id)) continue;
-    const edit = o.edits.get(a.id), was = edit && byId.get(edit.from.id);
+    const edit = o.edits.get(a.id), from = edit && byId.get(edit.from.id);
     if (o.switched.has(a.courseKey)) keep.set(a.id, inherited(a, old));
-    else if (was && !edit!.material) keep.set(a.id, { first: iso(was.first_seen), read: iso(was.read_at) });
+    else if (from && !edit!.material) keep.set(a.id, { first: iso(from.first_seen), read: iso(from.read_at) });
   }
   await t.query("delete from guc_announcements where owner_id = $1 and not (announcement_id = any($2::text[]))", [owner, s.announcements.map((a) => a.id)]);
-  const posts = lastOf(s.announcements);
   await t.query(`insert into guc_announcements (owner_id, announcement_id, course_key, scope, week, body, position, first_seen, read_at)
     select $1::text, x.id, x.course, x.scope, x.week, x.body, x.position, coalesce(x.first, now()), x.read from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::int[], $8::timestamptz[], $9::timestamptz[]) as x(id, course, scope, week, body, position, first, read)
     on conflict (owner_id, announcement_id) do update set position = excluded.position`,
     [owner, ...columns(posts, (a) => a.id, (a) => a.courseKey, (a) => a.scope, (a) => a.week ?? null, (a) => a.text, (a) => a.order ?? null, (a) => keep.get(a.id)?.first ?? null, (a) => keep.get(a.id)?.read ?? null)]);
-  await t.query("delete from guc_materials where owner_id = $1 and not (material_id = any($2::text[]))", [owner, s.materials.map((m) => m.id)]);
-  await t.query("insert into guc_materials (owner_id, material_id, course_key, week, title, kind, url) select $1::text, * from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) on conflict (owner_id, material_id) do update set week = excluded.week, title = excluded.title, kind = excluded.kind, url = excluded.url",
-    [owner, ...columns(lastOf(s.materials), (m) => m.id, (m) => m.courseKey, (m) => m.week, (m) => m.title, (m) => m.kind, (m) => m.url)]);
 }
 
 /** A whole post read by a new announcement reader, from the old rows (fragments) of its course it is made of: it is

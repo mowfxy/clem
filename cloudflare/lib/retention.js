@@ -1,4 +1,4 @@
-// The account worker's hourly cleanup of mail records kept in D1 (see server/retention.ts for the Zoho mailbox).
+// The account worker's daily cleanup of mail records kept in D1 (see server/retention.ts for the Zoho mailbox).
 // Opt-outs are kept: they are how "Stop update emails" keeps working.
 const DAY = 86_400_000;
 export const MAIL_RECORD_DAYS = 21, CLOSED_CASE_DAYS = 16;

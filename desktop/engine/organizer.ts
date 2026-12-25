@@ -5,7 +5,7 @@
 // state.json (EngineHost.workspace); a VPS host is handed the same snapshot by the desktop. No electron here.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { cardBlock } from "../../core/guc/cards.ts";
-import { addDays, cairo, type HubCourse, type HubDeadline } from "../../core/guc/hub.ts";
+import { addDays, cairo, noMark, type HubCourse, type HubDeadline } from "../../core/guc/hub.ts";
 import { sameName } from "../../core/guc/deadline-ai.ts";
 import { courseFamily, resolveSubject, scheduleDays } from "../../core/guc/ai-tools.ts";
 import { PASSWORD_NOTICE, PASSWORD_REMINDER, PASSWORD_ROUTE, passwordChannels, passwordDue } from "../../core/guc/password.ts";
@@ -18,7 +18,9 @@ import { muteFor, muteKey, muteText, slotChanges, type Change, type ChangeKind, 
 import { datedSlots, deadlineReminders, dueAt, timedItems, type Deadline } from "../../core/proactivity/rules.ts";
 import { busyList, dayLabel, studySlots, whenOf } from "../../core/proactivity/calendar.ts";
 import { agendaText, clemAction, findSpace, muteKinds, prefsText, readClemArgs, remindersText, settingsText, type ReminderRow } from "../../core/proactivity/tools.ts";
-import { deadlineText, plainText, REMINDER_SYSTEM, reminderText, type SayContext } from "../../core/proactivity/say.ts";
+import { deadlineText, plainText, reminderText, type SayContext } from "../../core/proactivity/say.ts";
+import { knownOf, knownText, type Known } from "../../core/proactivity/known.ts";
+import { FIRST, THEIRS } from "./organizer-sync.ts";
 import { beforeQuiet, cairoAt, delivery, inQuiet, jobCron, JOB_KINDS, mergePro, proPatch, OUTWARD, quietEnd, readPro, type Channel, type JobKind, type ProPatch, type ProSettings } from "../../core/proactivity/settings.ts";
 import { snapshotOf, type Snapshot } from "../../core/proactivity/snapshot.ts";
 import { grounded, planSweep, readReply, sweepMessages, type RatedChange, type SweepKind } from "../../core/proactivity/sweep.ts";
@@ -34,7 +36,7 @@ import type { Jobs } from "./jobs.ts";
 
 /** What the organizer reads from GUC (empty while it isn't connected). */
 /** `settled`: what the person finished or removed from Coming up. `courses`: to tell which course an unlinked subject is. */
-export type GucFacts = { slots: GucSlot[]; deadlines: HubDeadline[]; settled?: { title: string; due: string; courseKey: string }[]; courses?: HubCourse[]; links: SubjectLink[]; now: GucNow | null };
+export type GucFacts = { slots: GucSlot[]; deadlines: HubDeadline[]; settled?: { title: string; due: string; courseKey: string; how?: "done" | "removed" | "over" }[]; courses?: HubCourse[]; links: SubjectLink[]; now: GucNow | null };
 export type Open = { route?: string; chat?: string; message?: string };
 export type LogRow = { key: string; sweep: string; text: string; status: string; at: number; undo: boolean; type: string };
 /** `revert`: Clem's own changes the person asked to undo in words (clem.undo), for the window to put back. */
@@ -45,15 +47,33 @@ export const EVENT_DEBOUNCE_S = 60, EVENT_GAP_S = 600;
 /** A thing the organizer model was already asked about is not asked about again for this long, unless something new
  *  comes with it: what it left alone (a proposal, an unfiled file, a post it judged silent) used to go back to it on
  *  every sweep, about every 10 minutes for hours. */
+/** Events a sweep reads at once; what is left goes to the next, right after. */
+const EVENTS_PAGE = 300;
 export const ASKED_FOR_MS = 24 * 3600_000;
 /** Variable plans (core/variable-plan.ts): the day's review comes after this Cairo time; at most this many requests a day
  *  for all of them together (one covers every plan that is due), and one that failed waits this long. What isn't sent
  *  waits and goes with the next one. */
 const REVIEW_FROM = "05:00", REVIEWS_A_DAY = 8, REVIEW_RETRY_MS = 3600_000;
 /** What a variable plan's review last saw: the course news by key, and what was coming up. */
-type ReviewState = { seen?: string[]; up?: Record<string, string>; failed?: number };
+type ReviewState = { seen?: string[]; up?: Record<string, string>; failed?: number; /** The AI's message about it, until it was told. */ say?: { key: string; text: string; spaceId: string; voice?: string } };
 /** What a review did, for the sweep that ran it: the AI's own message about it, and what it changed. */
 export type Reviewed = { key: string; spaceId: string; say?: string; summary?: string };
+/** News held because no AI could tell it: this many in one briefing, the rest in the next. */
+const HELD_AT_ONCE = 6;
+/** A timed brief no AI could say is tried again on the next ticks, this many times in all on its day. */
+const BRIEF_TRIES = 6;
+/** A routine's run that wasn't said: tried again for a day; one a crash interrupted is taken up after its lease. */
+const RUN_LEASE_MS = 15 * 60_000, RUN_GIVE_UP_MS = 864e5, RUNS_KEPT = 10;
+/** One run of a routine that was not said yet: what set it off, and once it was thought, what it would say. */
+type PendingRun = { id: string; event: { kind: string; [k: string]: unknown }; at: number; next: number; say?: string; important?: boolean; posted?: string };
+/** What a held change keeps beside it. `voice`: the briefing it is in while that is written; `level`: kept back by the
+ *  person's level, so it only goes along with something else Clem says. */
+type HeldAction = { change?: Change; level?: RatedChange["level"]; say?: string; voice?: string; by?: "level" };
+type BriefRetry = { day: string; tries: number; message?: string };
+type HeldRow = { key: string; action: HeldAction };
+/** The same news is the same briefing: its key comes from what it tells, never from the clock, so a retry after a crash
+ *  is known to have been said. */
+const voiceKeyOf = (kind: string, keys: string[], now: number, day?: string) => `sweep:${kind}:` + (keys.length || day ? createHash("sha256").update([day || "", ...[...keys].sort()].join("\n")).digest("hex").slice(0, 24) : String(now));
 const ms = (t: Date | string | null | undefined) => (t ? new Date(t).getTime() : 0);
 /** Channels that reach the person away from the window. */
 export type Outward = Exclude<Channel, "app">;
@@ -118,7 +138,10 @@ export class Organizer {
     await jobs.queue("organizer.tick", async () => { await this.tick(); }, { retries: 0 });
     // A reminder rings on its minute (each sends one of these when it is set); the tick catches any that slipped.
     await jobs.queue("organizer.remind", async () => { await this.ring(); }, { retries: 1, delay: 30 });
-    await jobs.queue("organizer.routine", async ({ id }: { id: string }) => { await this.runRoutine(id, { kind: "schedule" }); }, { retries: 1, delay: 60 });
+    await jobs.queue("organizer.routine", async ({ id }: { id: string }) => {
+      // One that failed is noted and tried again by the tick (pendingRuns); the job's own retry would be a second run.
+      await this.runRoutine(id, { kind: "schedule" }).catch((e) => this.host.log("warn", "[routine] " + (e as Error).message));
+    }, { retries: 1, delay: 60 });
     await jobs.schedule("organizer.tick", "*/10 * * * *");
     await this.reschedule(await this.settings());
     await this.armRoutines().catch((e) => this.host.log("warn", "[organizer] routines: " + (e as Error).message));
@@ -191,15 +214,25 @@ export class Organizer {
 
   // ---------- A sweep ----------
   private async workspace(): Promise<Snapshot> { return snapshotOf(await this.host.workspace?.().catch(() => null), this.clock()); }
+  /** The workspace and GUC as they are, or an error: what is decided or said by itself never rests on facts that could
+   *  not be read (an empty answer reads as "nothing due", "every class gone"). */
+  private async facts(): Promise<[Snapshot, GucFacts]> {
+    const [w, g] = await Promise.all([this.host.workspace?.(), this.guc()]);
+    return [snapshotOf(w ?? null, this.clock()), g];
+  }
   private async done() { return new Set((await this.db.query<{ key: string }>("select key from organizer_actions where owner_id = $1", [this.owner])).map((r) => r.key)); }
   private async mutes(): Promise<Mute[]> { return (await this.db.query<{ mute: Mute }>("select mute from organizer_mutes where owner_id = $1 and not removed", [this.owner])).map((r) => r.mute); }
   /** GUC events since the last sweep, as changes with their subject. Only what is still true and not yet said gets
    *  through: a deadline is one change however often it moved between sweeps, and only at the date it has now; a mail
    *  that repeats a CMS announcement (GUC mails those out too) is dropped for the announcement, whichever came first;
-   *  a mail for every student is marked so (it is never told). New-term courses are not news for the thread. */
-  private async events(after: Date | null, links: SubjectLink[], deadlines: HubDeadline[] = []) {
-    const rows = await this.db.query<{ event_key: string; kind: ChangeKind; course_key: string | null; title: string; detail: string; created_at: Date }>(
-      "select event_key, kind, course_key, title, detail, created_at from guc_events where owner_id = $1 and created_at > $2 order by created_at limit 300", [this.owner, after || new Date(0)]);
+   *  a mail for every student is marked so (it is never told). New-term courses are not news for the thread. They come
+   *  in the order they were written, a page at a time; a page takes every event of its last moment, so none is skipped. */
+  private async events(after: string | null, links: SubjectLink[], deadlines: HubDeadline[] = []) {
+    const page = await this.db.query<{ event_key: string; kind: ChangeKind; course_key: string | null; title: string; detail: string; at: string }>(
+      `select event_key, kind, course_key, title, detail, created_at::text as at from guc_events where owner_id = $1 and created_at > $2::timestamptz
+        and created_at <= coalesce((select created_at from guc_events where owner_id = $1 and created_at > $2::timestamptz order by created_at offset $3 limit 1), 'infinity') order by created_at, seq`, [this.owner, after || new Date(0).toISOString(), EVENTS_PAGE - 1]);
+    // Told already, here or on the other machine (organizer-sync.ts): not news again.
+    const told = await this.toldBefore(page), rows = page.filter((r) => !told.has(r.event_key) && !noMark(r));
     const subject = new Map(links.map((l) => [l.courseKey, l.subjectId])), code = new Map(links.map((l) => [l.courseKey, l.code]));
     const due = new Map(deadlines.map((d) => [d.id, dueAt(d.due)])), now = this.clock();
     const dlId = (key: string) => key.split(":")[1] || "";
@@ -234,7 +267,29 @@ export class Organizer {
       if (r.kind === "file_saved") { try { const d = JSON.parse(r.detail); materialId = String(d.id); detail = d.week || ""; } catch { /* old row */ } }
       return { key: r.event_key, kind: r.kind, title: r.title, detail, ...(r.course_key && subject.get(r.course_key) ? { subjectId: subject.get(r.course_key) } : {}), ...(r.course_key && code.get(r.course_key) ? { code: code.get(r.course_key) } : {}), ...(materialId ? { materialId } : {}), ...(r.kind.startsWith("deadline") && soon(r.event_key, r.detail) ? { soon: true } : {}), ...(r.kind === "new_mail" && r.event_key.startsWith("mail:all:") ? { everyone: true as const } : r.kind === "new_mail" && !r.course_key ? { mine: true as const } : {}) };
     });
-    return { changes, last: rows.at(-1)?.created_at };
+    return { changes, last: page.at(-1)?.at, more: page.length >= EVENTS_PAGE };
+  }
+  /** Which of these events were told (or kept to be told) before, or read by the other machine's sweeps, whose AI judged
+   *  them (what it could not tell came over as held): the same key, or for a coursework mark the same marks
+   *  of the same assessment. Marks had other keys until 2026-12-17 (one a part, the mark in it), and a machine that reads
+   *  them late gives them today's key. A mark that changed is not the same. */
+  private async toldBefore(rows: { event_key: string; title: string; detail: string }[]) {
+    if (!rows.length) return new Set<string>();
+    const [theirs] = await this.db.query<{ snapshot: { keys?: string[] } | null }>("select snapshot from organizer_sweeps where owner_id = $1 and kind = $2", [this.owner, THEIRS]);
+    const read = new Set(theirs?.snapshot?.keys || []);
+    const told = new Set((await this.db.query<{ key: string }>("select key from organizer_actions where owner_id = $1 and key = any($2::text[])", [this.owner, rows.map((r) => "change:" + r.event_key)])).map((r) => r.key.slice("change:".length)));
+    for (const r of rows) if (read.has(r.event_key)) told.add(r.event_key);
+    const marks = rows.filter((r) => r.event_key.startsWith("cw:") && !told.has(r.event_key));
+    if (!marks.length) return told;
+    const before = (await this.db.query<{ change: Change | null }>("select action->'change' as change from organizer_actions where owner_id = $1 and key like 'change:cw:%' and action->'change'->>'title' = any($2::text[])", [this.owner, marks.map((r) => r.title)])).flatMap((r) => (r.change ? [r.change] : []));
+    // "Lab · Part A · 4/5" (then) and "Lab · Part A 4/5, Part B 3/5" (now) both read as "Part A 4/5"; a part alone in its
+    // assessment is not named now.
+    const parts = (c: { title: string; detail: string }) => { const entry = c.title.replace(/^New mark in [^:]*: /, "") + " · "; return (c.detail.startsWith(entry) ? c.detail.slice(entry.length) : c.detail).split(", ").map((x) => x.replace(/ · /g, " ").trim()); };
+    for (const r of marks) {
+      const had = before.filter((c) => c.title === r.title).flatMap(parts), now = parts(r);
+      if (had.length && now.every((p) => had.includes(p) || (now.length === 1 && had.some((h) => h.endsWith(" " + p))))) told.add(r.event_key);
+    }
+    return told;
   }
   /** Coming up's open items and the plans' open milestones, each thing once: a milestone for something Coming up holds
    *  (the same day and name in that subject) is that item, and what is finished or removed on either side is over on both
@@ -263,17 +318,21 @@ export class Organizer {
   sweep(kind: SweepKind) {
     const job = (this.running || Promise.resolve()).catch(() => {}).then(() => this.runSweep(kind));
     this.running = job;
+    // More events than one sweep reads: the next one goes on from there now.
+    void job.then(() => { if (this.more) { this.more = false; void this.sweep("event").catch((e) => this.host.log("warn", "[organizer] sweep: " + (e as Error).message)); } }, () => {});
     return job;
   }
+  private more = false;
   private async runSweep(kind: SweepKind) {
     const started = this.clock(), s = await this.settings();
     if (kind !== "event" && !s.jobs[kind].on) return { changed: false, called: false, actions: 0, posted: false };
-    const [snap, g, done, mutes] = await Promise.all([this.workspace(), this.guc().catch((): GucFacts => ({ slots: [], deadlines: [], links: [], now: null })), this.done(), this.mutes()]);
-    const [state] = await this.db.query<{ snapshot: Snapshot | null; slots: GucSlot[] | null; events_after: Date | null }>("select snapshot, slots, events_after from organizer_sweeps where owner_id = $1 and kind = '_state'", [this.owner]);
-    const [last] = await this.db.query<{ last_day: string | null }>("select last_day from organizer_sweeps where owner_id = $1 and kind = $2", [this.owner, kind]);
+    // Facts that can't be read stop the sweep here, with nothing saved: it is tried again (the job's retry, the tick).
+    const [[snap, g], done, mutes] = await Promise.all([this.facts(), this.done(), this.mutes()]);
+    const [state] = await this.db.query<{ snapshot: Snapshot | null; slots: GucSlot[] | null; at: string | null }>("select snapshot, slots, events_after::text as at from organizer_sweeps where owner_id = $1 and kind = '_state'", [this.owner]);
+    const [last] = await this.db.query<{ last_day: string | null; snapshot: { retry?: BriefRetry } | null }>("select last_day, snapshot from organizer_sweeps where owner_id = $1 and kind = $2", [this.owner, kind]);
     // The very first sweep only sets the baseline: what GUC already held is not news.
-    const ev = state ? await this.events(state.events_after || null, g.links, g.deadlines)
-      : { changes: [] as Change[], last: (await this.db.query<{ t: Date | null }>("select max(created_at) as t from guc_events where owner_id = $1", [this.owner]))[0]?.t || undefined };
+    const ev = state ? await this.events(state.at, g.links, g.deadlines)
+      : { changes: [] as Change[], more: false, last: (await this.db.query<{ at: string }>("select created_at::text as at from guc_events where owner_id = $1 order by created_at desc limit 1", [this.owner]))[0]?.at };
     // A slot names its course by code once sync resolves it ("MATH 301"), by name before ("Mathematics III").
     const flatCode = (x?: string) => (x || "").toUpperCase().replace(/\s+/g, "");
     const subjectOfCode = (code: string, name?: string) => g.links.find((l) => (!!l.code && flatCode(l.code) === flatCode(code)) || (!!l.name && [code, name].some((x) => x && x.toLowerCase().trim() === l.name.toLowerCase().trim())))?.subjectId;
@@ -286,7 +345,8 @@ export class Organizer {
     const nowCard = withGuc({ ...localNowCard({ spaces: snap.spaces, plans: snap.plans.map((p) => ({ spaceId: p.spaceId, tasks: p.tasks.map((t) => ({ title: t.title, due: t.due, done: t.done ? 1 : undefined, kind: t.milestone ? "milestone" as const : "task" as const })) })), today }) }, g.now);
     // The rules only propose changes to the plan and files; the organizer model takes them or not. Without a model that
     // answers, nothing proposed is taken (owner, 2026-11-27: no automated function overrides the AI).
-    let plan = planSweep(kind, facts, { done, lastDay: last?.last_day || undefined, now: nowCard, mutes, watches, voice: s.level !== "quiet" });
+    const known = ev.changes.length ? await this.known(ev.changes, g) : undefined;
+    let plan = planSweep(kind, facts, { known, done, lastDay: last?.last_day || undefined, now: nowCard, mutes, watches, voice: s.level !== "quiet" });
     let called = false;
     if (plan.ask && this.host.complete && this.worthAsking(plan.asking)) {
       try {
@@ -295,16 +355,34 @@ export class Organizer {
       }
       catch (e) { this.host.log("warn", "[organizer] model: " + (e as Error).message); }
     }
-    // What this sweep saw, so the next one sees only what changes after it. A first sweep only sets the baseline.
-    await this.db.query(`insert into organizer_sweeps (owner_id, kind, snapshot, slots, events_after, last_at) values ($1, '_state', $2, $3, $4, now())
-      on conflict (owner_id, kind) do update set snapshot = excluded.snapshot, slots = case when jsonb_array_length(excluded.slots) > 0 then excluded.slots else organizer_sweeps.slots end, events_after = coalesce(excluded.events_after, organizer_sweeps.events_after), last_at = now()`,
-      [this.owner, snap, JSON.stringify(g.slots), ev.last || state?.events_after || null]);
-    await this.db.query("insert into organizer_sweeps (owner_id, kind, last_day, last_at) values ($1, $2, $3, now()) on conflict (owner_id, kind) do update set last_day = excluded.last_day, last_at = now()", [this.owner, kind, today]);
+    const today_ = kind !== "event" ? today : undefined, retry = last?.snapshot?.retry?.day === today ? last.snapshot.retry : undefined;
+    // A brief tried again is the one the model wrote the first time.
+    if (retry?.message && !plan.message) plan.message = retry.message;
+    // What this sweep saw, so the next one sees only what changes after it, and what it found, kept until it was told:
+    // both or neither, so a crash or an AI that doesn't answer never loses news and never brings it twice.
+    const kept = await this.db.tx(async (t) => {
+      await t.query(`insert into organizer_sweeps (owner_id, kind, snapshot, slots, events_after, last_at) values ($1, '_state', $2, $3, $4::timestamptz, now())
+        on conflict (owner_id, kind) do update set snapshot = excluded.snapshot, slots = case when jsonb_array_length(excluded.slots) > 0 then excluded.slots else organizer_sweeps.slots end, events_after = coalesce(excluded.events_after, organizer_sweeps.events_after), last_at = now()`,
+        [this.owner, snap, JSON.stringify(g.slots), ev.last ?? null]);
+      // Where judging news began here (organizer-sync.ts `read`): the event before the first one a sweep looks at.
+      await t.query("insert into organizer_sweeps (owner_id, kind, events_after) values ($1, $2, $3::timestamptz) on conflict do nothing", [this.owner, FIRST, (state && state.at) ?? ev.last ?? new Date(0).toISOString()]);
+      const kept = plan.changed ? await this.keepNews(t, kind, plan, s, snap, facts.deadlines, today_) : undefined;
+      // A timed brief counts as given once it was (below); until then the tick gives it again.
+      const open = !!today_ && !!kept?.wanted, tries = (retry?.tries || 0) + 1;
+      await t.query("insert into organizer_sweeps (owner_id, kind, last_day, last_at, snapshot) values ($1, $2, $3, now(), $4) on conflict (owner_id, kind) do update set last_day = coalesce(excluded.last_day, organizer_sweeps.last_day), last_at = now(), snapshot = excluded.snapshot",
+        [this.owner, kind, open && tries < BRIEF_TRIES ? null : today, open && tries < BRIEF_TRIES ? { retry: { day: today, tries, ...(plan.message ? { message: plan.message } : {}) } } : null]);
+      return kept;
+    });
+    this.more = ev.more;
     // The variable plans whose course changed (or whose day's check is due) are brought up to date first, so what Clem
     // tells about a quiz and what it planned for it is one message.
     const reviews = await this.reviewPlans(snap, g).catch((e): Reviewed[] => { this.host.log("warn", "[organizer] plans: " + (e as Error).message); return []; });
     let posted = false;
-    if (plan.changed || reviews.some((r) => r.say)) posted = await this.deliverSweep(kind, plan, s, snap, facts.deadlines, reviews);
+    if (kept || reviews.some((r) => r.say)) {
+      const news = kept || await this.db.tx((t) => this.keepNews(t, kind, plan, s, snap, facts.deadlines, today_)), told = await this.deliverSweep(kind, news, s, snap, reviews);
+      posted = told.posted;
+      if (today_ && told.spoken) await this.db.query("update organizer_sweeps set last_day = $3, snapshot = null where owner_id = $1 and kind = $2", [this.owner, kind, today]);
+    }
     await this.db.query("insert into organizer_runs (owner_id, kind, changed, model, actions, ms) values ($1, $2, $3, $4, $5, $6)", [this.owner, kind, plan.changed, called, plan.actions.length, this.clock() - started]);
     await this.db.query("delete from organizer_runs where owner_id = $1 and id not in (select id from organizer_runs where owner_id = $1 order by id desc limit 300)", [this.owner]);
     return { changed: plan.changed, called, actions: plan.actions.length, posted };
@@ -369,7 +447,9 @@ export class Organizer {
       const changed = r.changes.length > 0 && await this.record(key, "plan", action, describe(action, (id) => snap.spaces.find((s) => s.id === id)?.name), "apply");
       done.push({ key, spaceId: r.plan.spaceId, ...(r.say ? { say: r.say } : {}), ...(changed ? { summary: r.summary } : {}) });
     }
-    for (const x of out) await this.saveReview(x.plan.id, { state: x.state, after: x.last, day: c.time >= REVIEW_FROM ? today : undefined });
+    // Seen, and its message kept with it until it was told (dropReviews).
+    for (const x of out) { const d = done.find((r) => r.say && reviews!.some((v) => v.plan.id === x.plan.id && r.key === actionKey({ type: "plan_review", spaceId: v.plan.spaceId, planId: v.plan.id, at: now, summary: v.summary, changes: v.changes } as ProAction)));
+      await this.saveReview(x.plan.id, { state: { ...x.state, ...(d ? { say: { key: d.key, text: d.say!, spaceId: d.spaceId } } : {}) }, after: x.last, day: c.time >= REVIEW_FROM ? today : undefined }); }
     if (done.some((d) => d.summary)) this.host.changed?.();
     return done;
   }
@@ -382,12 +462,21 @@ export class Organizer {
   /** The day's check, from the tick: only when a plan's is due. What it has to say is the AI's own words already, so it
    *  is posted as it is rather than paying a second AI to say it. */
   private async dailyPlans() {
+    await this.leftReviews();
     if (cairo(this.clock()).time < REVIEW_FROM) return;
-    const snap = await this.workspace();
-    if (!variablePlans(snap).length) return;
-    const g = await this.guc().catch((): GucFacts => ({ slots: [], deadlines: [], links: [], now: null }));
+    if (!variablePlans(await this.workspace()).length) return;
+    const [snap, g] = await this.facts();
     await this.sayReviews(await this.reviewPlans(snap, g, { daily: true }), await this.settings());
   }
+  /** Messages of plan reviews a crash left untold: said now, unless the briefing they were in was. */
+  private async leftReviews() {
+    const rows = await this.db.query<{ say: NonNullable<ReviewState["say"]> }>("select snapshot->'say' as say from organizer_sweeps where owner_id = $1 and kind like 'plan:%' and jsonb_typeof(snapshot->'say') = 'object'", [this.owner]);
+    if (!rows.length) return;
+    const left: Reviewed[] = [];
+    for (const { say } of rows) if (!say.voice || !(await this.wasSaid(say.voice))) left.push({ key: say.key, spaceId: say.spaceId, say: say.text });
+    await this.sayReviews(left, await this.settings());
+  }
+  private async dropReviews() { await this.db.query("update organizer_sweeps set snapshot = snapshot - 'say' where owner_id = $1 and kind like 'plan:%' and snapshot ? 'say'", [this.owner]); }
   private async sayReviews(reviews: Reviewed[], s: ProSettings) {
     let said = 0;
     if (delivery(s, { news: true, urgent: false }).post) for (const r of reviews) if (r.say) {
@@ -396,23 +485,26 @@ export class Organizer {
       await this.push("said:" + r.key, "Clem", r.say, { chat: (await this.workspace()).mainId || "main", message: id }, s, { channels: ASKED });
       said++;
     }
+    await this.dropReviews();
     return said;
   }
 
   /** A sweep said as plain messages, one per thing (core/proactivity/sweep.ts sweepMessages): each its own post, its own
    *  notification and Telegram message. Nothing waits on a tap: what Clem did is applied by the window (undone in
    *  words, clem.undo), and what it asks is a question the person answers in the thread. */
-  private async deliverSweep(kind: SweepKind, plan: ReturnType<typeof planSweep>, s: ProSettings, snap: Snapshot, deadlines: Deadline[], reviews: Reviewed[] = []) {
+  /** What a sweep found, written down in the transaction that moves the sweep's position on: changes to apply, and each
+   *  thing to tell as 'held' until an AI told it. Returns what the briefing needs. */
+  private async keepNews(t: Db, kind: SweepKind, plan: ReturnType<typeof planSweep>, s: ProSettings, snap: Snapshot, deadlines: Deadline[], day?: string) {
     const name = (id?: string) => snap.spaces.find((x) => x.id === id)?.name, now = this.clock();
-    const fresh = async (key: string) => !(await this.db.query("select 1 from organizer_actions where owner_id = $1 and key = $2", [this.owner, key])).length;
+    const fresh = async (key: string) => !(await t.query("select 1 from organizer_actions where owner_id = $1 and key = $2", [this.owner, key])).length;
     // Actions: changes wait for the window to apply them. Notes are recorded as said only once an AI has said them
     // (below): without one they are not lost, and the next sweep brings them again.
     const taken: ProAction[] = [];
     for (const a of plan.actions) {
       if (a.type === "note") { if (await fresh(actionKey(a))) taken.push(a); continue; }
-      if (await this.record(actionKey(a), kind, a, describe(a, name), needsConfirm(a) ? "confirm" : "apply")) taken.push(a);
+      if (await this.record(actionKey(a), kind, a, describe(a, name), needsConfirm(a) ? "confirm" : "apply", undefined, t)) taken.push(a);
     }
-    for (const h of plan.hits) await this.db.query("update organizer_watches set fired = fired + 1, last_fired = now() where owner_id = $1 and id = $2", [this.owner, h.watch.id]);
+    for (const h of plan.hits) await t.query("update organizer_watches set fired = fired + 1, last_fired = now() where owner_id = $1 and id = $2", [this.owner, h.watch.id]);
     // Attention: urgent and notify are said (urgent pushed now), digest is named in passing, silent nothing.
     const said: RatedChange[] = [];
     for (const r of plan.rated.filter((r) => r.level === "urgent" || r.level === "notify")) if (await fresh("change:" + r.change.key)) said.push(r);
@@ -426,27 +518,95 @@ export class Organizer {
     const say = delivery(s, kind === "event" ? { news, urgent } : { job: kind as JobKind, news, urgent });
     // News a quieter level kept back (worth knowing, not worth a message then) is told with the next thing Clem says,
     // for a week; then it is only in the log.
-    const heldRows = say.post ? await this.db.query<{ key: string; action: { change?: Change; level?: RatedChange["level"]; say?: string } }>(
-      "select key, action from organizer_actions where owner_id = $1 and status = 'held' and created_at > $2 order by created_at desc limit 6", [this.owner, new Date(now - 7 * 864e5)]) : [];
+    const heldRows = say.post ? await this.heldRows(t) : [];
     const told = [...asked, ...said];
-    const held = heldRows.flatMap((r): RatedChange[] => (r.action?.change && !told.some((t) => t.change.key === r.action.change!.key) ? [{ change: r.action.change, level: r.action.level || "notify", why: "Kept for later.", held: true, ...(r.action.say ? { say: r.action.say } : {}) }] : [])).reverse();
+    const held = heldRows.flatMap((r) => (told.some((x) => x.change.key === r.action.change?.key) ? [] : heldChange(r)));
     const x: SayContext = { now, name, deadlines };
     const also = plan.rated.filter((r) => r.level === "digest" && !hitKeys.has(r.change.key)).map((r) => r.change);
     const msgs = sweepMessages(kind, { told: [...told, ...held], asked: hitKeys, also, message: plan.message, brief: plan.brief, actions: taken }, x);
+    const wanted = msgs.length > 0 && say.post && !(kind === "event" && !urgent && !taken.some((a) => a.type === "note") && this.morning(s));
+    const notes = taken.filter((a) => a.type === "note");
+    const key = voiceKeyOf(kind, [...[...told, ...held].map((r) => r.change.key), ...notes.map(actionKey)], now, day);
+    const textOf = new Map(msgs.flatMap((m) => m.tells.map((k) => [k, m.text] as const)));
+    for (const [n, r] of told.entries()) { const text = textOf.get(r.change.key) || r.say || plainText(r.change, x); await this.record("change:" + r.change.key, kind, { type: "note", kind: "info", text: text.slice(0, 300) }, text, "held", { n, change: r.change, level: r.level, ...(r.say ? { say: r.say } : {}), ...(wanted ? { voice: key } : say.post ? {} : { by: "level" }) }, t); }
+    if (wanted && heldRows.length) await t.query("update organizer_actions set action = action || jsonb_build_object('voice', $3::text) where owner_id = $1 and key = any($2::text[]) and status = 'held'", [this.owner, heldRows.map((r) => r.key), key]);
+    return { key, msgs, told, held, heldRows, notes, wanted, x, now, name };
+  }
+  /** News waiting to be told, for a week, the urgent first: what one briefing takes, in the order it happened. A row in
+   *  a briefing being written, or left by a crash in one, is the tick's (tellHeld). */
+  private async heldRows(t: Db): Promise<HeldRow[]> {
+    const rows = await t.query<HeldRow>("select key, action from organizer_actions where owner_id = $1 and status = 'held' and created_at > $2 and not (action ? 'voice') order by (action->>'level' = 'urgent') desc nulls last, created_at desc, (action->>'n')::int desc nulls last, key desc limit $3", [this.owner, new Date(this.clock() - 7 * 864e5), HELD_AT_ONCE]);
+    const order = await t.query<{ key: string }>("select key from organizer_actions where owner_id = $1 and key = any($2::text[]) order by created_at, (action->>'n')::int nulls first, key", [this.owner, rows.map((r) => r.key)]);
+    return order.map((o) => rows.find((r) => r.key === o.key)!);
+  }
+  /** The briefing a sweep's news goes in. `spoken`: an AI answered (or nothing was to be said). */
+  private async deliverSweep(kind: SweepKind, n: Awaited<ReturnType<Organizer["keepNews"]>>, s: ProSettings, snap: Snapshot, reviews: Reviewed[] = []) {
     // Nothing goes to the person as a template (owner, 2026-11-21: "sent to AI and AI does the action itself"): what
     // this sweep would say, with each change in full, is a briefing for the main thread's AI, which writes the messages
     // (or none), and fixes or does what the news calls for first. Without an AI that answers, nothing is said: the news
-    // is held and goes with the next briefing. Quiet speaks only for what is urgent (delivery above).
-    const wanted = msgs.length > 0 && say.post;
-    const textOf = new Map(msgs.flatMap((m) => m.tells.map((k) => [k, m.text] as const)));
-    const spoken = wanted ? await this.voice(`sweep:${kind}:${now}`, sweepBrief(kind, now, msgs, [...told, ...held], x, reviews.map((r) => ({ ...r, space: name(r.spaceId) }))), s) : null;
+    // stays held and goes with the next briefing. Quiet speaks only for what is urgent (delivery above).
+    if (n.wanted && reviews.some((r) => r.say)) await this.db.query("update organizer_sweeps set snapshot = jsonb_set(snapshot, '{say,voice}', to_jsonb($2::text)) where owner_id = $1 and kind like 'plan:%' and jsonb_typeof(snapshot->'say') = 'object'", [this.owner, n.key]);
+    const spoken = n.wanted ? await this.voice(n.key, sweepBrief(kind, n.now, n.msgs, [...n.told, ...n.held], n.x, reviews.map((r) => ({ ...r, space: n.name(r.spaceId) })), await this.known([...n.told, ...n.held].map((r) => r.change))), s) : null;
     // A review's message is part of the briefing, so a quiz and what was planned for it are told together. With nothing
     // else to tell (or no AI to tell it), it goes out as the AI already wrote it.
     const own = spoken === null ? await this.sayReviews(reviews, s) : 0;
-    for (const r of told) { const text = textOf.get(r.change.key) || r.say || plainText(r.change, x); await this.record("change:" + r.change.key, kind, { type: "note", kind: "info", text: text.slice(0, 300) }, text, spoken !== null ? "said" : "held", { change: r.change, level: r.level, ...(r.say ? { say: r.say } : {}) }); }
-    if (spoken !== null) for (const a of taken) if (a.type === "note") await this.record(actionKey(a), kind, a, describe(a, name), "said");
-    if (spoken !== null && heldRows.length) await this.db.query("update organizer_actions set status = 'said', updated_at = now() where owner_id = $1 and key = any($2::text[]) and status = 'held'", [this.owner, heldRows.map((r) => r.key)]);
-    return !!spoken || own > 0;
+    if (spoken !== null) {
+      if (reviews.length) await this.dropReviews();
+      for (const a of n.notes) await this.record(actionKey(a), kind, a, describe(a, n.name), "said");
+    }
+    if (n.wanted) await this.settleHeld([...n.told.map((r) => "change:" + r.change.key), ...n.heldRows.map((r) => r.key)], spoken !== null);
+    return { posted: !!spoken || own > 0, spoken: spoken !== null };
+  }
+  /** Held news after its briefing: said, or free for the next one. */
+  private async settleHeld(keys: string[], said: boolean) {
+    if (!keys.length) return;
+    await this.db.query(said ? "update organizer_actions set status = 'said', updated_at = now() where owner_id = $1 and key = any($2::text[]) and status = 'held'"
+      : "update organizer_actions set action = action - 'voice' where owner_id = $1 and key = any($2::text[]) and status = 'held'", [this.owner, keys.map((k) => k.slice(0, 300))]);
+  }
+  /** Was this briefing answered before a crash or restart? Its record, or its messages in the main thread. */
+  private async wasSaid(key: string) {
+    return (await this.db.query("select 1 from organizer_actions where owner_id = $1 and key = $2", [this.owner, `said:${key}`.slice(0, 300)])).length > 0 || !!(await this.host.spoken?.(key).catch(() => []))?.length;
+  }
+  /** The `morningNews` switch (off by default): news that can wait is held until quiet hours end; the tick tells it. */
+  private morning(s: ProSettings) { const now = this.clock(); return !!this.host.switches?.morningNews && inQuiet(s, now) && !(this.where && reach(this.where, now) === "app"); }
+  private heldFails = 0; private heldNext = 0;
+  /** News still held because no AI could tell it (or a crash came first), from the tick: told now rather than when
+   *  something else happens. What the person's level kept back stays for the next thing Clem says, and so does what a
+   *  version before this one held (no `n`): it could note news as held after the AI had already posted it. */
+  private async tellHeld() {
+    const now = this.clock();
+    if (now < this.heldNext) return;
+    const left = await this.db.query<HeldRow>("select key, action from organizer_actions where owner_id = $1 and status = 'held' and created_at > $2 and action ? 'voice' order by created_at, (action->>'n')::int nulls first, key", [this.owner, new Date(now - 7 * 864e5)]);
+    const waiting = await this.db.query<{ urgent: boolean }>("select action->>'level' = 'urgent' as urgent from organizer_actions where owner_id = $1 and status = 'held' and created_at > $2 and action ? 'change' and action ? 'n' and not (action ? 'voice') and action->>'by' is null", [this.owner, new Date(now - 7 * 864e5)]);
+    if (!left.length && !waiting.length) return;
+    const s = await this.settings();
+    // Left in a briefing by a crash: the same briefing again under its own key, so one already answered isn't written twice.
+    for (const voice of new Set(left.map((r) => r.action.voice!))) if (await this.tellRows(left.filter((r) => r.action.voice === voice), s, voice) === null) return;
+    if (waiting.length && !(this.morning(s) && !waiting.some((r) => r.urgent)) && delivery(s, { news: true, urgent: waiting.some((r) => r.urgent) }).post) {
+      const rows = await this.heldRows(this.db);
+      await this.tellRows(rows, s, voiceKeyOf("event", rows.map((r) => r.action.change?.key || r.key), now));
+    }
+  }
+  private async tellRows(rows: HeldRow[], s: ProSettings, key: string) {
+    const now = this.clock(), [snap, g] = await this.facts(), name = (id?: string) => snap.spaces.find((x) => x.id === id)?.name;
+    const x: SayContext = { now, name, deadlines: this.deadlines(g, snap) }, held = rows.flatMap(heldChange), keys = rows.map((r) => r.key);
+    if (!held.length) return this.settleHeld(keys, true).then(() => 0);
+    const msgs = sweepMessages("event", { told: held, asked: new Set(), also: [], brief: [], actions: [] }, x);
+    await this.db.query("update organizer_actions set action = action || jsonb_build_object('voice', $3::text) where owner_id = $1 and key = any($2::text[]) and status = 'held'", [this.owner, keys, key]);
+    const spoken = await this.voice(key, sweepBrief("event", now, msgs, held, x, [], await this.known(held.map((r) => r.change), g)), s);
+    await this.settleHeld(keys, spoken !== null);
+    // No AI: asked again a little later each time, up to an hour.
+    this.heldFails = spoken === null ? this.heldFails + 1 : 0;
+    this.heldNext = spoken === null ? now + Math.min(3600_000, 600_000 * 2 ** (this.heldFails - 1)) - 30_000 : 0;
+    return spoken;
+  }
+  /** Timed briefs of today no AI could say yet, and news no sweep has read (a poke that was lost, a sweep that stopped). */
+  private async catchLeft() {
+    const today = cairo(this.clock()).ymd;
+    const briefs = await this.db.query<{ kind: JobKind }>("select kind from organizer_sweeps where owner_id = $1 and kind = any($2::text[]) and snapshot->'retry'->>'day' = $3", [this.owner, JOB_KINDS, today]);
+    for (const b of briefs) await this.sweep(b.kind).catch((e) => this.host.log("warn", `[organizer] ${b.kind}: ` + (e as Error).message));
+    const waiting = await this.db.query("select 1 from organizer_sweeps w where w.owner_id = $1 and w.kind = '_state' and exists (select 1 from guc_events e where e.owner_id = $1 and e.created_at > coalesce(w.events_after, to_timestamp(0)))", [this.owner]);
+    if (waiting.length) await this.poke("news waiting");
   }
   /** A briefing for the main thread's AI (EngineHost.speak): it writes what to tell the person, each message its own
    *  post in the main thread, and every message is notified on the desktop and Telegram. The number of messages (0: it
@@ -455,8 +615,10 @@ export class Organizer {
     if (!this.host.speak) { this.host.log("warn", "[organizer] no AI to speak with: kept for later"); return null; }
     s ||= await this.settings();
     const now = this.clock(), held = !o.loud && inQuiet(s, now) && !(this.where && reach(this.where, now) === "app");
-    let said: { id: string; text: string }[];
-    try { said = (await this.host.speak({ key, brief: held ? heldNote(quietEnd(s, now)) + "\n" + brief : brief })).messages; }
+    // Answered already, and Clem stopped before it noted that: what it wrote is only notified, not written again.
+    if ((await this.db.query("select 1 from organizer_actions where owner_id = $1 and key = $2", [this.owner, `said:${key}`.slice(0, 300)])).length) return 0;
+    let said: { id: string; text: string }[] = (await this.host.spoken?.(key).catch(() => [])) || [];
+    if (!said.length) try { said = (await this.host.speak({ key, brief: held ? heldNote(quietEnd(s, now)) + "\n" + brief : brief })).messages; }
     catch (e) { this.host.log("warn", "[organizer] the AI couldn't speak: " + (e as Error).message); return null; }
     const main = (await this.workspace()).mainId || "main";
     for (const [i, m] of said.entries()) await this.push(`${key}:${i}`, "Clem", m.text, { chat: main, message: m.id }, s, { channels: ASKED, loud: o.loud });
@@ -466,8 +628,8 @@ export class Organizer {
     return said.length;
   }
   /** Records an action once (by key); false when it was already there. */
-  private async record(key: string, sweep: string, action: ProAction, text: string, status: string, extra?: object) {
-    const rows = await this.db.query("insert into organizer_actions (owner_id, key, sweep, action, text, status, created_at) values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing returning 1",
+  private async record(key: string, sweep: string, action: ProAction, text: string, status: string, extra?: object, db: Db = this.db) {
+    const rows = await db.query("insert into organizer_actions (owner_id, key, sweep, action, text, status, created_at) values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing returning 1",
       [this.owner, key.slice(0, 300), sweep, { ...action, ...(extra || {}) }, text.slice(0, 300), status, new Date(this.clock())]);
     return rows.length > 0;
   }
@@ -556,12 +718,18 @@ export class Organizer {
     await this.ring().catch((e) => this.host.log("warn", "[organizer] reminders: " + (e as Error).message));
     {
       // After any sweep that is running, never beside it.
-      const job = (this.running || Promise.resolve()).catch(() => {}).then(() => this.dailyPlans()).catch((e) => this.host.log("warn", "[organizer] plans: " + (e as Error).message));
+      const job = (this.running || Promise.resolve()).catch(() => {}).then(async () => {
+        await this.tellHeld().catch((e) => this.host.log("warn", "[organizer] held news: " + (e as Error).message));
+        await this.dailyPlans();
+      }).catch((e) => this.host.log("warn", "[organizer] plans: " + (e as Error).message));
       this.running = job;
       await job;
     }
-    {
-      const [snap, g] = await Promise.all([this.workspace(), this.guc().catch((): GucFacts => ({ slots: [], deadlines: [], links: [], now: null }))]);
+    await this.catchLeft().catch((e) => this.host.log("warn", "[organizer] waiting news: " + (e as Error).message));
+    // Without GUC's list nothing is known to be due: said on a later tick, not guessed now.
+    const read = await this.facts().catch((e) => { this.host.log("warn", "[organizer] deadline reminders wait: " + (e as Error).message); return null; });
+    if (read) {
+      const [snap, g] = read;
       const name = (id?: string) => snap.spaces.find((x) => x.id === id)?.name;
       const due = deadlineReminders(this.deadlines(g, snap), now, s.deadlineHours, beforeQuiet(s, now));
       const said: (typeof due[number] & { text: string })[] = [];
@@ -583,14 +751,15 @@ export class Organizer {
       // Coming up holds it, and it checks, corrects and says it in its own words, or says nothing when it already told
       // them. Recorded once it has; without an AI it is tried again on the next tick while the reminder is still due.
       if (said.length && delivery(s, { news: true, urgent: said.some((r) => r.hours <= 3) }).post) {
-        const spoken = await this.voice("reminders:" + said.map((r) => r.key).join("|").slice(0, 200), reminderBrief(now, said, await this.routineContext().catch(() => "")), s);
+        const spoken = await this.voice(remindersKey(said.map((r) => r.key)), reminderBrief(now, said, await this.routineContext().catch(() => ""), await this.reminderFacts(g, said.map((r) => dueAt(r.deadline.due)))), s);
         if (spoken !== null) for (const r of said) await this.record(r.key, "reminder", { type: "note", kind: "info", text: r.text.slice(0, 300) }, r.text, "said");
       } else for (const r of said) await this.record(r.key, "reminder", { type: "note", kind: "info", text: r.text.slice(0, 300) }, r.text, "skipped");
     }
     await this.gucPassword().catch((e) => this.host.log("warn", "[organizer] guc password: " + (e as Error).message));
     await this.routinePages().catch((e) => this.host.log("warn", "[organizer] page routines: " + (e as Error).message));
+    await this.pendingRuns().catch((e) => this.host.log("warn", "[organizer] routines: " + (e as Error).message));
     // A one-time routine whose moment passed while Clem was closed runs now.
-    for (const r of (await this.routines()).filter((x) => x.live && x.trigger.type === "at" && Date.parse((x.trigger as { at: string }).at) <= now)) await this.runRoutine(r.id, { kind: "schedule" }).catch(() => {});
+    for (const r of (await this.routines()).filter((x) => x.live && !x.lastRun && x.trigger.type === "at" && Date.parse((x.trigger as { at: string }).at) <= now)) await this.runRoutine(r.id, { kind: "schedule" }).catch(() => {});
     return this.flush();
   }
   /** GUC stopped accepting the password (docs/GUC-VPS-ENGINE.md "Password expiry"): on the day it failed, the card in
@@ -795,7 +964,8 @@ export class Organizer {
    *  they didn't). No reminders: the person asks for those (clem.remind). */
   async planStudy(o: { spaceId: string; sessions: number; minutes?: number; until: string; title?: string }) {
     const s = await this.settings(), now = this.clock(), today = cairo(now).ymd, last = addDays(o.until, -1);
-    const [snap, g] = await Promise.all([this.workspace(), this.guc().catch((): GucFacts => ({ slots: [], deadlines: [], links: [], now: null }))]);
+    const [snap, g] = await Promise.all([this.workspace(), this.guc().catch(() => null)]);
+    if (!g) return { error: "The GUC timetable couldn't be read just now. Try again in a minute." };
     const space = snap.spaces.find((x) => x.id === o.spaceId);
     if (!space) return { error: "That subject or project isn't in Clem." };
     if (last < today) return { error: `${o.until} is today or already past: there's no day left before it.` };
@@ -828,7 +998,8 @@ export class Organizer {
     if (action === "clem.calendar") {
       const r = scheduleDays(args.range, now);
       if ("error" in r) return { error: r.error };
-      const [g, s] = await Promise.all([this.guc().catch((): GucFacts => ({ slots: [], deadlines: [], links: [], now: null })), this.settings()]);
+      const [g, s] = await Promise.all([this.guc().catch(() => null), this.settings()]);
+      if (!g) return { error: "The GUC timetable couldn't be read just now. Try again in a minute." };
       return { text: agendaText({ days: r.days, slots: datedSlots(g.slots, r.days[0], r.days.length), timed: timedItems(snap), prefs: s.study, now }) };
     }
     if (action === "clem.remind") {
@@ -999,8 +1170,12 @@ export class Organizer {
         const res = await fetch(t.url, { redirect: "follow", signal: AbortSignal.timeout(20_000), headers: { "user-agent": "Clem-Routine/1.0" } });
         const text = pageText((await res.text()).slice(0, 2_000_000)), hash = createHash("sha256").update(text).digest("hex");
         const was = r.state?.hash;
-        await this.db.query("update organizer_routines set state = $3 where owner_id = $1 and id = $2", [this.owner, r.routine.id, { hash, at: this.clock() }]);
-        if (was && was !== hash) await this.runRoutine(r.routine.id, { kind: "page", url: t.url, text: text.slice(0, 6000) });
+        // The page's new words are noted together with the run they set off, so a crash in between can't lose it. (What it
+        // said last is dropped with the old page, as it always was.)
+        const pending = (r.state as { pending?: PendingRun[] } | null)?.pending, now = this.clock();
+        const run: PendingRun | null = was && was !== hash ? { id: randomUUID(), event: { kind: "page", url: t.url, text: text.slice(0, 6000) }, at: now, next: now + RUN_LEASE_MS } : null;
+        await this.db.query("update organizer_routines set state = $3, last_run = coalesce($4, last_run) where owner_id = $1 and id = $2", [this.owner, r.routine.id, { hash, at: now, ...(pending?.length || run ? { pending: [...(pending || []), ...(run ? [run] : [])].slice(-RUNS_KEPT) } : {}) }, run ? new Date(now) : null]);
+        if (run) await this.carryRun(r.routine.id, run);
       } catch (e) { this.host.log("warn", `[routine] page ${r.routine.id}: ${(e as Error).message}`); await this.db.query("update organizer_routines set state = coalesce(state, '{}'::jsonb) || $3 where owner_id = $1 and id = $2", [this.owner, r.routine.id, { at: this.clock() }]); }
     }
   }
@@ -1016,50 +1191,113 @@ export class Organizer {
     const last = row.state as { said?: string; saidAt?: number } | null, at = cairo(last?.saidAt || now);
     return { system: ROUTINE_SYSTEM, user: `Routine: ${r.title}\nIts instructions: ${r.instructions || "Tell the person what happened, briefly."}\nTriggered: ${describeTrigger(r.trigger)}\nNow: ${cairo(now).ymd} ${cairo(now).time} (Cairo)\n\nEvent:\n${JSON.stringify(event).slice(0, 8000)}\n\nContext:\n${context}${last?.said ? `\n\nLast time you told them (${at.ymd} ${at.time}): ${last.said}` : ""}` };
   }
-  /** `reply`: the model's answer written elsewhere (the laptop's AI for a run asked in the app), used instead of asking here. */
+  /** `reply`: the model's answer written elsewhere (the laptop's AI for a run asked in the app), used instead of asking here.
+   *  The run is noted first and dropped once it is over, so one no AI could say (or a crash cut short) is tried again
+   *  with what it found (pendingRuns); it counts as run once it was said, or had nothing to say. */
   async runRoutine(id: string, event: { kind: string; [k: string]: unknown } = { kind: "manual" }, o: { reply?: string } = {}) {
     const row = await this.routineRow(id);
     if (!row || row.stopped) return { error: "No running routine has that id." };
-    const r = row.routine, now = this.clock(), s = await this.settings();
-    await this.db.query("update organizer_routines set runs = runs + 1, last_run = $3 where owner_id = $1 and id = $2", [this.owner, id, new Date(now)]);
-    let say: string | null = null, important = false;
-    if (r.tell) {
-      if (r.think && typeof o.reply === "string") ({ say, important } = readRoutineReply(o.reply));
-      else if (r.think && this.host.complete) {
-        const prompt = (await this.routinePrompt(id, event))!;
-        try { ({ say, important } = readRoutineReply(await this.host.complete(prompt))); }
-        catch (e) { this.host.log("warn", "[routine] model: " + (e as Error).message); say = plainRoutine(r, event); }
-      } else say = plainRoutine(r, event);
+    const now = this.clock(), run: PendingRun = { id: randomUUID(), event, at: now, next: now + RUN_LEASE_MS };
+    await this.notePending(id, run);
+    return this.carryRun(id, run, o);
+  }
+  /** Notes a run that starts. */
+  private async notePending(id: string, run: PendingRun) {
+    await this.db.query(`update organizer_routines set last_run = $3, state = coalesce(state, '{}'::jsonb) || jsonb_build_object('pending', (select coalesce(jsonb_agg(x order by n), '[]'::jsonb) from (select x, n from jsonb_array_elements(coalesce(state->'pending', '[]'::jsonb)) with ordinality as p(x, n) order by n desc limit ${RUNS_KEPT - 1}) kept) || jsonb_build_array($4::jsonb)) where owner_id = $1 and id = $2`,
+      [this.owner, id, new Date(run.at), run]);
+  }
+  /** The run as it now stands, or over (null). */
+  private async setPending(id: string, run: PendingRun, to: PendingRun | null) {
+    await this.db.query("update organizer_routines set state = jsonb_set(state, '{pending}', (select coalesce(jsonb_agg(case when x->>'id' = $3 then $4::jsonb else x end order by n), '[]'::jsonb) from jsonb_array_elements(coalesce(state->'pending', '[]'::jsonb)) with ordinality as p(x, n) where $4::jsonb is not null or x->>'id' <> $3)) where owner_id = $1 and id = $2 and jsonb_typeof(state->'pending') = 'array'", [this.owner, id, run.id, to]);
+  }
+  /** Runs not said yet whose time has come again (the tick). */
+  private async pendingRuns() {
+    const now = this.clock();
+    const rows = await this.db.query<{ id: string; run: PendingRun }>("select r.id, x as run from organizer_routines r, jsonb_array_elements(case when jsonb_typeof(r.state->'pending') = 'array' then r.state->'pending' else '[]'::jsonb end) x where r.owner_id = $1 and not r.stopped", [this.owner]);
+    for (const { id, run } of rows) {
+      if (now - run.at > RUN_GIVE_UP_MS) { await this.setPending(id, run, null); await this.db.query("update organizer_routines set runs = runs + 1, last_result = 'no AI could say it' where owner_id = $1 and id = $2", [this.owner, id]); continue; }
+      if (run.next > now) continue;
+      const again = { ...run, next: now + RUN_LEASE_MS };
+      await this.setPending(id, run, again);
+      await this.carryRun(id, again).catch((e) => this.host.log("warn", "[routine] " + (e as Error).message));
     }
-    // The same words as last time say nothing new (a schedule routine without a model repeats itself): not sent again.
-    const before = (row.state as { said?: string } | null)?.said;
-    if (say && before && say.trim() === before.trim()) say = null;
-    if (say) await this.db.query("update organizer_routines set state = coalesce(state, '{}'::jsonb) || $3 where owner_id = $1 and id = $2", [this.owner, id, { said: say.slice(0, 1500), saidAt: now }]);
-    let posted = "";
-    if (r.post) {
-      try {
-        const res = await fetch(r.post, { method: "POST", headers: { "content-type": "application/json", "user-agent": "Clem-Routine/1.0" }, body: JSON.stringify({ routine: { id: r.id, title: r.title }, at: new Date(now).toISOString(), event, ...(say ? { message: say } : {}) }), signal: AbortSignal.timeout(10_000) });
-        posted = res.ok ? "posted" : "post failed: http " + res.status;
-      } catch (e) { posted = "post failed: " + (e as Error).message.slice(0, 80); }
+  }
+  private async carryRun(id: string, run: PendingRun, o: { reply?: string } = {}) {
+    const row = await this.routineRow(id);
+    if (!row || row.stopped) return { error: "No running routine has that id." };
+    const r = row.routine, event = run.event, now = run.at, s = await this.settings();
+    let say: string | null = run.say ?? null, important = !!run.important, posted = run.posted ?? "";
+    // Thought (and its webhook called) once: a run tried again only has to be said.
+    if (run.posted === undefined) {
+      if (r.tell) {
+        if (r.think && typeof o.reply === "string") ({ say, important } = readRoutineReply(o.reply));
+        else if (r.think && this.host.complete) {
+          const prompt = (await this.routinePrompt(id, event))!;
+          try { ({ say, important } = readRoutineReply(await this.host.complete(prompt))); }
+          catch (e) { this.host.log("warn", "[routine] model: " + (e as Error).message); say = plainRoutine(r, event); }
+        } else say = plainRoutine(r, event);
+      }
+      // The same words as last time say nothing new (a schedule routine without a model repeats itself): not sent again.
+      const before = (row.state as { said?: string } | null)?.said;
+      if (say && before && say.trim() === before.trim()) say = null;
+      // Noted before the call goes out: a crash during it never sends it twice.
+      run = { ...run, ...(say ? { say, important } : {}), posted: r.post ? "post sent" : "" };
+      await this.setPending(id, run, run);
+      if (r.post) {
+        try {
+          const res = await fetch(r.post, { method: "POST", headers: { "content-type": "application/json", "user-agent": "Clem-Routine/1.0" }, body: JSON.stringify({ routine: { id: r.id, title: r.title }, at: new Date(now).toISOString(), event, ...(say ? { message: say } : {}) }), signal: AbortSignal.timeout(10_000) });
+          posted = res.ok ? "posted" : "post failed: http " + res.status;
+        } catch (e) { posted = "post failed: " + (e as Error).message.slice(0, 80); }
+        run.posted = posted;
+      }
     }
-    let postId: string | undefined;
+    const draft = say;
     if (say) {
       // A plain message like anything else Clem says by itself: no title over it, no markdown.
       say = say.replace(/\*\*|__|`/g, "").replace(/^\s*[-*•]\s+/gm, "").trim();
       // Said by the AI from what the routine found (a draft and its event), never posted as it is.
       const spoken = await this.voice(`routine:${id}:${now}`, `The person's routine "${r.title}" ran (${describeTrigger(r.trigger)}). Its instructions: ${r.instructions || "tell them what happened, briefly"}.\nWhat it found (a draft, facts only)${important ? ", marked important" : ""}:\n${say}\n\nEvent (data):\n${JSON.stringify(event).slice(0, 6000)}\n${draftsLine([say])}`, s, { loud: r.loud });
+      if (spoken === null) {
+        const wait = Math.min(3600_000, Math.max(600_000, this.clock() - run.at)) - 30_000;
+        await this.setPending(id, run, { ...run, next: this.clock() + wait });
+        const result = ["not said yet: no AI answered", posted].filter(Boolean).join(", ");
+        await this.db.query("update organizer_routines set last_result = $3 where owner_id = $1 and id = $2", [this.owner, id, result.slice(0, 200)]);
+        return { ok: true, result };
+      }
       if (!spoken) say = null;
-      postId = spoken ? "said" : undefined;
     }
     const result = [say ? "told" : r.tell ? "nothing worth saying" : "", posted].filter(Boolean).join(", ") || "ran";
-    await this.db.query("update organizer_routines set last_result = $3 where owner_id = $1 and id = $2", [this.owner, id, result.slice(0, 200)]);
-    await this.record(`routine:${id}:${now}`, "routine", { type: "note", kind: "info", text: `${r.title}: ${result}`.slice(0, 300) }, `${r.title}: ${result}`, "said");
+    await this.db.tx(async (t) => {
+      await t.query("update organizer_routines set runs = runs + 1, last_run = greatest(last_run, $3), last_result = $4, state = coalesce(state, '{}'::jsonb) || $5::jsonb where owner_id = $1 and id = $2", [this.owner, id, new Date(this.clock()), result.slice(0, 200), draft ? { said: draft.slice(0, 1500), saidAt: now } : {}]);
+      await this.record(`routine:${id}:${now}`, "routine", { type: "note", kind: "info", text: `${r.title}: ${result}`.slice(0, 300) }, `${r.title}: ${result}`, "said", undefined, t);
+    });
+    await this.setPending(id, run, null);
     return { ok: true, result, ...(say ? { said: say } : {}) };
   }
   /** What a routine's model sees besides its event: today's and tomorrow's agenda, upcoming deadlines, reminders. */
+  /** The `newsFacts` switch (off by default). The facts are extra: what can't be read is left out, never guessed. */
+  private get newsFacts() { return this.host.switches?.newsFacts ?? process.env.CLEM_NEWS_FACTS === "1"; }
+  private async known(changes: Change[], g?: GucFacts): Promise<Known | undefined> {
+    if (!this.newsFacts || !changes.length) return undefined;
+    try {
+      const [w, f, [account], [state]] = await Promise.all([this.host.workspace?.(), g || this.guc(), this.db.query<{ username: string }>("select username from guc_account where owner_id = $1", [this.owner]),
+        this.db.query<{ last_at: Date | null }>("select last_at from organizer_sweeps where owner_id = $1 and kind = '_state'", [this.owner])]);
+      const main = ((w as { chats?: { kind?: string; messages?: [] }[] } | null)?.chats || []).find((c) => c.kind === "main");
+      return knownOf({ now: this.clock(), changes, messages: main?.messages || [], settled: this.settled(f), username: account?.username, lastAt: ms(state?.last_at) || undefined });
+    } catch (e) { this.host.log("warn", "[organizer] known facts: " + (e as Error).message); return undefined; }
+  }
+  private settled(g: GucFacts) { return (g.settled || []).map((d) => ({ ...d, code: g.courses?.find((c) => c.key === d.courseKey)?.code })); }
+  /** For a reminder: what they finished or removed, and the reminders they set themselves around the same time. */
+  private async reminderFacts(g: GucFacts, dues: number[]) {
+    if (!this.newsFacts) return "";
+    const now = this.clock(), at = (t: number) => `${cairo(t).ymd} ${cairo(t).time}`;
+    const rows = await this.db.query<{ text: string; at: Date; fired_at: Date | null }>("select text, at, fired_at from organizer_reminders where owner_id = $1 and source = 'person' and not cancelled and at > $2 and at < $3 order by at limit 12", [this.owner, new Date(now - 24 * 3600e3), new Date(Math.max(now, ...dues) + 3600e3)]).catch(() => []);
+    const settled = knownText({ told: [], settled: knownOf({ now, changes: [], messages: [], settled: this.settled(g) }).settled, notes: new Map() });
+    return [settled, rows.length ? "Reminders they set themselves (each is said at its own time):\n" + rows.map((r) => `- ${at(ms(r.at))}: "${r.text.slice(0, 200)}"${r.fired_at ? " (said already)" : ""}`).join("\n") : ""].filter(Boolean).join("\n\n");
+  }
   private async routineContext() {
     const now = this.clock(), today = cairo(now).ymd;
-    const [snap, g, s, reminders] = await Promise.all([this.workspace(), this.guc().catch((): GucFacts => ({ slots: [], deadlines: [], links: [], now: null })), this.settings(), this.reminders()]);
+    const [[snap, g], s, reminders] = await Promise.all([this.facts(), this.settings(), this.reminders()]);
     const agenda = agendaText({ days: [today, addDays(today, 1)], slots: datedSlots(g.slots, today, 2), timed: timedItems(snap), prefs: s.study, now });
     const due = this.deadlines(g, snap).filter((d) => dueAt(d.due) > now && dueAt(d.due) - now < 14 * 864e5).slice(0, 15).map((d) => `- ${d.title} · due ${d.due}`).join("\n");
     return [agenda, due ? "Deadlines (next 2 weeks):\n" + due : "No deadlines in the next 2 weeks.", remindersText(reminders.slice(0, 10))].join("\n\n").slice(0, 6000);
@@ -1103,26 +1341,30 @@ const newHookKey = () => HOOK_KEY_MARK + randomBytes(24).toString("base64url");
 const currentHookKey = (secret: string) => secret.startsWith(HOOK_KEY_MARK);
 const safeEqual = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
-function groupBy<T>(xs: T[], key: (x: T) => string) { const out: Record<string, T[]> = {}; for (const x of xs) (out[key(x)] ||= []).push(x); return out; }
+/** A held row as the change it is, or none. */
+const heldChange = (r: HeldRow): RatedChange[] => (r.action?.change && !noMark(r.action.change) ? [{ change: r.action.change, level: r.action.level || "notify", why: "Kept for later.", held: true, ...(r.action.say ? { say: r.action.say } : {}) }] : []);
+/** A briefing of reminders by what it reminds of. A long list is hashed: cut short, two different ones were the same. */
+const remindersKey = (keys: string[]) => { const all = keys.join("|"); return "reminders:" + (all.length <= 200 ? all : createHash("sha256").update(all).digest("hex").slice(0, 32)); };
 
 /** A sweep's briefing for the AI (Organizer.voice): what it would say, as drafts, and every item it is about in full,
  *  so the AI reads the post itself (their group's row, the room, what it covers) and writes its own messages. */
-export function sweepBrief(kind: SweepKind, now: number, msgs: { text: string; level: string }[], told: RatedChange[], x: SayContext, reviews: { say?: string; summary?: string; space?: string }[] = []) {
+export function sweepBrief(kind: SweepKind, now: number, msgs: { text: string; level: string }[], told: RatedChange[], x: SayContext, reviews: { say?: string; summary?: string; space?: string }[] = [], known?: Known) {
   const c = cairo(now), what = kind === "event" ? "a check after something changed" : `the ${kind} run`;
   const out = [`Now: ${c.ymd} ${c.time} (Cairo). Clem's background engine just did ${what}.`, "", "What it would tell them (drafts: facts to go by, not words to copy; most urgent first):", ...msgs.map((m) => `- [${m.level}] ${m.text}`)];
-  if (told.length) out.push("", "Each item in full (data):", ...told.map((r) => `- ${r.change.kind}${r.level === "urgent" ? " (urgent)" : ""}${r.held ? " (held from earlier)" : ""}: ${plainText(r.change, x)}\n  ${String(r.change.detail || "").replace(/\s+/g, " ").slice(0, 1500)}`));
+  if (told.length) out.push("", "Each item in full (data):", ...told.map((r) => `- ${r.change.kind}${r.level === "urgent" ? " (urgent)" : ""}${r.held ? " (held from earlier)" : ""}: ${plainText(r.change, x)}${known?.notes.get(r.change.key) ? ` (known: ${known.notes.get(r.change.key)})` : ""}\n  ${String(r.change.detail || "").replace(/\s+/g, " ").slice(0, 1500)}`));
   if (reviews.length) out.push("", "Their variable plans, already brought up to date from this same news (don't plan it again; tell what is said here together with the news it belongs to):", ...reviews.map((r) => `- ${r.space || "A plan"}: ${[r.summary && `changed: ${r.summary}`, r.say && `to tell them: ${r.say}`].filter(Boolean).join(". ")}`));
+  if (told.length && knownText(known, { told: false })) out.push("", "What Clem already knows (facts; you decide what still matters to them):", knownText(known, { told: false }));
   out.push("", "Tell them what matters to them, one message per thing (a timed brief is one message). If something here shows Coming up or their plan is wrong, fix it first.");
   return out.join("\n").slice(0, 17_000) + "\n" + draftsLine(msgs.map((m) => m.text));
 }
 /** Deadline reminders as a briefing: each item as Coming up holds it (with its id, so the AI can correct it), and the
  *  person's next days. */
-export function reminderBrief(now: number, due: { text: string; deadline: { id: string; place?: string; covers?: string; note?: string } }[], context: string) {
+export function reminderBrief(now: number, due: { text: string; deadline: { id: string; place?: string; covers?: string; note?: string } }[], context: string, facts = "") {
   const c = cairo(now);
   return [`Now: ${c.ymd} ${c.time} (Cairo).`, "Coming up soon, as Clem's Coming up list holds it (check with guc.deadlines; if the conversation shows it is wrong, fix it with guc.correct and tell them the right one):",
     ...due.map((r) => `- ${r.text}${r.deadline.place ? ` Place: ${r.deadline.place}.` : ""}${r.deadline.covers ? ` Covers: ${r.deadline.covers}.` : ""}${r.deadline.note ? ` Note: ${r.deadline.note}.` : ""} (Coming up id ${r.deadline.id})`),
     "If the conversation shows they already finished one, or don't want it, settle it quietly (guc.correct done or remove, and its task in their plan) and say nothing about it.",
-    "Remind them of what still matters, in your own words: one message per item unless two belong together.", context ? "\nTheir next days:\n" + context : "", draftsLine(due.map((r) => r.text))].filter(Boolean).join("\n");
+    "Remind them of what still matters, in your own words: one message per item unless two belong together.", context ? "\nTheir next days:\n" + context : "", facts ? "\nWhat Clem already knows (facts; you decide what still needs saying):\n" + facts : "", draftsLine(due.map((r) => r.text))].filter(Boolean).join("\n");
 }
 /** Said first in a briefing written in quiet hours: its messages are read when those end, so "in 3 hours", true at 5:00,
  *  would be wrong at 7:00 (owner, 2026-12-23). */

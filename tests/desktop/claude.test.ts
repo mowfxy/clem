@@ -4,6 +4,9 @@ import {claudeSubscriptionStatus,claudeModels} from '../../desktop/claude.ts';
 import {ClaudeProvider} from '../../desktop/claude.ts';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
+import {mkdtemp,readFile,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 
 test('Claude connection accepts only a confirmed subscription login',()=>{
   assert.equal(claudeSubscriptionStatus(JSON.stringify({loggedIn:true,authMethod:'claude.ai',subscriptionType:'max',email:'claude@example.com'}),0).connected,true);
@@ -169,6 +172,18 @@ test('the steps of a tool loop reuse the sign-in check; a sign-in failure makes 
   reply={type:'result',subtype:'success',result:'ok',is_error:false};
   await provider.run('one','step','claude:sonnet',undefined,()=>{});
   assert.equal(checks,3);
+  // Nothing but the number, in the result or on stderr.
+  reply={type:'result',subtype:'error_during_execution',result:'401',is_error:true};
+  await assert.rejects(()=>provider.run('one','step','claude:sonnet',undefined,()=>{}),/Sign in to Claude again/);
+  reply={type:'result',subtype:'success',result:'ok',is_error:false};
+  await provider.run('one','step','claude:sonnet',undefined,()=>{});
+  assert.equal(checks,4);
+  // A number that only contains it says nothing about the sign-in.
+  reply={type:'result',subtype:'error_during_execution',result:'Stopped after 14012 tokens',is_error:true};
+  await assert.rejects(()=>provider.run('one','step','claude:sonnet',undefined,()=>{}));
+  reply={type:'result',subtype:'success',result:'ok',is_error:false};
+  await provider.run('one','step','claude:sonnet',undefined,()=>{});
+  assert.equal(checks,4);
 });
 
 test('an older Claude sign-in check does not hold up an answer (it is renewed afterwards); a day-old one is checked first',async()=>{
@@ -215,4 +230,98 @@ test('Claude model names carry their version, read from what Claude Code reports
   assert.deepEqual(parsed.map(m=>m.name),['Claude Opus 5.5','Claude Fable 5.1','Claude Sonnet 5.5','Claude Haiku 4.5','Claude Opus 5.5 (1M context)']);
   assert.equal(parsed[0].description,'Best for everyday, complex tasks · $4/$20 per Mtok');
   assert.equal(parsed[1].context,1_000_000);
+});
+
+/** A Claude Code that is still working: it says nothing and ends only when it is told to. */
+function working(){
+  const child:any=new EventEmitter();
+  child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();child.killed=false;
+  child.kill=()=>{if(child.killed)return;child.killed=true;setImmediate(()=>child.emit('close',null));};
+  return child;
+}
+const settled=()=>new Promise(r=>setTimeout(r,20));
+
+test('how much of the plan is used stays shown when an answer’s event does not say it',async()=>{
+  const provider:any=new ClaudeProvider('fixture',await mkdtemp(join(tmpdir(),'clem-claude-')));
+  provider.status=async()=>({connected:true});
+  const resetsAt=Math.round(Date.now()/1000)+3600;
+  let events:any[]=[];
+  provider.start=async()=>{
+    const child=working();
+    child.stdin.on('finish',()=>queueMicrotask(()=>{
+      for(const info of events)child.stdout.write(JSON.stringify({type:'rate_limit_event',rate_limit_info:info})+'\n');
+      child.stdout.write(JSON.stringify({type:'result',subtype:'success',result:'ok',is_error:false})+'\n');child.emit('close',0);
+    }));
+    return child;
+  };
+  const answer=async(...said:any[])=>{events=said;await provider.run('one','hi','claude:sonnet',undefined,()=>{});const {primary,secondary}=provider.usage().usage.rateLimits;return [primary?.usedPercent,secondary?.usedPercent];};
+  const five={rateLimitType:'five_hour',status:'allowed',resetsAt},week={rateLimitType:'seven_day',status:'allowed',resetsAt:resetsAt+86400};
+  assert.deepEqual(await answer({...five,utilization:.4},{...week,utilization:.7}),[40,70]);
+  // The usual event: the window and when it resets, not how much is used. An answer with no event at all changes nothing either.
+  assert.deepEqual(await answer(five,{rateLimitType:'seven_day',status:'allowed'}),[40,70]);
+  assert.deepEqual(await answer(),[40,70]);
+  // A new window starts unknown: the old one's share is not carried into it.
+  assert.deepEqual(await answer({...five,resetsAt:resetsAt+18000}),[null,70]);
+});
+
+test('the plan’s windows come only from Claude Code’s own events, are kept across a restart, and its sign-in is never opened',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'clem-claude-'));
+  const resetsAt=Math.round(Date.now()/1000)+3600;
+  // A sign-in that would work: Clem must neither read it nor send it anywhere.
+  await writeFile(join(root,'.credentials.json'),JSON.stringify({claudeAiOauth:{accessToken:'fixture-token',expiresAt:Date.now()+3600_000}}));
+  const asked:string[]=[],real=globalThis.fetch;
+  globalThis.fetch=(async(url:any)=>{asked.push(String(url));return new Response('{"five_hour":{"utilization":99}}');}) as typeof fetch;
+  try{
+    const provider:any=new ClaudeProvider('fixture',root);
+    provider.status=async()=>({connected:true});
+    provider.start=async()=>{
+      const child=working();
+      child.stdin.on('finish',()=>queueMicrotask(()=>{
+        child.stdout.write(JSON.stringify({type:'rate_limit_event',rate_limit_info:{rateLimitType:'five_hour',status:'allowed_warning',utilization:.8,resetsAt}})+'\n');
+        child.stdout.write(JSON.stringify({type:'result',subtype:'success',result:'ok',is_error:false})+'\n');child.emit('close',0);
+      }));
+      return child;
+    };
+    assert.deepEqual(await provider.readUsage(),{},'nothing is shown before Claude Code has said anything');
+    await provider.run('one','hi','claude:sonnet',undefined,()=>{});
+    assert.equal((await provider.readUsage()).usage.rateLimits.primary.usedPercent,80);
+    await provider.limitsSaving;
+    const later:any=new ClaudeProvider('fixture',root),shown=await later.readUsage();
+    assert.equal(shown.usage.rateLimits.primary.usedPercent,80);
+    assert.equal(shown.checkedAt,provider.usage().checkedAt,'it says when it was reported, not when Clem started');
+    assert.deepEqual(asked,[]);
+    assert.doesNotMatch(await readFile(new URL('../../desktop/claude.ts',import.meta.url),'utf8'),/\.credentials\.json|api\.anthropic\.com/);
+  }finally{globalThis.fetch=real;}
+});
+
+test('Stop ends the one side process it names, and quitting ends every live one',async()=>{
+  const provider:any=new ClaudeProvider('fixture','C:/fixture');
+  provider.status=async()=>({connected:true});provider.readUsage=async()=>({});
+  const started:any[]=[];
+  provider.start=async()=>{const child=working();started.push(child);return child;};
+  const session='0b8f6a54-3d0e-4a39-9a0d-6d3a4b1d9c11';
+  const ended:string[]=[];
+  const job=(name:string,work:Promise<unknown>)=>work.then(()=>ended.push(name+' finished'),()=>ended.push(name));
+  // A chat's session being compacted before its answer, a memory note (a side job), and an answer.
+  const jobs:Promise<unknown>[]=[];
+  try{
+  for(const begin of [()=>job('compact',provider.compact(session,'claude:sonnet',undefined,'chat-a')),()=>job('note',provider.run('note','x','claude:haiku',undefined,()=>{},[],undefined,undefined,{bare:true})),()=>job('answer',provider.run('chat-b','x','claude:sonnet',undefined,()=>{}))]){
+    const before=started.length;jobs.push(begin());for(let i=0;i<100&&started.length===before;i++)await settled();
+  }
+  assert.equal(started.length,3);assert.equal(provider.busy,true);
+  provider.cancel('chat-a');
+  await settled();
+  assert.deepEqual(started.map(c=>c.killed),[true,false,false]);assert.deepEqual(ended,['compact']);
+  provider.cancel('note');
+  await settled();
+  assert.deepEqual(started.map(c=>c.killed),[true,true,false]);
+  jobs.push(job('compact again',provider.compact(session,'claude:sonnet',undefined,'chat-c')));
+  await settled();
+  provider.stop();
+  await settled();
+  assert.deepEqual(started.map(c=>c.killed),[true,true,true,true]);
+  await Promise.all(jobs);
+  assert.deepEqual(ended.sort(),['answer','compact','compact again','note']);
+  assert.equal(provider.busy,false);
+  }finally{for(const child of started)child.kill();}
 });

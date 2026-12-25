@@ -6,7 +6,7 @@ import type { Db } from "../db.ts";
 import type { Engine } from "../index.ts";
 import { DeviceStore, sha256 } from "../storage.ts";
 import { desktopRunsOffline, STALE_MS, BEAT_MS } from "../../../core/vps/lease.ts";
-import { MAIN_MEMORY, WORKER_PROTOCOL, type StorageMode, type VpsConfig, type VpsStatus, type VpsTest, type WorkerView } from "../../../core/vps/types.ts";
+import { MAIN_MEMORY, MEMORY_NOTES, WORKER_PROTOCOL, type StorageMode, type VpsConfig, type VpsStatus, type VpsTest, type WorkerView } from "../../../core/vps/types.ts";
 import { leanState, type WsBatch, type WsCursor } from "../../../core/workspace/ops.ts";
 import { generateKey, publicOf } from "./keys.ts";
 import { DROPPED, SshLink, isDrop, plain, type LinkConfig, type VpsLink } from "./link.ts";
@@ -26,7 +26,7 @@ export type VpsVault = {
   config?: VpsConfig; privateKey?: string; passphrase?: string; password?: string; allowPassword?: boolean;
   /** mode "vps": files are copied to the VPS too (the PC always keeps them). `off`: the person turned copies off. */
   storage?: { mode: StorageMode; cap?: number; off?: boolean };
-  worker?: { enabled: boolean; kind?: "docker" | "systemd"; key: string; rpc: string; installedAt?: number; /** The app version whose bundle it runs. */ version?: string };
+  worker?: { enabled: boolean; kind?: "docker" | "systemd"; key: string; rpc: string; installedAt?: number; /** The app version whose bundle it runs. */ version?: string; /** It holds the notes themselves (MEMORY_NOTES). */ notes?: boolean };
   modelKey?: { provider: "anthropic"; key: string; model?: string };
 };
 export type Secrets = { get<T>(key: string): Promise<T | undefined>; set(key: string, value: unknown): Promise<void>; delete(key: string): Promise<void> };
@@ -55,6 +55,12 @@ export type ManagerDeps = {
   /** What Clem learned about the person, as the main thread recalls it (desktop/memory.ts): the worker's Telegram answers
    *  get it too (sealed, MAIN_MEMORY), sent with the workspace when it changed. */
   learned?: () => Promise<string>;
+  /** The notes themselves, while a memory feature needs them on the worker (desktop/memory-tools.ts memoryBundle);
+   *  nothing otherwise, and a copy sent earlier is then removed. */
+  memoryNotes?: () => Promise<unknown>;
+  /** Carries out here what the person asked on Telegram to remember or forget while the worker answered; gives the ids
+   *  that are done. */
+  takeMemory?: (changes: unknown[]) => Promise<string[]>;
 };
 /** Reconnecting after a failure waits one beat, then two, four, eight, at most ten minutes (any action tries at once). */
 export const RETRY_MAX_MS = 10 * 60_000;
@@ -333,8 +339,12 @@ export class VpsManager {
       await this.worker().then(async (c) => this.syncTranscript(c, await this.d.engine())).catch(() => {});
       await this.worker().then(async (c) => this.syncOrganizer(c, await this.d.engine())).catch((e) => this.log("[vps] organizer state: " + (e as Error).message));
     }
+    if (v.worker?.notes) await this.worker().then((c) => this.pullMemory(c)).catch((e) => this.log("[vps] memory: " + (e as Error).message));
+    // What it knew about the person goes too: from here on a note forgotten on this PC could not be forgotten there.
+    if (v.worker?.enabled) await this.secretChanged(MAIN_MEMORY, undefined).then(() => this.secretChanged(MEMORY_NOTES, undefined)).catch((e) => this.log("[vps] memory off the server: " + (e as Error).message));
+    this.learnedSent = this.notesSent = undefined;
     if (v.worker?.kind) await stopWorker(await this.link(), this.owner, v.worker.kind).catch((e) => this.log("[vps] stop worker: " + (e as Error).message));
-    await this.save({ worker: v.worker ? { ...v.worker, enabled: false } : undefined });
+    await this.save({ worker: v.worker ? { ...v.worker, enabled: false, notes: undefined } : undefined });
     // Off is off: the VPS copies go too (each only once this PC holds it); the person's own choice is remembered.
     if (v.storage?.mode === "vps") await this.setCopies(false, { person: false }).catch((e) => this.log("[vps] copies: " + (e as Error).message));
     this.stopHeartbeat(); this.tunnel?.close(); this.tunnel = undefined; this.client = undefined;
@@ -489,6 +499,7 @@ export class VpsManager {
         this.aiChecked = true;
         void this.d.preferredCli?.().then((cli) => { if (cli && !this.workerUses(cli)) return this.connectCli(cli); }).catch((e) => this.log("[vps] ai: " + (e as Error).message));
       }
+      if ((await this.vault()).worker?.notes) await this.pullMemory(c).catch((e) => this.log("[vps] memory: " + (e as Error).message));
       // The worker changed the workspace (Telegram, a sweep, a routine) since this PC last pulled: the window pulls.
       const head = health.ws as { id: string; seq: number } | null | undefined;
       if (head && (head.seq > this.pulled || head.id !== this.wsHead?.id)) { this.wsHead = head; this.d.changed?.("workspace"); }
@@ -579,10 +590,42 @@ export class VpsManager {
     if (!this.d.learned) return;
     try {
       const text = await this.d.learned();
-      if (text === this.learnedSent) return;
-      await this.secretChanged(MAIN_MEMORY, text);
-      this.learnedSent = text;
+      if (text !== this.learnedSent) {
+        await this.secretChanged(MAIN_MEMORY, text);
+        this.learnedSent = text;
+      }
+      await this.pushNotes();
     } catch (e) { this.log("[vps] memory push: " + (e as Error).message); }
+  }
+  /** What was asked for on Telegram there, taken into memory here, sent back as part of the notes, then let go there. */
+  private async pullMemory(c: WorkerClient) {
+    const changes = this.d.takeMemory ? await c.call<unknown[]>("worker.memoryChanges").catch(() => []) : [];
+    if (!Array.isArray(changes) || !changes.length) return;
+    const done = await this.d.takeMemory!(changes);
+    await this.pushLearned();
+    await c.call("worker.memoryChangesDone", [done]);
+  }
+  private notesSent?: string;
+  /** The notes themselves (MEMORY_NOTES), when they changed; taken off the server again once nothing needs them there. */
+  private async pushNotes() {
+    const notes = await this.d.memoryNotes?.(), v = await this.vault();
+    if (!v.worker?.enabled) return;
+    if (!notes) {
+      if (!v.worker.notes) return;
+      // What was asked for there and not taken yet comes first.
+      const changes = this.d.takeMemory ? await this.worker().then((c) => c.call<unknown[]>("worker.memoryChanges")).catch(() => []) : [];
+      if (Array.isArray(changes) && changes.length) { const done = await this.d.takeMemory!(changes); await (await this.worker()).call("worker.memoryChangesDone", [done]); }
+      await this.secretChanged(MEMORY_NOTES, undefined);
+      this.notesSent = undefined;
+      const { notes: _sent, ...worker } = v.worker;
+      return void await this.save({ worker });
+    }
+    const said = JSON.stringify(notes);
+    if (said === this.notesSent) return;
+    // Noted before it goes, so a copy is never left behind unknown.
+    if (!v.worker.notes) await this.save({ worker: { ...v.worker, notes: true } });
+    await this.secretChanged(MEMORY_NOTES, notes);
+    this.notesSent = said;
   }
   /** Each file with where its bytes are on the VPS (content-addressed: the worker reads the same name on its disk). */
   private async withBlobs(files: { id: string }[]) {

@@ -118,6 +118,11 @@ export function markFor(note: string, until?: string, from?: string) {
   const source = from && /^[\w:-]{1,95}$/.test(from) ? from : "";
   return until || source ? `note:${noteHash(note)}:${until || ""}:${source}` : undefined;
 }
+/** A note the learning AI chose to keep with nothing deciding after it: cleaning by words leaves it alone. It is an entry of
+ *  its own in `derivedFrom`, which an older Clem keeps as it is. */
+export const chosenMark = (note: string) => "ai:" + noteHash(note);
+const CHOSEN = /^ai:([0-9a-z]+)$/;
+export const isChosen = (note: string, derivedFrom: string[]) => derivedFrom.includes(chosenMark(note));
 /** A mark once the person keeps its note: the date stays, the "only learned" goes. Nothing left means no mark. */
 export const keptMark = (raw: string) => { const mark = readMark(raw); return mark?.until ? `note:${mark.hash}:${mark.until}:` : undefined; };
 export const notesMarks = (note: string, derivedFrom: string[]) => { const hash = noteHash(note); return marksIn(derivedFrom).filter((m) => m.hash === hash); };
@@ -142,7 +147,8 @@ export const liveNotes = (m: Pick<TopicFields, "text" | "derivedFrom">, now: num
  */
 export function settle<T extends TopicFields>(m: T, notes: string[], marks: string[]): T {
   const hashes = new Set(notes.map(noteHash));
-  const others = m.derivedFrom.filter((d) => !d.startsWith("note:"));
+  const chosen = [...new Set([...m.derivedFrom, ...marks])].filter((d) => { const hash = CHOSEN.exec(d)?.[1]; return !!hash && hashes.has(hash); });
+  const others = [...m.derivedFrom.filter((d) => !d.startsWith("note:") && !CHOSEN.test(d)), ...chosen];
   const held = [...new Set(marks)].filter((d) => { const mark = readMark(d); return !!mark && hashes.has(mark.hash); });
   const derivedFrom = [...others, ...held.slice(-Math.max(0, 50 - others.length))];
   const kept = notes.some((n) => !isLearned(n, derivedFrom));
@@ -172,6 +178,6 @@ export function mergeTopicEdits<T extends TopicFields>(base: T | undefined, newe
   if (!added.length) return undefined;
   const notes = [...ours, ...added];
   if (joinNotes(notes).length > RECORD_CHARS) return undefined;
-  const fromOlder = older.derivedFrom.filter((d) => { const mark = readMark(d); return !!mark && added.some((n) => noteHash(n) === mark.hash); });
+  const fromOlder = older.derivedFrom.filter((d) => { const hash = readMark(d)?.hash ?? CHOSEN.exec(d)?.[1]; return !!hash && added.some((n) => noteHash(n) === hash); });
   return settle(newer, notes, [...newer.derivedFrom.filter((d) => d.startsWith("note:")), ...fromOlder]);
 }

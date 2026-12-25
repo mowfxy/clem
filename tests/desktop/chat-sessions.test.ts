@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { ChatSessions, COMPACT_AT_TOKENS, RESUMABLE_KEEP_MS as KEEP_MS, MAX_KEPT, blockPrint, conversationPrint, instructionsPrint, sentAfter } from "../../desktop/chat-sessions.ts";
 import { runKinetraTurn, SessionLost, BATCH_NOTE, LONE_STEPS, batchParts } from "../../desktop/kinetra-turn.ts";
 import { StepCounter } from "../../desktop/tool-status.ts";
@@ -217,4 +220,30 @@ test("peek says whether the next message would continue the kept session, withou
   assert.deepEqual(ended, []);
   now -= KEEP_MS;
   assert.ok(store.take("u:c", want), "still there to take");
+});
+
+test("on a PC without pdftoppm Claude is pointed to a PDF's text and page pictures, not to opening its pages itself", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "clem-poppler-"));
+  try {
+    // The answer is kept for the run, so each PC gets its own copy of the module.
+    const on = async (pc: string, path: string) => ((await import(`../../desktop/claude.ts?pc=${pc}`)) as typeof import("../../desktop/claude.ts")).claudeOpensPdfPages(path);
+    const empty = join(dir, "empty"), poppler = join(dir, "poppler");
+    await mkdir(empty); await mkdir(poppler);
+    await writeFile(join(poppler, process.platform === "win32" ? "pdftoppm.exe" : "pdftoppm"), "");
+    const without = await on("without", ["", empty, join(dir, "missing")].join(delimiter)), withIt = await on("with", [empty, poppler].join(delimiter));
+    assert.deepEqual({ without, withIt }, { without: false, withIt: true });
+    // What each PC's folder and guide then say (desktop/main.ts passes the answer to both).
+    const state: any = { files: [{ id: "p", name: "Lab.pdf", size: 10, type: "application/pdf", created: 1, spaceId: null }], spaces: [], chats: [] };
+    const guide = (nativePdf: boolean) => {
+      const paths = mirrorFor({ state, scope: "workspace", lane: "l", blob: (id) => id, library: [{ name: "Lab.pdf", text: "[Lab.pdf, page 1]\ntext" }], pdfText: !nativePdf }).files.map((f) => f.path);
+      return { paths, note: workspaceNote("C:/w", paths, [], { nativePdf }) };
+    };
+    const plain = guide(without), native = guide(withIt);
+    assert.ok(plain.paths.includes("_text/Files/Lab.pdf.txt"));
+    assert.match(plain.note, /no PDF viewer of your own[^]*Kinetra's look/);
+    assert.match(plain.note, /_text\/: text Clem read[^]*PDFs/);
+    assert.doesNotMatch(plain.note, /PDFs and pictures open natively/);
+    assert.ok(!native.paths.includes("_text/Files/Lab.pdf.txt"));
+    assert.match(native.note, /PDFs and pictures open natively/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

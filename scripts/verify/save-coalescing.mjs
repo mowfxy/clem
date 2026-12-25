@@ -4,7 +4,8 @@ import { chromium } from "playwright";
 import { openFixture } from "./local-power-fixture.mjs";
 import { openMainThread } from "./fixture-chat.mjs";
 
-const reply = "Osmosis moves water across a membrane toward the side with more solute. ".repeat(80).trim();
+// Its end is said once, so waiting for it waits for the whole answer.
+const reply = "Osmosis moves water across a membrane toward the side with more solute. ".repeat(80) + "Here the explanation of osmosis reaches its last words.";
 const browser = await chromium.launch();
 const fixture = await openFixture(browser, { replies: [reply] });
 const { page, errors } = fixture;

@@ -45,7 +45,7 @@ export function importance(c: Change, mutes: Mute[] = []): Rated {
       // Mail for every student is not this student's news: it stays in the Mail tab, and the model never reads it.
       if (c.everyone) return { level: "silent", why: "Sent to everyone." };
       // Mail has its say in the subject line too ("MATH301 Extra Lecture").
-      const body = (c.kind === "new_mail" ? c.title.replace(/^Email from [^:]*:s*/, "") + " " : "") + c.detail.trim();
+      const body = (c.kind === "new_mail" ? c.title.replace(/^Email from [^:]*:/, "") + " " : "") + c.detail.trim();
       if (ACTION_WORDS.test(body)) return { level: URGENT_WORDS.test(body) && /\b(cancel|postpone|moved?|reschedul)/i.test(body) ? "urgent" : "notify", why: "It asks something of you." };
       if (!body) return { level: "silent", why: "Nothing to act on." };
       // A short or greeting-like post is probably nothing, but the organizer reads it before it is dropped.

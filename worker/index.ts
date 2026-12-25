@@ -9,7 +9,7 @@ import { openPgliteRepairing, openPostgres, type Backend } from "../desktop/engi
 import type { EngineHost } from "../desktop/engine/host.ts";
 import { Engine } from "../desktop/engine/index.ts";
 import { DeviceStore } from "../desktop/engine/storage.ts";
-import { apiComplete, cliComplete, guardedComplete, watchedComplete, type Complete, type ModelKey } from "../desktop/engine/vps/headless.ts";
+import { apiComplete, cliComplete, guardedComplete, sourceOf, watchedComplete, type Complete, type ModelKey } from "../desktop/engine/vps/headless.ts";
 import { UsageGuard } from "../core/usage-guard.ts";
 import { PENDING_SENDS, WorkerAgent, type PendingSend } from "../desktop/engine/vps/agent.ts";
 import { LocalLink } from "../desktop/engine/vps/local-link.ts";
@@ -26,7 +26,8 @@ import { callPath, serveWorker } from "../desktop/engine/vps/rpc.ts";
 import { FileSecrets } from "../desktop/engine/vps/secrets.ts";
 import { exportState, mergeState, type OrganizerState } from "../desktop/engine/organizer-sync.ts";
 import { serveHooks } from "../desktop/engine/hooks.ts";
-import { MAIN_MEMORY, WORKER_PROTOCOL } from "../core/vps/types.ts";
+import { WorkerMemory } from "../desktop/memory-tools.ts";
+import { MAIN_MEMORY, MEMORY_CHANGES, MEMORY_NOTES, WORKER_PROTOCOL } from "../core/vps/types.ts";
 import { StudyReminders } from "../desktop/study-reminders.ts";
 import { agyCommand } from "../desktop/engine/vps/antigravity.ts";
 import { runGucTool, type CmsPdf } from "../desktop/engine/ai-tools.ts";
@@ -70,9 +71,14 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
   // What waited for a PC that was off: everything from the last hour, and the latest few from before it, so opening the
   // laptop in the morning doesn't throw up dozens of toasts (all of it is in the main thread).
   const takeNotices = () => {
+    if (!notices.length) return [];
     const all = notices.splice(0), old = all.filter((n) => Date.now() - (n.at ?? 0) > 3600_000), drop = new Set(old.slice(0, -OLD_NOTICES));
+    keepNotices();
     return all.filter((n) => !drop.has(n)).map(({ at: _at, ...n }) => n);
   };
+  // Kept in the worker's state, one write after the other, so what waits for the PC survives a restart.
+  let state: WorkerState | undefined, noticesSaved: Promise<unknown> = Promise.resolve();
+  const keepNotices = () => { noticesSaved = noticesSaved.then(() => state?.set("notices", notices)).catch((e) => log("warn", "[worker] notices: " + (e as Error).message)); };
   const hookPort = Number(env.CLEM_HOOK_PORT || 7718);
   // Routines' webhooks reach this server from the internet only through HTTPS: CLEM_HOOK_URL names the https:// address
   // a TLS proxy (Caddy, nginx) serves and forwards to the hook port. Without one they answer on this machine only, so a
@@ -91,17 +97,18 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
   let engine: Engine | undefined, ws: WorkerWorkspace | undefined, agent: WorkerAgent | undefined;
   let draining = false, again = false, soonTimer: ReturnType<typeof setTimeout> | undefined;
   const soon = () => { if (soonTimer) return; soonTimer = setTimeout(() => { soonTimer = undefined; void work(); }, 2000); soonTimer.unref?.(); };
+  const memory = new WorkerMemory({ secrets, notes: MEMORY_NOTES, changes: MEMORY_CHANGES, text: MAIN_MEMORY, clock: o.clock });
   const host: EngineHost = {
     secrets: { get: (k) => secrets.get(k), set: (k, v) => secrets.set(k, v), delete: (k) => secrets.delete(k) },
     // No screen here: the desktop pulls these and shows them; Telegram gets its own pushes through the notifier.
-    notify: (n) => { notices.push({ ...n, at: Date.now() }); if (notices.length > 50) notices.shift(); },
+    notify: (n) => { notices.push({ ...n, at: Date.now() }); if (notices.length > 50) notices.shift(); keepNotices(); },
     paths: { data, migrations: o.migrations || join(here, "migrations"), files, temp: join(data, "tmp") },
     log,
     // Something changed (a sweep posted, an action waits): applied to the workspace copy here when this worker runs.
     changed: () => soon(),
     // The workspace copy (desktop/engine/vps/workspace.ts); before any desktop sent one, an older desktop's snapshot.
     workspace: async () => (await ws?.state()) ?? JSON.parse(await readFile(workspaceFile, "utf8").catch(() => "null")),
-    ...(complete ? { complete: ({ system, user, model: m, reasoning, source }) => complete({ system, user, model: m, reasoning, source }) } : {}),
+    ...(complete ? { complete: async ({ system, user, model: m, reasoning, source }) => complete({ system, user: (source ?? sourceOf(system)) === "sweep" ? user + await memory.sweep() : user, model: m, reasoning, source }) } : {}),
     account: async (path, init, signal, timeout = 30_000) => {
       const t = await secrets.get<string>("engine-token");
       if (!t) throw Error("No relay token yet.");
@@ -110,7 +117,10 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     // A Telegram message answered here by the Telegram main thread, as the window answers it (desktop/engine/vps/agent.ts).
     ...(complete ? { converse: (turn) => agent!.converse(turn) } : {}),
     // What Clem says by itself is written by the server's AI (the organizer's briefings), never a template.
-    ...(complete ? { speak: (own) => agent!.speak(own) } : {}),
+    ...(complete ? { speak: (own) => agent!.speak(own), spoken: (key) => agent!.spoken(key) } : {}),
+    // Off unless the server says so (docs/GUC-VPS-ENGINE.md): what isn't urgent and comes at night is written in the
+    // morning, from what is true then, instead of at night and sent in the morning.
+    switches: { morningNews: env.CLEM_MORNING_NEWS === "1", newsFacts: env.CLEM_NEWS_FACTS === "1" },
     fileStore: () => disk,
     fileStores: () => ({ vps: disk }),
     vps: () => ({ files: true }),
@@ -134,7 +144,9 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     return ssh;
   };
   const vpsTools = new VpsTools(selfLink, { words: true });
-  const state = new WorkerState(engine.db, config.owner);
+  state = new WorkerState(engine.db, config.owner);
+  notices.unshift(...((await state.get<typeof notices>("notices").catch(() => undefined)) || []));
+  if (notices.length) keepNotices();
   // Full: told once (desktop/engine/vps/full.ts), nothing asked; checked whenever something is left off and on each beat.
   const full = new FullNotice({ state, waiting, ws, clock: o.clock, log: (m) => log("warn", m),
     full: () => { const d = limit.last; return !!d && roomOn({ total: d.total, free: d.free }) <= 0; },
@@ -169,7 +181,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     vps: (tool) => vpsTools.run(config.owner, tool),
     vpsPerform: (ask) => vpsTools.perform(config.owner, ask),
     state, waiting: () => waiting.items(),
-    learned: () => secrets.get<string>(MAIN_MEMORY),
+    learned: (text, workspace) => memory.learned(text, workspace), memory,
     cleanup: async (c) => clearedNote(await cleanup(c)),
   });
   // The flashcards-due reminder (desktop/study-reminders.ts), as the laptop sends it, while this worker runs Clem's jobs:
@@ -198,16 +210,24 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
     await t.query("insert into engine_lease (owner_id, lease) values ($1, $2) on conflict (owner_id) do update set lease = excluded.lease", [config.owner, next.lease]);
     return next;
   });
+  // One beat at a time: a slow one is not overtaken by the next (it would take the lease back and forth, or tidy twice),
+  // unless it hangs for five. Its long work (a routine's answer) is outside: the lease goes on being renewed meanwhile.
+  let beating = 0, tidying = false;
   const beat = async () => {
+    if (beating && Date.now() - beating < 5 * (o.beat || BEAT_MS)) return;
+    const mine = (beating = Date.now());
+    let run = false;
     try {
       copiesOn = (await secrets.get<boolean>("copies").catch(() => undefined)) !== false;
-      const { run } = await lease("worker");
+      ({ run } = await lease("worker"));
       await engine!.runner(run);
-      if (run) await work();
       // Without a model, Telegram messages stay with the desktop's window (it answers as before).
       if (run && !complete) await engine!.telegram.stop();
-      await tidy().catch((e) => log("warn", "[worker] cleanup: " + (e as Error).message));
-    } catch (e) { log("warn", "[worker] heartbeat: " + (e as Error).message); }
+    } catch (e) { log("warn", "[worker] heartbeat: " + (e as Error).message); run = false; } finally { if (beating === mine) beating = 0; }
+    if (run) await work();
+    if (tidying) return;
+    tidying = true;
+    await tidy().catch((e) => log("warn", "[worker] cleanup: " + (e as Error).message)).finally(() => { tidying = false; });
   };
   await beat();
   const timer = setInterval(beat, o.beat || BEAT_MS);
@@ -237,6 +257,9 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
           return { ok: true };
         }
         // The content this worker's copy still uses, so a delete the PC made offline never removes bytes re-added since.
+        // What the person asked on Telegram to remember or forget (desktop/memory-tools.ts): the PC owns memory and takes it.
+        if (path === "worker.memoryChanges") return memory.changes();
+        if (path === "worker.memoryChangesDone") { await memory.done((Array.isArray(args[0]) ? args[0] : []).map(String)); return { ok: true }; }
         // Files asked for on Telegram while only on the PC: the PC sends them when it is online, then says so here.
         if (path === "worker.pendingSends") return (await state.get<PendingSend[]>(PENDING_SENDS)) || [];
         if (path === "worker.sendsDone") { const done = new Set((Array.isArray(args[0]) ? args[0] : []).map(String)); await state.set(PENDING_SENDS, ((await state.get<PendingSend[]>(PENDING_SENDS)) || []).filter((x) => !done.has(x.id))); return { ok: true }; }
@@ -285,7 +308,7 @@ export async function startWorker(o: { config?: Config; key?: Uint8Array; env?: 
   // with an HTTPS address in front, and then only calls that proxy marks as HTTPS.
   const hooks = hookPort ? await serveHooks({ port: hookPort, host: env.CLEM_HOOK_BIND || (hookUrl ? "0.0.0.0" : "127.0.0.1"), requireHttps: true, log: (m) => log("warn", m),
     target: async () => (engine!.isRunner ? (id, key, payload) => engine!.organizer.hook(id, key, payload) : undefined) }).catch((e) => { log("warn", "[worker] webhooks off: " + (e as Error).message); return undefined; }) : undefined;
-  const stop = async () => { await ssh?.close().catch(() => {}); clearInterval(timer); if (soonTimer) clearTimeout(soonTimer); server.close(); hooks?.close(); await agent?.idle(); await engine!.close(); };
+  const stop = async () => { await ssh?.close().catch(() => {}); clearInterval(timer); if (soonTimer) clearTimeout(soonTimer); server.close(); hooks?.close(); await agent?.idle(); await noticesSaved; await engine!.close(); };
   return { engine, host, server, stop, model, ws, agent, port: (server.address() as { port: number }).port, work, full, waiting, limit, state, studyReminders, notices };
 }
 

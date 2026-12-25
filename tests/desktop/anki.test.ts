@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { strToU8, zipSync } from "fflate";
 import { readApkg } from "../../desktop/anki.ts";
 
 // Fixtures come from scripts/fixtures/anki-fixtures.mjs, in Anki's own table layouts.
@@ -35,4 +39,32 @@ test("bad, newer-only and huge decks say what is wrong", () => {
   assert.throws(() => readApkg(new Uint8Array(250_000_001)), /over 250 MB/);
   const broken = fixture("anki-legacy.apkg").slice(0, 900);
   assert.throws(() => readApkg(broken), /isn't an Anki deck|damaged/);
+});
+
+/** An export in Anki's older layout with one basic card per deck path. */
+function decksOf(paths: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "anki-decks-")), db = new DatabaseSync(join(dir, "c.db"));
+  try {
+    db.exec(`create table col (id integer primary key, crt integer, models text, decks text);
+      create table notes (id integer primary key, mid integer, tags text, flds text);
+      create table cards (id integer primary key, nid integer, did integer, ord integer, type integer, queue integer, due integer, ivl integer, reps integer, lapses integer, odue integer, odid integer, data text);
+      create table revlog (id integer primary key, cid integer);`);
+    const basic = { id: "1001", name: "Basic", type: 0, flds: [{ name: "Front", ord: 0 }, { name: "Back", ord: 1 }], tmpls: [{ name: "Card 1", ord: 0, qfmt: "{{Front}}", afmt: "{{FrontSide}}<hr id=answer>{{Back}}" }] };
+    db.prepare("insert into col values (1, ?, ?, ?)").run(crt, JSON.stringify({ 1001: basic }), JSON.stringify(Object.fromEntries(paths.map((name, i) => [i + 1, { name }]))));
+    paths.forEach((name, i) => {
+      db.prepare("insert into notes values (?, 1001, '', ?)").run(i + 1, `Question of ${name}\x1fAnswer`);
+      db.prepare("insert into cards values (?, ?, ?, 0, 0, 0, 1, 0, 0, 0, 0, 0, '')").run(i + 1, i + 1, i + 1);
+    });
+  } finally { db.close(); }
+  const bytes = zipSync({ "collection.anki2": new Uint8Array(readFileSync(join(dir, "c.db"))), media: strToU8("{}") });
+  rmSync(dir, { recursive: true, force: true });
+  return bytes;
+}
+
+test("BUG-312: two sub-decks with the same last name stay two sets, each named by its whole path", () => {
+  const named = (paths: string[]) => { const deck = readApkg(decksOf(paths), "Term.apkg"); return { decks: deck.decks, cards: deck.cards.map((c) => [c.question, c.deck]) }; };
+  assert.deepEqual(named(["Bio::Week 1", "Chem::Week 1", "Chem::Week 2"]), { decks: 3, cards: [
+    ["Question of Bio::Week 1", "Bio / Week 1"], ["Question of Chem::Week 1", "Chem / Week 1"], ["Question of Chem::Week 2", "Week 2"],
+  ] });
+  assert.deepEqual(named(["Bio::Week 1", "Chem::week 1"]).decks, 2, "however they are capitalised");
 });

@@ -64,3 +64,35 @@ test("a request's own walk keeps a quiet folder settled, and a failed first read
   assert.deepEqual(emitted[0].changed, ["a.md"]);
   watcher.stop();
 });
+
+test("stopping while the first read is still running leaves nothing watched, read again or reported", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const emitted: FolderEvent[] = [], open = new Set<object>();
+  let finish: (files: IndexedFile[]) => void = () => {}, reads = 0, touched: (event: string, name: string | null) => void = () => {};
+  const watcher = new FolderWatcher(
+    () => { reads++; return new Promise((resolve) => { finish = resolve; }); },
+    (e) => emitted.push(e),
+    (_p, listener) => { const one = Object.assign(new EventEmitter(), { close() { open.delete(one); } }); open.add(one); touched = listener; return one as never; },
+  );
+  const folder = { id: "f", scope: "subject:bio", path: "C:/Bio" };
+  const later = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+  watcher.sync([folder]);
+  touched("change", "a.md"); // a change waits to be read as well
+  watcher.stop(); // sign-out
+  finish([file("a.md", "1")]);
+  await later();
+  t.mock.timers.tick(60_000);
+  await later();
+  assert.equal(open.size, 0, "a file watcher is still open");
+  assert.equal(reads, 1, "the folder is read again after sign-out");
+  // A late event from the closed watcher, or a read asked for just before, starts nothing either.
+  touched("change", "a.md"); watcher.absorb("f"); await watcher.check("f");
+  t.mock.timers.tick(60_000);
+  await later();
+  assert.deepEqual([reads, emitted.length, watcher.watching().length], [1, 0, 0]);
+  // Signing in again watches it afresh.
+  watcher.sync([folder]);
+  assert.deepEqual([open.size, reads], [1, 2]);
+  watcher.stop();
+  assert.equal(open.size, 0);
+});

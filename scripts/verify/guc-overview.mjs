@@ -137,7 +137,19 @@ try {
     await box.fill("Sync from my grade planner"); await box.press("Enter"); await page.locator(".gt-total.is-if").waitFor();
     check(await page.locator(".gt-sem td.is-if").count() === 3 && await page.locator(".gt-total:not(.is-if) strong").innerText() === real, `${n}: synced subjects show their if, the real GPA stays`); await page.waitForTimeout(400); await shot("gpa-synced");
     check(/highest possible/.test(await page.evaluate(() => JSON.stringify(window.chats.at(-1).messages))) && !/```/.test(await page.locator(".gs").innerText()), `${n}: Clem gets the planner's numbers, and its block isn't shown`);
-    await box.fill("I'll get an A- in " + term[3].code); await box.press("Enter"); await page.locator(".gs-note").waitFor(); await page.waitForTimeout(300); await shot("gpa-changed");
+    await box.fill("I'll get an A- in " + term[3].code);
+    // BUG-343: with words in the box the send arrow stands out from its button, on the pixels drawn.
+    const shotOf = (await page.locator(".gp-ask-send").screenshot()).toString("base64"), arrow = await page.evaluate(async (png) => {
+      const image = new Image(); image.src = "data:image/png;base64," + png; await image.decode();
+      const c = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }), g = c.getContext("2d"); g.drawImage(image, 0, 0);
+      // The middle of the button: its fill and the arrow on it, without the rounded corners.
+      const m = 6, d = g.getImageData(m, m, c.width - 2 * m, c.height - 2 * m).data, lum = [];
+      for (let i = 0; i < d.length; i += 4) { const [r, gr, b] = [d[i], d[i + 1], d[i + 2]].map((v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); lum.push(0.2126 * r + 0.7152 * gr + 0.0722 * b); }
+      const fill = [...lum].sort((a, b) => a - b)[lum.length >> 1]; // most of it is fill
+      return Math.max(...lum.map((l) => (Math.max(l, fill) + 0.05) / (Math.min(l, fill) + 0.05)));
+    }, shotOf);
+    check(arrow >= 3, `${n}: the send arrow can be seen while typing (contrast ${arrow.toFixed(1)})`);
+    await box.press("Enter"); await page.locator(".gs-note").waitFor(); await page.waitForTimeout(300); await shot("gpa-changed");
     check(await page.locator(".gt-sem td.is-if").count() === 4 && !(await overflow(page)), `${n}: any subject can be given any grade; one without hours is named, not counted`);
     await go(page, "/app/guc/schedule"); await go(page, "/app/guc/transcript");
     check(await page.locator(".gt-sem td.is-if").count() === 4, `${n}: the grades are kept`);
@@ -146,8 +158,8 @@ try {
     // The side stays exactly where it is while the page scrolls.
     await go(page, "/app/guc/announcements"); await page.setViewportSize({ width: 1440, height: 480 }); await page.waitForTimeout(400);
     const place = () => page.locator(".gh-side").evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, inside: r.bottom <= innerHeight }; }), at0 = await place();
-    const tops = await page.evaluate(async () => { let e = document.querySelector(".gh"); while (e && !(/(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 100)) e = e.parentElement; const out = []; for (const y of [5, 15, 30, 60, 100]) { e.scrollTop = y; await new Promise(requestAnimationFrame); out.push([e.scrollTop, document.querySelector(".gh-side").getBoundingClientRect().top]); } return out; });
-    check(tops.at(-1)[0] === 100 && tops.every(([, y]) => Math.abs(y - at0.top) < 0.6) && at0.inside, `${n}: the side doesn't move when the page scrolls, and fits a short window ${JSON.stringify(tops)}`); await shot("side-scrolled");
+    const tops = await page.evaluate(async () => { let e = document.querySelector(".gh"); while (e && !(/(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 100)) e = e.parentElement; const out = []; for (const y of [5, 15, 30, 60, 100, 420, 1e6]) { e.scrollTop = y; await new Promise(requestAnimationFrame); out.push([e.scrollTop, document.querySelector(".gh-side").getBoundingClientRect().top]); } return out; });
+    check(tops.at(-2)[0] === 420 && tops.at(-1)[0] > 420 && tops.every(([, y]) => Math.abs(y - at0.top) < 0.6) && at0.inside, `${n}: the side doesn't move when the page scrolls, and fits a short window ${JSON.stringify(tops)}`); await shot("side-scrolled");
     await page.setViewportSize({ width: 1440, height: 900 }); await go(page, "/app/guc/transcript");
     // Find
     await page.getByRole("combobox", { name: "Find in GUC" }).fill("trans"); await page.waitForTimeout(600); await shot("find");

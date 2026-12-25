@@ -1,5 +1,5 @@
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
-import {mkdir,readdir,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdir,readdir,readFile,rm,stat,writeFile} from 'node:fs/promises';
 import {delimiter,join} from 'node:path';
 import {existsSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
@@ -81,11 +81,15 @@ export const STEADY_PROMPT='--exclude-dynamic-system-prompt-sections';
  * chat whose process has gone resumes its session as before.
  */
 export const HELD_MAX=4,HELD_IDLE=15*60_000;
+/** How long a process started ahead for a new chat's first message waits for it: it is started while the person types. */
+export const SPARE_IDLE=3*60_000;
 /** Without any output for this long a step is taken as stuck (Hermes's stale-stream limit); a tool call keeps it alive. */
 export const CLAUDE_IDLE_LIMIT=3*60_000;
 /** A chat's open Claude Code: what it was started with, and the tool endpoint each answer on it takes over. */
-type HeldClaude={child:ChildProcessWithoutNullStreams;signature:string;route:ClaudeRoute;busy:boolean;idle?:ReturnType<typeof setTimeout>;close:()=>Promise<void>};
+type HeldClaude={child:ChildProcessWithoutNullStreams;signature:string;route:ClaudeRoute;busy:boolean;idle?:ReturnType<typeof setTimeout>;close:()=>Promise<void>;clean:()=>Promise<void>};
 type ClaudeRoute={native?:NativeCall;alive:()=>void};
+/** What a process is started with, the session aside. `tool`: Kinetra is offered as a native tool. */
+type ClaudeSpec={model:string;effort?:string;system?:string;workspace?:ClaudeWorkspace;tool:boolean;bare?:boolean};
 /** A path as Claude Code's permission rules name it: "//c/Users/…" for C:\Users\… (an absolute path from the root). */
 export const rulePath=(path:string)=>'//'+path.replace(/\\/g,'/').replace(/^([A-Za-z]):/,(_,d:string)=>d.toLowerCase()).replace(/^\/+/,'').replace(/\/+$/,'');
 /** The settings for one answer: the linked folders it may read but never change itself (edits to them are proposed). */
@@ -148,21 +152,6 @@ export function parseRateLimit(event:any):ClaudeLimit|null{
   const resets=Number(info?.resetsAt??info?.resets_at);
   return {type,status:typeof info?.status==='string'?info.status:undefined,utilization,resetsAt:Number.isFinite(resets)&&resets>0?(resets>1e12?Math.round(resets/1000):resets):undefined};
 }
-/**
- * The plan windows from Claude's own usage endpoint (what Claude Code's /usage shows): `five_hour` and `seven_day`,
- * each with `utilization` in percent and `resets_at` as an ISO time. Kept as fractions, like Claude Code's events.
- */
-export function parsePlanUsage(body:any):ClaudeLimit[]{
-  const out:ClaudeLimit[]=[];
-  for(const type of ['five_hour','seven_day']){
-    const window=body?.[type];
-    const percent=Number(window?.utilization);
-    if(!window||!Number.isFinite(percent))continue;
-    const resets=Date.parse(String(window.resets_at||''));
-    out.push({type,status:percent>=100?'rejected':'allowed',utilization:Math.max(0,Math.min(100,percent))/100,resetsAt:Number.isFinite(resets)?Math.round(resets/1000):undefined});
-  }
-  return out;
-}
 /** Claude's plan windows in the same shape as ChatGPT's, so both show and switch the same way. Utilization is a
  *  fraction (0–1) when Claude Code reports it; a window it refused is shown as used up until it resets. */
 export function claudeUsage(limits:ClaudeLimit[],now=Date.now()/1000):UsageSnapshot|undefined{
@@ -170,7 +159,7 @@ export function claudeUsage(limits:ClaudeLimit[],now=Date.now()/1000):UsageSnaps
   const window=(limit:ClaudeLimit|undefined,minutes:number):UsageWindow|null=>{
     if(!limit)return null;
     const expired=!!limit.resetsAt&&limit.resetsAt<=now;
-    // Utilization is a fraction (Claude Code's events and parsePlanUsage both give one), so 1 is a full window, not 1%.
+    // Utilization is a fraction (as Claude Code's events give it), so 1 is a full window, not 1%.
     // A window that refused a request is used up, whatever share was last reported for it.
     const used=expired?0:limit.status==='rejected'?100:typeof limit.utilization==='number'?Math.max(0,Math.min(100,limit.utilization*100)):null;
     return {usedPercent:used,windowDurationMins:minutes,resetsAt:expired?null:limit.resetsAt??null};
@@ -302,7 +291,109 @@ export class ClaudeProvider {
    * check is renewed while the person types. Otherwise the message is being sent now, and only an account with no usable
    * check is checked, so the answer can share that check instead of starting its own.
    */
-  prepare(ahead=false){if(ahead?!this.recentStatus():!this.knownStatus())void this.status().catch(()=>{});}
+  prepare(ahead=false,typing=false){
+    if(ahead?!this.recentStatus():!this.knownStatus())void this.status().catch(()=>{});
+    if(typing)void this.fillSpare().catch(()=>{});
+  }
+  /** What the last new chat's process was started with: the next one's is started the same way. */
+  private lastSpec?:ClaudeSpec;
+  /** One process started ahead, with the arguments and files a new chat's first message starts its own with: the message
+   *  then goes straight in. `day`: Claude Code tells the model the date it started on, so one from yesterday is not used. */
+  private spare:{key:string;day:string;session:string;held:Promise<HeldClaude>;open?:HeldClaude}|null=null;
+  private sparing=false;
+  private specKey(spec:ClaudeSpec){return JSON.stringify([this.signature(spec),!!this.noSteadyPrompt,!!this.noAgents,!!this.noSystemFile]);}
+  private signature({model,effort,system,workspace}:ClaudeSpec){return JSON.stringify([model,effort,system,workspace?.root,workspace?.readOnly,workspace?.protect,workspace?.writer]);}
+  private async fillSpare(){
+    const spec=this.lastSpec;
+    if(!spec||!this.holding||this.noSessions||this.sparing)return;
+    const key=this.specKey(spec),day=new Date().toDateString();
+    if(this.spare?.key===key&&this.spare.day===day){void this.restSpare();return;}
+    this.sparing=true;
+    try{
+      await this.dropSpare();
+      if(!this.knownStatus()?.connected)return;
+      const session=randomUUID();
+      const held=this.launch({id:session,resume:false},spec);
+      const spare:NonNullable<typeof this.spare>=this.spare={key,day,session,held};
+      const open=await held.catch(()=>undefined);
+      if(!open){if(this.spare===spare)this.spare=null;return;}
+      spare.open=open;
+      open.child.once('close',()=>{if(this.spare===spare)this.spare=null;});
+      open.child.on('error',()=>{});open.child.stdin.on('error',()=>{});
+      if(this.spare===spare)await this.restSpare();
+    }finally{this.sparing=false;}
+  }
+  /** The spare closes when no message takes it in time. */
+  private async restSpare(){
+    const spare=this.spare,held=await spare?.held.catch(()=>undefined);
+    if(!held||this.spare!==spare)return;
+    clearTimeout(held.idle);
+    held.idle=setTimeout(()=>{if(this.spare===spare)void this.dropSpare();},SPARE_IDLE);
+    held.idle.unref?.();
+  }
+  private async dropSpare(){
+    const spare=this.spare;this.spare=null;
+    // At once when it already runs: Clem may be quitting.
+    spare?.open?.child.kill();
+    const held=await spare?.held.catch(()=>undefined);
+    if(held){clearTimeout(held.idle);held.child.kill();await held.close();}
+  }
+  /** The spare, when it was started exactly as this message's process would be. */
+  private async takeSpare(spec:ClaudeSpec){
+    const spare=this.spare;
+    if(!spare||spare.key!==this.specKey(spec)||spare.day!==new Date().toDateString())return undefined;
+    this.spare=null;
+    const held=await spare.held.catch(()=>undefined);
+    if(!held)return undefined;
+    clearTimeout(held.idle);
+    if(typeof held.child.exitCode==='number'||held.child.killed){await held.close();return undefined;}
+    return {session:spare.session,held};
+  }
+  private swept?:Promise<void>;
+  /** Files of processes an earlier run of Clem left behind when it crashed or was ended. Only one Clem runs at a time, so
+   *  whatever is older than this one belongs to nobody. */
+  private sweep(folder:string){
+    return this.swept??=(async()=>{
+      const began=Date.now()-process.uptime()*1000;
+      for(const name of await readdir(folder).catch(()=>[] as string[])){
+        if(!/^\.(system|mcp|settings|agents)-[0-9a-f-]{36}\./.test(name))continue;
+        const file=join(folder,name),made=await stat(file).catch(()=>undefined);
+        if(made&&made.mtimeMs<began)await rm(file,{force:true}).catch(()=>{});
+      }
+    })();
+  }
+  /** Starts a process with its files and its tool endpoint, which last as long as it does. */
+  private async launch(session:{id:string;resume:boolean}|undefined,spec:ClaudeSpec):Promise<HeldClaude>{
+    const {model,effort,system,workspace,tool,bare}=spec,folder=join(this.root,'workspace');
+    const route:ClaudeRoute={alive:()=>{}};
+    const named=(kind:string,ending:string)=>join(folder,'.'+kind+'-'+randomUUID()+ending);
+    const files:{settings?:string;agents?:string;system?:string;mcp?:string}={};
+    const removeFiles=async()=>{for(const file of Object.values(files))await rm(file,{force:true}).catch(()=>{});};
+    let endpoint:Awaited<ReturnType<typeof kinetraMcp.open>>|undefined;
+    try{
+      await mkdir(folder,{recursive:true});
+      void this.sweep(folder);
+      // In a working folder Claude Code keeps its own prompt and Clem's rules follow it; the linked folders it may only read go in its settings.
+      if(workspace?.readOnly?.length||workspace?.protect?.length){files.settings=named('settings','.json');await writeFile(files.settings,claudeCliSettings([...(workspace.readOnly||[]),...(workspace.protect||[])]));}
+      // Writers need Kinetra, so they come only with the native tool; a Claude Code too old for --agents runs without them.
+      if(this.hasWriters(spec)){files.agents=named('agents','.json');await writeFile(files.agents,claudeWriters(system+(workspace!.writer?'\n\n'+workspace!.writer:'')));}
+      // Clem's own rules go in a file: they are far past Windows' command-line limit. Outside a working folder they replace
+      // Claude Code's coding-agent prompt. A resumed session reuses the ones it recorded; they are passed again for a
+      // Claude Code that does not record them.
+      if(system){files.system=named('system','.txt');await writeFile(files.system,system);}
+      if(tool)endpoint=await kinetraMcp.open(request=>keepingAlive(()=>route.native?route.native(request):Promise.reject(Error('No answer is running in this conversation.')),()=>route.alive()));
+      // The endpoint's token goes in a file in this account's own folder (owner-only), never on the command line, which
+      // other programs and process listings can read.
+      if(endpoint){files.mcp=named('mcp','.json');await writeFile(files.mcp,claudeMcpConfig(endpoint),{mode:0o600});}
+      const child=workspace
+        ?await this.start([...claudeCliArgs(model.slice(7),effort,session,{mcpConfig:files.mcp,addDirs:workspace.readOnly||[],settingsFile:files.settings,agentsFile:files.agents,steady:!this.noSteadyPrompt}),...(files.system?['--append-system-prompt-file',files.system]:[])],workspace.root)
+        :await this.start([...claudeArgs(model.slice(7),effort,session,files.mcp,bare),...(files.system?['--system-prompt-file',files.system]:[])]);
+      const clean=()=>{endpoint?.close();return removeFiles();};
+      const gone=new Promise<void>(done=>child.once('close',()=>void clean().finally(done)));
+      return {child,signature:this.signature(spec),route,busy:true,clean,close:()=>Promise.race([gone,new Promise<void>(done=>{const wait=setTimeout(done,3000);wait.unref?.();})])};
+    }catch(error){endpoint?.close();await removeFiles();throw error;}
+  }
+  private hasWriters({system,workspace,tool}:ClaudeSpec){return tool&&!!system&&workspace?.writer!==undefined&&!this.noAgents;}
   private held=new Map<string,HeldClaude>();
   /** Test seam: off, each answer runs its own process, as every side job does. */
   holding=true;
@@ -328,7 +419,7 @@ export class ClaudeProvider {
   private limits=new Map<string,ClaudeLimit>();
   private limitsAt=0;
   usage(){const usage=claudeUsage([...this.limits.values()]);return usage?{usage,checkedAt:this.limitsAt}:{};}
-  /** Claude Code's events usually leave out how much is used (they carry it only near a limit): a window's last known
+  /** Claude Code's events may leave out how much is used (they carry it mostly near a limit): a window's last known
    *  share is kept while the window is the same, so an event without it does not blank the meter. */
   private noteLimit(limit:ClaudeLimit){
     const before=this.limits.get(limit.type);
@@ -336,31 +427,29 @@ export class ClaudeProvider {
     this.limits.set(limit.type,limit.utilization===undefined&&same&&before.utilization!==undefined?{...limit,utilization:before.utilization,resetsAt:limit.resetsAt??before.resetsAt}:limit);
     this.limitsAt=Date.now();
   }
-  private planRead:Promise<void>|null=null;
-  private planAt=0;
-  /**
-   * Reads how much of the plan's session and weekly windows is used from Claude's usage endpoint, with this account's
-   * own sign-in (the one Claude Code keeps in its folder), at most once a minute unless `force`. An expired sign-in is
-   * left for Claude Code to renew; the windows Claude Code reported with its answers are shown meanwhile.
-   */
-  async readUsage(force=false){
-    if(!force&&Date.now()-this.planAt<60_000)return this.usage();
-    this.planRead??=(async()=>{
-      try{
-        const saved=JSON.parse(await readFile(join(this.root,'.credentials.json'),'utf8'))?.claudeAiOauth;
-        const token=typeof saved?.accessToken==='string'?saved.accessToken:'';
-        if(!token||Number(saved.expiresAt)&&Number(saved.expiresAt)<Date.now()+30_000)return;
-        const response=await fetch('https://api.anthropic.com/api/oauth/usage',{headers:{Authorization:'Bearer '+token,'anthropic-beta':'oauth-2025-04-20','Content-Type':'application/json'},signal:AbortSignal.timeout(10_000)});
-        if(!response.ok)return;
-        const windows=parsePlanUsage(await response.json());
-        if(!windows.length)return;
-        for(const limit of windows)this.limits.set(limit.type,limit);
-        this.limitsAt=Date.now();this.planAt=Date.now();
-      }catch{}
-    })().finally(()=>{this.planRead=null;});
-    await this.planRead;
-    return this.usage();
+  /** Where the last reported windows are kept between runs of Clem, beside the other files Clem keeps for this account. */
+  private get limitsFile(){return join(this.root,'workspace','.plan-limits.json');}
+  private limitsLoaded:Promise<void>|null=null;
+  private limitsSaving:Promise<void>=Promise.resolve();
+  /** The windows an earlier run of Clem was told, unless this one has been told something newer already. */
+  private loadLimits(){
+    return this.limitsLoaded??=readFile(this.limitsFile,'utf8').then(text=>{
+      const saved=JSON.parse(text);
+      if(this.limitsAt||typeof saved?.at!=='number'||!Array.isArray(saved.limits))return;
+      for(const l of saved.limits)if(l&&typeof l.type==='string')this.limits.set(l.type,{type:l.type,status:typeof l.status==='string'?l.status:undefined,utilization:typeof l.utilization==='number'?l.utilization:undefined,resetsAt:typeof l.resetsAt==='number'?l.resetsAt:undefined});
+      if(this.limits.size)this.limitsAt=saved.at;
+    }).catch(()=>{});
   }
+  private saveLimits(){
+    const text=JSON.stringify({at:this.limitsAt,limits:[...this.limits.values()]});
+    this.limitsSaving=this.limitsSaving.then(async()=>{await mkdir(join(this.root,'workspace'),{recursive:true});await writeFile(this.limitsFile,text);}).catch(()=>{});
+  }
+  /**
+   * How much of the plan's session and weekly windows is used, as Claude Code itself last reported it with an answer
+   * (its `rate_limit_event`), kept across restarts. Clem never reads Claude Code's sign-in and never asks Anthropic
+   * itself, so between answers this stays as it was last reported; a window whose reset has passed shows as unused.
+   */
+  async readUsage(){await this.loadLimits();return this.usage();}
   /** Whether a request is running on this account (an account is never switched or removed mid-answer). */
   get busy(){return this.active.size>0;}
   private configured:string;
@@ -450,6 +539,8 @@ export class ClaudeProvider {
   /** `page`: opens Claude's sign-in page in a Clem window (see signInWindow); without it the default browser is used. */
   async login(page?:(url:string)=>()=>void){
     await mkdir(this.root,{recursive:true});
+    // One started ahead belongs to the sign-in before this one.
+    await this.dropSpare();
     this.statusCache=null;
     return signInWindow({title:'Sign in to Claude · Clem',message:page?'Sign in with your Claude account in the Clem window that opens.':'Sign in with your Claude account in the browser that opens.',env:this.env(),
       ...(page?{page:{hosts:/^(?:[a-z0-9-]+\.)*(?:claude\.ai|claude\.com|anthropic\.com)$/,open:page}}:{}),
@@ -476,6 +567,8 @@ export class ClaudeProvider {
     if(system&&this.noSystemFile){prompt=system+'\n\n'+prompt;system=undefined;}
     if(!model.startsWith('claude:')||!MODEL_NAME.test(model.slice(7)))throw Error('Choose a supported Claude model.');
     // Checked against the account's own list when Clem has it; otherwise Claude Code itself refuses an unknown model.
+    // The windows an earlier run was told come first, so an event without a share of use keeps the one last reported.
+    await this.loadLimits();
     const listed=this.listed;
     const selected=listed.find(item=>item.id===model);
     if(!selected&&this.catalog)throw Error('That Claude model is no longer available on your plan. Pick another one.');
@@ -486,48 +579,31 @@ export class ClaudeProvider {
     if(native&&!session?.resume)prompt=NATIVE_NOTE+prompt;
     // A chat's answer stays on an open process (HELD_MAX). One started differently (another model, thinking level or
     // folder list) closes, and the session resumes on a new one.
-    const holds=!!(session&&workspace&&native&&this.holding);
-    const signature=holds?JSON.stringify([model,effort,system,workspace!.root,workspace!.readOnly,workspace!.protect,workspace!.writer]):'';
+    const spec:ClaudeSpec={model,effort,system,workspace,tool:!!native,bare},holds=!!(session&&workspace&&native&&this.holding);
     let open=holds?this.held.get(session!.id):undefined;
-    if(open&&(open.signature!==signature||typeof open.child.exitCode==='number')){await this.release(session!.id);open=undefined;}
-    if(open){clearTimeout(open.idle);open.busy=true;}
+    if(open&&(open.signature!==this.signature(spec)||typeof open.child.exitCode==='number')){await this.release(session!.id);open=undefined;}
+    // What came with a process started now: what a refused flag means for the next try (settle, below).
+    const withSystemFile=!open&&!!system,withWriters=!open&&this.hasWriters(spec);
+    if(withWriters&&!session?.resume)prompt=WRITERS_NOTE+'\n\n'+prompt;
+    let running=open;
+    if(running){clearTimeout(running.idle);running.busy=true;emit({id,type:'stage',stage:'session',spare:true});}
+    else{
+      if(holds)this.lastSpec=spec;
+      const ready=holds&&!session!.resume?await this.takeSpare(spec):undefined;
+      // The chat's session is the one the process was started with.
+      if(ready){session={id:ready.session,resume:false};emit({id,type:'session',session:ready.session});}
+      emit({id,type:'stage',stage:'session',spare:!!ready});
+      const started=running=ready?.held??await this.launch(session,spec);
+      if(holds){
+        const own=session!.id;
+        open=started;
+        this.held.set(own,started);
+        started.child.once('close',()=>{if(this.held.get(own)?.child===started.child){clearTimeout(started.idle);this.held.delete(own);}});
+      }
+    }
+    const {child,route}=running;
     // While a native Kinetra call runs Claude Code prints nothing, so the inactivity limit below is kept from firing.
-    const route:ClaudeRoute=open?.route||{native,alive:()=>{}};
     route.native=native;
-    // Clem's own system prompt replaces Claude Code's coding-agent one (a file: it is far past Windows' command-line limit).
-    // A resumed session reuses the one it recorded; it is passed again for a Claude Code that does not record it.
-    const systemFile=system&&!open?join(this.root,'workspace','.system-'+randomUUID()+'.txt'):undefined;
-    // In a working folder Claude Code keeps its own prompt and Clem's rules follow it; the linked folders it may only read go in its settings.
-    const settingsFile=!open&&(workspace?.readOnly?.length||workspace?.protect?.length)?join(this.root,'workspace','.settings-'+randomUUID()+'.json'):undefined;
-    if(settingsFile){await mkdir(join(this.root,'workspace'),{recursive:true});await writeFile(settingsFile,claudeCliSettings([...(workspace!.readOnly||[]),...(workspace!.protect||[])]));}
-    // Writers need Kinetra, so they come only with the native tool; a Claude Code too old for --agents runs without them.
-    const agentsFile=!open&&workspace&&native&&system&&workspace.writer!==undefined&&!this.noAgents?join(this.root,'workspace','.agents-'+randomUUID()+'.json'):undefined;
-    if(agentsFile){await mkdir(join(this.root,'workspace'),{recursive:true});await writeFile(agentsFile,claudeWriters(system+(workspace!.writer?'\n\n'+workspace!.writer:'')));}
-    if(agentsFile&&!session?.resume)prompt=WRITERS_NOTE+'\n\n'+prompt;
-    emit({id,type:'stage',stage:'session',spare:!!open});
-    if(systemFile){await mkdir(join(this.root,'workspace'),{recursive:true});await writeFile(systemFile,system!);}
-    const endpoint=native&&!open?await kinetraMcp.open(request=>keepingAlive(()=>route.native?route.native(request):Promise.reject(Error('No answer is running in this conversation.')),()=>route.alive())):undefined;
-    // The endpoint's token goes in a file in this account's own folder (owner-only), never on the command line, which
-    // other programs and process listings can read.
-    const mcpFile=endpoint?join(this.root,'workspace','.mcp-'+randomUUID()+'.json'):undefined;
-    const removeFiles=async()=>{for(const file of [systemFile,mcpFile,settingsFile,agentsFile])if(file)await rm(file,{force:true}).catch(()=>{});};
-    let child:ChildProcessWithoutNullStreams;
-    if(open)child=open.child;
-    else try{
-      if(mcpFile){await mkdir(join(this.root,'workspace'),{recursive:true});await writeFile(mcpFile,claudeMcpConfig(endpoint!),{mode:0o600});}
-      child=workspace
-        ?await this.start([...claudeCliArgs(model.slice(7),effort,session,{mcpConfig:mcpFile,addDirs:workspace.readOnly||[],settingsFile,agentsFile,steady:!this.noSteadyPrompt}),...(systemFile?['--append-system-prompt-file',systemFile]:[])],workspace.root)
-        :await this.start([...claudeArgs(model.slice(7),effort,session,mcpFile,bare),...(systemFile?['--system-prompt-file',systemFile]:[])]);
-    }
-    catch(error){endpoint?.close();await removeFiles();throw error;}
-    if(holds&&!open){
-      // Its endpoint and files last as long as it does.
-      const gone=new Promise<void>(done=>child.once('close',()=>{endpoint?.close();void removeFiles().finally(done);}));
-      const started=child;
-      open={child:started,signature,route,busy:true,close:()=>Promise.race([gone,new Promise<void>(done=>{const wait=setTimeout(done,3000);wait.unref?.();})])};
-      this.held.set(session!.id,open);
-      child.once('close',()=>{if(this.held.get(session!.id)?.child===started){clearTimeout(this.held.get(session!.id)!.idle);this.held.delete(session!.id);}});
-    }
     this.active.set(id,child);
     let kept=false;
     emit({id,type:'stage',stage:'prompt'});
@@ -535,7 +611,7 @@ export class ClaudeProvider {
       const answer=await new Promise<string>((resolve,reject)=>{
         let buffer='',bytes=0,error='',done=false,result:any=null;
         // What Claude Code said about a failure besides its result (claudeFailure): its synthetic error message, and a refused window.
-        let apiError:string|undefined,apiText='',refused:ClaudeLimit|undefined,streamed=false;
+        let apiError:string|undefined,apiText='',refused:ClaudeLimit|undefined,streamed=false,limitsTold=false;
         const finish=(value?:string,failure?:Error)=>{if(done)return;done=true;clearTimeout(timer);child.stdout.off('data',onOut);child.stderr.off('data',onErr);child.off('error',onError);child.off('close',onClose);route.alive=()=>{};failure?reject(failure):resolve(value||'');};
         // An inactivity limit: any output from Claude Code restarts it, so a long answer that keeps streaming is never cut off.
         let timer:ReturnType<typeof setTimeout>;
@@ -572,7 +648,7 @@ export class ClaudeProvider {
           live(event);
           steps.read(event);
           const limit=parseRateLimit(event);
-          if(limit){this.noteLimit(limit);if(limit.status==='rejected')refused=limit;else if(refused&&limit.type===refused.type)refused=undefined;}
+          if(limit){this.noteLimit(limit);limitsTold=true;if(limit.status==='rejected')refused=limit;else if(refused&&limit.type===refused.type)refused=undefined;}
           const status=claudeStatus(event);
           if(status!==null&&status!==undefined&&status!==last){last=status;emit({id,type:'status',text:status});}
         };
@@ -593,15 +669,16 @@ export class ClaudeProvider {
         child.on('close',onClose);
         /** The answer's end, from its result or the process's exit: a success, or what went wrong. */
         const settle=()=>{
+          if(limitsTold)this.saveLimits();
           if(steps.calls)emit({id,type:'toolsteps',steps:steps.steps,calls:steps.calls});
           // A finished answer is kept even when Claude Code's exit code says otherwise (a fault while shutting down).
           if(result&&!result.is_error&&result.subtype==='success'&&typeof result.result==='string'&&!apiError){finish(result.result);return;}
           const detail=String(result?.result||'')+' '+(Array.isArray(result?.errors)?result.errors.join(' '):'')+' '+apiText+' '+error;
           // Checked first: its name has "system-prompt" in it too. Nothing ran: the same step again without it.
           if(workspace&&!this.noSteadyPrompt&&unsupportedFlag.test(detail)&&/exclude-dynamic/i.test(detail)){this.noSteadyPrompt=true;return finish(undefined,new NoSystemFile());}
-          if(systemFile&&unsupportedFlag.test(detail)&&/system-prompt/i.test(detail)){this.noSystemFile=true;return finish(undefined,new NoSystemFile());}
+          if(withSystemFile&&unsupportedFlag.test(detail)&&/system-prompt/i.test(detail)){this.noSystemFile=true;return finish(undefined,new NoSystemFile());}
           // Nothing ran: the same step again without writers.
-          if(agentsFile&&unsupportedFlag.test(detail)&&/agents/i.test(detail)){this.noAgents=true;return finish(undefined,new NoSystemFile());}
+          if(withWriters&&unsupportedFlag.test(detail)&&/agents/i.test(detail)){this.noAgents=true;return finish(undefined,new NoSystemFile());}
           if(session&&unsupportedFlag.test(detail)){this.noSessions=true;return finish(undefined,new SessionLost('This Claude Code does not keep sessions.'));}
           if(session?.resume&&/no conversation found|session.{0,40}(not found|does not exist|missing)/i.test(detail+JSON.stringify(result?.errors||'')))return finish(undefined,new SessionLost('Claude Code no longer has this session.'));
           const failure=claudeFailure({result,apiError,apiText,stderr:error,refused:!!refused,streamed});
@@ -620,17 +697,13 @@ export class ClaudeProvider {
     }catch(error){
       // Nothing ran: the same step again, with the rules in the message instead.
       if(error instanceof NoSystemFile)return this.run(id,asked,model,effort,emit,images,session,native,{system,pdfs,workspace,bare});
-      // Out of usage: the plan's own windows are read now, so the meter shows it and the notice knows when it resets.
-      if(error instanceof UsageLimit){
-        await this.readUsage(true).catch(()=>{});
-        error.resetsAt??=resumeAt(this.usage().usage);
-      }
+      // Out of usage: the notice says when it resets, from the windows Claude Code has reported.
+      if(error instanceof UsageLimit)error.resetsAt??=resumeAt((await this.readUsage()).usage);
       throw error;
-    // The plan's windows after the step, at most every 15 s: a tool loop's steps follow each other within seconds.
     }finally{
-      this.active.delete(id);this.recheck();if(Date.now()-this.planAt>15_000)void this.readUsage(true);
+      this.active.delete(id);this.recheck();
       if(open){route.native=undefined;if(kept)this.rest(session!.id,open);else await this.release(session!.id);}
-      else{endpoint?.close();await removeFiles();}
+      else await running.clean();
     }
   }
   /**
@@ -676,11 +749,12 @@ export class ClaudeProvider {
   }
   /** Signs this Claude Code out (its own command), so the account's sign-in is cleared from this PC. */
   async logout(){
-    this.statusCache=null;this.limits.clear();this.planAt=0;
+    this.lastSpec=undefined;await this.dropSpare();
+    this.statusCache=null;this.limits.clear();this.limitsAt=0;await this.limitsSaving;await rm(this.limitsFile,{force:true}).catch(()=>{});
     const child=await this.start(['auth','logout']).catch(()=>null);
     if(!child)return;
     await new Promise<void>(resolve=>{const timer=setTimeout(()=>{child.kill();resolve();},20000);child.stdout.resume();child.stderr.resume();child.on('error',()=>{clearTimeout(timer);resolve();});child.on('close',()=>{clearTimeout(timer);resolve();});child.stdin.end();});
   }
   cancel(id:string){this.active.get(id)?.kill();}
-  stop(){for(const child of this.active.values())child.kill();for(const session of [...this.held.keys()])void this.release(session);}
+  stop(){void this.dropSpare();this.lastSpec=undefined;for(const child of this.active.values())child.kill();for(const session of [...this.held.keys()])void this.release(session);}
 }

@@ -19,7 +19,9 @@ import {gzipSync} from 'node:zlib';
 // and the empty Home's drawing add 6 KB that a chat or Home needs at once, so they can't wait in a chunk of their own.
 // 1_960_000 → 1_970_000 for skills as files: their page, and reading and writing their zips (about 5 KB, in lazy chunks
 // loaded when a skill is opened or imported).
-const BUDGET = {initial: 145_000, largestLazy: 655_000, total: 1_970_000};
+// largestLazy 655_000 → 660_000 and total 1_970_000 → 1_975_000 in 0.4.0: App keeps scheduled tasks' failures from putting back an
+// older workspace, starts the AI while the person types and sends Cc and Bcc (about 4 KB, needed on the first screen).
+const BUDGET = {initial: 145_000, largestLazy: 660_000, total: 1_975_000};
 const manifestPath = path.join('dist', '.vite', 'manifest.json');
 if (!fs.existsSync(manifestPath)) throw Error(`No build manifest at ${manifestPath}. Run the build first (npm run build).`);
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));

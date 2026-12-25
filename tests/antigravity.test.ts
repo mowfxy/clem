@@ -87,6 +87,56 @@ test('reading the models again reuses the probe session: no new session (and hel
   } finally { p.stop(); }
 });
 
+test('after a restart the last chat’s session is reopened ahead once, and its next message goes straight in', async () => {
+  const p = new FakeAgent('ok'), id = '22222222-2222-4222-8222-222222222222', agent = '00000000-0000-4000-8000-000000000077';
+  const root = mkdtempSync(join(tmpdir(), 'agy-work-'));
+  const native = async () => ({result: {}, pictures: []});
+  const spec = {cwd: root, system: 'rules', folder: true, native: true};
+  try {
+    p.adopt(id, agent);
+    await p.status(true);
+    const live = await (p as any).live, asked: any[] = [], request = live.acp.request.bind(live.acp);
+    live.acp.request = (method: string, params: any, ms: number) => { if (method === 'session/resume') asked.push(params); return request(method, params, ms); };
+    p.prepare(true, spec, id); p.prepare(true, spec, id);
+    // The message arrives while it is being reopened: it waits for that one instead of opening a second.
+    await answer(p, 'Go on', undefined, {session: {id, resume: true}, options: {system: 'rules', workspace: {root}, native}});
+    await answer(p, 'And on', undefined, {session: {id, resume: true}, options: {system: 'rules', workspace: {root}, native}});
+    assert.deepEqual(asked.map((a) => a.sessionId), [agent]);
+    // Reopened as the message itself would have.
+    const alone = new FakeAgent('ok');
+    try {
+      alone.adopt(id, agent); await alone.status(true);
+      const other = await (alone as any).live, ask = other.acp.request.bind(other.acp);
+      other.acp.request = (method: string, params: any, ms: number) => { if (method === 'session/resume') asked.push(params); return ask(method, params, ms); };
+      await answer(alone, 'Go on', undefined, {session: {id, resume: true}, options: {system: 'rules', workspace: {root}, native}});
+    } finally { alone.stop(); }
+    const same = (a: any) => JSON.stringify(a).replace(/:\d{4,5}\/mcp/g, '').replace(/[0-9a-f]{64}/g, 'TOKEN');
+    assert.equal(asked.length, 2);
+    assert.equal(same(asked[0]), same(asked[1]));
+  } finally { p.stop(); }
+});
+
+test('reading the account neither keeps an idle agent running nor makes one stay as long as a message does', async (t) => {
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: Date.now()});
+  const minutes = async (n: number) => { for (let i = 0; i < n; i++) t.mock.timers.tick(60_000); await new Promise((done) => setImmediate(done)); };
+  const p = new FakeAgent('ok');
+  try {
+    // Settings read the account while no agent ran: the one started for it closes within minutes.
+    await p.status(true);
+    const first = await (p as any).live;
+    await minutes(4);
+    assert.equal(first.killed, true);
+    await new Promise((done) => first.child.on('close', done));
+    // A message keeps it for the usual while, and looking at Settings meanwhile does not add to that.
+    await answer(p, 'Hi');
+    const second = await (p as any).live;
+    for (let i = 0; i < 5; i++) { await minutes(10); await p.status(true); }
+    assert.equal(second.killed, undefined);
+    await minutes(6);
+    assert.equal(second.killed, true);
+  } finally { p.stop(); }
+});
+
 test('signed out: the check says so at once and never opens a sign-in page', async () => {
   const p = new FakeAgent('signed-out');
   try {
@@ -288,5 +338,26 @@ test('Kinetra is a native MCP tool of the session, reached over this answer’s 
     assert.deepEqual(calls, [{action: 'help'}]);
     assert.match(events.filter((e) => e.type === 'delta').map((e) => e.text).join(''), /KINETRA GUIDE/);
     assert.ok(events.some((e) => e.type === 'status' && /Kinetra/.test(e.text)));
+  } finally { p.stop(); }
+});
+
+test('a turn that ends right after a tool call is asked once for its reply, on the same conversation', async () => {
+  const p = new FakeAgent('silent');
+  try {
+    const events = await answer(p, 'Tidy my notes');
+    assert.equal(events.filter((e) => e.type === 'delta').map((e) => e.text).join(''), 'I tidied your notes.');
+    assert.equal(events.at(-1).type, 'done');
+    const result = await p.prompts();
+    assert.equal(result.length, 2, 'the message, then one request for the reply');
+    assert.match(result[1].text, /write your reply to the person/);
+    assert.ok(result.every((r: any) => !r.resumed));
+  } finally { p.stop(); }
+});
+
+test('an agent that stays silent when asked for its reply fails with a plain sentence, and is not asked again', async () => {
+  const p = new FakeAgent('mute');
+  try {
+    await assert.rejects(answer(p, 'Tidy my notes'), (error: Error) => !(error instanceof Transient) && /ended without a reply/.test(error.message));
+    assert.equal((await p.prompts()).length, 2);
   } finally { p.stop(); }
 });

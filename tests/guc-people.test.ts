@@ -4,9 +4,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { EWS_URL } from "../core/guc/ews.ts";
+import { openRequest, parseOpen } from "../core/guc/mailbox.ts";
+import { requestSchema } from "../desktop/contracts.ts";
 import { mailName } from "../core/guc/mail-files.ts";
 import { draftProblem, parseDirectory, sendRequest } from "../core/guc/outbox.ts";
-import { coursePeople, parseStaffSlots, profileUrl, STAFF_URL, staffCourses, staffForm } from "../core/guc/people.ts";
+import { coursePeople, eachOnce, parseProfile, parseStaffSlots, profileUrl, STAFF_URL, staffCourses, staffForm } from "../core/guc/people.ts";
+import type { CoursePerson } from "../core/guc/people.ts";
 import { samePerson } from "../core/guc/names.ts";
 import type { GucSlot } from "../core/guc/types.ts";
 import { findPeople, matchPeople } from "../src/guc/people-match.ts";
@@ -132,4 +135,114 @@ test("the To field: a course brings its teachers, the student's own first; a nam
   assert.deepEqual(names("fekr"), [["Nader Fekry"]]);
   assert.ok(!names("").flat().includes("Someone Else"), "nothing typed: only their own");
   assert.deepEqual(findPeople("circuits", all, list).map((p) => p.name), ["Tarek Sample"]);
+});
+
+const cp = (id: string, name: string, courseKey: string, o: Partial<CoursePerson> = {}): CoursePerson => ({ id, name, courseKey, code: courseKey, role: "TA", teaches: [], yours: false, ...o });
+const brief = (list: CoursePerson[]) => list.map((p) => [p.id, p.courseKey, p.address ?? ""]);
+test("a teacher listed twice is one person, the entry with the email, with what the other knew", () => {
+  const twice = eachOnce([
+    cp("1", "Nader Fekry Sample", "A", { teaches: ["Lab"], address: null }),
+    cp("2", "Dr. NADER  Fekry Sample", "A", { role: "Lecturer", teaches: ["Lecture"], yours: true, address: "nader@guc.edu.eg" }),
+    cp("1", "Nader Fekry Sample", "B", { address: null }),
+  ]);
+  assert.deepEqual(brief(twice), [["2", "A", "nader@guc.edu.eg"], ["2", "B", "nader@guc.edu.eg"]]);
+  assert.deepEqual([twice[0].role, twice[0].yours, [...twice[0].teaches].sort()], ["Lecturer", true, ["Lab", "Lecture"]]);
+  // Known from a mark alone, spelled with other marks and spaces, in another course too.
+  for (const name of ["Tala El Sample", "Eng. tala el-sample", "Tala ElSample", "El-Sample, Tala", "Prof. Dr. Tálà El Sample"])
+    assert.deepEqual(brief(eachOnce([cp("7", "Tala El-Sample", "A"), cp("", name, "A", { yours: true }), cp("", name, "B")])), [["7", "A", ""], ["7", "B", ""]], name);
+  // No one of that name has an email: still once.
+  assert.equal(eachOnce([cp("1", "Rana Test Sample", "A", { address: null }), cp("2", "Rana Test Sample", "A", { address: null })]).length, 1);
+  assert.equal(eachOnce([cp("", "Rana Test Sample", "A"), cp("", "Rana Test Sample", "B")]).filter((p) => p.name === "Rana Test Sample").length, 2, "one row in each course");
+  // The same address proves a shorter or Arabic spelling.
+  assert.equal(eachOnce([cp("1", "Nader Fekry Sample", "A", { address: "n@guc.edu.eg" }), cp("", "Nader Sample", "A", { address: "n@guc.edu.eg" })]).length, 1);
+  assert.equal(eachOnce([cp("1", "Nader Fekry", "A", { address: "n@guc.edu.eg" }), cp("2", "نادر فكري", "A", { address: "n@guc.edu.eg" })]).length, 1);
+});
+
+test("two people are never made one, and no one is given another's email", () => {
+  const apart = (...list: CoursePerson[]) => { const out = eachOnce(list); assert.equal(out.length, list.length); assert.deepEqual(new Set(out.map((p) => `${p.id}|${p.name}|${p.address}`)), new Set(list.map((p) => `${p.id}|${p.name}|${p.address}`))); };
+  apart(cp("1", "Mona Ali Test", "A", { address: "m1@guc.edu.eg" }), cp("2", "Mona Ali Test", "A", { address: "m2@guc.edu.eg" }));
+  apart(cp("1", "Mona Ali Test", "A", { address: "m1@guc.edu.eg" }), cp("2", "Mona Ali Test", "A"));                    // not looked up yet
+  apart(cp("1", "Mona Ali", "A", { address: "m1@guc.edu.eg" }), cp("2", "Mona Ali", "B", { address: null }));            // two names, no course in common
+  apart(cp("1", "Mona Ali Test", "A", { address: "m1@guc.edu.eg" }), cp("", "Mona Ali", "A"));                          // part of a name
+  apart(cp("1", "Mona Ali Test", "A"), cp("2", "Ali Mona Test", "A"));                                                    // the same names in another order
+  apart(cp("1", "Mona Ali", "A", { address: "maths@guc.edu.eg" }), cp("2", "Tarek Sample", "A", { address: "maths@guc.edu.eg" })); // a shared mailbox
+  apart(cp("1", "Mona Ali Test", "A", { address: "m1@guc.edu.eg" }), cp("2", "Mona Ali Test", "B", { address: "m2@guc.edu.eg" }), cp("", "Mona Ali Test", "C"));
+  const near = eachOnce([cp("1", "Mona Ali Test", "A", { address: "m1@guc.edu.eg" }), cp("2", "Mona Ali Test", "B", { address: "m2@guc.edu.eg" }), cp("", "Mona Ali Test", "B", { yours: true })]);
+  assert.deepEqual(brief(near), [["1", "A", "m1@guc.edu.eg"], ["2", "B", "m2@guc.edu.eg"]], "the one who teaches that course");
+  assert.equal(samePerson("Mona Ali Test Sample", [{ name: "Mona Sample", email: "x@guc.edu.eg" }]), undefined);
+  assert.equal(samePerson("Mona Ali Test Sample", [{ name: "Mona Test Ali", email: "x@guc.edu.eg" }]), undefined);
+});
+
+test("the engine looks up only names that could be one person, and marks teachers in the directory's answer", async () => {
+  const both = table.replace("Someone Else", "Nader Fekry").replace('data-staff-id="13"', 'data-staff-id="14"');
+  const mail = (e: string) => `<a id="${P}HyperLinkEmail" href="mailto:${e}">${e}</a>`;
+  let down = false;
+  const c = client((r) => r.url === profileUrl("12") ? "<p></p>" : r.url === profileUrl("14") ? (down ? Error("x") : mail("nader.fekry@guc.edu.eg")) : r.url === profileUrl("21") ? mail("t.sample@guc.edu.eg")
+    : r.url === EWS_URL ? (down ? Error("x") : /Nader|nader/.test(r.body!) ? env("ResolveNames", "NoError", entry("Nader Fekry", "nader.fekry@guc.edu.eg")) : env("ResolveNames", "NoError", entry("Tarek Sample", "t.sample@guc.edu.eg") + entry("Tarek Sample", "other@student.guc.edu.eg")))
+    : r.method === "POST" ? both : page);
+  const people = new People(c.run), got = await people.staff({ courses, slots });
+  const nader = got.people.filter((p) => p.name === "Nader Fekry");
+  assert.deepEqual(nader.map((p) => [p.id, p.yours, p.address]), [["14", true, "nader.fekry@guc.edu.eg"]]);
+  assert.ok(!c.log.some((r) => r.url === profileUrl("11") || r.url === profileUrl("21")), "no one else's page is read");
+  const asked = c.log.length;
+  await people.staff({ courses, slots }); assert.equal(c.log.length, asked, "and only once");
+  assert.deepEqual((await people.search("tarek")).map((p) => [p.email, p.staff]), [["t.sample@guc.edu.eg", "21"], ["other@student.guc.edu.eg", undefined]]);
+  // Pages and a directory that couldn't be read prove nothing: both stay.
+  down = true;
+  assert.equal((await new People(c.run).staff({ courses, slots })).people.filter((p) => p.name === "Nader Fekry").length, 2);
+});
+
+test("an email is read however the page or the directory writes it", () => {
+  const link = (text: string, href: string) => parseProfile(`<a id="${P}HyperLinkEmail" href="${href}">${text}</a>`);
+  assert.equal(link("Email me", "mailto:Nader.Fekry%40guc.edu.eg?subject=Hi"), "nader.fekry@guc.edu.eg");
+  assert.equal(link("nader.fekry@guc.edu.eg; n@x.com", "#"), "nader.fekry@guc.edu.eg");
+  assert.equal(link("\u200bnader.fekry@guc.edu.eg&nbsp;", ""), "nader.fekry@guc.edu.eg");
+  assert.equal(link("Not given", "mailto:"), undefined);
+  const inner = `<t:Resolution><t:Mailbox><t:Name>Tala Test</t:Name><t:EmailAddress>/o=GUC/cn=tala</t:EmailAddress><t:RoutingType>EX</t:RoutingType></t:Mailbox><t:Contact><t:EmailAddresses><t:Entry Key="EmailAddress1">smtp:old@guc.edu.eg</t:Entry><t:Entry Key="EmailAddress2">SMTP:tala.test@guc.edu.eg</t:Entry></t:EmailAddresses></t:Contact></t:Resolution>`;
+  assert.deepEqual(parseDirectory(env("ResolveNames", "NoError", inner)), [{ name: "Tala Test", email: "tala.test@guc.edu.eg" }]);
+});
+
+test("the lists show a teacher of two courses once, naming both", () => {
+  const all = [cp("1", "Nader Fekry", "A"), cp("1", "Nader Fekry", "B", { yours: true }), cp("2", "Nader Fekry", "A", { address: "other@guc.edu.eg" })], list = [{ key: "A", code: "A", name: "Alpha" }, { key: "B", code: "B", name: "Beta" }];
+  assert.deepEqual(matchPeople("nader", all, list).map((g) => [g.label, g.people.map((p) => [(p as CoursePerson).id, (p as { also?: string[] }).also])]), [["A Alpha", [["2", undefined]]], ["B Beta", [["1", ["A"]]]]]);
+  assert.deepEqual(findPeople("nader", all, list).map((p) => [p.id, p.courseKey, p.also]), [["1", "B", ["A"]], ["2", "A", undefined]]);
+});
+
+const many = (n: number, at = "x") => Array.from({ length: n }, (_, i) => `${at}${i}@guc.edu.eg`);
+test("Cc and Bcc go out in their own places, and Bcc is written nowhere else", async () => {
+  const c = client(() => env("CreateItem", "NoError"));
+  await new Outbox(c.run).send("cc", { ...draft, cc: ["lead@guc.edu.eg"], bcc: ["hidden@guc.edu.eg"] });
+  const xml = c.log[0].body!, box = (e: string) => `<t:Mailbox><t:EmailAddress>${e}</t:EmailAddress></t:Mailbox>`;
+  assert.ok(xml.includes(`<t:ToRecipients>${box("ta@guc.edu.eg")}</t:ToRecipients><t:CcRecipients>${box("lead@guc.edu.eg")}</t:CcRecipients><t:BccRecipients>${box("hidden@guc.edu.eg")}</t:BccRecipients></t:Message>`));
+  assert.equal(JSON.stringify(c.log[0]).split("hidden@guc.edu.eg").length, 2, "only there");
+  assert.doesNotMatch(sendRequest(draft).body, /CcRecipients|BccRecipients/);
+  assert.equal(sendRequest({ ...draft, cc: [], bcc: [] }).body, sendRequest(draft).body);
+});
+
+test("one address is on an email once, and the limit counts all three fields", () => {
+  const xml = sendRequest({ ...draft, to: ["a@guc.edu.eg", "A@guc.edu.eg"], cc: ["A@GUC.edu.eg", "b@guc.edu.eg"], bcc: ["b@guc.edu.eg", "c@guc.edu.eg"] }).body;
+  assert.deepEqual([...xml.matchAll(/EmailAddress>([^<]+)</g)].map((m) => m[1]), ["a@guc.edu.eg", "b@guc.edu.eg", "c@guc.edu.eg"]);
+  assert.equal(draftProblem({ ...draft, to: many(10), cc: many(5, "y"), bcc: many(5, "z") }), undefined);
+  assert.match(draftProblem({ ...draft, to: many(10), cc: many(5, "y"), bcc: many(6, "z") })!, /20 people/);
+  assert.equal(draftProblem({ ...draft, to: [], bcc: ["c@guc.edu.eg"] }), undefined);
+  const wrong = draftProblem({ ...draft, bcc: ["secret person"] })!;
+  assert.match(wrong, /Bcc/); assert.doesNotMatch(wrong, /secret/, "an error can be logged");
+});
+
+test("the window's request carries Cc and Bcc, and one without them still works", () => {
+  const ask = { action: "gucMailSend", id: "3f0e8a52-6a0f-4c53-9f3e-3b1f0c1b2a11", ...draft, body: "Hello" };
+  assert.deepEqual(requestSchema.parse(ask), ask);
+  const full = { ...ask, cc: ["b@guc.edu.eg"], bcc: ["c@guc.edu.eg"] };
+  assert.deepEqual(requestSchema.parse(full), full);
+  assert.equal(requestSchema.safeParse({ ...ask, bcc: ["not an address"] }).success, false);
+  const main = readFileSync(new URL("../desktop/main.ts", import.meta.url), "utf8");
+  assert.match(main, /outbox\.send\(request\.id, \{[^}]*to: request\.to, cc: request\.cc, bcc: request\.bcc,/);
+});
+
+test("the person's own sent copy shows who was in Bcc; mail from others has none", () => {
+  const box = (tag: string, e: string) => `<t:${tag}><t:Mailbox><t:Name>${e}</t:Name><t:EmailAddress>${e}</t:EmailAddress></t:Mailbox></t:${tag}>`;
+  const open = (more: string) => parseOpen(env("GetItem", "NoError", `<m:Items><t:Message><t:ItemId Id="1"/><t:Subject>Hi</t:Subject><t:Body BodyType="Text">x</t:Body>${box("ToRecipients", "a@guc.edu.eg")}${more}</t:Message></m:Items>`));
+  assert.deepEqual(open(box("BccRecipients", "c@guc.edu.eg")).bcc, ["c@guc.edu.eg"]);
+  assert.ok(!("bcc" in open("")));
+  assert.match(openRequest("1").body, /message:BccRecipients/);
 });

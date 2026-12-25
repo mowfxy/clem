@@ -115,9 +115,16 @@ try {
   const expand = card.getByRole("button", { name: "Expand figure" });
   check(await expand.isVisible(), "the Kinetra figure shows Expand on hover");
   await page.screenshot({ path: `${shots}/2-hover.png` });
-  await expand.click();
+  // Only the button expands it: a click on the figure itself opens nothing.
   const viewer = page.getByRole("dialog", { name: /Quiz 3 Version 2 example tree/ });
+  await card.locator(".visual-stage svg").first().click(); await page.waitForTimeout(400);
+  check(await page.locator(".fv-stage").count() === 0, "a click on the figure opens nothing");
+  await card.locator(".visual-stage").hover();
+  await expand.click();
   await viewer.waitFor(); await page.waitForTimeout(400);
+  // The window's own buttons stay in reach: the sheet starts where the title bar ends.
+  const edges = await page.evaluate(() => ({ bar: document.querySelector(".desktop-titlebar").getBoundingClientRect().bottom, sheet: document.querySelector(".fv-stage").closest("dialog,[role=dialog]").getBoundingClientRect().top }));
+  check(edges.bar > 0 && edges.sheet >= edges.bar - 0.5, `the sheet starts below the title bar (${edges.sheet} >= ${edges.bar})`);
   check(await viewer.locator("svg").count() > 0, "the expanded view shows the figure");
   await page.screenshot({ path: `${shots}/3-expanded.png` });
   await viewer.getByRole("button", { name: "Zoom in" }).click(); await viewer.getByRole("button", { name: "Zoom in" }).click(); await page.waitForTimeout(300);

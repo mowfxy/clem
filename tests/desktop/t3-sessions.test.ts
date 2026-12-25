@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { ClaudeProvider } from "../../desktop/claude.ts";
+import { ClaudeProvider, SPARE_IDLE } from "../../desktop/claude.ts";
 import { Codex } from "../../desktop/codex.ts";
 import { COMPACT_AT_TOKENS, ChatSessions, END_AT_TOKENS, HARD_COMPACT_AT_TOKENS, RESUMABLE_KEEP_MS, conversationPrint, type SavedSession } from "../../desktop/chat-sessions.ts";
 import { REPLAY_HISTORY, replayBudget } from "../../core/chat-context.ts";
@@ -178,6 +179,55 @@ test("a chat's messages go on one open Claude Code, which only a changed setup r
   assert.equal(provider.held.size, 0);
 });
 
+test("a new chat's first message goes on a Claude Code started ahead, which gets exactly what one started for it gets", async (t) => {
+  const { provider, started, lines, children } = openClaude();
+  const root = mkdtempSync(join(tmpdir(), "clem-spare-"));
+  provider.root = root;
+  const workspace = { root: join(root, "work"), readOnly: ["D:/Linked"], protect: ["D:/Kept"], writer: "Draw figures." };
+  // What each process was started with, its files read as it starts; only names that are new for every process are left out.
+  const seen: string[] = [], start = provider.start;
+  provider.start = async (args: string[], cwd: string) => {
+    const text = args.map((a) => /[\\/]\.(?:system|settings|agents|mcp)-/.test(a) ? readFileSync(a, "utf8").replace(/127\.0\.0\.1:\d+/g, "HOST").replace(/[0-9a-f]{64}/g, "TOKEN") : /^[0-9a-f-]{36}$/.test(a) ? "SESSION" : a);
+    seen.push(JSON.stringify([text, cwd]));
+    return start(args, cwd);
+  };
+  const ask = async (id: string, resume = false) => {
+    const events: any[] = [];
+    await provider.run(randomUUID(), "Hello", "claude:sonnet", "low", (e: any) => events.push(e), [], { id, resume }, noCall, { system: "rules", workspace });
+    return { spare: events.find((e) => e.stage === "session").spare, session: events.find((e) => e.type === "session")?.session as string | undefined };
+  };
+  const ready = async () => { provider.prepare(true, true); while (!provider.spare?.open) await new Promise((done) => setTimeout(done, 1)); };
+  assert.equal((await ask(randomUUID())).spare, false);
+  assert.equal(started.length, 1, "nothing is started ahead unless the person types");
+  await ready(); await ready();
+  assert.equal(started.length, 2, "one at a time");
+  assert.equal(lines.length, 1, "and it is sent nothing");
+
+  const second = await ask(randomUUID());
+  assert.equal(second.spare, true);
+  assert.equal(started.length, 2);
+  assert.equal(seen[1], seen[0], "the same arguments, rules, settings, writers and tools");
+  assert.deepEqual(lines[1], lines[0], "and the same message");
+  // The chat goes on in the session that process has.
+  assert.equal(started[1][started[1].indexOf("--session-id") + 1], second.session);
+  assert.equal((await ask(second.session!, true)).spare, true);
+  assert.equal(started.length, 2);
+
+  // One started the day before would tell the model yesterday's date.
+  await ready(); provider.spare.day = "yesterday";
+  assert.equal((await ask(randomUUID())).spare, false);
+  // Nobody took it: it closes by itself, with its files.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  provider.prepare(true, true); while (!provider.spare?.open?.idle) await new Promise((done) => setImmediate(done));
+  const idle = children.at(-1);
+  t.mock.timers.tick(SPARE_IDLE + 1);
+  assert.equal(idle.exitCode, 1);
+  t.mock.timers.reset();
+  provider.stop();
+  for (let i = 0; i < 50 && readdirSync(join(root, "workspace")).some((f) => /^\.(?:system|settings|agents|mcp)-/.test(f)); i++) await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual(readdirSync(join(root, "workspace")).filter((f) => /^\.(?:system|settings|agents|mcp)-/.test(f)), []);
+});
+
 test("only a few chats hold a process, and a failed answer does not keep one", async () => {
   const { provider, started, children } = openClaude();
   const uuid = (n: number) => `${n}${n}${n}${n}${n}${n}${n}${n}-1111-1111-1111-111111111111`;
@@ -336,4 +386,17 @@ test("ending a chat's thread removes its saved copy", async () => {
     assert.equal(existsSync(mine), false);
     assert.equal(existsSync(other), true);
   } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test("files a crashed run of Clem left for Claude Code are cleared, never those of a process now running", async () => {
+  const root = await mkdtemp(join(tmpdir(), "clem-claude-")), folder = join(root, "workspace"), id = () => randomUUID();
+  try {
+    await mkdir(folder);
+    const old = [`.system-${id()}.txt`, `.mcp-${id()}.json`, `.settings-${id()}.json`, `.agents-${id()}.json`], kept = [".plan-limits.json", "notes.txt", `.mcp-${id()}.json`];
+    for (const name of [...old, ...kept]) await writeFile(join(folder, name), "{}");
+    const before = new Date(Date.now() - process.uptime() * 1000 - 60_000);
+    for (const name of [...old, ...kept.slice(0, 2)]) await utimes(join(folder, name), before, before);
+    await (new ClaudeProvider("claude.exe", root) as any).sweep(folder);
+    assert.deepEqual(readdirSync(folder).sort(), kept.sort());
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

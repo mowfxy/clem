@@ -2,6 +2,7 @@
 // linked notes folder, flashcards, and past chats, behind a scripted desktop bridge.
 // Replies are scripted; nothing here calls a model.
 import { createServer } from "vite";
+import { fileURLToPath } from "node:url";
 import { mockLocalStorage } from "./fixture-local-storage.mjs";
 import { idleEngine } from "./fixture-engine.mjs";
 export { saved } from "./fixture-local-storage.mjs";
@@ -91,8 +92,10 @@ export const handoutEdits = { summary: "Moved the due date to Monday and made qu
 
 
 /** Starts Vite, installs the fake desktop bridge and opens the workspace. Returns helpers. */
+/** Where node_modules is: the main folder when this runs in a worktree (pdf.js loads its worker from there). */
+const modules = fileURLToPath(new URL("../..", import.meta.resolve("vite/package.json")));
 export async function openFixture(browser, { port = Number(process.env.CLEM_CHECK_PORT) || 5198, viewport = { width: 1440, height: 900 }, replies = [editReply], recordVideo, models = fixtureModels, initScripts = [], deviceScaleFactor = 1, extraChats = [], extraSpaces = [], extraState = {}, guc, unfold = true } = {}) {
-  const server = await createServer({ server: { host: "127.0.0.1", port, strictPort: true }, logLevel: "error", optimizeDeps: { entries: ["src/main.tsx"] } });
+  const server = await createServer({ server: { host: "127.0.0.1", port, strictPort: true, fs: { allow: [process.cwd(), modules] } }, logLevel: "error", optimizeDeps: { entries: ["src/main.tsx"] } });
   await server.listen();
   const print = await specPrinter(browser);
   const [worksheet, handout] = [await print(worksheetSpec), await handoutPdf(browser)];

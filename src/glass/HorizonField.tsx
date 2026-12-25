@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import horizon from './horizon.webp?inline';
+import { mayMove, onRest, onTick } from './frameClock';
 
 /** The window's backdrop: Earth's limb from orbit, set in type. A small photograph is read one cell at a time and each
  *  cell becomes a character in that cell's colour, over a dimmed copy of the picture that gives the glass above it real
@@ -9,8 +10,17 @@ import horizon from './horizon.webp?inline';
 const RAMP = ' .··::;;+*#';
 const CELL_W = 5, CELL_H = 8.5, MAX_COLS = 430, TWINKLE = 0.012;
 const hash = (a: number, b: number) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
-const quiet = () => document.documentElement.dataset.quiet === 'true' || matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SPECKLE = ['#ff5a36', '#3f8cff', '#37d08c', '#e8c547', '#b27bff'];
+
+/** Glass that lies over the sky on Home. What changes behind it is blurred away, so cells under it are left alone. */
+const GLASS = '.sidebar,.sw,.composer';
+type Box = { x0: number; y0: number; x1: number; y1: number; r: number };
+function covers(): Box[] {
+  return [...document.querySelectorAll<HTMLElement>(GLASS)].map((el) => { const b = el.getBoundingClientRect(); return { x0: b.left, y0: b.top, x1: b.right, y1: b.bottom, r: 24 }; });
+}
+/** Under the glass for certain: its rounded corners show the sky beside them. */
+const covered = (boxes: Box[], x: number, y: number, w: number, h: number) => boxes.some((b) => x >= b.x0 && y >= b.y0 && x + w <= b.x1 && y + h <= b.y1
+  && !((x < b.x0 + b.r || x + w > b.x1 - b.r) && (y < b.y0 + b.r || y + h > b.y1 - b.r)));
 
 type Cell = { x: number; y: number; c: number; fill: string; alpha: number };
 
@@ -40,13 +50,15 @@ function frost(pane: HTMLCanvasElement, field: HTMLCanvasElement, w: number, h: 
 }
 
 /** `pane`: also draws the frosted sheet over it (.glass-pane), for the workspace. */
-export function HorizonField({ live, pane = false }: { live: boolean; pane?: boolean }) {
+export const HorizonField = memo(function HorizonField({ live, pane = false }: { live: boolean; pane?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null), paneRef = useRef<HTMLCanvasElement>(null), liveRef = useRef(live);
   liveRef.current = live;
+  const syncRef = useRef(() => {});
+  useEffect(() => syncRef.current(), [live]);
   useEffect(() => {
     const canvas = ref.current!, ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
-    let gone = false, photo: HTMLImageElement | null = null, daylit: HTMLCanvasElement | null = null, base: HTMLCanvasElement | null = null, pixels: Uint8ClampedArray | null = null, imgW = 0, imgH = 0, cells: Cell[] = [], cw = CELL_W, ch = CELL_H, dpr = 1, timer = 0, resize = 0, nap = 0, asleep = false;
+    let gone = false, photo: HTMLImageElement | null = null, daylit: HTMLCanvasElement | null = null, base: HTMLCanvasElement | null = null, pixels: Uint8ClampedArray | null = null, imgW = 0, imgH = 0, cells: Cell[] = [], cw = CELL_W, ch = CELL_H, dpr = 1, stop: (() => void) | null = null, resize = 0, nap = 0, asleep = false;
     const paint = (cell: Cell, char: string) => {
       const x = Math.floor(cell.x * dpr), y = Math.floor(cell.y * dpr), width = Math.ceil(cw * dpr) + 1, height = Math.ceil(ch * dpr) + 1;
       ctx.globalAlpha = 1; ctx.clearRect(x, y, width, height);
@@ -109,9 +121,11 @@ export function HorizonField({ live, pane = false }: { live: boolean; pane?: boo
       if (paneRef.current) frost(paneRef.current, canvas, w, h);
     };
     const twinkle = () => {
-      if (!cells.length || !liveRef.current || document.hidden || !document.hasFocus() || quiet()) return;
+      if (!cells.length) return;
+      const boxes = covers();
       for (let n = Math.round(cells.length * TWINKLE); n > 0; n--) {
         const cell = cells[Math.floor(Math.random() * cells.length)], shift = Math.random() < 0.5 ? -1 : 1;
+        if (covered(boxes, cell.x, cell.y, cw, ch)) continue;
         paint(cell, RAMP[Math.max(1, Math.min(RAMP.length - 1, cell.c + shift))]);
       }
       ctx.globalAlpha = 1;
@@ -129,19 +143,24 @@ export function HorizonField({ live, pane = false }: { live: boolean; pane?: boo
     const onResize = () => { clearTimeout(resize); resize = window.setTimeout(draw, 160); };
     window.addEventListener('resize', onResize);
     window.addEventListener('clem-theme', draw);
-    timer = window.setInterval(twinkle, 1000 / 6);
+    // Six times a second: every other tick, in the same frames as the profile picture.
+    const sync = () => {
+      if (liveRef.current && mayMove()) stop ??= onTick((tick) => { if (!mayMove()) sync(); else if (tick % 2 === 0) twinkle(); });
+      else { stop?.(); stop = null; }
+    };
+    const awake = onRest(sync); syncRef.current = sync; sync();
     // Half a minute out of sight (closed to the tray, minimised) lets go of the full-window bitmaps, two at up to twice
     // the window's pixels; they are drawn again, in a few milliseconds, when the window comes back.
     const seen = () => {
       clearTimeout(nap);
       if (!document.hidden) { if (asleep) draw(); return; }
-      nap = window.setTimeout(() => { if (!document.hidden || gone) return; asleep = true; cells = []; base = null; daylit = null; canvas.width = canvas.height = 0; }, 30_000);
+      nap = window.setTimeout(() => { if (!document.hidden || gone) return; asleep = true; cells = []; base = null; daylit = null; canvas.width = canvas.height = 0; if (paneRef.current) paneRef.current.width = paneRef.current.height = 0; }, 30_000);
     };
     document.addEventListener('visibilitychange', seen);
-    return () => { gone = true; clearInterval(timer); clearTimeout(resize); clearTimeout(nap); window.removeEventListener('resize', onResize); window.removeEventListener('clem-theme', draw); document.removeEventListener('visibilitychange', seen); };
+    return () => { gone = true; stop?.(); awake(); clearTimeout(resize); clearTimeout(nap); window.removeEventListener('resize', onResize); window.removeEventListener('clem-theme', draw); document.removeEventListener('visibilitychange', seen); };
   }, []);
   return <>
     <canvas ref={ref} className="horizon-field" aria-hidden="true" />
     {pane && <div className="glass-pane" aria-hidden="true"><canvas ref={paneRef} /></div>}
   </>;
-}
+});

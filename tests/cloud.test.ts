@@ -188,9 +188,13 @@ test('desktop Drive enforces identity, consent state, exports and disconnect',as
  Object.assign(process.env,{SUPABASE_URL:'https://drive-test.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test',GOOGLE_CLIENT_ID:'test-id',GOOGLE_CLIENT_SECRET:'test-secret',APP_URL:'http://127.0.0.1:5173'});
  await pg.exec('CREATE TABLE IF NOT EXISTS clem_security (owner_id text primary key,email_mfa boolean default false)');
  const uid='11111111-1111-4111-8111-111111111111';await pg.query('INSERT INTO clem_users(id,display_name) VALUES($1,$2) ON CONFLICT DO NOTHING',['supabase:'+uid,'Drive test']);
- const token='e30.'+Buffer.from(JSON.stringify({aal:'aal1'})).toString('base64url')+'.test';let exportUrl='',revoked=false,uploaded='';
+ const token='e30.'+Buffer.from(JSON.stringify({aal:'aal1'})).toString('base64url')+'.test';let exportUrl='',revoked=false,uploaded='',hang='';const unlimited:string[]=[];
  globalThis.fetch=async(input:any,init:any)=>{
   const url=String(input);
+  if(url.includes('googleapis.com/')){
+   if(!init?.signal)unlimited.push(url);
+   if(hang&&url.includes(hang))throw new DOMException('This operation was aborted','AbortError');
+  }
   if(url.startsWith('https://drive-test.supabase.co/'))return init?.headers?.Authorization==='Bearer '+token?Response.json({id:uid,email_confirmed_at:'2026-09-19',email:'test@example.test'}):new Response('{}',{status:401});
   if(url==='https://oauth2.googleapis.com/token')return Response.json({refresh_token:'fixture-refresh',access_token:'fixture-access'});
   if(url==='https://oauth2.googleapis.com/revoke'){revoked=true;return new Response('{}');}
@@ -242,6 +246,11 @@ test('desktop Drive enforces identity, consent state, exports and disconnect',as
   assert.equal(upload.status,200);assert.equal((await upload.json()).id,'up123');assert.match(uploaded,/\{"a":1\}/);
   assert.equal((await rawFetch(base+'upload?folder=fold123&name=notes.txt',{method:'POST',headers:{Cookie:cookie,Origin:'http://127.0.0.1:5173','Content-Type':'text/plain'},body:'hello'})).status,200);
   assert.equal((await rawFetch(base+'upload?folder=fold123&name=notes.txt',{method:'POST',headers:{Cookie:cookie,Origin:'https://untrusted.example','Content-Type':'text/plain'},body:'hello'})).status,403);
+  // Google hanging ends in words for the person, and every request to Google has a limit.
+  for(const [where,path,init] of [['/drive/v3/files?','files',{headers}],['/drive/v3/files/','file/doc123',{headers}],['/upload/drive/','upload?folder=fold123&name=a.txt',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'text/plain'},body:'x'}]] as const){
+   hang=where;const answer=await rawFetch(base+path,init as RequestInit);assert.equal(answer.status,400,path);assert.match((await answer.json()).error,/Google Drive (is not answering|did not confirm)/,path);
+  }
+  hang='';assert.deepEqual(unlimited,[]);
   assert.equal((await rawFetch(base+'connection',{method:'DELETE',headers})).status,200);assert.ok(revoked);
   assert.equal((await pg.query("SELECT * FROM clem_credentials WHERE owner_id=$1 AND provider='drive'",['supabase:'+uid])).rows.length,0);
   await pg.query('INSERT INTO clem_security(owner_id,email_mfa) VALUES($1,true)',['supabase:'+uid]);
@@ -367,4 +376,61 @@ test('email two-step: the desktop earns a proof for its own session; turning it 
   // With two-step off there is nothing to hand the desktop.
   assert.deepEqual(await (await rawFetch(`http://127.0.0.1:${port}/api/security/email/proof`,{headers:{Cookie:'clem_supabase='+token}})).json(),{proof:null});
  }finally{globalThis.fetch=rawFetch;for(const name of names){if(previous[name]===undefined)delete process.env[name];else process.env[name]=previous[name];}}
+});
+
+/** Runs `body` with a signed-in Supabase person whose bearer token names `session`, and the environment put back after. */
+async function signedIn(uid:string,session:string,env:Record<string,string>,body:(call:(path:string,method:string,body?:unknown)=>Promise<Response>)=>Promise<void>){
+ const rawFetch=globalThis.fetch;
+ const all:Record<string,string>={SUPABASE_URL:'https://sec-test.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test',FILE_GATE_SECRET:'gate-secret',...env};
+ const previous=Object.fromEntries(Object.keys(all).map(n=>[n,process.env[n]]));Object.assign(process.env,all);
+ const token='e30.'+Buffer.from(JSON.stringify({aal:'aal1',session_id:session})).toString('base64url')+'.test';
+ globalThis.fetch=async(input:any,init:any)=>{
+  const url=String(input);
+  if(url==='https://sec-test.supabase.co/auth/v1/user')return Response.json({id:uid,email_confirmed_at:'2026-09-19',email:'person@example.test'});
+  if(url==='https://sec-test.supabase.co/rest/v1/rpc/clem_confirm_email_access')return new Response(null,{status:204});
+  return rawFetch(input,init);
+ };
+ try{await body((path,method,data)=>rawFetch(`http://127.0.0.1:${port}/api/${path}`,{method,headers:{Authorization:'Bearer '+token,Origin:'http://127.0.0.1:5173','Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)}));}
+ finally{globalThis.fetch=rawFetch;for(const [name,value] of Object.entries(previous)){if(value===undefined)delete process.env[name];else process.env[name]=value;}}
+}
+
+test('emailed codes: after 20 guesses in an hour the right code is refused too, and a new code does not start the count again',async()=>{
+ await pg.exec('CREATE TABLE IF NOT EXISTS clem_security (owner_id text primary key,email_mfa boolean default false)');
+ await pg.exec('CREATE TABLE IF NOT EXISTS clem_email_challenges(owner_id text not null,session_id text not null,code_hash text not null,attempts integer not null default 0,sent_at timestamptz not null,expires_at timestamptz not null,primary key(owner_id,session_id))');
+ const {createHash}=await import('node:crypto');
+ const uid='33333333-3333-4333-8333-333333333333',owner='supabase:'+uid,session='sess-guess';
+ await pg.query('INSERT INTO clem_users(id,display_name) VALUES($1,$2) ON CONFLICT DO NOTHING',[owner,'Guess test']);
+ // A fresh code, as sending one leaves it: its own attempts back at zero.
+ const send=async(code:string)=>{await pg.query('DELETE FROM clem_email_challenges WHERE owner_id=$1',[owner]);await pg.query("INSERT INTO clem_email_challenges VALUES($1,$2,$3,0,now(),now()+interval '10 minutes')",[owner,session,createHash('sha256').update(owner+':'+session+':'+code+':'+process.env.SESSION_SECRET).digest('hex')]);};
+ await signedIn(uid,session,{},async call=>{
+  const verify=async(code:string)=>(await call('security/email/verify','POST',{code})).status;
+  // Four guesses on each of five codes, so no single code ever reaches its own limit of five.
+  for(let sent=0;sent<5;sent++){await send('123456');for(let guess=0;guess<4;guess++)assert.equal(await verify('000000'),400);}
+  await send('123456');
+  assert.equal(await verify('123456'),400,'the right code, newly sent, after 20 wrong ones');
+  // An hour later the person can sign in again.
+  await pg.query("UPDATE clem_rate_limits SET window_start=now()-interval '61 minutes' WHERE key=$1",['email-code:'+owner]);
+  assert.equal(await verify('123456'),200);
+ });
+});
+
+test('a support case is kept, and the person told it was received, when its email cannot be sent',async()=>{
+ // The columns of cloudflare/schema.sql, in PostgreSQL's words.
+ await pg.exec('CREATE TABLE IF NOT EXISTS clem_support(id text primary key,owner_id text not null,category text not null,subject text not null,message text not null,delivered integer not null default 0,created_at timestamptz not null default now())');
+ const uid='44444444-4444-4444-8444-444444444444';
+ // A mail server that refuses the connection: a port that was just free.
+ const {createServer}=await import('node:net');
+ const closed=await new Promise<number>(r=>{const s=createServer().listen(0,'127.0.0.1',()=>{const p=(s.address() as any).port;s.close(()=>r(p));});});
+ const said=console.error;const logged:string[]=[];console.error=(...a:unknown[])=>{logged.push(a.join(' '));};
+ try{
+  await signedIn(uid,'sess-support',{SMTP_HOST:'127.0.0.1',SMTP_PORT:String(closed),SMTP_USER:'u',SMTP_PASSWORD:'test',SMTP_FROM:'Clem <clem@example.test>'},async call=>{
+   const sent=await call('support','POST',{category:'Report a bug',subject:'The page is blank',message:'It stays blank after I open a chat.'});
+   assert.equal(sent.status,200);
+   const reply=await sent.json();assert.equal(reply.ok,true);
+   const {rows}=await pg.query<any>('SELECT * FROM clem_support WHERE owner_id=$1',[uid]);
+   assert.equal(rows.length,1);assert.equal(rows[0].id,reply.id);assert.equal(rows[0].subject,'The page is blank');assert.equal(rows[0].message,'It stays blank after I open a chat.');
+   assert.equal(rows[0].delivered,0,'marked as not emailed, so staff can tell');
+  });
+ }finally{console.error=said;}
+ assert.ok(logged.some(l=>/Support notification was not delivered/.test(l)));
 });

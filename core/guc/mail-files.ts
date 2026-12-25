@@ -1,5 +1,15 @@
 export type MailAttachment = { originalName?: string; name: string; type: string; data: Uint8Array<ArrayBuffer> };
 export const MAX_MAIL_FILES = 10, MAX_MAIL_BYTES = 10_000_000;
+/** The most people one email goes to, To, Cc and Bcc together. */
+export const MAX_PEOPLE = 20;
+/** The three places a person can be on an email. Only the sender ever sees who is in Bcc. */
+export const FIELDS = ["to", "cc", "bcc"] as const;
+export type Field = (typeof FIELDS)[number];
+/** Who is on an email, field by field, each only in the first field that has them (`key`: what makes two the same). */
+export function onlyOnce<T>(people: Partial<Record<Field, T[]>>, key: (p: T) => string): Record<Field, T[]> {
+  const seen = new Set<string>(), keep = (list: T[] = []) => list.filter((p) => { const k = key(p).trim().toLowerCase(); return !seen.has(k) && !!seen.add(k); });
+  return { to: keep(people.to), cc: keep(people.cc), bcc: keep(people.bcc) };
+}
 /** The outgoing copy can have a different name, never a different file type. */
 export function mailName(original: string, proposed?: string) {
   const name = proposed?.trim();

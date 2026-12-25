@@ -59,3 +59,15 @@ test("PDF maths is fenced, so cross-reference links never reach inside a formula
   assert.match(html, /<x-math><span class="katex-display">/);
   assert.doesNotMatch(html, /<math/);
 });
+
+test("BUG-287: the chat's chemistry, unit and physics commands print in a PDF, never as red error text", () => {
+  for (const [latex, shows] of [[String.raw`\ce{2H2 + O2 -> 2H2O}`, /H/], [String.raw`\SI{9.81}{m/s^2}`, /9\.81/], [String.raw`\vb{F} = m\vb{a}`, /mathbf|bold/], [String.raw`\dv{x}{t}`, /mfrac|frac-line/], [String.raw`\pdv{f}{x}`, /∂/]] as const)
+    for (const text of [`Inline $${latex}$ here.`, `$$${latex}$$`]) {
+      const html = markdownHtml(text);
+      assert.doesNotMatch(html, /katex-error|#cc0000/, latex);
+      assert.match(html, /class="katex/, latex);
+      assert.match(html, shows, latex);
+    }
+  // The guard itself: a command nobody knows does show as an error.
+  assert.match(markdownHtml(String.raw`$\nosuchcommand{x}$`), /katex-error|#cc0000/);
+});

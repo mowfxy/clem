@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { seal, secretFile } from "../desktop/engine/vps/secrets.ts";
 import { WorkerClient } from "../desktop/engine/vps/rpc.ts";
+import type { VpsVault } from "../desktop/engine/vps/manager.ts";
+import { OWNER, startPair } from "./vps-pair.ts";
 
 const freePort = () => new Promise<number>((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => r(p)); }); });
 
@@ -52,4 +54,22 @@ test("the worker bundle builds, starts on PGlite, takes the lease and answers on
     await new Promise((r) => child.once("exit", r));
     await rm(root, { recursive: true, force: true }).catch(() => {});
   }
+});
+
+test("a PC back after hours gets the last hour's notices and the latest three older ones, once", async () => {
+  // A stand-in model, so the worker never looks for a CLI signed in on the machine the test runs on.
+  const p = await startPair({ complete: async () => "" });
+  try {
+    // The PC's own manager asks for notices too: it is closed, so this test is the only PC there is.
+    await p.m.close();
+    const pc = new WorkerClient(`http://127.0.0.1:${p.worker.port}`, (p.kept.get("vps-" + OWNER) as VpsVault).worker!.rpc);
+    const { notices } = p.worker, hour = 3600_000, now = Date.now();
+    const at = (n: number, ago: number) => notices.push({ key: "k" + n, title: "Clem", body: "Notice " + n, at: now - ago });
+    for (let n = 1; n <= 20; n++) at(n, 9 * hour - n * 60_000);
+    at(21, 50 * 60_000); at(22, 60_000);
+    const back = await pc.call<{ notices: { body: string; at?: number }[] }>("worker.presence", [{}]);
+    assert.deepEqual(back.notices.map((n) => n.body), ["Notice 18", "Notice 19", "Notice 20", "Notice 21", "Notice 22"]);
+    assert.ok(back.notices.every((n) => !("at" in n)));
+    assert.deepEqual((await pc.call<{ notices: unknown[] }>("worker.presence", [{}])).notices, [], "never twice");
+  } finally { await p.stop(); }
 });
