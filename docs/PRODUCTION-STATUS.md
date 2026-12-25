@@ -1,25 +1,25 @@
 # Production status
 
-## Current release: Clem 0.4.1 for Windows
+## Current release: Clem 0.4.2 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.4.1**, released 25 December 2026 (commit `8db9459`) |
+| Version | **0.4.2**, released 25 December 2026 (commit `7a8e099`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.4.1.exe`, 256.7 MB, SHA-256 `fca25820bf2426530acfa131e9a1eea8c1d0949631e9a9d6a74f4b0d2d8dce26` |
+| Installer | `Clem-Setup-0.4.2.exe`, 256.7 MB, SHA-256 `9158cf4f739b5987378cc447e6f09796a569ca376e52f49fa3b66e5f26e0ce0c` |
 | Signing | Clem signs the update feed. The installer has no Windows publisher signature and SmartScreen may warn. |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
 
-**Changes in 0.4.1**
+**Changes in 0.4.2**
 
-- A message waiting for Telegram (quiet hours, or Telegram out of reach) is dropped once the person has seen or answered it in the app. What they haven't seen is still sent, once.
-- A teacher whose mark has all their names and whose schedule has only the first and last is listed once, with the address, and either name finds them. Names that could be someone else stay apart.
+- A Gemini answer whose stream Google breaks off partway is carried on in the same conversation, on the PC and the VPS. Google's bare error ("Request contains an invalid argument.") is no longer taken for the answer.
+- Selecting text in a chat no longer restyles every message or draws the whole window again on each press.
 
 **Release checks**
 
-[mowfxy/clem PR 268](https://github.com/mowfxy/clem/pull/268) passed the Linux and Windows checks. All 1,345 unit tests and 620 desktop tests passed locally. Not checked with a real Telegram chat or GUC account.
+[mowfxy/clem PR 270](https://github.com/mowfxy/clem/pull/270) passed the Linux and Windows checks. All 1,348 unit tests that ran (2 skipped) and 620 desktop tests passed locally, and the packaged app started in the smoke test. In a 60-message chat on a processor slowed four times, a double-click went from 3,776 to 27 ms of work and a drag from 1,957 to 48 ms (`scripts/verify/selection-smooth.mjs`). Carrying on after a cut-off was checked with the stand-in agent, not with a real break from Google.
 
 **Account Worker:** deployed 25 December 2026 with 0.4.0 (`npm run db:admin` run first, for two indexes). All its secrets are set, `FILE_GATE_SECRET` included. `ENGINE_TOKEN_IDLE_DAYS`, `ENGINE_TOKEN_SCOPE` and `PROVIDER_FRESH_MINUTES` are off, and `cloudflare/cleanup-indexes.sql` has not been run.
 
@@ -28,6 +28,13 @@ Update this section in the same pull request as each release (see [MAINTAINING.m
 **Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
 
 ## History
+
+### 25 December 2026, version 0.4.1
+
+- A message waiting for Telegram (quiet hours, or Telegram out of reach) is dropped once the person has seen or answered it in the app. What they haven't seen is still sent, once.
+- A teacher whose mark has all their names and whose schedule has only the first and last is listed once, with the address, and either name finds them. Names that could be someone else stay apart.
+
+[mowfxy/clem PR 268](https://github.com/mowfxy/clem/pull/268) passed the Linux and Windows checks. All 1,345 unit tests and 620 desktop tests passed locally. Not checked with a real Telegram chat or GUC account.
 
 ### 25 December 2026, version 0.4.0
 
