@@ -258,6 +258,38 @@ for (const ahead of [false, true]) test(`an agent that cannot open a conversatio
   } finally { console.warn = warn; p.stop(); }
 });
 
+test('a stream Google breaks off partway is carried on in the same conversation, and its error is never the answer', async () => {
+  const p = new FakeAgent('cut');
+  try {
+    const events = await answer(p, 'Solve the sheet');
+    assert.equal(events.filter((e) => e.type === 'delta').map((e) => e.text).join(''), 'The whole answer.');
+    assert.ok(!events.some((e) => /invalid argument/i.test(e.text || '')), 'the error never reaches the screen');
+    assert.equal(events.filter((e) => e.type === 'retract').length, 1, 'the half reply leaves the screen');
+    assert.ok(events.some((e) => e.type === 'status' && /picking up where it stopped/.test(e.text)));
+    const sent = await p.prompts();
+    assert.equal(sent.length, 2);
+    assert.match(sent[1].text, /Carry on from where you stopped/);
+    assert.ok(sent.every((r: any) => !r.resumed));
+  } finally { p.stop(); }
+});
+
+test('a stream that keeps breaking off is a passing failure with the reason, never an answer', async () => {
+  const p = new FakeAgent('cut-off');
+  try {
+    await assert.rejects(answer(p, 'Solve the sheet'), (error: unknown) => error instanceof Transient && /could not complete this request \(Request contains an invalid argument\)/.test(error.message));
+    assert.equal((await p.prompts()).length, 3);
+  } finally { p.stop(); }
+});
+
+test('Google’s bare errors are told apart from an answer that talks about them', () => {
+  assert.equal(replyProblem('Request contains an invalid argument.')?.kind, 'transient');
+  assert.equal(replyProblem('Error 400, Message: Request contains an invalid argument., Status: INVALID_ARGUMENT, Details: []')?.kind, 'transient');
+  assert.equal(replyProblem('Error 503, Message: The model is overloaded. Please try again later., Status: UNAVAILABLE, Details: []')?.note, 'Gemini is busy; trying again in a moment…');
+  assert.equal(replyProblem('Resource has been exhausted (e.g. check quota).')?.kind, 'limit');
+  assert.equal(replyProblem('Request contains an invalid argument. means the API rejected a field you sent.'), null);
+  assert.equal(replyProblem('Internal error encountered.\n\nThat message comes from Google; here is how to fix it.'), null);
+});
+
 test('every retried Gemini failure says what happened, not just "busy"', () => {
   assert.equal(replyProblem('Agent execution error: UNAVAILABLE: model overloaded')?.note, 'Gemini is busy; trying again in a moment…');
   assert.equal(replyProblem('Agent connection was lost. Retrying did not help.')?.note, 'Gemini lost its connection to Google; trying again…');

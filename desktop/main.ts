@@ -644,6 +644,7 @@ void app.whenReady().then(async () => {
         if (event.type === "delta") text += event.text || "";
         else if (event.type === "partial") screen.partial(event.text || "", !!event.fresh);
         else if (event.type === "status") emit({ ...event, id });
+        else if (event.type === "retract") { screen.retract(); emit({ id, type: "retract" }); }
         else if (event.type === "context") context = event.tokens;
         // Claude Code was started ahead, on a session of its own: that is this chat's session.
         else if (event.type === "session") session.id = event.session;

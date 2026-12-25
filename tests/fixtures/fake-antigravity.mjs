@@ -1,7 +1,8 @@
 // Stands in for Google's Antigravity agent (antigravity-acp) in tests, matching its wire format: ACP over stdin and
 // stdout, its sign-in link printed to stderr, the model and thinking-level session settings, failed turns reported as
 // message text, and the /usage report its server writes itself.
-// FAKE_AGY = ok (default) | signed-out | limit | native | tools | permission | internal | stuck | silent | mute
+// FAKE_AGY = ok (default) | signed-out | limit | native | tools | permission | internal | stuck | silent | mute | cut | cut-off
+// cut: the first prompt ends partway with Google's bare error as its message; asked to carry on, it finishes. cut-off: it never does.
 // silent: a turn ends right after its tool call with nothing written; asked for the reply, it writes one. mute: it never does.
 // internal: the first agent started for this home fails every prompt with JSON-RPC "Internal error"; later ones answer.
 // stuck: the first agent opens one conversation (Clem's own check), then fails every session/new the same way; later ones answer.
@@ -38,6 +39,14 @@ async function prompt(id, {sessionId, prompt: blocks}) {
   if (broken) return void stderr.write('harness: lost its language server\n', () => setTimeout(() => send({id, error: {code: -32603, message: 'Internal error'}}), 100));
   if (mode === 'limit') { say(sessionId, 'Usage Limit Reached\n\nYou have reached your current quota for this period. Your quota resets in 2 hours.'); return send({id, result: {stopReason: 'end_turn'}}); }
   update(sessionId, {sessionUpdate: 'agent_thought_chunk', content: {type: 'text', text: 'hmm'}});
+  if (mode === 'cut' || mode === 'cut-off') {
+    if (/Carry on from where you stopped/.test(text) && mode === 'cut') { say(sessionId, 'The whole answer.'); return send({id, result: {stopReason: 'end_turn'}}); }
+    update(sessionId, {sessionUpdate: 'tool_call', toolCallId: 'c' + s.prompts.length, title: 'Viewing notes.md', kind: 'read', status: 'pending', rawInput: {AbsolutePath: s.cwd + '/notes.md'}});
+    update(sessionId, {sessionUpdate: 'tool_call_update', toolCallId: 'c' + s.prompts.length, status: 'completed'});
+    say(sessionId, 'Half of the');
+    say(sessionId, 'Request contains an invalid argument.');
+    return send({id, result: {stopReason: 'end_turn'}});
+  }
   if (mode === 'silent' || mode === 'mute') {
     if (/write your reply/.test(text)) { if (mode === 'silent') say(sessionId, 'I tidied your notes.'); return send({id, result: {stopReason: 'end_turn'}}); }
     update(sessionId, {sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Viewing notes.md', kind: 'read', status: 'pending', rawInput: {AbsolutePath: s.cwd + '/notes.md'}});

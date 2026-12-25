@@ -24,7 +24,7 @@ import { get, set } from "idb-keyval";
 import {claimTask,dropTask,holdTask,taskDone,recordFailure,type TaskRuns} from "./task-runs";
 import {LocalAutomations,firstAutomationRun} from "./LocalAutomations";
 import {SettingsPopup} from "./SettingsPopup";
-import {answerOf,answerRange,quoteText,selectionEnd} from "./chat/selection-quote";
+import { ReplyPick, type ReplySelection } from "./chat/ReplyPick";
 import {SettingsCard,SettingRow,Switch,Keys} from "./settings/SettingsParts";
 import {SettingsWindow} from "./settings/SettingsWindow";
 import {ProfileSettings} from "./settings/ProfileSettings";
@@ -176,7 +176,7 @@ import {SecuritySettings} from './AccountSettings';
 import {ModelSelector} from './ModelSelector';
 import {Legal} from './site/Legal';
 import {Login} from './Login';
-import { lazy, memo, startTransition, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type {
   Chat,
@@ -235,7 +235,7 @@ import { SpaceMark, markKeys } from './space/SpaceMark';
 import { titleInstruction, takeTitle, hideTitleMarker, chaptersOf, splitWork } from "../core/chat-title";
 import { Chapters } from "./chat/Chapters";
 import { Bookmarks } from "./chat/Bookmarks";
-import { findQuoted, jumpToQuote, quotePlace } from "./chat/jump";
+import { findQuoted, jumpToQuote } from "./chat/jump";
 import { letGo, opensOn, useChatScroll } from "./chat/useChatScroll";
 import { FindBar } from "./chat/FindBar";
 import { SlashField, CommandChip, type MentionSpace } from "./chat/SlashField";
@@ -534,48 +534,10 @@ function Workspace({offline=false}:{offline?:boolean}) {
   const [pointers, setPointers] = useState<FilePointer[]>([]);
   // A spot to show in the open file, asked for by pressing a pointer in the chat.
   const [panelFocus, setPanelFocus] = useState<FileFocus | null>(null);
-  // Text selected in an answer, offered as a quote for the next message.
-  const [replyPick, setReplyPick] = useState<{ text: string; x: number; y: number; messageId?: string; place?: number } | null>(null);
-  useEffect(() => {
-    let dragging = false, frame = 0;
-    // The quote of the selection last read, kept so following a scroll only moves the chip and never re-reads the page.
-    let last: { start: Node; startAt: number; end: Node; endAt: number; kept: Range; text: string; messageId?: string; place?: number } | null = null;
-    /** The chip for the selection as it is now: beside where the drag ended, off the text the pointer is on (below the
-     *  last line, or above the first when the drag went upward), kept clear of the title bar, the chat box and the
-     *  window's edges. None when nothing in an answer is selected, or the selection's end is scrolled out of view. */
-    const place = () => {
-      const sel = window.getSelection();
-      const range = sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
-      if (!sel || !range) { last = null; return null; }
-      if (!last || last.start !== range.startContainer || last.startAt !== range.startOffset || last.end !== range.endContainer || last.endAt !== range.endOffset) {
-        const answer = answerOf(range);
-        if (!answer) { last = null; return null; }
-        const kept = answerRange(range, answer);
-        last = { start: range.startContainer, startAt: range.startOffset, end: range.endContainer, endAt: range.endOffset, kept, text: quoteText(kept), place: quotePlace(kept, answer), messageId: answer.closest("[data-message-id]")?.getAttribute("data-message-id") || undefined };
-      }
-      if (!last.text) return null;
-      const { box, backward } = selectionEnd(sel, last.kept);
-      const top = Math.max(document.querySelector(".workspace-top")?.getBoundingClientRect().bottom ?? 0, 0) + 6;
-      const bottom = Math.min(innerHeight, document.querySelector(".chat-composer")?.getBoundingClientRect().top ?? innerHeight) - 6;
-      if (box.bottom < top || box.top > bottom) return null;
-      const y = backward ? box.top - 40 : box.bottom + 8;
-      return { text: last.text.slice(0, 8000), messageId: last.messageId, place: last.place, x: Math.min(innerWidth - 96, Math.max(8, (backward ? box.left : box.right) - 40)), y: Math.min(bottom - 32, Math.max(top, y)) };
-    };
-    // Read once the drag is over (mouse up, or a key that changes the selection), never while it is under way: the chip
-    // appearing mid-drag would sit under the pointer. The quote is read from the page (src/chat/selection-quote.ts),
-    // not Selection.toString(), which tripled every formula and lost the line breaks.
-    const pick = () => setTimeout(() => { if (!dragging) setReplyPick(place()); }, 0);
-    const down = (e: MouseEvent) => { if (e.button === 0 && !(e.target as Element | null)?.closest?.(".reply-pick")) { dragging = true; setReplyPick(null); } };
-    const up = () => { dragging = false; pick(); };
-    // Scrolling carries the chip along with the selection (it used to vanish), and brings it back when the selection
-    // scrolls into view again.
-    const follow = () => {
-      if (dragging || !last) return;
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setReplyPick(place()));
-    };
-    document.addEventListener("mousedown", down, true); document.addEventListener("mouseup", up); document.addEventListener("keyup", pick); window.addEventListener("scroll", follow, true);
-    return () => { cancelAnimationFrame(frame); document.removeEventListener("mousedown", down, true); document.removeEventListener("mouseup", up); document.removeEventListener("keyup", pick); window.removeEventListener("scroll", follow, true); };
+  // Text selected in an answer, quoted in the next message (the Reply chip, src/chat/ReplyPick.tsx).
+  const quoteSelection = useCallback((pick: ReplySelection) => {
+    setPointers((all) => [...all, { id: uid(), file: REPLY_SOURCE, text: pick.text, ...(pick.messageId ? { messageId: pick.messageId, place: pick.place } : {}) }].slice(-6));
+    setTimeout(() => composer.current?.focus({ preventScroll: true }), 20);
   }, []);
   const panelRef = useRef<FilePanelHandle>(null);
   /** The file open beside the chat now, for clem.editOpen (a tool call comes while the answer streams). */
@@ -3672,7 +3634,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
   useLayoutEffect(() => {
     if (scrolledTab.current === tabs.active) return;
     scrolledTab.current = tabs.active;
-    setFinding(0); setReplyPick(null);
+    setFinding(0);
     const el = pageScroller(), want = scrolls.current.get(tabs.active) ?? 0;
     if (showsChat || !el) return;
     el.scrollTop = want;
@@ -4459,7 +4421,7 @@ The person's instructions for this ${space.kind}: ${space.memory}`:''}`;
       {packShare&&<Suspense fallback={null}><ShareSheet space={packShare.space} folderId={packShare.folderId} sets={state.studySets.filter(x=>x.spaceId===packShare.space.id)} files={state.files.filter(f=>f.spaceId===packShare.space.id)} author={state.name} onClose={()=>setPackShare(null)} onDone={message=>setToast(message)}/></Suspense>}
       {cardImport&&<Suspense fallback={null}><FlashcardImport source={cardImport.source} target={cardImport.target} subjects={state.spaces.filter(x=>x.kind==='subject')} onImport={addImportedCards} onCancel={()=>setCardImport(null)}/></Suspense>}
       {packOpen&&<Suspense fallback={null}><PackPreview opened={packOpen} subjects={state.spaces.filter(x=>x.kind==='subject')} onImport={addPack} onCancel={()=>setPackOpen(null)}/></Suspense>}
-      {replyPick && <button type="button" className="reply-pick" style={{ left: replyPick.x, top: replyPick.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { setPointers((all) => [...all, { id: uid(), file: REPLY_SOURCE, text: replyPick.text, ...(replyPick.messageId ? { messageId: replyPick.messageId, place: replyPick.place } : {}) }].slice(-6)); window.getSelection()?.removeAllRanges(); setReplyPick(null); setTimeout(() => composer.current?.focus({ preventScroll: true }), 20); }}><Icon name="chat" size={14} />Reply</button>}
+      <ReplyPick tab={tabs.active} onReply={quoteSelection} />
       {savingVideo && <SaveVideoDialog places={savingVideo.choose ? [{ id: null, name: "Personal" }, ...state.spaces.map((x) => ({ id: x.id, name: x.name }))] : []} place={savingVideo.place} folderId={savingVideo.folderId ?? null} existing={state.files} store={(id, blob) => storeBlob(id, blob)} onSaved={(r) => videosSaved(r, savingVideo.folderId ?? null)} onClose={() => setSavingVideo(null)} />}
       {viewer?.video && <VideoViewer key={"video-" + viewer.id} file={viewer} onClose={() => setViewer(null)} onAsk={askAboutFile} />}
       {viewer && !viewer.video && <FilePanel key={"viewer-" + viewer.id} variant="modal" file={viewer} focus={viewerFocus} scope={desktopScope} selection={{model:model||undefined,reasoning:reasoning||undefined}}
