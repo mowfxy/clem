@@ -1,25 +1,28 @@
 # Production status
 
-## Current release: Clem 0.4.2 for Windows
+## Current release: Clem 0.4.3 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.4.2**, released 25 December 2026 (commit `7a8e099`) |
+| Version | **0.4.3**, released 27 December 2026 (commit `982c01c`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.4.2.exe`, 256.7 MB, SHA-256 `9158cf4f739b5987378cc447e6f09796a569ca376e52f49fa3b66e5f26e0ce0c` |
+| Installer | `Clem-Setup-0.4.3.exe`, 256.8 MB, SHA-256 `9cf004eb1a880826ca818dfa15bef918e64dc3746ac42faae1bf80089edadaa4` |
 | Signing | Clem signs the update feed. The installer has no Windows publisher signature and SmartScreen may warn. |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
 
-**Changes in 0.4.2**
+**Changes in 0.4.3**
 
-- A Gemini answer whose stream Google breaks off partway is carried on in the same conversation, on the PC and the VPS. Google's bare error ("Request contains an invalid argument.") is no longer taken for the answer.
-- Selecting text in a chat no longer restyles every message or draws the whole window again on each press.
+- A drafted email can be a real reply in the same conversation (Exchange's `ReplyToItem`), with files. The card says "Reply to …" or "New email" before Send.
+- A slow, queued or half-loaded transcript no longer holds back mail, marks or course pages, drops a known grade, or brings a viewed grade back as new.
+- A teacher's short and long names are joined in more cases (an address that respells or joins names, one not read yet, a similar name teaching other groups).
+- A subject's CMS tab is called GUC and shows only on a subject linked to a course; linking is done on the course's page in the hub.
+- A finished task leaves Home's Today's plan after five seconds.
 
 **Release checks**
 
-[mowfxy/clem PR 270](https://github.com/mowfxy/clem/pull/270) passed the Linux and Windows checks. All 1,348 unit tests that ran (2 skipped) and 620 desktop tests passed locally, and the packaged app started in the smoke test. In a 60-message chat on a processor slowed four times, a double-click went from 3,776 to 27 ms of work and a drag from 1,957 to 48 ms (`scripts/verify/selection-smooth.mjs`). Carrying on after a cut-off was checked with the stand-in agent, not with a real break from Google.
+[mowfxy/clem PR 272](https://github.com/mowfxy/clem/pull/272) passed the Linux and Windows checks. All unit and desktop tests passed locally, the browser checks for the changed screens passed in both themes, and the packaged app started in the smoke test. Replies and the teacher list were checked with a stand-in Exchange and invented names, not with a real GUC account.
 
 **Account Worker:** deployed 25 December 2026 with 0.4.0 (`npm run db:admin` run first, for two indexes). All its secrets are set, `FILE_GATE_SECRET` included. `ENGINE_TOKEN_IDLE_DAYS`, `ENGINE_TOKEN_SCOPE` and `PROVIDER_FRESH_MINUTES` are off, and `cloudflare/cleanup-indexes.sql` has not been run.
 
@@ -28,6 +31,13 @@ Update this section in the same pull request as each release (see [MAINTAINING.m
 **Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
 
 ## History
+
+### 25 December 2026, version 0.4.2
+
+- A Gemini answer whose stream Google breaks off partway is carried on in the same conversation, on the PC and the VPS. Google's bare error ("Request contains an invalid argument.") is no longer taken for the answer.
+- Selecting text in a chat no longer restyles every message or draws the whole window again on each press.
+
+[mowfxy/clem PR 270](https://github.com/mowfxy/clem/pull/270) passed the Linux and Windows checks. All 1,348 unit tests that ran (2 skipped) and 620 desktop tests passed locally, and the packaged app started in the smoke test. In a 60-message chat on a processor slowed four times, a double-click went from 3,776 to 27 ms of work and a drag from 1,957 to 48 ms (`scripts/verify/selection-smooth.mjs`). Carrying on after a cut-off was checked with the stand-in agent, not with a real break from Google.
 
 ### 25 December 2026, version 0.4.1
 
