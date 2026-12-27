@@ -99,7 +99,9 @@ export function diffSnapshots(prev: GucSnapshot, next: GucSnapshot, seen: Seen, 
       const was = oldGrades.get(g.id), before = was ? was.letter || (was.numeric ?? "") : "";
       // A grade belongs to the newest course with its code, so it reaches that course's subject.
       const courseKey = g.code ? next.courses.filter((c) => sameCode(c.code, g.code)).sort((a, b) => b.seasonId - a.seasonId)[0]?.key : gradeCourses(g, next.courses)[0]?.key;
-      if (String(before) !== String(mark)) events.push({ kind: "new_grade", key: `grade:${g.id}:${mark}`, ...(courseKey ? { courseKey } : {}), title: `Grade out: ${g.code || g.name}`, detail: `${g.name} · ${markText(mark)} (${g.semester})` });
+      // The letter added beside a number already told is the same grade.
+      const same = !!was && !was.letter && was.numeric !== null && was.numeric === g.numeric;
+      if (!same && String(before) !== String(mark)) events.push({ kind: "new_grade", key: `grade:${g.id}:${mark}`, ...(courseKey ? { courseKey } : {}), title: `Grade out: ${g.code || g.name}`, detail: `${g.name} · ${markText(mark)} (${g.semester})` });
     }
   }
 

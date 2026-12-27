@@ -50,6 +50,7 @@ const read = {
   gucStatus: () => engine.status(), gucSync: async () => { await wait(400); return engine.status(); }, gucSubject: (r) => engine.subject(r.subjectId), gucLinks: () => [], gucNewCourses: () => [],
   gucPeople: people, gucDirectory: async (r) => { await wait(300); return /nour/i.test(r.query) ? [{ name: "Nour Example", email: "nour.example@example.com", title: "Teaching Assistant" }] : []; },
   gucAddress: async (r) => { await wait(500); return { name: r.name, email: r.name.toLowerCase().replace(/[^a-z ]/g, "").trim().split(" ").slice(0, 2).join(".") + "@example.com" }; },
+  gucMailAbout: async (r) => { await wait(300); return r.id === "abc123" ? { from: "Omar Adel <omar.adel@example.com>", subject: "Room change for tomorrow's tutorial", received: at(3) } : null; },
   gucMailSend: async (r) => { await wait(300); if (failNext) { failNext = false; throw Error("GUC didn't confirm that this was sent. Look in your Sent folder before you send it again."); } sent.push(r); return { ok: true }; },
   gucMarkRead: () => ({}), gucMarkAllRead: () => ({}), gucGradesSeen: () => ({}),
 };
@@ -64,6 +65,7 @@ const block = (card) => "```clem-card\n" + JSON.stringify({ type: "email", ...ca
 const someone = (await people()).people.find((p) => p.yours)?.name || "Nour Example";
 const chats = [{ id: "main-fixture", kind: "main", title: "Clem", titled: true, renamed: true, pinned: true, spaceId: null, updated: Date.now() - 36e5, messages: [
   { id: "u1", role: "user", content: "write to the library asking about the hall", at: Date.now() - 4e6 }, { id: "a1", role: "assistant", content: "Here's a draft.\n\n" + block({ to: ["Nobody At All"], subject: "Hall", body: "Hello,\n\nIs the hall free?" }), at: Date.now() - 39e5 },
+  { id: "u3", role: "user", content: "tell Omar thanks", at: Date.now() - 38.5e5 }, { id: "a3", role: "assistant", content: "This is a reply to Omar's email.\n\n" + block({ reply: "abc123", to: ["Omar Adel <omar.adel@example.com>"], subject: "Re: Room change for tomorrow's tutorial", body: "Thank you for telling us." }), at: Date.now() - 38e5 },
   { id: "u2", role: "user", content: "email my TA and ask if I can come to another lab this week", at: Date.now() - 37e5 }, { id: "a2", role: "assistant", content: "Here's the email. Read it over, then press Send when you're happy with it.\n\n" + block({ to: [someone], subject: "Joining another lab this week", body: "Hello,\n\nI have an exam at the same time as my lab this week. Could I join one of your other groups instead?\n\nBest regards,\nSam" }), at: Date.now() - 36e5 }] }];
 
 async function open(theme, size) {
@@ -218,6 +220,13 @@ try {
     check(Math.abs((await card.boundingBox()).x - left) < 2, `${n}: a double press on Send opens nothing else`);
     check(await page.evaluate(async () => { const s = await import("/src/store.ts"); for (let i = 0; i < 20; i++) { const x = await s.loadState(); if (JSON.stringify(x).includes('"status":"applied"')) return true; await new Promise((r) => setTimeout(r, 250)); } return false; }), `${n}: sent is kept with the message`);
     sent.length = 0;
+    // A drafted reply says which mail it answers, and goes out as one; the other says it is new.
+    check(/New email/.test(await unsure.innerText()), `${n}: a draft that answers nothing says New email`);
+    const answer = page.locator(".email-card", { hasText: "Thank you for telling us" }).or(page.locator(".email-card:has(.email-kind b)")).first();
+    await answer.locator(".email-kind b", { hasText: "Room change" }).waitFor(); await answer.scrollIntoViewIfNeeded(); await page.waitForTimeout(400); await shot("thread-reply");
+    check(/Reply to Omar Adel/.test(await answer.innerText()), `${n}: a drafted reply names the mail it answers before Send`);
+    await answer.getByRole("button", { name: "Send" }).click(); await page.locator(".email-card", { hasText: "Reply sent" }).waitFor();
+    check(sent.length === 1 && sent[0].reply?.mail === "abc123", `${n}: and is sent as a reply to it`); sent.length = 0;
     check(page.errors.length === 0, `${n}: no errors ${page.errors.slice(0, 3).join(" | ")}`);
     await page.context().close();
     if (theme === "dark") for (const [w, h] of [[1100, 800], [760, 820]]) {

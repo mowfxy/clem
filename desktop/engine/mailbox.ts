@@ -5,6 +5,7 @@ import { EWS_AUTH, EWS_URL, EwsError, markReadRequest, parseFind, parseUpdate } 
 import { cleanMail, filesRequest, foldersRequest, inlineFiles, openRequest, pageRequest, parseDone, parseFiles, parseFolders, parseOpen, parsePage, plainFolders, readAllRequest, readSomeRequest, type MailFolder, type MailOpen, type MailPage } from "../../core/guc/mailbox.ts";
 import { GucError } from "./errors.ts";
 import type { GucClient } from "./guc-client.ts";
+import { findMessage } from "./guc-mail.ts";
 
 /** Pictures inside a message are filled in up to this much in all. */
 const INLINE_MAX = 12_000_000;
@@ -61,6 +62,12 @@ export class Mailbox {
     if (opened) await this.ask(markReadRequest(id), parseUpdate).catch((e) => { if (stops(e)) throw e; });
     // A picture that couldn't be filled in is still listed, so it can be opened as a file.
     return { ...head, read: true, ...cleanMail(body, pictures), files: files.filter((f) => !pictures.has(f.cid)).map(({ cid: _c, ...f }) => f), opened };
+  }
+
+  /** Which message a reply Clem wrote answers, looked up now so its card can say so before Send; null when it is gone. */
+  async about(id: string): Promise<{ from: string; subject: string; received: string } | null> {
+    const m = await this.run((client) => findMessage(client, id));
+    return m ? { from: m.from, subject: m.subject, received: m.received } : null;
   }
 
   async file(id: string): Promise<{ name: string; type: string; data: string }> {

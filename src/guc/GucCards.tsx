@@ -27,7 +27,6 @@ export type GucActions = {
   /** A new subject made from a CMS course, linked, with its own setup thread. `from`: the subject whose card offered it. */
   createFromCourse: (course: Pick<HubCourse, "key" | "code" | "name">, from?: string) => void;
   /** Opens the subject's setup chat, starting it the first time. */
-  openSetup: (subjectId: string) => void;
   openHub: (path: string) => void;
   openSpace: (subjectId: string) => void;
   spaceName: (subjectId: string) => string | undefined;

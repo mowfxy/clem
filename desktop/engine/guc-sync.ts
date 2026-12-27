@@ -15,7 +15,7 @@ import { sameCode } from "../../core/guc/codes.ts";
 import { ANNOUNCEMENT_VERSION, TRANSCRIPT_BLANKS, TRANSCRIPT_VERSION, SiteChanged, attendanceOptions, courseworkOptions, evaluationsNeeded, formFields, nextTranscriptYear, parseAbsenceReport, parseCourseAttendance, parseCourseList, parseCoursePage, parseCoursework, parseExamSeats, parseMidterms, parseSchedule, parseTranscript, parseTranscriptGpa, portalBounce, portalUrls, postbackForm, reportOnly, studyYear, transcriptYears, urls } from "../../core/guc/parse.ts";
 import { readMail } from "./guc-mail.ts";
 import { withOpened } from "./guc-read.ts";
-import { emptySnapshot, type GucCourse, type GucDeadline, type GucEvent, type GucProgress, type GucSnapshot, type GucSyncStats } from "../../core/guc/types.ts";
+import { emptySnapshot, type GucCourse, type GucDeadline, type GucEvent, type GucGrade, type GucProgress, type GucSnapshot, type GucSyncStats } from "../../core/guc/types.ts";
 import type { Db } from "./db.ts";
 import { GucError, asGucError } from "./errors.ts";
 import { inTable, keepYears, keptYears, saveGrades, withKeptYears } from "./transcript-kept.ts";
@@ -74,6 +74,7 @@ export const PAGE_MS = 45_000;
  *  what was there stays and the part is read again on the next pulse, instead of a slow portal holding back the mail and
  *  the course pages for ten minutes. */
 export const PART_MS = 120_000;
+const SLOW = /^(timeout|ETIMEDOUT|ESOCKETTIMEDOUT|ECONNRESET|ECONNABORTED)$/;
 const within = <T,>(p: Promise<T>, ms: number) => new Promise<T>((resolve, reject) => { const t = setTimeout(() => reject(new Error("timeout")), ms); p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); }); });
 /** `fn` over `items`, at most `n` at a time. */
 async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
@@ -99,6 +100,10 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
   const lastRead: Record<string, number> = { ...(prev.seen.lastRead || {}) };
   const readAt = (p: Part) => { lastRead[p] = Date.now(); };
   let skipped = 0, changed = back ? 1 : 0;
+  // Refused, or no connection at all, stops the sync. A server that is there but slow or drops the line loses only that
+  // part; a third of those in one sync is a dead connection.
+  let dropped = 0;
+  const stops = (e: unknown) => e instanceof GucError && (e.kind === "auth" || (e.kind === "offline" && (!SLOW.test(e.detail) || ++dropped > 2)));
   const say = (phase: GucProgress["phase"], done: number, total: number, label: string) => o.progress?.({ phase, done, total, label });
 
   if (!o.only) {
@@ -124,7 +129,9 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
     const part = async (key: string, read: () => Promise<boolean | undefined>, mark?: () => void) => {
       client.until = Date.now() + (o.partMs ?? PART_MS);
       try { const r = await read(); if (r) changed++; else skipped++; if (r !== undefined) mark?.(); }
-      catch (e) { if (e instanceof GucError && (e.kind === "auth" || e.kind === "offline")) throw e; missed.push(key); warnings.push(key + ": " + ((e as GucError).kind || (e as Error).name) + ((e as GucError).detail ? " " + (e as GucError).detail : "")); }
+      // The transcript is the page GUC queues, pauses and drops when grades come out: nothing it does, not even a refused
+      // sign-in, holds back the rest.
+      catch (e) { if (key !== "transcript" && stops(e)) throw e; missed.push(key); warnings.push(key + ": " + ((e as GucError).kind || (e as Error).name) + ((e as GucError).detail ? " " + (e as GucError).detail : "")); }
       finally { client.until = undefined; }
     };
     say("schedule", 0, 1, "Reading your schedule…");
@@ -252,7 +259,7 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
       seen.transcript = state;
       readGpa(page.body, !next.grades.some((g) => (g.year || "") > year.text));
       // Grades read before years were tracked (no year) are replaced as the years come in.
-      next.grades = [...next.grades.filter((g) => g.year && g.year !== year.text), ...grades];
+      next.grades = [...next.grades.filter((g) => g.year && g.year !== year.text), ...wholeYear(next.grades.filter((g) => g.year === year.text), grades)];
       return sameJson([next.grades, next.gpa]) !== before;
     }, () => { seen.grades = true; if (seen.transcript?.read?.v !== TRANSCRIPT_VERSION) seen.transcript = { at: {}, ...seen.transcript, read: { v: TRANSCRIPT_VERSION, years: [] } }; if (!transcriptMore) readAt("transcript"); });
     if (o.mail !== false && want("mail")) {
@@ -269,7 +276,7 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
         if (full) lastRead.mailFull = Date.now();
         if (m.fresh.length || !prev.seen.mailIds) changed++; else skipped++;
       } catch (e) {
-        if (e instanceof GucError && e.kind === "offline") throw e;
+        if (e instanceof GucError && e.kind === "offline" && stops(e)) throw e;
         missed.push("mail"); warnings.push("mail: " + ((e as GucError).kind || (e as Error).name) + ((e as GucError).detail ? " " + (e as GucError).detail : ""));
       }
     }
@@ -331,7 +338,7 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
       }
       if (!seen.courses.includes(course.key)) seen.courses.push(course.key);
     } catch (e) {
-      if (e instanceof GucError && (e.kind === "auth" || e.kind === "offline")) throw e;
+      if (stops(e)) throw e;
       failed.add(course.key);
       warnings.push(course.code + ": " + ((e as GucError).kind || (e as Error).message || (e as Error).name));
     }
@@ -348,9 +355,7 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
   if (prev.seen.attendance && (next.attendance || []).length) seen.attendanceTold = true;
   const stats: GucSyncStats = { requests: client.requests - before, skipped, changed, events: eventList.length, ms: Date.now() - started, ...(missed.length ? { missed } : {}) };
   await db.tx(async (t) => {
-    // A message opened in the hub while this sync ran is read too (markMailOpened wrote it to the latest snapshot).
-    const [cur] = await t.query<{ seen: Seen }>("select seen from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
-    if (cur?.seen?.mailRead?.length) seen.mailRead = [...new Set([...(seen.mailRead || []), ...cur.seen.mailRead])].slice(-500);
+    await keepLooked(t, owner, seen);
     if (next.mail) next.mail = withOpened(next.mail, seen.mailRead);
     await keepYears(t, owner, client.username, next.grades, kept, now);
     if (changed) await save(t, owner, next, prev.data, { switched, edits: announcementEdits(prev.data.announcements, next.announcements) });
@@ -470,6 +475,7 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
   if (jobs.size || news) await db.tx(async (t) => {
     await saveDeadlines(t, owner, next.deadlines, prev.data.deadlines);
     if (!news) return;
+    await keepLooked(t, owner, seen);
     await events(t, owner, deadlineEvents);
     await t.query("update guc_snapshots set pages = $2, seen = $3, data = jsonb_set(data, '{deadlines}', $4::jsonb) where owner_id = $1 and id = (select max(id) from guc_snapshots where owner_id = $1)", [owner, pages, { ...seen, lastRead }, JSON.stringify(next.deadlines)]);
   });
@@ -479,6 +485,33 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
   if (homeBroken) throw new GucError("site_changed", "course list");
   say("done", 1, 1, "Up to date");
   return { ...stats, eventList, warnings };
+}
+
+/** What the person looked at in the hub while this sync ran (a message opened, new grades seen) was written to the latest
+ *  snapshot: it goes into the `seen` about to replace that one, or a slow sync would show it as new again. */
+async function keepLooked(t: Db, owner: string, seen: Seen) {
+  const [cur] = await t.query<{ mail: string[] | null; grades: string[] | null }>("select seen->'mailRead' as mail, seen->'gradesSeen' as grades from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
+  const both = (mine: string[] | undefined, theirs: string[] | null | undefined) => [...new Set([...(mine || []), ...(theirs || [])])].slice(-500);
+  if (cur?.mail?.length) seen.mailRead = both(seen.mailRead, cur.mail);
+  if (cur?.grades?.length) seen.gradesSeen = both(seen.gradesSeen, cur.grades);
+}
+
+/** A study year as just read, over what was read of it before. A page GUC sent half loaded takes nothing away: a mark
+ *  that came back blank stays, and so does a course missing from a semester that came back shorter. */
+export function wholeYear(had: GucGrade[], got: GucGrade[]): GucGrade[] {
+  const old = new Map(had.map((g) => [g.id, g])), now = new Set(got.map((g) => g.id));
+  const marked = (g: GucGrade) => !!g.letter || g.numeric !== null;
+  const filled = got.map((g) => {
+    const was = old.get(g.id);
+    if (!was || !marked(was)) return g;
+    if (!marked(g)) return { ...g, letter: was.letter, numeric: was.numeric };
+    // Half a mark: the other half is still the old one when the half that came is the same.
+    if (!g.letter && was.letter && g.numeric === was.numeric) return { ...g, letter: was.letter };
+    if (g.numeric === null && was.numeric !== null && g.letter === was.letter) return { ...g, numeric: was.numeric };
+    return g;
+  });
+  const size = (list: GucGrade[], semester: string) => list.filter((g) => g.semester === semester).length;
+  return [...filled, ...had.filter((g) => !now.has(g.id) && size(got, g.semester) < size(had, g.semester))];
 }
 
 /** Events, once each (a key already there is skipped), dated as they are written, not when the transaction began: a sweep

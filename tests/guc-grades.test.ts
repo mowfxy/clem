@@ -82,9 +82,17 @@ test("an email card is read as the AI writes it, line breaks and all, and is rem
   assert.deepEqual(card, { type: "email", to: ["Nader Fekry", "a@guc.edu.eg"], subject: "Quiz 2", body: "Hello,\n\nCan we meet?\nMohamed" });
   assert.deepEqual(cardsIn("Here it is.\n\n" + cardBlock(card!)), [card]);
   assert.equal(readCard('{"type":"email","to":[],"subject":"x","body":" "}'), null, "nothing to send");
-  assert.match(turnText("Here.\n" + cardBlock(card!)), /Email you drafted[^]*To Nader Fekry, a@guc\.edu\.eg\. Subject: Quiz 2\nHello,/);
+  assert.match(turnText("Here.\n" + cardBlock(card!)), /New email you drafted \(not a reply\)[^]*To Nader Fekry, a@guc\.edu\.eg\. Subject: Quiz 2\nHello,/);
   assert.match(GUC_GUIDE, /"type":"email"/);
   assert.match(GUC_GUIDE, /never say it was sent/);
+});
+
+test("a drafted reply names the mail it answers, and Clem reads it back as a reply", () => {
+  const card = readCard('{"type":"email","reply":" abc123 ","to":"a@guc.edu.eg","subject":"Re: Quiz 2","body":"Thank you."}')!;
+  assert.equal((card as { reply?: string }).reply, "abc123");
+  assert.match(turnText(cardBlock(card)), /Reply you drafted \(in the conversation of mail abc123\)/);
+  for (const none of ['""', "null"]) assert.ok(!(readCard(`{"type":"email","reply":${none},"to":"A","subject":"x","body":"y"}`) as { reply?: string }).reply);
+  assert.match(GUC_GUIDE, /"reply":"<mail id>"/);
 });
 
 test("main thread drafts remember only attachment references and outgoing names", () => {
@@ -135,7 +143,7 @@ test("an email card keeps Cc and Bcc, and one saved before them reads and saves 
   assert.deepEqual(cardsIn("Here.\n" + cardBlock(card!)), [card]);
   assert.ok(readCard(JSON.stringify({ ...old, cc: null, bcc: [] })), "an empty one doesn't lose the email");
   // The AI reads back what it drafted: the same words as before for an email without them.
-  assert.equal(turnText(cardBlock(old)), "[Email you drafted, shown with a Send button only they can press; you can't see whether they did. To Nader Fekry. Subject: Quiz\nHello]");
+  assert.equal(turnText(cardBlock(old)), "[New email you drafted (not a reply), shown with a Send button only they can press; you can't see whether they did. To Nader Fekry. Subject: Quiz\nHello]");
   assert.match(turnText(cardBlock(card!)), /To Nader Fekry\. Cc CSEN 301 TA, a@guc\.edu\.eg\. Bcc Tala Example\. Subject: Quiz\nHello/);
   assert.match(GUC_GUIDE, /"cc" and "bcc"/);
   const shown = cardMessage(card!)!.html;

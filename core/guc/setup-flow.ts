@@ -73,7 +73,7 @@ This term on CMS you have: ${i.choices.slice(0, 12).join(", ")}.` : "";
       ? `${i.lead || `${b(i.subject)} is linked to ${course}.`} I watch it on CMS every few minutes: I keep ${i.save.toLowerCase()} the moment they're posted, and tell you here about its announcements, grades and deadlines.
 
 Want something else kept? Just say it ("everything", "no videos", "only PDFs"), for this course or for all of them.`
-      : `Okay, ${b(i.subject)} stays off CMS. You can link it any time from its CMS tab, or tell me its course code.`;
+      : `Okay, ${b(i.subject)} stays off CMS. You can link it any time from the course's page in GUC, or tell me its course code.`;
   }
 }
 

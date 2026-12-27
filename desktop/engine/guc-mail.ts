@@ -70,6 +70,11 @@ export async function readMail(client: GucClient, seen: string[] | undefined, pr
   } catch (e) { throw ewsFailure(e); }
 }
 
+/** The message Clem knows by its hash, as Exchange has it now; undefined when it left the Inbox. */
+export async function findMessage(client: GucClient, id: string): Promise<EwsItem | undefined> {
+  try { return (await inbox(client, { find: id })).find((i) => mailId(i.itemId) === id); } catch (e) { throw ewsFailure(e); }
+}
+
 export type MailMessage = { id: string; from: string; subject: string; received: string; attachments: boolean; read: boolean; text: string; cut: boolean };
 /** One message's whole text, read now for the person who opened it (or asked the AI about it) and never stored. Clem
  *  keeps only hashes of EWS ids, so the Inbox is listed newest first until the page that holds it (one request for a

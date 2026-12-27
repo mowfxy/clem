@@ -477,3 +477,66 @@ test("requests that start together share one connection to GUC, also when it is 
     await ask("withReader");
   } finally { await engine.close(); }
 });
+
+test("a transcript that times out, drops the line, refuses the sign-in or has no address leaves everything else read and saved", async () => {
+  const dies = (code: string) => (r: Parameters<Http>[0]) => { if (r.url === urls.transcript) throw Object.assign(Error(code), { code }); return undefined; };
+  for (const code of ["ETIMEDOUT", "ECONNRESET", "ENOTFOUND"]) await restSaved(await besides("owner-tr-" + code, dies(code)), ["transcript"]);
+  await restSaved(await besides("owner-tr-401", (r) => (r.url === urls.transcript ? answer(401) : undefined)), ["transcript"]);
+  await restSaved(await besides("owner-tr-500", (r) => (r.url === urls.transcript ? answer(500) : undefined)), ["transcript"]);
+});
+
+test("no connection to GUC at all still stops the sync and is said", async () => {
+  const gone = await besides("owner-gone", (r) => { throw Object.assign(Error(r.url), { code: "ENOTFOUND" }); });
+  try { assert.match(gone.status.failed!, /couldn't reach GUC/); } finally { await gone.engine.close(); }
+});
+
+test("a pulse saves the mail, marks and pages before it waits for the transcript", async () => {
+  let now = Date.now();
+  const pages = site(), guc = slowGuc(pages), engine = await Engine.open("owner-queue", host(), { http: guc.http, sleep: noWait, memory: true, jobs: false, clock: () => now });
+  try {
+    await engine.connect("student.name", "secret");
+    now += 7 * 3600e3;
+    pages[portalUrls.grades] = checkGrade({ quiz701: "9 / 10" });
+    pages[EWS_URL] = fakeEws([{ id: "AAMk1", subject: "Welcome back", from: "Student Affairs", at: "2026-09-01T08:00:00Z" }, { id: "AAMk2", subject: "Library hours", from: "Library", at: "2026-11-13T08:00:00Z" }]);
+    guc.state.held = (r) => r.url === urls.transcript;
+    const pulse = engine.pulse();
+    await until(() => guc.waiting.length === 1);
+    assert.equal((await engine.mail()).items.length, 2, "the mail is here while the transcript still waits");
+    assert.ok((await engine.term()).coursework.some((w) => w.entries.some((e) => e.fresh)), "and so is the new mark");
+    // Looked at while the transcript is still loading: seen for good.
+    assert.ok(await engine.markGradesSeen() > 0);
+    guc.release(); await pulse;
+    assert.ok(!(await engine.term()).coursework.some((w) => w.entries.some((e) => e.fresh)), "a sync that ends later doesn't make it new again");
+  } finally { guc.release(); await engine.close(); }
+});
+
+test("a grade looked at during a slow sync stays seen, and a half-loaded transcript neither loses a grade nor tells it again", async () => {
+  const pages = site(), guc = slowGuc(pages), engine = await Engine.open("owner-half", host(), { http: guc.http, sleep: noWait, memory: true, jobs: false, clock: FIXED });
+  const told = async () => (await engine.db.query("select 1 from guc_events where kind = 'new_grade'")).length;
+  const fresh = async () => (await engine.grades()).filter((g) => g.fresh).length;
+  const row = "<td>CSEN603</td><td>Software Engineering</td><td></td><td></td>", out = fixture("transcript").replace(row, row.replace("<td></td><td></td>", "<td>1.70</td><td>B+</td>"));
+  const settle = async () => { for (let i = 0; i < 3; i++) await engine.sync(); };
+  try {
+    await engine.connect("student.name", "secret"); await settle();
+    // First only its number, then its letter too: one piece of news.
+    pages[urls.transcript] = fixture("transcript").replace(row, row.replace("<td></td><td></td>", "<td>1.70</td><td></td>"));
+    await settle(); assert.deepEqual([await told(), await fresh()], [1, 1]);
+    guc.state.held = (r) => r.url.includes("CourseViewStn");
+    const running = engine.sync();
+    await until(() => guc.waiting.length > 0);
+    assert.equal(await engine.markGradesSeen({ transcript: true }), 1);
+    guc.release(); await running;
+    assert.equal(await fresh(), 0, "seen while the sync ran");
+    pages[urls.transcript] = out;
+    await settle(); assert.deepEqual([await told(), await fresh()], [1, 0], "its letter isn't a second grade");
+    const had = await engine.grades();
+    // Half loaded: the mark blank, then the row gone.
+    for (const half of [fixture("transcript"), out.replace(new RegExp("<tr>\\s*" + "<td>CSEN603</td>[\\s\\S]*?</tr>"), "")]) {
+      assert.notEqual(half, out);
+      pages[urls.transcript] = half; await settle();
+      assert.deepEqual(await engine.grades(), had);
+    }
+    pages[urls.transcript] = out; await settle();
+    assert.deepEqual([await told(), await fresh()], [1, 0]);
+  } finally { guc.release(); await engine.close(); }
+});

@@ -87,8 +87,8 @@ try {
       await shot("files");
 
       // The subject page has no settings cards: what to save and the Drive copy are said in a chat (guc.settings).
-      await page.getByRole("tab", { name: "CMS" }).click();
-      check(await page.locator(".guc-subject").getByRole("tab", { name: "Settings" }).count() === 0, `${theme}: the subject's CMS tab has no Settings (they are said in a chat: guc.settings)`);
+      await page.getByRole("tab", { name: "GUC", exact: true }).click();
+      check(await page.locator(".guc-subject").getByRole("tab", { name: "Settings" }).count() === 0, `${theme}: the subject's GUC tab has no Settings (they are said in a chat: guc.settings)`);
 
       // Summarize: a new chat in the subject with the file attached and the request typed.
       await page.getByRole("tab", { name: "Chats" }).click();

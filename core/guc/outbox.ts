@@ -6,12 +6,14 @@ import * as cheerio from "cheerio";
 import { ewsFault, ewsRequest, EwsError } from "./ews.ts";
 import { EMAIL, type MailPerson } from "./people.ts";
 
-export type MailDraft = { to: string[]; cc?: string[]; /** Told to nobody else on the email. */ bcc?: string[]; subject: string; body: string; attachments?: MailAttachment[] };
+export type MailDraft = { to: string[]; cc?: string[]; /** Told to nobody else on the email. */ bcc?: string[]; subject: string; body: string; attachments?: MailAttachment[]; /** The message this answers: it goes out in that conversation. */ reply?: MailReply };
+/** A message as the mailbox names it (`item`), or as Clem's own list does (`mail`: its hash, what the AI is given). */
+export type MailReply = { item: string } | { mail: string };
 export const MAX_SUBJECT = 255, MAX_BODY = 20_000;
 
 /** Characters XML can't hold are dropped: one in a pasted text would have Exchange refuse the whole message. */
 const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const request = (op: "CreateItem" | "ResolveNames", body: string) => { const r = ewsRequest("GetItem", body); return { body: r.body, headers: { ...r.headers, SOAPAction: r.headers.SOAPAction.replace(/GetItem$/, op) } }; };
+const request = (op: "CreateItem" | "ResolveNames" | "GetItem" | "CreateAttachment" | "SendItem" | "DeleteItem", body: string) => { const r = ewsRequest("GetItem", body); return { body: r.body, headers: { ...r.headers, SOAPAction: r.headers.SOAPAction.replace(/GetItem$/, op) } }; };
 
 /** What is wrong with a draft, in words for the person; undefined when it can go. */
 export function draftProblem(d: MailDraft): string | undefined {
@@ -26,23 +28,50 @@ export function draftProblem(d: MailDraft): string | undefined {
   return attachmentProblem(d.attachments || []);
 }
 const boxes = (tag: string, list: string[]) => list.length ? `<t:${tag}>${list.map((e) => `<t:Mailbox><t:EmailAddress>${esc(e)}</t:EmailAddress></t:Mailbox>`).join("")}</t:${tag}>` : "";
-/** One plain-text message, sent now with a copy in Sent. */
-export function sendRequest(d: MailDraft) {
-  const wrong = draftProblem(d);
-  if (wrong) throw Error(wrong);
-  const who = onlyOnce(d, (p) => p);
-  const files = (d.attachments || []).map(f => {
-    const type = /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : "application/octet-stream";
-    return `<t:FileAttachment><t:Name>${esc(f.name)}</t:Name><t:ContentType>${type}</t:ContentType><t:Content>${Buffer.from(f.data).toString("base64")}</t:Content></t:FileAttachment>`;
-  }).join("");
-  return request("CreateItem", `<m:CreateItem MessageDisposition="SendAndSaveCopy"><m:SavedItemFolderId><t:DistinguishedFolderId Id="sentitems"/></m:SavedItemFolderId>
-<m:Items><t:Message><t:Subject>${esc(d.subject.replace(/\s+/g, " ").trim().slice(0, MAX_SUBJECT))}</t:Subject><t:Body BodyType="Text">${esc(d.body.slice(0, MAX_BODY))}</t:Body>${files ? "<t:Attachments>" + files + "</t:Attachments>" : ""}${boxes("ToRecipients", who.to)}${boxes("CcRecipients", who.cc)}${boxes("BccRecipients", who.bcc)}</t:Message></m:Items></m:CreateItem>`);
+type Ref = { id: string; changeKey?: string };
+const itemId = (tag: string, r: Ref) => `<${tag} Id="${esc(r.id)}"${r.changeKey ? ` ChangeKey="${esc(r.changeKey)}"` : ""}/>`;
+const subjectOf = (d: MailDraft) => esc(d.subject.replace(/\s+/g, " ").trim().slice(0, MAX_SUBJECT));
+const filesOf = (d: MailDraft) => (d.attachments || []).map((f) => {
+  const type = /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : "application/octet-stream";
+  return `<t:FileAttachment><t:Name>${esc(f.name)}</t:Name><t:ContentType>${type}</t:ContentType><t:Content>${Buffer.from(f.data).toString("base64")}</t:Content></t:FileAttachment>`;
+}).join("");
+const checked = (d: MailDraft) => { const wrong = draftProblem(d); if (wrong) throw Error(wrong); return onlyOnce(d, (p) => p); };
+
+/** The answered message as it is now: Exchange wants its current version named. */
+export const originalRequest = (id: string) => request("GetItem", `<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape><m:ItemIds>${itemId("t:ItemId", { id })}</m:ItemIds></m:GetItem>`);
+/** A reply in the conversation of `to`, the text it answers quoted under it by Exchange. Exchange takes no files with a
+ *  reply, so one that has them is saved as a draft first (`filesRequest`), then sent (`sendDraftRequest`). */
+export function replyRequest(d: MailDraft, to: Ref) {
+  const who = checked(d), draft = !!d.attachments?.length, subject = subjectOf(d);
+  return request("CreateItem", `<m:CreateItem MessageDisposition="${draft ? "SaveOnly" : "SendAndSaveCopy"}"><m:SavedItemFolderId><t:DistinguishedFolderId Id="${draft ? "drafts" : "sentitems"}"/></m:SavedItemFolderId>
+<m:Items><t:ReplyToItem>${subject ? `<t:Subject>${subject}</t:Subject>` : ""}${boxes("ToRecipients", who.to)}${boxes("CcRecipients", who.cc)}${boxes("BccRecipients", who.bcc)}${itemId("t:ReferenceItemId", to)}<t:NewBodyContent BodyType="Text">${esc(d.body.slice(0, MAX_BODY))}</t:NewBodyContent></t:ReplyToItem></m:Items></m:CreateItem>`);
 }
-/** Throws unless Exchange said it took the message. */
-export function parseSent(xml: string) {
+export const filesRequest = (d: MailDraft, draft: Ref) => request("CreateAttachment", `<m:CreateAttachment>${itemId("m:ParentItemId", draft)}<m:Attachments>${filesOf(d)}</m:Attachments></m:CreateAttachment>`);
+export const sendDraftRequest = (draft: Ref) => request("SendItem", `<m:SendItem SaveItemToFolder="true"><m:ItemIds>${itemId("t:ItemId", draft)}</m:ItemIds><m:SavedItemFolderId><t:DistinguishedFolderId Id="sentitems"/></m:SavedItemFolderId></m:SendItem>`);
+/** Clem's own unsent draft, when a step before the send failed. */
+export const dropDraftRequest = (draft: Ref) => request("DeleteItem", `<m:DeleteItem DeleteType="MoveToDeletedItems"><m:ItemIds>${itemId("t:ItemId", draft)}</m:ItemIds></m:DeleteItem>`);
+/** The item an answer names, at its newest version; throws the code Exchange refused with. */
+export function parseRef(xml: string): Ref {
   const fault = ewsFault(xml);
   if (fault) throw new EwsError(fault);
-  if (!/CreateItemResponseMessage/.test(xml) || !/ResponseCode>NoError</.test(xml)) throw new EwsError("unconfirmed");
+  const $ = cheerio.load(xml, { xml: { xmlMode: true, decodeEntities: true } });
+  const attached = $("*").filter((_, n) => local(n) === "AttachmentId").last(), item = $("*").filter((_, n) => local(n) === "ItemId").first();
+  const id = attached.attr("RootItemId") || item.attr("Id"), changeKey = attached.attr("RootItemChangeKey") || item.attr("ChangeKey");
+  if (!id) throw new EwsError("invalid_item");
+  return { id, ...(changeKey ? { changeKey } : {}) };
+}
+
+/** One plain-text message, sent now with a copy in Sent. */
+export function sendRequest(d: MailDraft) {
+  const who = checked(d), files = filesOf(d);
+  return request("CreateItem", `<m:CreateItem MessageDisposition="SendAndSaveCopy"><m:SavedItemFolderId><t:DistinguishedFolderId Id="sentitems"/></m:SavedItemFolderId>
+<m:Items><t:Message><t:Subject>${subjectOf(d)}</t:Subject><t:Body BodyType="Text">${esc(d.body.slice(0, MAX_BODY))}</t:Body>${files ? "<t:Attachments>" + files + "</t:Attachments>" : ""}${boxes("ToRecipients", who.to)}${boxes("CcRecipients", who.cc)}${boxes("BccRecipients", who.bcc)}</t:Message></m:Items></m:CreateItem>`);
+}
+/** Throws unless Exchange said it took the message. */
+export function parseSent(xml: string, op: "CreateItem" | "SendItem" = "CreateItem") {
+  const fault = ewsFault(xml);
+  if (fault) throw new EwsError(fault);
+  if (!xml.includes(op + "ResponseMessage") || !/ResponseCode>NoError</.test(xml)) throw new EwsError("unconfirmed");
 }
 
 /** The university's directory, by name or the start of an address. */

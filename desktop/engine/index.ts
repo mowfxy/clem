@@ -360,12 +360,17 @@ export class Engine {
     // This version reads more of the transcript than the one that read it last: now, not when its turn comes.
     if (!parts.includes("transcript") && seen.grades && !seen.evaluate && seen.transcript?.read?.v !== TRANSCRIPT_VERSION) parts.push("transcript");
     if (!parts.length) return null;
-    const job: Promise<GucStatus> = this.run(undefined, false, undefined, undefined, undefined, parts).finally(() => { if (this.running === job) this.running = undefined; });
+    // The transcript goes by itself, after the rest is saved: when grades come out GUC's queue can hold it for minutes, and
+    // the mail, the marks and the course pages don't wait for it.
+    const rest = parts.filter((p) => p !== "transcript"), apart = rest.length > 0 && rest.length < parts.length;
+    const first: { result?: SyncResult } = {};
+    const job: Promise<GucStatus> = this.run(undefined, false, undefined, undefined, first, apart ? rest : parts)
+      .then((done) => (apart && this.running === job && !this.closing ? this.run(undefined, false, undefined, undefined, { missed: first.result?.missed }, ["transcript"]) : done)).finally(() => { if (this.running === job) this.running = undefined; });
     this.running = job;
     return job;
   }
 
-  private async run(progress: ((p: GucProgress) => void) | undefined, initial: boolean, client?: GucClient, only?: string, out?: { result?: SyncResult }, parts?: Part[]) {
+  private async run(progress: ((p: GucProgress) => void) | undefined, initial: boolean, client?: GucClient, only?: string, out?: { result?: SyncResult; /** Parts missed just before, by the first half of a pulse. */ missed?: string[] }, parts?: Part[]) {
     const credentials = await this.credentials();
     if (!credentials) throw Error("Connect GUC first.");
     if (await this.paused()) throw new GucError("auth", "password needed", PASSWORD_SAID);
@@ -386,6 +391,7 @@ export class Engine {
       // PGlite has no autovacuum: fresh row counts after a sync that rewrote rows, so the planner keeps using the indexes.
       if (result.changed) await this.db.query("analyze guc_materials, guc_announcements, guc_events, file_objects").catch(() => {});
       const { eventList, warnings, ...stats } = result;
+      if (out?.missed?.length) stats.missed = [...new Set([...out.missed, ...(stats.missed || [])])];
       if (warnings.length) this.host.log("warn", "[guc] skipped: " + warnings.join(", "));
       if (!only) await this.db.query("update guc_account set last_sync = now(), last_error = null, stats = $2 where owner_id = $1", [this.owner, stats]);
       await this.db.query("delete from notifications_sent where owner_id = $1 and event_key like 'guc-error:%'", [this.owner]);

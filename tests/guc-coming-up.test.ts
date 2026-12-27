@@ -284,7 +284,7 @@ test("a sync that fails halfway saves nothing and tells nothing twice; a page th
   try {
     t.pages[urls.course(46, 70)] = ELCT.replace("</div></body>", "<hr><p>Lab 2 report is due Thursday 26/11/2026.</p></div></body>");
     const keep = t.pages[urls.course(399, 70)];
-    t.pages[urls.course(399, 70)] = () => { throw Object.assign(Error("socket hang up"), { code: "ECONNRESET" }); };
+    t.pages[urls.course(399, 70)] = () => { throw Object.assign(Error("getaddrinfo"), { code: "ENOTFOUND" }); };
     await assert.rejects(t.engine.sync());
     assert.equal((await t.engine.db.query("select 1 from guc_events where kind = 'new_announcement'")).length, 0, "nothing told from the failed sync");
     t.pages[urls.course(399, 70)] = keep;

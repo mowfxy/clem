@@ -89,7 +89,13 @@ try {
       await page.locator(".tp-row", { hasText: "priority queue" }).click();
       check((await page.locator(".sw-plan .sw-note").textContent()) === "2 of 6 done", `${theme}: ticking a task counts it`);
       await page.locator(".tp-row", { hasText: "resonance slides" }).click();
-      check(await page.locator(".tp-row[aria-checked=true]", { hasText: "resonance slides" }).count() === 1, `${theme}: a late task ticked today stays in place`);
+      check(await page.locator(".tp-row[aria-checked=true]", { hasText: "resonance slides" }).count() === 1, `${theme}: a late task ticked now stays for a moment`);
+      await page.waitForTimeout(2500);
+      await page.locator(".tp-row", { hasText: "resonance slides" }).click();
+      await page.waitForTimeout(3500);
+      check(await page.locator(".tp-row", { hasText: "priority queue" }).count() === 0, `${theme}: a finished task leaves after five seconds`);
+      check(await page.locator(".tp-row[aria-checked=false]", { hasText: "resonance slides" }).count() === 1, `${theme}: one ticked by accident and taken back stays`);
+      check(await page.locator(".tp-row[aria-checked=true]").count() === 0 && (await page.locator(".sw-plan .sw-note").textContent()) === "2 of 6 done", `${theme}: nothing finished is left, and the count still says so`);
       await page.setViewportSize({ width: 900, height: 900 }); await page.waitForTimeout(400);
       await page.screenshot({ path: `${out}/home-panels-${theme}-narrow.png` });
       await page.setViewportSize({ width: 1440, height: 900 });

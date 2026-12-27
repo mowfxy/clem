@@ -44,11 +44,14 @@ function apart(a: string, b: string) {
   return row[b.length];
 }
 /** Whether an address can be this person's: every name written in it is one of theirs, give or take how it is spelled
- *  ("nader.ali-sample@…" for Nader Fekry Aly Sample). One with another name in it ("nader.adel-sample@…") can't. */
+ *  ("nader.ali-sample@…" for Nader Fekry Aly Sample). A word can be several of their names written as one, spelled its own
+ *  way ("nooreldin" is Nour Eldin, "nadersample" Nader Fekry Sample). One with another name in it ("nader.adel-sample@…")
+ *  can't. */
 export function addressFits(email: string, name: string) {
-  const names = nameWords(name), all = names.join("");
+  const names = nameWords(name).slice(0, 8), all = names.join("");
+  const runs = Array.from({ length: 2 ** names.length - 1 }, (_, i) => names.filter((_, at) => (i + 1) & (1 << at)).join(""));
   return email.split("@")[0].toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2)
-    .every((w) => all.includes(w) || names.some((n) => apart(w, n) <= (Math.min(w.length, n.length) > 5 ? 2 : 1)));
+    .every((w) => all.includes(w) || runs.some((n) => apart(w, n) <= (Math.min(w.length, n.length) > 5 ? 2 : 1)));
 }
 
 /** The one person in `found` who is `name`: their whole name, or, as the directory often writes it, at least three of

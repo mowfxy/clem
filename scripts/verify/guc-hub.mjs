@@ -1,6 +1,6 @@
 // The GUC hub against the real App and the real engine reads (desktop/engine on PGlite, synced from the fixture GUC in
 // tests/fixtures/guc), in dark and light: the sidebar entry, each tab, a PDF preview, search, deep links, the auth
-// banner and a subject's CMS tab. Every engine call waits LATENCY ms, so a tab drawn faster than that came from cache;
+// banner and a subject's GUC tab. Every engine call waits LATENCY ms, so a tab drawn faster than that came from cache;
 // the time to first rows is measured cold, warm (memory) and after a reload (IndexedDB).
 // Usage: node scripts/verify/guc-hub.mjs [out-dir]   (screenshots are hub-*.png)
 import { chromium } from "@playwright/test";
@@ -218,19 +218,18 @@ try {
       await page.locator(".fp-head", { hasText: "Lecture 1" }).waitFor({ timeout: 15000 }).then(() => check(true, `${theme}: #/app/guc/cms/<course>/<file> opens that file`), () => check(false, `${theme}: file deep link`));
       await page.keyboard.press("Escape");
 
-      // A subject's CMS tab shows its linked course and opens it in the hub; an unlinked subject offers courses to link.
+      // A subject's GUC tab shows its linked course and opens it in the hub; an unlinked subject has no such tab.
       await page.locator(".side-space .history-title", { hasText: "Embedded Systems" }).click();
-      await page.getByRole("tab", { name: "CMS" }).click();
+      await page.getByRole("tab", { name: "GUC", exact: true }).click();
       await page.locator(".guc-subject .guc-file").first().waitFor();
       await shot("subject-linked");
       await page.locator(".guc-subject").getByRole("button", { name: "Open in CMS" }).click();
       await page.locator(".gh-course.active", { hasText: "CSEN 701" }).waitFor();
-      check(await page.evaluate(() => location.hash) === "#/app/guc/cms/1201%3A64", `${theme}: a subject's CMS tab opens its course in the hub`);
+      check(await page.evaluate(() => location.hash) === "#/app/guc/cms/1201%3A64", `${theme}: a subject's GUC tab opens its course in the hub`);
       await page.locator(".side-space .history-title", { hasText: "Biology 101" }).click();
-      await page.getByRole("tab", { name: "CMS" }).click();
-      await page.locator(".guc-link-pick").getByText("Link a CMS course").waitFor();
+      await page.locator(".sp-hero").waitFor(); await page.waitForTimeout(800);
+      check(await page.getByRole("tab", { name: "GUC", exact: true }).count() === 0, `${theme}: an unlinked subject has no GUC tab`);
       await shot("subject-unlinked");
-      check(true, `${theme}: an unlinked subject shows "Link a CMS course"`);
 
       // After a reload the hub draws from IndexedDB before the engine answers.
       await boot("/app/guc/announcements");
