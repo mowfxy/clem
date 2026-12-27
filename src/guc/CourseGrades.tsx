@@ -15,8 +15,11 @@ export function useGradesSeen(of: { courseId?: string; transcript?: boolean }) {
   useEffect(() => {
     if (!desktop) return;
     let marked = false;
-    const t = setTimeout(() => { marked = true; void gucAsk({ action: "gucGradesSeen", ...of }).catch(() => {}); }, 1500);
-    return () => { clearTimeout(t); if (marked) void gucCache.revalidateAll(); };
+    let left = false, t: ReturnType<typeof setTimeout>;
+    // An answer that never came (the VPS out of reach for a moment) is asked again, also after they left the page.
+    const mark = (tries: number) => { marked = true; void gucAsk({ action: "gucGradesSeen", ...of }).then(() => { if (left) void gucCache.revalidateAll(); }, () => { if (tries > 1) setTimeout(() => mark(tries - 1), 5_000); }); };
+    t = setTimeout(() => mark(4), 500);
+    return () => { left = true; clearTimeout(t); if (marked) void gucCache.revalidateAll(); };
   }, [of.courseId, of.transcript]);
 }
 /** How many of a subject's marks the person hasn't seen yet. */

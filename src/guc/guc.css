@@ -150,7 +150,7 @@ html:root[data-theme=light] .guc-skel span{background:linear-gradient(90deg,#1b2
 .guc-done-toggle:focus-visible{outline:2px solid var(--ember);outline-offset:3px;border-radius:4px}
 .guc-deadline-note{margin-top:3px;font-size:12px;line-height:1.4;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
-/* A subject's CMS tab */
+/* A subject's GUC tab */
 .guc-linked{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 16px;border-radius:14px;background:var(--calm-tile);box-shadow:var(--glass-rim)}
 .guc-linked>div{flex:1;min-width:200px;display:flex;flex-direction:column;gap:2px;font-size:var(--text-s);color:var(--ink)}
 .guc-linked>div span{color:var(--muted);font-size:12px}
@@ -196,9 +196,9 @@ html:root[data-theme=light] .guc-skel span{background:linear-gradient(90deg,#1b2
 .guc-new-name{flex:1;min-width:0;display:flex;gap:8px;font-size:var(--text-s);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .guc-new-name b{flex:none;font-weight:600}
 .guc-new li>button{flex:none;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:9px;font-size:var(--text-label)}
-html:root :is(.guc-new li,.guc-link-pick :is(li,footer))>button{border:0;background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}
-html:root :is(.guc-new li,.guc-link-pick :is(li,footer))>button.primary{background:#ffffffeb;color:#0a1020}
-html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>button.primary,html:root[data-theme=light] .edit-proposal .guc-new li>button.primary{background:#141e33;color:#fff}
+html:root .guc-new li>button{border:0;background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}
+html:root .guc-new li>button.primary{background:#ffffffeb;color:#0a1020}
+html:root[data-theme=light] .guc-new li>button.primary,html:root[data-theme=light] .edit-proposal .guc-new li>button.primary{background:#141e33;color:#fff}
 .guc-updated header>.drawn-icon{color:var(--sky);opacity:1}
 /* Files a check saved: name over size and week, Preview and Summarize beside it */
 .guc-saved .guc-new-name{flex-direction:column;gap:2px}
@@ -207,11 +207,11 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 .guc-saved li>button{height:28px;padding:0 10px}
 .guc-news header small{white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 
-/* A subject's CMS tab: its course, the hub's views for that course, and the setting cards */
+/* A subject's GUC tab: its course, the hub's views for that course, and the setting cards */
 .guc-subject{display:grid;gap:14px;max-width:none}
 .guc-subject>.edit-proposal{margin:0}
 .guc-subject .guc-tabs{margin:0}
-/* The subject's CMS tab: the course on one line, and its tabs spread across the full width like the page's own. */
+/* The subject's GUC tab: the course on one line, and its tabs spread across the full width like the page's own. */
 .guc-course-bar{display:flex;align-items:center;gap:10px;min-height:var(--row);padding:0 4px;font-size:var(--text-s);color:var(--ink)}
 .guc-course-bar>span{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .guc-course-bar>span b{font-weight:600}
@@ -223,18 +223,6 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 .guc-classes{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .guc-classes li{display:grid;grid-template-columns:48px 110px 90px 1fr;align-items:center;gap:10px;min-height:var(--row);padding:4px 14px;border-radius:12px;background:var(--calm-tile);font-size:var(--text-s);color:var(--ink)}
 .guc-classes li small{color:var(--muted);font-size:12px}
-.guc-link-pick{padding:16px;border-radius:16px;background:var(--calm-tile);box-shadow:var(--glass-rim)}
-.guc-link-pick header{display:grid;gap:3px;font-size:var(--text-s);color:var(--ink)}
-.guc-link-pick header b{font-weight:600}
-.guc-link-pick header span{color:var(--muted);font-size:var(--text-label);line-height:1.45}
-.guc-link-pick ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
-.guc-link-pick li{display:flex;align-items:center;gap:12px;padding:6px 6px 6px 12px;border-radius:11px}
-.guc-link-pick li.is-best{background:color-mix(in srgb,var(--sky) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sky) 30%,transparent)}
-.guc-link-pick li>span{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;font-size:var(--text-s);color:var(--ink)}
-.guc-link-pick li>span b{font-weight:600}
-.guc-link-pick li>span small{flex-basis:100%;color:var(--muted);font-size:12px}
-.guc-link-pick :is(li,footer)>button{height:var(--row-s);padding:0 14px;border-radius:10px;font-size:var(--text-label);gap:6px}
-.guc-link-pick footer{display:flex;flex-wrap:wrap;gap:8px}
 
 @media(max-width:760px){
   .guc-classes li{grid-template-columns:44px 1fr;row-gap:2px}
@@ -464,6 +452,13 @@ html:root[data-theme=light] :is(.guc-new li,.guc-link-pick :is(li,footer))>butto
 .email-row{display:flex;align-items:flex-start;gap:10px;min-height:38px;margin:0 16px;border-bottom:1px solid color-mix(in srgb,var(--ink) 10%,transparent);font-size:var(--text-s)}
 .email-row>span{flex:none;width:50px;padding-top:9px;font-size:12.5px;line-height:20px;color:var(--muted)}
 .email-row>b{padding-top:9px;font-weight:500;line-height:20px}
+.email-card .email-kind,.gm .gm-kind{display:flex;align-items:center;gap:8px;margin:0 16px;padding:8px 0;border-bottom:1px solid color-mix(in srgb,var(--ink) 10%,transparent);font:400 12.5px/18px var(--sans);color:var(--muted)}
+.gm .gm-kind{margin:0 18px}
+.email-kind>span,.gm-kind>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.email-kind b,.gm-kind b{font-weight:500;color:var(--ink)}
+.email-kind .drawn-icon,.gm-kind .drawn-icon{flex:none;width:14px;height:14px}
+html:root body .email-kind button,html:root body .gm-kind button{flex:none;height:auto;min-height:0;padding:0;border:0;background:none;box-shadow:none;color:var(--muted);font:400 12px/18px var(--sans)}
+html:root body .email-kind button:hover,html:root body .gm-kind button:hover{color:var(--ink);text-decoration:underline}
 .email-card .gm-row{margin:0 16px}
 html:root body .email-card input,html:root body .email-card input:focus{flex:1;min-width:0;width:100%;height:38px;min-height:0;margin:0;padding:0;border:0;outline:0;border-radius:0;background:none;box-shadow:none;color:var(--ink);font:400 var(--text)/1.3 var(--sans)}
 html:root body .email-card .email-text,html:root body .email-card .email-text:focus{display:block;width:100%;min-height:120px;max-height:60vh;margin:0;padding:13px 16px 12px;border:0;outline:0;resize:none;field-sizing:content;background:none;box-shadow:none;color:var(--ink);font:400 14px/1.55 var(--sans);overflow-y:auto}

@@ -108,7 +108,9 @@ function sameMailbox(a: Known, b: Known) {
  *  the others knew. Two entries are one person only on proof: one address, or one whole name. With one name, two addresses
  *  are two people; so are two portal ids nobody has looked up yet, or with only two names and no course in common.
  *  The portal writes "Nader Sample" where a mark says "Nader Fekry Aly Sample" (owner, 2026-12-25): in one course that is
- *  one person when nobody else there could be either, and the address has no name in it that isn't theirs. */
+ *  one person when nobody else there could be either, and the address has no name in it that isn't theirs. When the short
+ *  one teaches the student's own group and the long one marked their work, that is enough before any address was read,
+ *  and whoever teaches only other groups is nobody's rival (owner, 2026-12-27). */
 export function eachOnce(people: CoursePerson[]): CoursePerson[] {
   const known = new Map<string, Known>();
   const keyOf = (p: CoursePerson) => p.id || "=" + (fullName(p.name) || p.name);
@@ -123,12 +125,15 @@ export function eachOnce(people: CoursePerson[]): CoursePerson[] {
   /** The person `k` is with middle names left out or written, when only one fits and only `k`'s names fit them. */
   const middleOut = (k: Known) => {
     const fits = groups.filter((g) => g.some((x) => meet(x, k) && middleLeftOut(x.name, k.name))), who = fits[0]?.[0];
-    if (fits.length !== 1 || who.address === undefined) return undefined;
+    if (fits.length !== 1) return undefined;
+    // They teach the student's own group, and this name is on a mark that student got in the same course.
+    const theirs = !!who.id && !k.id && [...k.yours].some((c) => who.yours.has(c));
+    if (who.address === undefined && !theirs) return undefined;
     // Two portal ids: both teach the student's own group, and GUC has an address for only one of them.
     if (k.id && who.id && !(who.address && k.address === null && [...k.yours].some((c) => who.yours.has(c)))) return undefined;
     if (who.address && !addressFits(who.address, nameWords(k.name).length > nameWords(who.name).length ? k.name : who.name)) return undefined;
     // "Nader Sample" beside both Nader Fekry Sample and Nader Adel Sample is neither for sure.
-    const others = [...known.values()].filter((x) => x !== k && !fits[0].includes(x) && meet(x, who) && middleLeftOut(x.name, who.name));
+    const others = [...known.values()].filter((x) => x !== k && !fits[0].includes(x) && meet(x, who) && middleLeftOut(x.name, who.name) && !(theirs && x.id && ![...x.yours].some((c) => k.yours.has(c))));
     return others.every((x) => fullName(x.name) === fullName(k.name) || middleLeftOut(x.name, k.name)) ? fits[0] : undefined;
   };
   // Those with an address first, then those with an id, then the names on marks.
@@ -157,7 +162,9 @@ export function eachOnce(people: CoursePerson[]): CoursePerson[] {
  *  in the same course that leaves out some of a name. */
 export function unsure(people: CoursePerson[]): { id: string; name: string }[] {
   const out = new Map<string, { id: string; name: string }>();
-  for (const a of people) for (const b of people) {
+  // The student's own first: only so many are looked up before a list is shown.
+  const all = [...people].sort((a, b) => Number(b.yours) - Number(a.yours));
+  for (const a of all) for (const b of all) {
     if (a === b || (a.id ? a.id === b.id : !b.id)) continue;
     const same = !!fullName(a.name) && fullName(a.name) === fullName(b.name);
     if (a.id && b.id ? same : a.courseKey === b.courseKey && !same && (shorterName(a.name, b.name) || shorterName(b.name, a.name))) for (const p of [a, b]) out.set(staffKey(p), { id: p.id, name: p.name });

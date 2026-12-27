@@ -92,6 +92,8 @@ const emailFile = z.object({
   id: z.string().regex(/^[\w-]{1,100}$/),
 }).strict();
 export const emailCard = z.object({ type: z.literal('email'),
+  /** The mail this answers, as guc.mail named it: a real reply in that conversation. Absent: a new email. */
+  reply: z.string().trim().max(200).nullish(),
   attachments: z.array(emailFile).max(MAX_MAIL_FILES).optional(),
   to: mailPeople, cc: mailPeople.nullish(), bcc: mailPeople.nullish(), subject: z.string().default('').transform((s) => s.trim().slice(0, 255)), body: z.string().trim().min(1).max(20_000) });
 export type EmailCard = z.infer<typeof emailCard>;

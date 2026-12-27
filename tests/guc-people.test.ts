@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { EWS_URL } from "../core/guc/ews.ts";
+import { EWS_URL, mailId } from "../core/guc/ews.ts";
 import { openRequest, parseOpen } from "../core/guc/mailbox.ts";
 import { requestSchema } from "../desktop/contracts.ts";
 import { mailName } from "../core/guc/mail-files.ts";
@@ -17,6 +17,7 @@ import { findPeople, matchPeople } from "../src/guc/people-match.ts";
 import { GucError } from "../desktop/engine/errors.ts";
 import { GucClient, type HttpRequest } from "../desktop/engine/guc-client.ts";
 import { Outbox, People } from "../desktop/engine/people.ts";
+import { Mailbox } from "../desktop/engine/mailbox.ts";
 
 const P = "ContentPlaceHolderright_ContentPlaceHoldercontent_";
 const page = `<form><input type="hidden" name="__VIEWSTATE" value="vs+/="></form><script>var courses = [{ 'id': '20', 'value': 'ELCT 301: Electrical Circuits I' }, { 'id': '351', 'value': 'CSEN301: Data structures' }, {'id':'9','value':'CSEN 3010: Other'}]; var tas = [{ 'id': '7', 'value': 'X' }];</script>`;
@@ -270,4 +271,68 @@ test("the person's own sent copy shows who was in Bcc; mail from others has none
   assert.deepEqual(open(box("BccRecipients", "c@guc.edu.eg")).bcc, ["c@guc.edu.eg"]);
   assert.ok(!("bcc" in open("")));
   assert.match(openRequest("1").body, /message:BccRecipients/);
+});
+
+test("the short portal name and the long name on the student's own mark are one person, whatever is known of the address", () => {
+  const long = "Nader Fekry Nour Eldin Sample", mark = cp("", long, "A", { yours: true });
+  const one = (...list: CoursePerson[]) => { const out = eachOnce(list).filter((p) => p.id === "1" || !p.id); assert.deepEqual(out.map((p) => [p.id, p.aka]), [["1", [long]]]); };
+  // Their address may join and spell the names its own way, not have been read yet, or not exist.
+  for (const address of ["nader.nooreldin@guc.edu.eg", "nader.noureldeen-sample@guc.edu.eg", "nadersample@guc.edu.eg", "nader.sample@guc.edu.eg", null, undefined])
+    one(cp("1", "Nader Sample", "A", { yours: true, address }), { ...mark, address: null });
+  // Someone of a like name who teaches only other groups isn't in the way.
+  one(cp("1", "Nader Sample", "A", { yours: true, address: "nader.sample@guc.edu.eg" }), mark, cp("2", "Nader Adel Sample", "A", { address: "nader.adel@guc.edu.eg" }));
+  // One who also teaches the student's group is, and so is another name in the address.
+  assert.equal(eachOnce([cp("1", "Nader Sample", "A", { yours: true }), mark, cp("2", "Nader Adel Sample", "A", { yours: true })]).length, 3);
+  assert.equal(eachOnce([cp("1", "Nader Sample", "A", { yours: true, address: "nader.adel-sample@guc.edu.eg" }), mark]).length, 2);
+  assert.equal(eachOnce([cp("1", "Nader Sample", "A", { address: undefined }), mark]).length, 2, "not a teacher of their group, and not looked up");
+});
+
+const found = (id: string) => `<m:RootFolder IncludesLastItemInRange="true"><t:Items><t:Message><t:ItemId Id="${id}" ChangeKey="old"/><t:Subject>Quiz 2</t:Subject><t:DateTimeReceived>2026-12-20T08:00:00Z</t:DateTimeReceived><t:From><t:Mailbox><t:Name>Nader Fekry</t:Name><t:EmailAddress>ta@guc.edu.eg</t:EmailAddress></t:Mailbox></t:From></t:Message></t:Items></m:RootFolder>`;
+const op = (r: HttpRequest) => /\/(\w+)$/.exec(r.headers!.SOAPAction)![1];
+/** Exchange with one message in the Inbox; `fail` breaks one of its operations. */
+const exchange = (fail?: { op: string; with: string | Error }) => client((r) => {
+  const o = op(r);
+  if (fail?.op === o) return fail.with;
+  return o === "FindItem" ? env(o, "NoError", found("AAMk1")) : o === "GetItem" ? env(o, "NoError", `<m:Items><t:Message><t:ItemId Id="AAMk1" ChangeKey="now"/></t:Message></m:Items>`)
+    : o === "CreateAttachment" ? env(o, "NoError", `<m:Attachments><t:FileAttachment><t:AttachmentId Id="f" RootItemId="D1" RootItemChangeKey="k2"/></t:FileAttachment></m:Attachments>`)
+    : o === "CreateItem" ? env(o, "NoError", `<m:Items><t:Message><t:ItemId Id="D1" ChangeKey="k1"/></t:Message></m:Items>`) : env(o, "NoError");
+});
+const reply = { ...draft, reply: { mail: mailId("AAMk1") } }, pdf = { name: "a.pdf", type: "application/pdf", data: new Uint8Array([1]) };
+
+test("a reply goes out in the conversation of the mail it answers, once", async () => {
+  const c = exchange(), out = new Outbox(c.run);
+  await Promise.all([out.send("a", reply), out.send("a", reply)]);
+  assert.deepEqual(c.log.map(op), ["FindItem", "GetItem", "CreateItem"]);
+  assert.match(c.log[2].body!, /SendAndSaveCopy.*<t:ReplyToItem><t:Subject>.*<t:ToRecipients>.*ta@guc.*<\/t:ToRecipients><t:ReferenceItemId Id="AAMk1" ChangeKey="now"\/><t:NewBodyContent BodyType="Text">Hello/s);
+  // From an open message its own id is known, so the Inbox isn't searched.
+  const open = exchange(); await new Outbox(open.run).send("b", { ...draft, reply: { item: "AAMk1" } });
+  assert.deepEqual(open.log.map(op), ["GetItem", "CreateItem"]);
+});
+
+test("a reply with files is saved, given its files, then sent, and only the last step sends", async () => {
+  const c = exchange(); await new Outbox(c.run).send("a", { ...reply, attachments: [pdf] });
+  assert.deepEqual(c.log.map(op), ["FindItem", "GetItem", "CreateItem", "CreateAttachment", "SendItem"]);
+  assert.match(c.log[2].body!, /MessageDisposition="SaveOnly"/); assert.match(c.log[3].body!, /ParentItemId Id="D1" ChangeKey="k1".*a\.pdf/s); assert.match(c.log[4].body!, /ItemId Id="D1" ChangeKey="k2"/);
+  // The files are refused: nothing went, and Clem's own draft is put away.
+  const bad = exchange({ op: "CreateAttachment", with: env("CreateAttachment", "ErrorAttachmentSizeLimitExceeded") });
+  await assert.rejects(new Outbox(bad.run).send("a", { ...reply, attachments: [pdf] }), /wasn't sent/);
+  assert.equal(op(bad.log.at(-1)!), "DeleteItem"); assert.match(bad.log.at(-1)!.body!, /MoveToDeletedItems.*Id="D1"/s);
+  // The send's own answer is lost: it may have gone, so nothing is tried again or removed.
+  const lost = exchange({ op: "SendItem", with: Object.assign(Error("reset"), { code: "ECONNRESET" }) });
+  await assert.rejects(new Outbox(lost.run).send("a", { ...reply, attachments: [pdf] }), /Look in your Sent folder/);
+  assert.equal(lost.log.filter((r) => op(r) === "SendItem").length, 1); assert.ok(!lost.log.some((r) => op(r) === "DeleteItem"));
+});
+
+test("a reply to a mail that is gone is never sent as something else", async () => {
+  const c = exchange(), box = new Mailbox(c.run);
+  await assert.rejects(new Outbox(c.run).send("a", { ...draft, reply: { mail: "nope" } }), /nothing was sent/);
+  assert.ok(!c.log.some((r) => op(r) === "CreateItem"));
+  const gone = exchange({ op: "GetItem", with: env("GetItem", "ErrorItemNotFound") });
+  await assert.rejects(new Outbox(gone.run).send("a", reply), /nothing was sent/);
+  // The card asks which mail it is before Send.
+  assert.deepEqual(await box.about(mailId("AAMk1")), { from: "Nader Fekry <ta@guc.edu.eg>", subject: "Quiz 2", received: "2026-12-20T08:00:00Z" });
+  assert.equal(await box.about("nope"), null);
+  const ask = { action: "gucMailSend", id: "3f0e8a52-6a0f-4c53-9f3e-3b1f0c1b2a11", ...reply, body: "Hello" };
+  assert.deepEqual(requestSchema.parse(ask), ask);
+  assert.match(readFileSync(new URL("../desktop/main.ts", import.meta.url), "utf8"), /outbox\.send\(request\.id, \{ reply: request\.reply,/);
 });

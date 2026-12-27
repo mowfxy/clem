@@ -2142,6 +2142,7 @@ void app.whenReady().then(async () => {
       if (request.action === "gucMailFolders") return engine.mailbox.folders();
       if (request.action === "gucMailPage") return engine.mailbox.page({ folder: request.folder, offset: request.offset, query: request.query });
       if (request.action === "gucMailOpen") { const m = await engine.mailbox.open(request.id); if (m.opened) await engine.mailSeen([request.id]).catch(() => 0); return m; }
+      if (request.action === "gucMailAbout") return engine.mailbox.about(request.id);
       if (request.action === "gucMailReadAll") { await engine.mailbox.readAll(request.folder); if (request.folder === "inbox") await engine.mailSeen("inbox").catch(() => 0); return { ok: true }; }
       if (request.action === "gucPeople") {
         // The courses, timetable and marks come from the engine that syncs (the VPS worker's while it runs), the portal's
@@ -2151,7 +2152,7 @@ void app.whenReady().then(async () => {
       }
       if (request.action === "gucDirectory") return engine.people.search(request.query);
       if (request.action === "gucAddress") return engine.people.address({ id: request.id, name: request.name });
-      if (request.action === "gucMailSend") return engine.outbox.send(request.id, { attachments: request.attachments, to: request.to, cc: request.cc, bcc: request.bcc, subject: request.subject, body: request.body });
+      if (request.action === "gucMailSend") return engine.outbox.send(request.id, { reply: request.reply, attachments: request.attachments, to: request.to, cc: request.cc, bcc: request.bcc, subject: request.subject, body: request.body });
       if (request.action === "gucMailPictures") return mailPictures(request.urls);
       if (request.action === "gucMailLink") { const to = mailLink(request.url); if (!to) throw Error("Clem opens only web and email links from a message."); await shell.openExternal(to); return { ok: true }; }
       if (request.action === "gucNow") return (await engine.status()).connected ? engine.now() : null;

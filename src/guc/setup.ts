@@ -1,6 +1,6 @@
 // How GUC settings change from a chat (docs/GUC-VPS-ENGINE.md → Subject setup). Nothing here speaks first: no chat is
 // made, opened or written to unless the person asked. A subject that clearly matches a CMS course is linked without
-// a word (a toast says so); one Clem can't place is left alone, and its CMS tab offers the likeliest courses. What
+// a word (a toast says so); one Clem can't place is left alone, to be linked from the course's page in the hub. What
 // Clem keeps from a course is what the person said for all their courses. The "Setup" chat exists only when the
 // person taps "Set up in a chat": there core/guc/setup-flow.ts asks which course it is and reads the typed reply
 // (the AI only for a reply the local parser can't read). This also applies the settings_update blocks a chat's AI
@@ -100,8 +100,8 @@ export function createSetup(deps: SetupDeps) {
   }
 
   /** Links a subject to its CMS course without a word: to `courseKey` when it was made from a course, else to the
-   *  course it clearly is. No chat is made and nothing is asked; when Clem can't tell, the subject stays unlinked and
-   *  its CMS tab offers the likeliest courses. A toast says what was linked. */
+   *  course it clearly is. No chat is made and nothing is asked; when Clem can't tell, the subject stays unlinked
+   *  until it is linked from the course's page in the hub. A toast says what was linked. */
   async function linkQuietly(subjectId: string, courseKey?: string) {
     let v = await subjectView(subjectId, true);
     const was = v.course?.key;
@@ -316,6 +316,6 @@ Fields: "saveText": the user's own words about what to save (Clem reads them, e.
 export type Setup = ReturnType<typeof createSetup>;
 
 /** The card actions App hands every GUC card. */
-export function cardActions(setup: Setup, app: Omit<GucActions, "answer" | "createFromCourse" | "openSetup">): GucActions {
-  return { ...app, answer: (subjectId, step, reply) => setup.answer(subjectId, step, reply), createFromCourse: (c, from) => void setup.createFromCourse(c, from), openSetup: (subjectId) => void setup.begin(subjectId) };
+export function cardActions(setup: Setup, app: Omit<GucActions, "answer" | "createFromCourse">): GucActions {
+  return { ...app, answer: (subjectId, step, reply) => setup.answer(subjectId, step, reply), createFromCourse: (c, from) => void setup.createFromCourse(c, from) };
 }

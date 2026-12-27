@@ -1,13 +1,14 @@
 // The people who teach the student and how to write to them (core/guc/people.ts, core/guc/outbox.ts). Read when the
 // composer or a subject's People tab asks, never by the sync, and kept in memory only.
 import { EWS_AUTH, EWS_URL, EwsError } from "../../core/guc/ews.ts";
-import { directoryRequest, draftProblem, parseDirectory, parseSent, sendRequest, type MailDraft } from "../../core/guc/outbox.ts";
+import { directoryRequest, draftProblem, dropDraftRequest, filesRequest, originalRequest, parseDirectory, parseRef, parseSent, replyRequest, sendDraftRequest, sendRequest, type MailDraft, type MailReply } from "../../core/guc/outbox.ts";
 import { coursePeople, eachOnce, optionsFor, parseProfile, parseStaffSlots, profileUrl, STAFF_URL, staffCourses, staffForm, staffKey, unsure, type CoursePerson, type HubPeople, type MailPerson, type StaffSlot } from "../../core/guc/people.ts";
 import { samePerson, shorterName, untitled } from "../../core/guc/names.ts";
 import { portalBounce } from "../../core/guc/parse.ts";
 import type { GucCoursework, GucSlot } from "../../core/guc/types.ts";
 import { GucError } from "./errors.ts";
 import type { GucClient } from "./guc-client.ts";
+import { findMessage } from "./guc-mail.ts";
 
 type Run = <T>(work: (client: GucClient) => Promise<T>) => Promise<T>;
 const DAY = 864e5, RETRY = 2 * 60_000;
@@ -147,20 +148,40 @@ export class Outbox {
     if (wrong) throw new GucError("unavailable", "draft", wrong);
     const unsure = (detail: string) => new GucError("unavailable", detail, "GUC didn't confirm that this was sent. Look in your Sent folder before you send it again.");
     return this.run(async (client) => {
-      let xml: string;
-      try { xml = (await client.send({ method: "POST", url: EWS_URL, ...sendRequest(draft), noRedirect: true, once: true })).body; }
+      let xml: string, last: ReturnType<typeof sendRequest>, saved: Awaited<ReturnType<Outbox["prepare"]>> | undefined;
+      if (draft.reply) { saved = await this.prepare(client, draft, draft.reply); last = saved.last; } else last = sendRequest(draft);
+      try { xml = (await client.send({ method: "POST", url: EWS_URL, ...last, noRedirect: true, once: true })).body; }
       catch (e) {
         if (e instanceof GucError && e.kind === "auth") throw e;
         // No connection was made at all: nothing left this PC.
         if (e instanceof GucError && /^(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH)$/.test(e.detail)) throw new GucError("offline", e.detail, "You're offline, so this wasn't sent. It's still here.");
         throw unsure((e as GucError).detail || "send");
       }
-      try { parseSent(xml); } catch (e) {
+      try { parseSent(xml, saved?.files ? "SendItem" : "CreateItem"); } catch (e) {
         if (!(e instanceof EwsError) || e.code === "unconfirmed") throw unsure("unconfirmed");
         if (EWS_AUTH.has(e.code)) throw new GucError("auth", e.code);
         throw new GucError("unavailable", e.code, /Recipient/i.test(e.code) ? "GUC didn't accept one of the addresses, so this wasn't sent." : "GUC refused this email, so it wasn't sent. Try again.");
       }
       return { ok: true as const };
     });
+  }
+  /** Everything a reply needs before the one request that sends it. Whatever fails here, nothing was sent, and an answer
+   *  to a message that is gone is never turned into a new email by itself. */
+  private async prepare(client: GucClient, draft: MailDraft, reply: MailReply) {
+    const ask = async (request: ReturnType<typeof sendRequest>) => parseRef((await client.send({ method: "POST", url: EWS_URL, ...request, noRedirect: true, once: true })).body);
+    let mine: ReturnType<typeof parseRef> | undefined;
+    try {
+      const id = "item" in reply ? reply.item : (await findMessage(client, reply.mail))?.itemId;
+      if (!id) throw new EwsError("ErrorItemNotFound");
+      const to = await ask(originalRequest(id));
+      if (!draft.attachments?.length) return { last: replyRequest(draft, to), files: false };
+      mine = await ask(replyRequest(draft, to));
+      return { last: sendDraftRequest(await ask(filesRequest(draft, mine))), files: true };
+    } catch (e) {
+      if (mine) await client.send({ method: "POST", url: EWS_URL, ...dropDraftRequest(mine), noRedirect: true, once: true }).catch(() => undefined);
+      if (e instanceof EwsError ? EWS_AUTH.has(e.code) : e instanceof GucError && e.kind === "auth") throw new GucError("auth", (e as EwsError).code || "reply");
+      if (e instanceof EwsError && e.code === "ErrorItemNotFound") throw new GucError("unavailable", e.code, "The email this answers is no longer in your GUC mailbox, so nothing was sent. You can send it as a new email.");
+      throw new GucError("unavailable", (e as EwsError).code || (e as GucError).detail || "reply", "GUC didn't answer while this reply was being prepared, so it wasn't sent. Try again.");
+    }
   }
 }

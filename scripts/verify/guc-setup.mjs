@@ -14,6 +14,12 @@ import { fakeGuc, fixture, host, noWait, site } from "../../tests/guc-fake.ts";
 const out = process.argv[2] || process.env.CLEM_SHOTS || "test-results/guc-setup";
 await mkdir(out, { recursive: true });
 const OWNER = "fixture-owner";
+const linkInHub = async (page, key, subject) => {
+  await page.evaluate((k) => { location.hash = "/app/guc/cms/" + encodeURIComponent(k); }, key);
+  await page.locator(".guc-course-subject").getByRole("button", { name: /Link to a subject/ }).click();
+  await page.getByRole("option", { name: subject }).or(page.getByRole("menuitemradio", { name: subject })).or(page.getByRole("menuitem", { name: subject })).first().click();
+  await page.locator(".guc-course-subject").getByRole("button", { name: subject }).waitFor({ timeout: 6000 });
+};
 const browser = await chromium.launch();
 let failed = false;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed = true; };
@@ -38,6 +44,7 @@ try {
       port: 5234, viewport: { width: 1360, height: 900 },
       initScripts: [`try{localStorage.setItem("clem-theme",${JSON.stringify(theme)})}catch{}`],
       extraSpaces: [{ id: "embedded", name: "Embedded Systems", kind: "subject", description: "", memory: "", sources: [] }, ...["Robotics lab", "Chess club", "Computer Graphics"].map((name) => ({ id: name.toLowerCase().replace(" ", "-"), name, kind: "subject", description: "", memory: "", sources: [] }))],
+      extraChats: [{ id: "notes", title: "Embedded notes", spaceId: "embedded", renamed: true, updated: Date.now() - 864e5, messages: [{ id: "n1", role: "user", content: "Hello", at: Date.now() - 864e5 }, { id: "n2", role: "assistant", content: "Hello.", at: Date.now() - 864e5 }] }],
       replies: [aiUpdate], guc: (r) => call[r.action](r),
     });
     const { page, errors } = fx;
@@ -46,48 +53,16 @@ try {
     const card = (title) => page.locator(".guc-card", { hasText: title }).last();
     try {
       check(await page.locator("html").getAttribute("data-theme") === theme, `${theme}: theme applied`);
-      // The subject's CMS tab before linking: the likeliest course first.
-      await page.locator(".side-space .history-title", { hasText: "Embedded Systems" }).click();
-      await page.getByRole("tab", { name: "CMS" }).click();
-      await page.locator(".guc-link-pick li.is-best", { hasText: "CSEN 701" }).waitFor({ timeout: 6000 });
-      check(true, `${theme}: an unlinked subject offers CSEN 701 as its best match`);
-      await shot("subject-unlinked");
-
-      // A sure match: nothing to ask. Clem links it and says what it does, as plain text.
-      const setUp = async (name) => {
-        await page.locator(".side-space .history-title", { hasText: name }).click();
-        await page.getByRole("tab", { name: "CMS" }).click();
-        await page.getByRole("button", { name: "Set up in a chat" }).click();
-        await page.locator(".chat-view").waitFor();
-      };
-      const box = page.locator(".composer textarea"), said = page.locator(".message.assistant");
+      // Linked on the course's page in GUC, where every link is made: nothing to ask, and setup is saved.
+      const box = page.locator(".composer textarea");
       const type = async (text) => { await box.fill(text); await box.press("Enter"); };
-      await page.getByRole("button", { name: "Set up in a chat" }).click();
-      await said.filter({ hasText: "I found Embedded Systems on CMS as CSEN 701 (Embedded Systems Architecture) and linked it." }).waitFor({ timeout: 6000 });
-      check(await said.count() === 1 && /I watch it on CMS every few minutes/.test(await said.first().textContent()), `${theme}: a sure match is linked and said in one message`);
-      check(await page.locator(".guc-card").count() === 0, `${theme}: setup speaks in plain text, without cards`);
-      check((await engine.links()).some((l) => l.subjectId === "embedded" && l.courseKey === "1201:64"), `${theme}: linking writes the engine's link`);
-      check((await settings()).setup?.finished === true, `${theme}: setup finishes and is saved in the engine`);
-      await shot("done");
-
-      // Clem can't tell: it asks which course it is, and reads the typed answer.
-      await setUp("Robotics lab");
-      await said.filter({ hasText: "Which CMS course is Robotics lab?" }).waitFor({ timeout: 6000 });
-      check(/This term on CMS you have: .*DMET 901 Computer Vision/.test(await said.last().textContent()), `${theme}: the question lists this term's free courses`);
-      check(!/CSEN 701/.test(await said.last().textContent()), `${theme}: a course another subject has is not offered`);
-      await shot("ask");
-      await type("it's DMET 901");
-      await said.filter({ hasText: "Robotics lab is linked to DMET 901 (Computer Vision)." }).waitFor({ timeout: 6000 });
-      check((await engine.links()).some((l) => l.subjectId === "robotics-lab" && l.courseKey === "1203:64"), `${theme}: a typed answer links the course`);
-      await setUp("Chess club");
-      await said.filter({ hasText: "Which CMS course is Chess club?" }).waitFor({ timeout: 6000 });
-      await type("it isn't on CMS");
-      await said.filter({ hasText: "Okay, Chess club stays off CMS." }).waitFor({ timeout: 6000 });
-      check(!(await engine.links()).some((l) => l.subjectId === "chess-club") && (await engine.subject("chess-club")).settings.setup?.finished === true, `${theme}: "it isn't on CMS" ends setup without a link`);
-      check(!(await page.evaluate(() => window.requests.some((r) => r.action === "chat"))), `${theme}: no AI call for answers the local parser reads`);
+      await linkInHub(page, "1201:64", "Embedded Systems");
+      await linkInHub(page, "1203:64", "Robotics lab");
+      check(await until(async () => { const l = await engine.links(); return l.some((x) => x.subjectId === "embedded" && x.courseKey === "1201:64") && l.some((x) => x.subjectId === "robotics-lab" && x.courseKey === "1203:64"); }), `${theme}: linking writes the engine's links`);
+      check(await until(async () => (await settings()).setup?.finished === true), `${theme}: setup finishes and is saved in the engine`);
       await page.locator(".side-space .history-title", { hasText: "Embedded Systems" }).click();
       await page.getByRole("tab", { name: "Chats" }).click();
-      await page.locator(".sp-chat", { hasText: "Setup" }).first().click();
+      await page.locator(".sp-chat", { hasText: "Embedded notes" }).first().click();
       await box.waitFor();
 
       // Telling the AI: its settings_update block is applied once the answer ends.
@@ -99,11 +74,9 @@ try {
       await page.locator(".guc-updated", { hasText: "Stopped saving videos" }).waitFor({ timeout: 6000 }).then(() => check(true, `${theme}: the change shows as a card`), () => check(false, `${theme}: the change shows as a card`));
       await shot("ai-update");
 
-      // The subject page once linked: the course's views and the same setting cards; the Setup chat pinned first.
+      // The subject page once linked: the course's views and the same setting cards.
       await page.locator(".side-space .history-title", { hasText: "Embedded Systems" }).click();
-      await page.getByRole("tab", { name: "Chats" }).click();
-      check(await page.locator(".sp-chat strong").first().textContent() === "Setup", `${theme}: the Setup chat is pinned at the top of the subject's chats`);
-      await page.getByRole("tab", { name: "CMS" }).click();
+      await page.getByRole("tab", { name: "GUC", exact: true }).click();
       await page.locator(".guc-subject .guc-file").first().waitFor({ timeout: 6000 });
       check(await page.locator(".guc-subject .guc-week").count() === 2, `${theme}: the linked subject shows its course's files by week`);
       await shot("subject-linked");
@@ -112,7 +85,7 @@ try {
       check(await page.locator(".guc-subject .guc-ann header b").evaluateAll((bs) => bs.every((b) => b.textContent === "CSEN 701")), `${theme}: only this course's announcements`);
       await page.locator(".guc-subject").getByRole("tab", { name: "Classes" }).click();
       check(await page.locator(".guc-classes li").count() === 2, `${theme}: the course's classes from the schedule`);
-      check(await page.locator(".guc-subject").getByRole("tab", { name: "Settings" }).count() === 0, `${theme}: the subject's CMS tab has no Settings (they are said in a chat: guc.settings)`);
+      check(await page.locator(".guc-subject").getByRole("tab", { name: "Settings" }).count() === 0, `${theme}: the subject's GUC tab has no Settings (they are said in a chat: guc.settings)`);
 
       // Settings → Connectors → GUC lists linked subjects with their settings.
       await page.evaluate(() => { location.hash = "/app/guc"; });
@@ -124,7 +97,7 @@ try {
       await shot("settings-dialog", "dialog[open]");
       await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
 
-      // A new semester: a course that is clearly one of the subjects is linked quietly; the rest wait in the CMS tab.
+      // A new semester: a course that is clearly one of the subjects is linked quietly; the rest wait in the hub.
       const before = await page.evaluate(async () => (await (await import("/src/store.ts")).loadState()).chats.filter((c) => c.kind === "main").flatMap((c) => c.messages).length);
       check(!(await engine.links()).some((l) => l.subjectId === "computer-graphics"), `${theme}: Computer Graphics has no course this term`);
       pages[urls.home] = fixture("cms-home").replace("Season : 64, Title: Winter 2026", "Season : 65, Title: Spring 2027")

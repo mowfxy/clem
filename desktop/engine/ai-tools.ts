@@ -412,7 +412,7 @@ async function planner(ctx: GucToolContext, a: Record<string, any>, course?: Res
 async function settings(ctx: GucToolContext, a: Record<string, any>, c: Resolved | { error: string } | "all") {
   if (c === "all") return settingsEverywhere(ctx, a);
   if ("error" in c) return c;
-  if (!c.subjectId) return { error: `${label(c)} isn't linked to a subject; link it from the subject's CMS tab first.` };
+  if (!c.subjectId) return { error: `${label(c)} isn't linked to a subject; link it with guc.link, or from the course's page in GUC, first.` };
   const { subject: _s, ...fields } = a;
   const card = settingsUpdateCard.safeParse({ type: "settings_update", ...fields });
   if (!card.success) return { error: `guc.settings: ${card.error.issues[0].path.join(".")} ${card.error.issues[0].message.toLowerCase()}.` };

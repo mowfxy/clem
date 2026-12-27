@@ -27,6 +27,21 @@ const useSending = (id: string) => useSyncExternalStore((fn) => { listeners.add(
 const lookups = new Map<string, Promise<Found>>();
 const lookup = (text: string) => { const k = text.trim().toLowerCase(), had = lookups.get(k); if (had) return had; const p = findTo(text, gucAsk); lookups.set(k, p); p.then((f) => { if (!f.person && !f.choices.length) lookups.delete(k); }, () => lookups.delete(k)); return p; };
 
+/** The message a reply answers, looked up in the Inbox so the box says for sure what Send will do. */
+type About = { from: string; subject: string; received: string };
+function useAbout(id: string | null | undefined) {
+  const [got, setGot] = useState<{ id: string; mail?: About | null; error?: string }>();
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (!id) return;
+    let gone = false;
+    setGot(undefined);
+    gucAsk<About | null>({ action: "gucMailAbout", id }).then((mail) => { if (!gone) setGot({ id, mail }); }, (e) => { if (!gone) setGot({ id, error: clean(e) || "Clem couldn’t check the email this answers." }); });
+    return () => { gone = true; };
+  }, [id, tries]);
+  return { ...(id && got?.id === id ? got : {}), retry: () => setTries((n) => n + 1) };
+}
+
 const LABELS: Record<Field, string> = { to: "To", cc: "Cc", bcc: "Bcc" };
 type Said = { said: string; field: Field };
 /** Everyone the card names, each once. */
@@ -46,6 +61,7 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
   const [attachments, setAttachments] = useState<MailAttachment[]>([]);
   const refs = editable ? card.attachments || [] : [];
   const linked = useEmailFiles(refs);
+  const about = useAbout(editable ? card.reply : undefined), replying = !card.reply || !!about.mail;
   const allFiles = [...linked.files, ...attachments];
   const [to, setTo] = useState<To[]>(() => named(card).map(start)), [problem, setProblem] = useState("");
   const put = (said: string, change: Partial<To>) => setTo((all) => all.map((t) => (t.said === said ? { ...t, ...change } : t)));
@@ -90,7 +106,7 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
     put(said, { state: "finding" });
     addressOf(p, gucAsk).then((found) => { if (found) remember(said, Promise.resolve(found)); put(said, found ? { state: "found", person: found } : { state: "none" }); }, () => put(said, { state: "none" }));
   };
-  const found = to.flatMap((t) => (t.person && t.state === "found" ? [{ field: t.field, person: t.person }] : [])), many = to.length > MAX_PEOPLE, ready = !!actions && to.length > 0 && !many && found.length === to.length && !!text.body.trim() && !busy && !adding && linked.ready;
+  const found = to.flatMap((t) => (t.person && t.state === "found" ? [{ field: t.field, person: t.person }] : [])), many = to.length > MAX_PEOPLE, ready = !!actions && to.length > 0 && !many && found.length === to.length && !!text.body.trim() && !busy && !adding && linked.ready && replying;
   const at = (field: Field) => found.filter((t) => t.field === field).map((t) => t.person);
   const send = async () => {
     if (!ready || sending.has(id)) return;
@@ -102,7 +118,7 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
     // Saved before it goes, so a card whose answer never came back doesn't look unsent after a restart.
     actions!.mark({ status: "failed", error: UNSURE }, email);
     try {
-      await gucAsk({ action: "gucMailSend", id: crypto.randomUUID(), attachments: allFiles, ...mails, subject: email.subject, body: email.body });
+      await gucAsk({ action: "gucMailSend", id: crypto.randomUUID(), ...(card.reply ? { reply: { mail: card.reply } } : {}), attachments: allFiles, ...mails, subject: email.subject, body: email.body });
       setAttachments([]); actions!.mark({ status: "applied" }, email); actions!.toast(people.length === 1 ? `Sent to ${people[0].name}.` : `Sent to ${people.length} people.`);
     } catch (e) { actions!.mark({ status: "failed", error: clean(e) || "This wasn't sent. Try again." }); }
     finally { set(id, false); }
@@ -111,7 +127,7 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
   const asking = to.filter((t) => t.state === "choose"), none = to.find((t) => t.state === "none");
   const error = busy || sent ? "" : out?.status === "failed" ? out.error : problem || (many ? `An email can go to ${MAX_PEOPLE} people at most.` : "") || (none ? `GUC lists no address for ${none.said}. Remove them, or type their address.` : "");
   if (!editable) return <div className="edit-proposal clem-card email-card" aria-label={`Email: ${card.subject || "no subject"}`} role="group">
-    <header><Icon name={sent ? "check" : "mail"} size={16} /><div><strong>{sent ? "Email sent" : "Email draft"}</strong></div></header>
+    <header><Icon name={sent ? "check" : "mail"} size={16} /><div><strong>{card.reply ? (sent ? "Reply sent" : "Reply draft") : sent ? "Email sent" : "Email draft"}</strong></div></header>
     <dl>
       {FIELDS.map((field) => { const list = who.filter((w) => w.field === field); return (field === "to" || list.length > 0) && <Fragment key={field}><dt>{LABELS[field]}</dt><dd>{list.map(({ said }) => { const p = givenAddress(said); return <span key={said}><b>{p?.name || said}</b>{p && p.name !== p.email && <small>{p.email}</small>}</span>; })}</dd></Fragment>; })}
       <dt>Subject</dt><dd>{card.subject || <small>None</small>}</dd>
@@ -121,6 +137,12 @@ export function EmailCardView({ card, actions }: { card: EmailCard; actions?: Em
   </div>;
   return <div className="edit-proposal clem-card email-card is-open" aria-busy={busy || undefined} aria-label={`Email: ${text.subject || "no subject"}`} role="group">
     <fieldset disabled={busy}>
+      <div className="email-kind"><Icon name={card.reply ? "undo" : "mail"} size={14} />
+        {!card.reply ? <span>New email</span> : about.mail ? <span title={about.mail.subject}>Reply to {about.mail.from.replace(/\s*<[^>]+>$/, "")}: <b>{about.mail.subject}</b></span>
+          : about.mail === null ? <span>The email this answers isn’t in your Inbox any more.</span> : about.error ? <span>{about.error}</span> : <span>Reply. Finding the email it answers…</span>}
+        {about.error && <button type="button" onClick={about.retry}>Try again</button>}
+        {card.reply && <button type="button" onClick={() => save({ reply: undefined })}>Make it a new email</button>}
+      </div>
       <Suspense fallback={FIELDS.map((field) => { const list = to.filter((t) => t.field === field); return (field === "to" || list.length > 0) && <div key={field} className="email-row"><span>{LABELS[field]}</span><b>{list.map((t) => chip(t).name).join(", ")}</b></div>; })}>
         <PeopleFields people={{ to: chips("to"), cc: chips("cc"), bcc: chips("bcc") }} onAdd={add} onChange={(field, left) => { setProblem(""); save(fields(to.filter((t) => t.field !== field || left.some((r) => r.key === t.said)))); }} autoFocus={false} />
       </Suspense>

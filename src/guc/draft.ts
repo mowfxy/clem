@@ -10,7 +10,7 @@ import { gucAsk } from "./useGuc";
 
 /** Someone the email goes to. `email` missing: being looked up, or not found (`missing`). */
 export type Recipient = { key: string; name: string; email?: string; missing?: boolean; /** Said instead of "no address found". */ note?: string; /** What they teach the student. */ about?: string };
-export type Draft = { attachments: MailAttachment[]; owner: string; open: boolean; id: string; to: Recipient[]; cc: Recipient[]; bcc: Recipient[]; subject: string; body: string; sending: boolean; error: string };
+export type Draft = { attachments: MailAttachment[]; owner: string; open: boolean; id: string; to: Recipient[]; cc: Recipient[]; bcc: Recipient[]; subject: string; body: string; sending: boolean; error: string; /** The open message this answers; absent for a new email. */ reply?: { item: string; from: string; subject: string } };
 const clean = (e: unknown) => String((e as Error)?.message || e || "").replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "");
 const fresh = (): Draft => ({ attachments: [], owner: storageNamespace(), open: false, id: crypto.randomUUID(), to: [], cc: [], bcc: [], subject: "", body: "", sending: false, error: "" });
 
@@ -45,7 +45,9 @@ export function addRecipient(p: CoursePerson | MailPerson, field: Field = "to") 
   gucAsk<MailPerson | null>({ action: "gucAddress", id: p.id, name: p.name }).then((found) => set(found ? { email: found.email } : { missing: true }), () => set({ missing: true }));
 }
 /** Opens the composer, with this person when one is given; what was being written stays. */
-export function compose(p?: CoursePerson | MailPerson, subject?: string) {
+export function compose(p?: CoursePerson | MailPerson, subject?: string, reply?: Draft["reply"]) {
+  // An answer to one message never takes over an email already being written to someone else.
+  if (reply && !hasText(read())) setDraft({ reply });
   if (p) addRecipient(p);
   setDraft({ open: true, ...(subject && !read().subject ? { subject } : {}) });
 }
@@ -59,7 +61,7 @@ export async function sendDraft(done: (message: string) => void) {
   if (d.sending) return;
   setDraft({ sending: true, error: "" });
   try {
-    await gucAsk({ action: "gucMailSend", id: d.id, attachments: d.attachments, ...addresses(d), subject: d.subject.trim(), body: d.body });
+    await gucAsk({ action: "gucMailSend", id: d.id, ...(d.reply ? { reply: { item: d.reply.item } } : {}), attachments: d.attachments, ...addresses(d), subject: d.subject.trim(), body: d.body });
     discardDraft();
     const all = everyone(d);
     done(all.length === 1 ? `Sent to ${all[0].name}.` : `Sent to ${all.length} people.`);
