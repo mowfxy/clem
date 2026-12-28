@@ -1,3 +1,4 @@
+import { rawMarkup } from "../core/figure-text.ts";
 import { boxOf, contrast, crosses, insidePoly, meets, penetration, readDrawing, type Drawing, type Pt, type Rect, type Shape, type TextShape } from "./figure-geometry.ts";
 
 /**
@@ -64,6 +65,7 @@ export function auditDrawing(d: Drawing, scale?: Scale): FigureWarning[] {
   const seen = new Set<string>();
   const add = (w: FigureWarning) => { const k = w.code + "|" + w.message; if (!seen.has(k)) { seen.add(k); out.push(w); } };
   texts.forEach((a, i) => {
+    if (rawMarkup(a.text)) add({ code: "raw-markup", elements: [id(a)], message: `${short(a.text)} prints its markup`, suggestion: "Write it with the characters themselves (θ, ½, x₀) or as a simple script (x_{max})." });
     for (const b of texts.slice(i + 1)) {
       if (!meets(a.box, b.box)) continue;
       // The same words printed twice in one place are an outline and its text.

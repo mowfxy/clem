@@ -28,6 +28,7 @@ import * as m24 from "../vendor/kinetra/packages/core/src/math/linear";
 import * as adapters from "./kinetra-adapters";
 import { normalizeCall } from "./kinetra-call-shape";
 import { drawPlaced, withinFrame } from "./figure-draw";
+import { setRawMarkup } from "../core/figure-text";
 import * as expression from "../vendor/kinetra/packages/core/src/math/expression";
 import * as symbolic from "../vendor/kinetra/packages/core/src/math/symbolic";
 import * as numeric from "../vendor/kinetra/packages/core/src/math/eval";
@@ -98,7 +99,7 @@ async function callFunction(request: { module: string; fn: string; args: any[] }
   }
   const returned = await modules[moduleName][fn](...args);
   // A label a renderer put a little past its own frame gets the room it needs; compositions guarantee theirs.
-  const result = typeof returned === "string" && returned.includes("<svg") && fn !== "compose" ? withinFrame(returned) : returned;
+  const result = typeof returned === "string" && returned.includes("<svg") && fn !== "compose" ? withinFrame(setRawMarkup(returned)) : returned;
   const json = JSON.stringify(result, (_, v) =>
     typeof v === "bigint"
       ? v.toString()

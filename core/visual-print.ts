@@ -4,6 +4,7 @@
  * through here, so a diagram the AI drew in the chat goes into any file unchanged.
  */
 import { compileVisual, defaultValues, palette, vivid, W, H, type Pen, type P, type Style, type TextStyle } from './visual-spec.ts';
+import { figureText, SCRIPT_SIZE, scripted } from './figure-text.ts';
 import { parseModelJson } from './model-json.ts';
 import { printSans, printSerif } from './print-fonts.ts';
 
@@ -46,9 +47,9 @@ class PrintPen implements Pen {
     this.parts.push(`<circle cx="${n(x)}" cy="${n(y)}" r="${n(Math.max(0, r))}" ${this.attrs(s)}/>`);
   }
   text(x: number, y: number, value: string, s: TextStyle = {}) {
-    const size = s.size ?? 12, w = value.length * size * 0.56, left = s.align === 'middle' ? x - w / 2 : s.align === 'end' ? x - w : x;
+    const size = s.size ?? 12, w = figureText(value).reduce((l, r) => l + r.text.length * (r.shift ? SCRIPT_SIZE : 1), 0) * size * 0.56, left = s.align === 'middle' ? x - w / 2 : s.align === 'end' ? x - w : x;
     this.grow(left, y - size, left + w, y + size * 0.3);
-    this.parts.push(`<text x="${n(x)}" y="${n(y)}" font-family="${s.serif ? printSerif : printSans}" font-size="${s.size ?? 12}" font-weight="${s.weight ?? 400}" fill="${ink(s.color) ?? '#4a4f57'}" text-anchor="${s.align ?? 'start'}"${s.alpha !== undefined && s.alpha < 1 ? ` opacity="${s.alpha}"` : ''}>${esc(value)}</text>`);
+    this.parts.push(`<text x="${n(x)}" y="${n(y)}" font-family="${s.serif ? printSerif : printSans}" font-size="${s.size ?? 12}" font-weight="${s.weight ?? 400}" fill="${ink(s.color) ?? '#4a4f57'}" text-anchor="${s.align ?? 'start'}"${s.alpha !== undefined && s.alpha < 1 ? ` opacity="${s.alpha}"` : ''}>${scripted(value, s.size ?? 12)}</text>`);
   }
 }
 

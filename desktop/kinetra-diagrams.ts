@@ -4,31 +4,27 @@
  * hand-written picture. Every label is escaped and every size is bounded.
  */
 import { glyphsWidth } from "../core/glyph-widths.ts";
+import { figureText, runOffsets, SCRIPT_SIZE, tidyFigureText } from "../core/figure-text.ts";
 const ACCENT = "#1f4e79", INK = "#1b1d21", MUTED = "#5c6169", LINE = "#8a9098", PAPER = "#ffffff";
 const FILLS = ["#e8f0f8", "#fbeee6", "#e9f4e6", "#fbf3e0", "#efe9f6", "#e4f3f2"];
 const STROKES = ["#1f4e79", "#b4532a", "#3f7a31", "#b7801a", "#6b4c9a", "#237b7b"];
 const SERIES = ["#1f4e79", "#c0504d", "#4f8a3c", "#d08c1f", "#6b4c9a", "#2a8c8c", "#7a7f87", "#a33d6b"];
-const FONT = "'Mowafy Sans','Segoe UI',Calibri,Arial,sans-serif";
+const FONT = "'Mowafy Sans','Mowafy Math','Segoe UI',Calibri,Arial,sans-serif";
 
 const esc = (text: unknown) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const num = (n: number) => (Math.round(n * 10) / 10).toString();
-const textWidth = (text: string, size: number, weight = 400) => glyphsWidth(text, size, FONT, weight);
-/** Greek letters spelled out and powers written with ^ in a label read as symbols (SVG text has no maths): "rho^2
- *  sin(phi) drho" becomes "ρ² sin(φ) dρ", and LaTeX like \theta or $x^2$ loses its markup the same way. */
-const GREEK: Record<string, string> = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", theta: "θ", lambda: "λ", mu: "μ", pi: "π", rho: "ρ", sigma: "σ", tau: "τ", phi: "φ", omega: "ω", Delta: "Δ", Sigma: "Σ", Omega: "Ω", Phi: "Φ" };
-const SUPER: Record<string, string> = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻", n: "ⁿ" };
-export const symbols = (text: string) => text
-  .replace(/\$+/g, "")
-  .replace(/\\(alpha|beta|gamma|delta|epsilon|theta|lambda|mu|pi|rho|sigma|tau|phi|omega|Delta|Sigma|Omega|Phi)\b/g, (_, g: string) => GREEK[g])
-  .replace(/\b(d?)(alpha|beta|gamma|delta|epsilon|theta|lambda|rho|sigma|tau|phi|omega)\b/g, (_, d: string, g: string) => d + GREEK[g])
-  .replace(/\^\{?(-?[0-9n]+)\}?/g, (_, p: string) => [...p].map((c) => SUPER[c] ?? c).join(""))
-  .replace(/\\cdot\b/g, "·").replace(/\\times\b/g, "×").replace(/\\leq?\b/g, "≤").replace(/\\geq?\b/g, "≥").replace(/\\to\b/g, "→");
+const textWidth = (text: string, size: number, weight = 400) => figureText(text).reduce((w, r) => w + glyphsWidth(r.text, size * (r.shift ? SCRIPT_SIZE : 1), FONT, weight), 0);
+/** A label's markup resolved (core/figure-text.ts), and Greek letters spelled out as words: "rho^2 sin(phi) drho" reads
+ *  "ρ² sin(φ) dρ". Powers that are numbers become the characters for them. */
+const SUPER: Record<string, string> = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "−": "⁻", n: "ⁿ" };
+export const symbols = (text: string) => tidyFigureText(text.replace(/(^|[^\\A-Za-z])(d?)(alpha|beta|gamma|delta|epsilon|theta|lambda|rho|sigma|tau|phi|omega)(?![A-Za-z])/g, (_, before: string, d: string, g: string) => `${before}${d}\\${g} `))
+  .replace(/\^\{(−?[0-9n]+)\}/g, (_, p: string) => [...p].map((c) => SUPER[c]).join(""));
 /** Lines no wider than `max`: a word longer than a line is broken, and what does not fit in `lines` ends in "…". */
 function wrap(text: string, max: number, size: number, lines = 4, weight = 700) {
   const fits = (t: string) => textWidth(t, size, weight) <= max;
-  const words = symbols(String(text ?? "")).replace(/\s+/g, " ").trim().split(" ").flatMap((word) => {
+  const words = symbols(String(text ?? "")).replace(/[ \n\t\r]+/g, " ").trim().split(" ").flatMap((word) => {
     const parts: string[] = [];
-    while (!fits(word) && [...word].length > 1) {
+    while (!fits(word) && [...word].length > 1 && !/[_^]\{|[\u0600-\u06ff]/.test(word)) {
       let n = [...word].length - 1;
       while (n > 1 && !fits([...word].slice(0, n).join("") + "-")) n--;
       parts.push([...word].slice(0, n).join("") + "-"); word = [...word].slice(n).join("");
@@ -44,7 +40,14 @@ function wrap(text: string, max: number, size: number, lines = 4, weight = 700) 
 const part = (name: string, body: string) => `<g data-part="${esc(name)}">${body}</g>`;
 function textBlock(lines: string[], x: number, y: number, size: number, { weight = 400, color = INK, anchor = "middle" }: { weight?: number; color?: string; anchor?: string } = {}) {
   const lead = size * 1.25, top = y - ((lines.length - 1) * lead) / 2;
-  return `<text x="${num(x)}" y="${num(top)}" font-family="${FONT}" font-size="${size}" font-weight="${weight}" fill="${color}" text-anchor="${anchor}" dominant-baseline="middle">${lines.map((l, i) => `<tspan x="${num(x)}" dy="${i ? num(lead) : 0}">${esc(l)}</tspan>`).join("")}</text>`;
+  // Scripts are set lower or higher than their line; the next line starts from its own base again.
+  let left = 0;
+  const body = lines.map((l, i) => {
+    const runs = figureText(l), dy = runOffsets(runs, size), base = left;
+    left = dy.reduce((a, b) => a + b, 0);
+    return runs.map((r, k) => `<tspan${k ? "" : ` x="${num(x)}"`} dy="${num(dy[k] + (k ? 0 : (i ? lead : 0) - base))}"${r.shift ? ` font-size="${num(size * SCRIPT_SIZE)}"` : ""}${r.bold ? ' font-weight="700"' : ""}>${esc(r.text)}</tspan>`).join("");
+  }).join("");
+  return `<text x="${num(x)}" y="${num(top)}" font-family="${FONT}" font-size="${size}" font-weight="${weight}" fill="${color}" text-anchor="${anchor}" dominant-baseline="middle">${body}</text>`;
 }
 const arrowDef = (id = "arrow", color = LINE) => `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="${color}"/></marker>`;
 function svg(width: number, height: number, body: string, title?: string) {
@@ -317,9 +320,9 @@ export function chart(spec: { title?: string; type?: "bar" | "hbar" | "stacked" 
     const x = left + band * (i + 0.5), y = top + ph + (tilt === 90 ? 8 : 12);
     body += part(`labels[${i}]`, horizontal ? textBlock(wrap(l, labelSpace - 12, 11.5, 2), left - 8, top + band * (i + 0.5), 11.5, { anchor: "end" })
       : upright ? textBlock(wrap(l, band - 6, 11.5, 3), x, top + ph + 18 + (wrap(l, band - 6, 11.5, 3).length - 1) * 7, 11.5)
-      : `<text transform="translate(${num(x + (tilt === 90 ? 0 : 3))} ${num(y)}) rotate(-${tilt})" font-family="${FONT}" font-size="11" fill="${INK}" text-anchor="end" dominant-baseline="middle">${esc(names[i])}</text>`);
+      : `<g transform="translate(${num(x + (tilt === 90 ? 0 : 3))} ${num(y)}) rotate(-${tilt})">${textBlock([names[i]], 0, 0, 11, { anchor: "end" })}</g>`);
   });
-  if (spec.yLabel && !horizontal) body += `<text transform="translate(14 ${num(top + ph / 2)}) rotate(-90)" font-family="${FONT}" font-size="11.5" fill="${MUTED}" text-anchor="middle">${esc(wrap(spec.yLabel + (spec.unit && !spec.yLabel.includes(spec.unit) ? ` (${spec.unit})` : ""), ph, 11.5, 1, 400)[0])}</text>`;
+  if (spec.yLabel && !horizontal) body += `<g transform="translate(14 ${num(top + ph / 2)}) rotate(-90)">${textBlock([wrap(spec.yLabel + (spec.unit && !spec.yLabel.includes(spec.unit) ? ` (${spec.unit})` : ""), ph, 11.5, 1, 400)[0]], 0, 0, 11.5, { color: MUTED })}</g>`;
   if (spec.xLabel) body += textBlock(wrap(spec.xLabel, pw, 11.5, 1, 400), left + pw / 2, H - 10, 11.5, { color: MUTED });
   keyRows.forEach((row, r) => row.forEach(({ k, text, x }) => { body += part(`series[${k}]`, `<rect x="${num(left + x)}" y="${8 + r * 20}" width="12" height="12" rx="2" fill="${SERIES[k % SERIES.length]}"/>` + textBlock([text], left + x + 18, 14 + r * 20, 12, { anchor: "start" })); }));
   return svg(W, H, body, spec.title);

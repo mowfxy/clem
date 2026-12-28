@@ -1,3 +1,4 @@
+import { figureText, runOffsets, SCRIPT_SIZE } from '../../core/figure-text';
 import { useEffect, useState } from 'react';
 /** One drawing vocabulary for every visual: painted live to a canvas, or written out as SVG for exports and thumbnails. */
 export type P = [number, number];
@@ -95,7 +96,16 @@ export class CanvasPen implements Pen {
     c.textAlign = s.align === 'middle' ? 'center' : s.align === 'end' ? 'right' : 'left';
     c.textBaseline = 'alphabetic';
     c.fillStyle = this.ink(s.color ?? C.soft);
-    c.fillText(value, x, y);
+    const runs = figureText(value);
+    if (runs.length === 1 && !runs[0].shift && !runs[0].bold) c.fillText(runs[0].text, x, y);
+    else if (runs.length) {
+      // Runs are laid end to end from the left: a canvas aligns one string at a time.
+      const size = s.size ?? 12, font = (r: (typeof runs)[number]) => this.font({ ...s, size: r.shift ? size * SCRIPT_SIZE : size, ...(r.bold ? { weight: 700 } : {}) }), dy = runOffsets(runs, size);
+      const widths = runs.map(r => { c.font = font(r); return c.measureText(r.text).width; }), total = widths.reduce((a, b) => a + b, 0);
+      let at = s.align === 'middle' ? x - total / 2 : s.align === 'end' ? x - total : x, down = y;
+      c.textAlign = 'left';
+      runs.forEach((r, k) => { down += dy[k]; c.font = font(r); c.fillText(r.text, at, down); at += widths[k]; });
+    }
     c.globalAlpha = 1;
   }
 }
@@ -119,7 +129,8 @@ export class SvgPen implements Pen {
     this.parts.push(`<circle cx="${n(x)}" cy="${n(y)}" r="${n(Math.max(0, r))}" ${this.attrs(s)}/>`);
   }
   text(x: number, y: number, value: string, s: TextStyle = {}) {
-    this.parts.push(`<text x="${n(x)}" y="${n(y)}" font-family="${s.serif ? 'Mowafy Serif, serif' : s.ui ? UI.replace(/'/g, '') : 'Mowafy Sans, Arial, sans-serif'}" font-size="${s.size ?? 12}" font-weight="${s.weight ?? 400}" fill="${this.ink(s.color ?? C.soft)}" text-anchor="${s.align ?? 'start'}"${s.alpha !== undefined ? ` opacity="${s.alpha}"` : ''}>${esc(value)}</text>`);
+    const size = s.size ?? 12, runs = figureText(value), dy = runOffsets(runs, size);
+    this.parts.push(`<text x="${n(x)}" y="${n(y)}" font-family="${s.serif ? 'Mowafy Serif, serif' : s.ui ? UI.replace(/'/g, '') : 'Mowafy Sans, Arial, sans-serif'}" font-size="${s.size ?? 12}" font-weight="${s.weight ?? 400}" fill="${this.ink(s.color ?? C.soft)}" text-anchor="${s.align ?? 'start'}"${s.alpha !== undefined ? ` opacity="${s.alpha}"` : ''}>${runs.length === 1 && !runs[0].shift && !runs[0].bold ? esc(runs[0].text) : runs.map((r, k) => `<tspan${dy[k] ? ` dy="${n(dy[k])}"` : ''}${r.shift ? ` font-size="${n(size * SCRIPT_SIZE)}"` : ''}${r.bold ? ' font-weight="700"' : ''}>${esc(r.text)}</tspan>`).join('')}</text>`);
   }
   toString(title = '') {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${title ? `<title>${esc(title)}</title>` : ''}<rect width="${W}" height="${H}" fill="${this.ink(C.bg)}"/>${this.parts.join('')}</svg>`;

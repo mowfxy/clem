@@ -4,6 +4,7 @@ import { desktop } from '../desktop/bridge';
 import { downloadMade } from '../store';
 import { standardFonts } from '../../core/print-fonts';
 import { parseModelJson } from '../../core/model-json';
+import { figureText, plainFigureText } from '../../core/figure-text';
 import { paintSvg } from '../visuals/record';
 import { figurePng } from '../visuals/png-export';
 import { ExpandButton, FigureViewer } from '../visuals/FigureViewer';
@@ -27,6 +28,9 @@ export function readKinetraBlock(body: string): KinetraBlock | null {
   const args = title && /(?:^|\.)visual$/.test(figure.fn) && figure.args[0] && typeof figure.args[0] === 'object' && !Array.isArray(figure.args[0]) && !figure.args[0].title ? [{ ...figure.args[0], title: title.slice(0, 80) }, ...figure.args.slice(1)] : figure.args;
   return { title, caption: typeof figure.caption === 'string' ? figure.caption : undefined, module: figure.module, fn: figure.fn, args };
 }
+
+/** A title or caption with its maths set as the figure's own labels are. */
+const Words = ({ text }: { text: string }) => <>{figureText(text).map((r, i) => r.shift === 1 ? <sub key={i}>{r.text}</sub> : r.shift ? <sup key={i}>{r.text}</sup> : r.bold ? <b key={i}>{r.text}</b> : r.text)}</>;
 
 /** What the card's eyebrow calls the figure, from the Kinetra function that draws it. */
 function kindOf(block: KinetraBlock) {
@@ -57,7 +61,7 @@ function draw(block: KinetraBlock) {
   return drawn.get(figure)!;
 }
 
-const fileName = (title: string) => title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim().slice(0, 60) || 'figure';
+const fileName = (title: string) => plainFigureText(title).replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim().slice(0, 60) || 'figure';
 const clean = (e: unknown) => String((e as Error)?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 export function KinetraFigure({ body, streaming }: { body: string; streaming: boolean }) {
@@ -94,9 +98,9 @@ export function KinetraFigure({ body, streaming }: { body: string; streaming: bo
     void figurePng(svg).then((b) => downloadMade(b, `${fileName(title)}.png`)).catch(failed);
   };
   return <div className="visual-frame">
-    <section className="visual-engine v2 spec-visual no-side kinetra-figure" aria-label={`${kindOf(parsed)}: ${title}`}>
+    <section className="visual-engine v2 spec-visual no-side kinetra-figure" aria-label={`${kindOf(parsed)}: ${plainFigureText(title)}`}>
       <header className="visual-heading">
-        <div className="visual-title"><span className="visual-subject">{kindOf(parsed)}</span><strong>{title}</strong></div>
+        <div className="visual-title"><span className="visual-subject">{kindOf(parsed)}</span><strong dir="auto"><Words text={title} /></strong></div>
         {svg && <div className="visual-transport"><div className="visual-menu-host" ref={menuHost}>
           <button className="visual-icon" aria-label="Download" aria-description="Download" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="download" size={16} /></button>
           {menu && <div className="visual-menu" role="menu" onClick={() => setMenu(false)}>
@@ -107,14 +111,14 @@ export function KinetraFigure({ body, streaming }: { body: string; streaming: bo
         </div></div>}
       </header>
       <div className={`visual-stage ${svg ? 'figure-expandable' : ''}`}>
-        {svg ? <div className="visual-figure" role="img" aria-label={parsed.caption || title} dangerouslySetInnerHTML={{ __html: svg }} />
+        {svg ? <div className="visual-figure" role="img" aria-label={plainFigureText(parsed.caption || title)} dangerouslySetInnerHTML={{ __html: svg }} />
           : <div className="visual-figure kinetra-pending" role="status"><span>Drawing the figure…</span></div>}
         {svg && <ExpandButton onClick={() => setExpanded(true)} />}
       </div>
-      {parsed.caption && <footer className="visual-caption"><span>{parsed.caption}</span></footer>}
+      {parsed.caption && <footer className="visual-caption"><span dir="auto"><Words text={parsed.caption} /></span></footer>}
       {note && <div className="visual-exports visual-status"><span className="visual-note" role="status">{note}</span></div>}
     </section>
-    {expanded && <FigureViewer title={title} kind={kindOf(parsed)} caption={parsed.caption} source={() => ({ svg })} onClose={() => setExpanded(false)}
+    {expanded && <FigureViewer title={plainFigureText(title)} kind={kindOf(parsed)} caption={parsed.caption && plainFigureText(parsed.caption)} source={() => ({ svg })} onClose={() => setExpanded(false)}
       actions={<button type="button" className="fv-icon" aria-label="Download PNG" title="Download PNG" onClick={png}><Icon name="download" size={18} /></button>} />}
   </div>;
 }

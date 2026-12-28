@@ -1,5 +1,6 @@
 import { numeric, safeEval, type Compiled, type Vars } from './expr.ts';
 import { glyphsWidth } from './glyph-widths.ts';
+import { figureText as runs, runOffsets, SCRIPT_SIZE, tidyFigureText } from './figure-text.ts';
 
 /**
  * Textbook illustrations: the drawings in a physics or engineering book (pulleys with spring scales, blocks on
@@ -68,45 +69,23 @@ const polar = (deg: number, r = 1): V => [Math.cos(deg * Math.PI / 180) * r, Mat
 const lerp = (a: V, b: V, f: number): V => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
 
 /* ── Text: textbook labels with subscripts, superscripts and Greek ── */
-const greek: Record<string, string> = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', Delta: 'Δ', epsilon: 'ε', theta: 'θ', lambda: 'λ', mu: 'μ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'φ', omega: 'ω', Omega: 'Ω', perp: '⊥', parallel: '∥', cdot: '·', times: '×', degree: '°', circ: '°', approx: '≈', infty: '∞', vec: '' };
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-type Run = { text: string; shift: number };
-function runs(raw: string): Run[] {
-  const s = raw.replace(/\\([A-Za-z]+)\s?/g, (m, w) => (w in greek ? greek[w] : m)).replace(/\$/g, '').slice(0, 120), out: Run[] = [];
-  let i = 0, cur = '';
-  const push = (text: string, shift: number) => { if (text) out.push({ text, shift }); };
-  while (i < s.length) {
-    const c = s[i];
-    if ((c === '_' || c === '^') && i + 1 < s.length) {
-      push(cur, 0); cur = '';
-      let body: string;
-      if (s[i + 1] === '{') { const end = s.indexOf('}', i + 2); body = end < 0 ? s.slice(i + 2) : s.slice(i + 2, end); i = end < 0 ? s.length : end + 1; } else { body = s[i + 1]; i += 2; }
-      push(body, c === '_' ? 1 : -1);
-    } else { cur += c; i++; }
-  }
-  push(cur, 0);
-  return out;
-}
-const SERIF = "'Mowafy Serif',serif";
-const measure = (raw: string, size: number, bold = false) => runs(raw).reduce((w, r) => w + glyphsWidth(r.text, size, SERIF, bold ? 700 : 400) * (r.shift ? 0.7 : 1), 0);
+const SERIF = "'Mowafy Serif','Mowafy Math',serif";
+const measure = (raw: string, size: number, bold = false) => runs(raw).reduce((w, r) => w + glyphsWidth(r.text, size, SERIF, bold ? 700 : 400) * (r.shift ? SCRIPT_SIZE : 1), 0);
 /** Labels longer than this many pixels go on several lines, so a sentence of a label never runs off the figure. */
 const LINE_MAX = 230, LEAD = 1.18;
 function wrapLabel(raw: string, size: number, max = LINE_MAX) {
-  const text = raw.length > 240 ? raw.slice(0, 239).trimEnd() + '…' : raw, out: string[] = [];
+  const tidy = tidyFigureText(raw), text = tidy.length > 240 ? tidy.slice(0, 239).trimEnd() + '…' : tidy, out: string[] = [];
   // A word too long for a line by itself is broken, unless it holds markup.
-  const words = text.split(/\s+/).flatMap(w => /[_^\\${}]/.test(w) || measure(w, size) <= max ? [w] : w.match(new RegExp(`.{1,${Math.max(4, Math.floor(max / (size * 0.62)))}}`, 'gu')) ?? [w]);
+  const words = text.split(/ +/).flatMap(w => /[_^]\{/.test(w) || measure(w, size) <= max ? [w] : w.match(new RegExp(`.{1,${Math.max(4, Math.floor(max / (size * 0.62)))}}`, 'gu')) ?? [w]);
   for (const w of words) { const last = out.length - 1; if (last >= 0 && measure(out[last] + ' ' + w, size) <= max) out[last] += ' ' + w; else out.push(w); }
   return out.length ? out : [''];
 }
 type TextOpts = { size?: number; color?: string; anchor?: 'start' | 'middle' | 'end'; italic?: boolean; bold?: boolean; halo?: boolean | string };
 function richText(raw: string, x: number, y: number, o: TextOpts = {}) {
   const size = o.size ?? 19, rs = runs(raw);
-  const base = rs[0]?.text ?? '', italic = o.italic ?? /^[A-Za-zα-ωΔΩ]$/.test(base.trim());
-  let shift = 0, body = '';
-  for (const r of rs) {
-    const target = r.shift * size * 0.32, dy = target - shift; shift = target;
-    body += `<tspan${dy ? ` dy="${n(dy)}"` : ''}${r.shift ? ` font-size="${n(size * 0.7)}" font-style="${r.shift === 1 && italic ? 'normal' : 'inherit'}"` : ''}>${esc(r.text)}</tspan>`;
-  }
+  const base = rs[0]?.text ?? '', italic = o.italic ?? /^[A-Za-zα-ω][\u0300-\u036f\u20d0-\u20ff]?$/.test(base.trim());
+  const dy = runOffsets(rs, size), body = rs.map((r, k) => `<tspan${dy[k] ? ` dy="${n(dy[k])}"` : ''}${r.shift ? ` font-size="${n(size * SCRIPT_SIZE)}" font-style="${r.shift === 1 && italic ? 'normal' : 'inherit'}"` : ''}${r.bold && !o.bold ? ' font-weight="700" font-style="normal"' : ''}>${esc(r.text)}</tspan>`).join('');
   const halo = o.halo === false ? '' : ` stroke="${typeof o.halo === 'string' ? o.halo : PAPER}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"`;
   return `<text x="${n(x)}" y="${n(y)}" font-family="${SERIF}" font-size="${n(size)}"${italic ? ' font-style="italic"' : ''}${o.bold ? ' font-weight="700"' : ''} fill="${o.color ?? INK}" text-anchor="${o.anchor ?? 'middle'}" dominant-baseline="central"${halo}>${body}</text>`;
 }

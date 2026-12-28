@@ -14,5 +14,5 @@ const advance = Object.fromEntries(Object.entries(faces).map(([face, by]) => [fa
 export function glyphsWidth(text: string, size: number, family = '', weight: string | number = '') {
   const serif = /serif|times|georgia|cambria|garamond/i.test(family.replace(/sans-serif/gi, '')), own = /mowafy/i.test(family);
   const table = advance[(serif ? 'serif' : 'sans') + (Number(weight) >= 600 || weight === 'bold' ? ' bold' : '')];
-  return [...text].reduce((w, c) => w + (/[\u0300-\u036f]/.test(c) ? 0 : !own && /\d/.test(c) ? (serif ? 0.5 : 0.556) : (table.get(c) ?? (/[\u2e80-\uffff]/.test(c) ? 1 : 0.6)) * (own ? 1 : serif ? 0.88 : 0.96)), 0) * size;
+  return [...text].reduce((w, c) => w + (/[\u0300-\u036f\u20d0-\u20ff\u064b-\u065f]/.test(c) ? 0 : /[\u0600-\u06ff]/.test(c) ? 0.5 : !own && /\d/.test(c) ? (serif ? 0.5 : 0.556) : (table.get(c) ?? (/[\u2e80-\uffff]/.test(c) ? 1 : 0.6)) * (own ? 1 : serif ? 0.88 : 0.96)), 0) * size;
 }

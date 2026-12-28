@@ -65,6 +65,28 @@ test("long labels, many parts and extreme values draw with nothing overlapping o
   for (const r of [...illustrationRecipes, ...diagramRecipes.filter((r) => r.figure.fn !== "visual")]) assert.deepEqual(auditFigure(await draw(r.figure)).map((w) => w.message), [], r.name);
 });
 
+test("labels an AI writes in LaTeX print as figures do, in every renderer, and markup that remains is a fault", async () => {
+  const { tidyFigureText, plainFigureText, figureText, rawMarkup, setRawMarkup } = await import("../../core/figure-text.ts");
+  const cases: [string, string][] = [["$F_N = mg\\cos\\theta$", "F_{N} = mg cos θ"], ["v_0^2", "v_{0}^{2}"], ["\\frac{1}{2}mv^2", "½mv^{2}"], ["\\sqrt{2gh}", "√(2gh)"], ["x_{max}", "x_{max}"], ["10^{-6} m", "10^{−6} m"], ["\\Delta x", "Δx"], ["R_{eq} = 4 \\Omega", "R_{eq} = 4 Ω"], ["ΣF_x = 0", "ΣF_{x} = 0"], ["4i_o", "4i_{o}"], ["\\frac{a+b}{c}", "(a+b)/c"],
+    // Ordinary text is left alone: names, prices, paths, code, Arabic.
+    ["user_id", "user_id"], ["$5 and $6", "$5 and $6"], ["C:\\temp\\new", "C:\\temp\\new"], ["if (x) { y }", "if (x) { y }"], ["السرعة الابتدائية", "السرعة الابتدائية"]];
+  for (const [raw, want] of cases) { assert.equal(tidyFigureText(raw), want); assert.equal(tidyFigureText(want), want); assert.ok(!rawMarkup(plainFigureText(raw)), raw); }
+  assert.deepEqual(figureText("\\vec{F}_{net}"), [{ text: "F", shift: 0, bold: true }, { text: "net", shift: 1 }]);
+  assert.deepEqual(auditFigure(svgOf(label(20, 40, "$V_{th}$"))).map((w) => w.code), ["raw-markup"]);
+  assert.match(setRawMarkup(svgOf(label(20, 40, "x_{max}"))), /<tspan>x<\/tspan><tspan dy="[\d.]+" font-size="8.4">max<\/tspan>/);
+  const all = cases.slice(0, 10).map(([raw]) => raw);
+  const figures = [
+    { module: "clem", fn: "illustration", args: [{ items: all.map((l, i) => ({ type: "point", x: i % 4, y: Math.floor(i / 4), label: l })) }] },
+    { module: "clem", fn: "flowchart", args: [{ title: all[0], nodes: all.map((l, i) => ({ id: "n" + i, label: l })), edges: [{ from: "n0", to: "n1", label: all[2] }] }] },
+    { module: "clem", fn: "chart", args: [{ labels: all, series: [{ name: all[4], values: all.map((_, i) => i + 1) }], xLabel: all[4], yLabel: all[2] }] },
+    { module: "clem", fn: "visual", args: [{ kind: "plot", title: "T", x: { min: 0, max: 5, label: all[4] }, y: { min: 0, max: 5, label: all[1] }, layers: [{ type: "text", x: 2, y: 2, text: all[0] }, { type: "point", x: 1, y: 1, label: all[4] }] }] },
+    { module: "clem", fn: "plot", args: [{ title: "$V_{th}$", xRange: [0, 1], xLabel: "x_{max}", functions: [{ expression: "x", label: "\\frac{1}{2}mv^2" }] }] },
+    { module: "diagram/freebody", fn: "renderFBD", args: [{ bodyPosition: { x: 0, y: 0 }, bodySize: { w: 2, h: 1.2 }, bodyLabel: "m_1", frameAngleDeg: 0, forces: [{ point: { x: 0, y: 0 }, components: { x: 0, y: 40 }, magnitude: 40, unit: "N", label: "$F_N = mg\\cos\\theta$" }], world: { xMin: -5, xMax: 5, yMin: -4, yMax: 4 }, width: 520, height: 420 }] },
+  ];
+  for (const f of figures) assert.deepEqual(auditFigure(await draw(f)).filter((w) => w.code === "raw-markup").map((w) => w.message), [], f.fn);
+  assert.ok((await draw(figures[3])).includes("mg cos θ"), "a graph with no key keeps the text put on it");
+});
+
 test("edits change parts by id or place, keep formulas, and apply all or none", () => {
   const model = plant().args[0] as any;
   const moved = editModel(model, [{ op: "move", id: "pump", dx: 1 }, { op: "label", id: "pump", label: { position: "below" } }, { op: "set", id: "tank", props: { h: 1.5, w: null } }, { op: "vars", props: { Q: "2 m" } }, { op: "canvas", props: { world: { xMax: 9 } } }]);

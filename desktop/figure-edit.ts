@@ -150,7 +150,16 @@ export function editFigure(figure: FigureCall, edits: unknown, kit?: EditModel):
   if (list.length > MAX_EDITS) throw Error(`At most ${MAX_EDITS} edits at a time.`);
   const [model, ...rest] = figure.args, composed = figure.module === "clem" && figure.fn === "compose";
   if (!composed || !kit) return { ...figure, args: [edited(model, list as FigureEdit[], composed ? "ref" : "at"), ...rest] };
-  const done = kit(structuredClone(model), list as FigureEdit[]);
+  // Kinetra puts a label object in place of the old one, so one that changes only its side takes the words along.
+  const labels = new Map<string, any>((Array.isArray((model as any)?.elements) ? (model as any).elements : []).map((e: any) => [e?.id, e?.label]));
+  const whole = list.map((e: any) => {
+    if (e?.op === "move" && Array.isArray(e.to)) return { ...e, to: { x: e.to[0], y: e.to[1] } };
+    if (e?.op !== "label") return e;
+    const was = labels.get(e.id), label = isObj(e.label) && e.label.text === undefined && was ? merge({ ...(isObj(was) ? was : { text: was }) }, e.label) : e.label;
+    labels.set(e.id, label);
+    return { ...e, label };
+  });
+  const done = kit(structuredClone(model), whole);
   // Kinetra may answer with the model itself or with a result that holds it.
   if (done?.ok === false || Array.isArray(done?.errors) && done.errors.length) throw Error((done.errors || []).map((e: any) => (e?.message ? `${e.message}.${e.suggestion ? ` ${e.suggestion}` : ""}` : String(e))).join(" ") + " Nothing was changed.");
   return { ...figure, args: [Array.isArray(done?.elements) ? done : done?.model ?? done, ...rest] };
