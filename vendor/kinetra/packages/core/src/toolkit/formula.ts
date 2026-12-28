@@ -616,7 +616,7 @@ export function wrapText(t: string, size: number, width: number, maxLines = 3): 
       if (KIND.has(c)) depth++; else if (c === END) depth--;
       if (c === " " && !depth && cur) {
         const next = s[i + 1] ?? "", before = cur[cur.length - 1]!;
-        words.push({ s: cur, glue: /[=+−±×<>≤≥≈≠→·]/.test(before) ? 2 : /[=+−±×<>≤≥≈≠→]/.test(next) ? 0.4 : /\d/.test(before) && /[A-Za-zΩμ°%\ue810]/.test(next) ? 3 : /[,;:]/.test(before) ? 0 : 0.6 });
+        words.push({ s: cur, glue: before === "·" ? 0 : /[=+−±×<>≤≥≈≠→]/.test(before) || /[=+−±×<>≤≥≈≠→·]/.test(next) ? 2.5 : /\d/.test(before) && /[A-Za-zΩμ°%\ue810]/.test(next) ? 3 : /[,;:]/.test(before) ? 0 : 0.6 });
         cur = "";
       } else cur += c;
     }
@@ -665,6 +665,7 @@ export function finishText(svg: string): string {
     let spans = "", paths = "";
     const common = (a.transform ? ` transform="${a.transform}"` : ""), color = a.fill ?? "#222";
     for (const l of b.lines) {
+      if (spans) spans += " "; // copied or read aloud, a line break is a space
       const x0 = anchor === "middle" ? x - l.box.w / 2 : anchor === "end" ? x - l.box.w : x;
       for (const r of l.box.runs) {
         if (!r.s.trim()) continue;

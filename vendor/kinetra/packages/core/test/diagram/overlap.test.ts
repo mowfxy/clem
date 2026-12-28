@@ -1,4 +1,5 @@
-﻿import { test } from "node:test";
+﻿import { charWidth } from "../../src/toolkit/text_metrics.js";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildSceneFromProjectile, renderProjectile } from "../../src/diagram/projectile.js";
 import { buildSceneFromOptics, renderOptics } from "../../src/diagram/optics.js";
@@ -6,7 +7,8 @@ import { renderSchematic } from "../../src/diagram/circuit_schematic.js";
 import { buildSceneFromFBD, renderFBD } from "../../src/diagram/freebody.js";
 import { renderScene2D, addShape } from "../../src/diagram/scene2d.js";
 
-function textWidth(contents: string, size: number) { return (contents.length || 1) * size * 0.62; }
+/** Arial's advance widths, as labels are drawn (measured text, not a guess per character). */
+function textWidth(contents: string, size: number) { let w = 0; for (const c of contents) w += charWidth(c); return Math.max(w, 300) * size / 1000; }
 interface BBox { x: number; y: number; w: number; h: number; }
 interface ParsedShape { kind: "text" | "rect" | "circle" | "line"; label?: string; bbox: BBox; }
 
@@ -179,6 +181,8 @@ test("Overlap audit: scene2d text clamp pushes out-of-frame text back inside", (
   const reports = audit(svg);
   const oof = reports.filter((r) => r.kind === "text-out-of-frame");
   assert.equal(oof.length, 0, "off-canvas label was not clamped: " + JSON.stringify(oof));
+  const [w, h] = /width="(\d+)" height="(\d+)"/.exec(svg)!.slice(1).map(Number) as [number, number];
+  assert.ok(w < 700 && h < 500, `the page must not stretch to the label: ${w} x ${h}`);
 });
 
 

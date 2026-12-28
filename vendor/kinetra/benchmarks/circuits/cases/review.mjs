@@ -1,0 +1,10 @@
+import { AC, D, R, V, X, XF, circuit, section } from './kit.mjs';
+
+// Faults found by a reviewer in circuits the engine had not been tuned on.
+section('review');
+circuit('bridge rectifier fed by a transformer', { elements: [XF('X1', { p1: 'a', p2: 'b', s1: 'l', s2: 'q' }, [0.4, 1]), D('D1', 'l', 'p', [2.5, 0.5]), D('D2', 'q', 'p', [3.5, 0.5]), D('D3', 'n', 'l', [2.5, 1.5]), D('D4', 'n', 'q', [3.5, 1.5]), R('R1', 'p', 'n', [5, 1], 'd', 'R_L')], layout: { p: [3, 0], n: [3, 2], l: [2, 1], q: [4, 1] }, earth: false },
+  { rows: ['D1 D2', 'X1 R1', 'D3 D4'], nets: ['X1.right1 D1.bottom D3.top', 'X1.right2 D2.bottom D4.top', 'D1.top D2.top R1.top', 'D3.bottom D4.bottom R1.bottom'], labels: { R1: 'R_L' }, polarity: { D1: 'up-right', D2: 'up-left', D3: 'up-left', D4: 'up-right' }, earth: false });
+circuit('delta with a wye inside', { elements: [X('impedance', 'Z1', 'a', 'b', null, null, 'Z_{ab}'), X('impedance', 'Z2', 'b', 'c', null, null, 'Z_{bc}'), X('impedance', 'Z3', 'a', 'c', null, null, 'Z_{ca}'), R('R1', 'a', 'n', [2, 0.95], null, 'R_a'), R('R2', 'b', 'n', [1, 2.45], null, 'R_b'), R('R3', 'c', 'n', [3, 2.45], null, 'R_c')], layout: { a: [2, 0], b: [0, 3], c: [4, 3], n: [2, 1.9] }, earth: false },
+  { rows: ['R1', 'R2 R3', 'Z2'], nets: ['Z1.top Z3.top R1.top', 'Z1.bottom Z2.left R2.bottom', 'Z3.bottom Z2.right R3.bottom', 'R1.bottom R2.top R3.top'], labels: { Z1: 'Z_{ab}', Z2: 'Z_{bc}', Z3: 'Z_{ca}', R1: 'R_a', R2: 'R_b', R3: 'R_c' }, ids: ['Z1', 'Z3'], earth: false });
+circuit('open terminals given a position as well', { elements: [V('V1', '0', 'x', [0, 1], 'u', 'V_s'), R('R1', 'x', 'a', [1, 0], 'r', 'R_1'), X('open', 'O1', 'a', '0', [2, 1], null, undefined, { voltage: 'V_{oc}' })], layout: { x: [0, 0], a: [2, 0], 0: [[0, 2], [2, 2]] }, earth: false },
+  { rows: ['R1', 'V1 O1'], nets: ['V1.top R1.left', 'R1.right O1.top', 'V1.bottom O1.bottom'], labels: { V1: 'V_s', R1: 'R_1' }, texts: ['V_{oc}'], polarity: { V1: '+top', 'V_{oc}': '+top' }, open: ['O1'], earth: false });

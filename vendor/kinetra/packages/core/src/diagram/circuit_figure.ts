@@ -311,6 +311,13 @@ function build(spec: CircuitSpec, els: ReadElement[], U: number): { figure: Figu
   const byAt = (el: ReadElement): boolean => {
     const kind = el.spec.kind as SymbolKind, c = isPoint(el.at) ? at(el.at, `"at" of ${el.name}`) : null;
     if (!c) throw new CircuitError("E_POSITION", `"at" of ${el.name} must be [x, y]`, [el.id]);
+    if (kind === "open") {
+      // Its place follows from its nodes; "at" may repeat it but not contradict it.
+      const a = anchors(el.terms[0].node), b = anchors(el.terms[1].node);
+      if (!a.length || !b.length) return false;
+      if (!a.some((p) => b.some((q) => offLine(c, { a: p.p, b: q.p }) < 0.3 * U))) throw new CircuitError("E_POSITION", `"at" of ${el.name} is not between the positions of its nodes "${el.terms[0].node}" and "${el.terms[1].node}"`, [el.id]);
+      return byNodes(el);
+    }
     const { half } = sizeOf(kind), heading = headingOf(el), A = anchors(el.terms[0].node, [c]), B = anchors(el.terms[1].node, [c]);
     if (!heading && A.length && B.length) {
       // On the line between two positions of its nodes: that line is its axis, slanted when the figure slants it.
@@ -320,7 +327,6 @@ function build(spec: CircuitSpec, els: ReadElement[], U: number): { figure: Figu
       const straight = A.some((p) => B.some((q) => p.fixed && q.fixed && level(p.p, q.p) && dist(p.p, q.p) > 2 * half && offLine(c, { a: p.p, b: q.p }) < 4));
       if (best && !straight) { setTwo(el, c, towards(best.p, best.q), { before: [best.p], after: [best.q] }); return true; }
     }
-    if (kind === "open") throw new CircuitError("E_POSITION", `"open" (${el.name}) takes its place from the positions of nodes "${el.terms[0].node}" and "${el.terms[1].node}" in "layout", not from "at"`, [el.id]);
     if (heading) { setTwo(el, c, heading); return true; }
     if (!A.length && !B.length) return false;
     const reach = (p: Pt, out: Pt, list: Anchor[]) => (list.length ? Math.min(...list.map((a) => { const dx = a.p.x - p.x, dy = a.p.y - p.y, ahead = dx * out.x + dy * out.y; return Math.abs(dx) + Math.abs(dy) + (ahead < -1 ? 120 : 0) + (level(a.p, p) ? 0 : 20); })) : 0);
@@ -536,7 +542,8 @@ function build(spec: CircuitSpec, els: ReadElement[], U: number): { figure: Figu
       const size = (s: typeof pool) => s.reduce((k, g) => k + g.segs.length * 2 + g.points.length, 0);
       const from = sets.reduce((a, b) => (size(b) < size(a) ? b : a)), rest = sets.filter((s) => s !== from).flat();
       let best: { path: Pt[]; to: number; cost: number; g: (typeof pool)[number] } | null = null;
-      for (const g of from) { const r = connect(g, rest, { boxes: solid, foreign, points }, lane); if (r && (!best || r.cost < best.cost)) best = { ...r, g }; }
+      // A clear distance from the dots, corners and pins of other nodes; less only when there is no other way.
+      for (const berth of [Math.max(14, Math.min(0.25 * U, 26)), 11, 5]) { if (best) break; for (const g of from) { const r = connect(g, rest, { boxes: solid, foreign, points, berth }, lane); if (r && (!best || r.cost < best.cost)) best = { ...r, g, cost: r.cost + (berth < 12 ? 300 : 0) }; } }
       if (!best) { failed.set(n, `no way through for the wire of node "${n}"`); return cost + 1e5; }
       cost += best.cost;
       const added = best.path.slice(1).map((b, i) => ({ a: best!.path[i], b })), into = rest[best.to];
@@ -595,6 +602,12 @@ function build(spec: CircuitSpec, els: ReadElement[], U: number): { figure: Figu
     tied: list.flatMap((p) => { const key = tieKey(p); return key ? [{ key, part: p.id, terminal: "pin" }] : []; }),
   };
   const read = readNets(drawn);
+  // A wire that brushes past a joint or pin of another node reads as joined to it.
+  for (const [n, segs] of nets) for (const p of [...dots, ...list.flatMap((q) => q.terms.map((t) => t.at))]) {
+    if (segs.some((s) => offLine(p, s) < 0.8)) continue;
+    const s = segs.find((q) => offLine(p, q) < 10);
+    if (s) warnings.push({ code: "W_CLOSE", message: `the wire of node "${n}" passes ${Math.round(offLine(p, s))} px from a joint or terminal of another node at [${num(Math.round((p.x / U) * 100) / 100)}, ${num(Math.round((p.y / U) * 100) / 100)}]`, parts: [] });
+  }
   const say = (m: string) => list.reduce((t, p) => (p.id !== p.el.name && /^E\d+$/.test(p.id) ? t.replace(new RegExp(`\\b${p.id}\\b`, "g"), p.el.name.replace(/\$/g, "$$$$")) : t), m);
   if (!failed.size) for (const m of compareWithNetlist(drawn, read)) problems.push(PROBLEM(m.code, say(m.message), m.parts));
   for (const m of [...read.doubts.filter((d) => !d.parts.length || !d.parts.every((p) => parts.get(p)?.el.spec.family === "one")), ...covered(drawn)]) problems.push(PROBLEM(m.code, say(m.message), m.parts));
@@ -677,7 +690,7 @@ function build(spec: CircuitSpec, els: ReadElement[], U: number): { figure: Figu
     const lead = p.leads.find((l) => l.node === t.node && (same(l.seg.a, t.at) || same(l.seg.b, t.at))), out = t.out ?? (lead ? towards(t.at, same(lead.seg.a, t.at) ? lead.seg.b : lead.seg.a) : null);
     if (!out) return;
     const l = run(t.node, t.at, out);
-    if (l < 15) { cramped++; warnings.push({ code: "W_CROWDED", message: `the current arrow "${label}" of ${p.el.name} has only ${Math.round(l)} px of wire`, parts: [p.id] }); }
+    if (l < 13) { cramped++; warnings.push({ code: "W_CROWDED", message: `the current arrow "${label}" of ${p.el.name} has only ${Math.round(l)} px of wire`, parts: [p.id] }); }
     arrow(add(t.at, out, Math.max(l / 2, 5)), { x: out.x * way, y: out.y * way }, label, p.id, l, t.name);
   };
   for (const p of list) {
@@ -725,7 +738,7 @@ function build(spec: CircuitSpec, els: ReadElement[], U: number): { figure: Figu
       if (p.inside && size.w <= p.inside.w && size.h <= p.inside.h) { /* handled above */ }
       cands = out;
     }
-    const own = p.bodies.length ? p.bodies : [partBox(p)], best = putLabel(sideOf(keepNear(cands, own, list.filter((o) => o !== p && o.bodies.length).flatMap((o) => o.bodies)), p.c, p.el.labelSide), lines, p.id, "label", what);
+    const own = p.bodies.length ? p.bodies : [partBox(p)], best = putLabel(sideOf(keepNear(cands, own, list.filter((o) => o !== p && o.bodies.length).flatMap((o) => o.bodies), segments), p.c, p.el.labelSide), lines, p.id, "label", what);
     if (best.cost % 2600 >= ASTRAY) { cramped++; warnings.push({ code: "W_CROWDED", message: `${what} stands nearer to another part than to its own`, parts: [p.id] }); }
     if (p.el.labelSide && best.cost >= 2600) warnings.push({ code: "W_LABEL_SIDE", message: `${what} does not fit ${p.el.labelSide === "above" || p.el.labelSide === "below" ? "" : "on the "}${p.el.labelSide} of its symbol`, parts: [p.id] });
   }
@@ -744,6 +757,7 @@ function build(spec: CircuitSpec, els: ReadElement[], U: number): { figure: Figu
       out.push({ plus: add(m, e, -u), minus: add(m, e, u), text: { x: m.x - lw / 2, y: m.y - LINE_H / 2, w: lw, h: LINE_H }, cost: (s === prefer ? 0 : 6) + k * 4 + off });
     }
     const mb = (p: Pt): Box => ({ x: p.x - 5, y: p.y - 5, w: 10, h: 10 });
+    if (!zero && of) { const p = parts.get(of)!; keepNear(out.map((o) => ({ box: o.text, anchor: "middle" as const, cost: 0 })), p.bodies.length ? p.bodies : [partBox(p)], list.filter((o) => o !== p && o.bodies.length).flatMap((o) => o.bodies), segments).forEach((k, i) => { out[i].cost += k.cost; }); }
     let best = out[0], score = Infinity;
     for (const o of out) { const v = o.cost + collision(mb(o.plus), scene) + collision(mb(o.minus), scene) + (label ? collision(o.text, scene) : 0); if (v < score - 1e-9) { score = v; best = o; } }
     if (score >= 1500 && best.cost < 2600) { cramped++; warnings.push({ code: "W_CROWDED", message: `the voltage ${label} has no clear place`, parts: of ? [of] : [] }); }

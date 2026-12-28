@@ -258,14 +258,16 @@ function decorate(drawn: Drawn[], scene: Scene, labels: { box: Box; lines: strin
     name: out => { for (const d of drawn) if (d.lines.length) {
       const { thick, half } = SIZE[d.kind];
       const own = bodyBoxes(d.kind, d.c, d.e, d.scale), others = drawn.filter((o) => o !== d && o.kind !== "wire").flatMap((o) => bodyBoxes(o.kind, o.c, o.e, o.scale));
-      const best = settle(keepNear(aroundSymbol(d.c, d.e, Math.max(thick * d.scale, 3), half * d.scale, blockSize(d.lines), d.prefer), own, others), out);
+      const best = settle(keepNear(aroundSymbol(d.c, d.e, Math.max(thick * d.scale, 3), half * d.scale, blockSize(d.lines), d.prefer), own, others, scene.segments), out);
       if (best.cost >= ASTRAY) { out.clash += ASTRAY; out.astray++; }
       out.found.labelOf[labels.length + out.labels.length] = d.id;
       out.labels.push({ box: best.box, lines: d.lines, anchor: best.anchor });
     } },
     voltage: out => { for (const d of drawn) if (d.voltage) {
       const { thick, half } = SIZE[d.kind];
-      const best = settle(voltageCandidates(d.c, d.e, Math.max(thick * d.scale, 3), half * d.scale, d.voltage, (-d.prefer) as 1 | -1), out) as ReturnType<typeof voltageCandidates>[number];
+      const own = bodyBoxes(d.kind, d.c, d.e, d.scale), others = drawn.filter((o) => o !== d && o.kind !== "wire").flatMap((o) => bodyBoxes(o.kind, o.c, o.e, o.scale));
+      const best = settle(keepNear(voltageCandidates(d.c, d.e, Math.max(thick * d.scale, 3), half * d.scale, d.voltage, (-d.prefer) as 1 | -1), own, others, scene.segments), out) as ReturnType<typeof voltageCandidates>[number];
+      if (best.cost >= ASTRAY) { out.clash += ASTRAY; out.astray++; }
       out.found.voltages.push({ of: d.id, label: d.voltage, plus: best.plus, minus: best.minus });
       out.marks += markSvg(best.plus, true) + markSvg(best.minus, false);
       out.labels.push({ box: best.text, lines: [d.voltage], anchor: "middle" });
@@ -290,6 +292,7 @@ function decorate(drawn: Drawn[], scene: Scene, labels: { box: Box; lines: strin
     if (best.clash === 0) break;
   }
   scene.labels = taken;
+  if (marks) { marks.voltages.push(...best!.found.voltages); best!.found.labelOf.forEach((id, i) => { marks.labelOf[i] = id; }); }
   labels.push(...best!.labels);
   extra += best!.marks;
   if (marks) marks.astray = best!.astray;
@@ -498,7 +501,8 @@ export function placedNetlist(spec: CircuitSpec, figure: Figure, wires = false):
  * another way when that is possible, with the warning W_REARRANGED; renderCircuit refuses such a drawing.
  */
 export function layoutCircuit(spec: CircuitSpec): CircuitLayout {
-  if (!spec || !Array.isArray(spec.elements) || spec.elements.length === 0 || !needsPlacedParts(spec)) return layoutNetlist(spec);
+  if (!spec || !Array.isArray(spec.elements) || spec.elements.length === 0) return layoutNetlist(spec);
+  if (!needsPlacedParts(spec)) { const l = layoutNetlist(spec); return spec.layout || !l.warnings?.length || !l.figure ? l : roomier(spec, l); }
   const els = readElements(spec), placed = !!spec.layout || els.some((e) => e.at !== undefined || e.via?.length || e.points);
   if (placed) return fromFigure(drawFigure(spec));
   const pairs = els.filter((e) => e.spec.family === "two"), ones = els.filter((e) => e.spec.family === "one"), wired = new Set(pairs.flatMap((e) => e.terms.map((t) => t.node)));
@@ -510,6 +514,21 @@ export function layoutCircuit(spec: CircuitSpec): CircuitLayout {
     try { return fromFigure(drawFigure(placedNetlist(whole, base.figure!))); } catch (e) { if (!(e instanceof CircuitError)) throw e; }
   }
   return fromFigure(autoPlace(spec, els));
+}
+
+/** The same automatic arrangement drawn larger, where a label found no clear place at the first size. */
+function roomier(spec: CircuitSpec, tight: CircuitLayout): CircuitLayout {
+  const whole = { ...spec, elements: spec.elements.map((e, i) => ({ ...e, id: e.id ?? `E${i + 1}` })) }, f = tight.figure!;
+  let best: Figure | null = null, least = Infinity;
+  for (const [wires, scale] of [[true, 1], [true, 1.25], [true, 1.6], [true, 2], [false, 1.6]] as const) {
+    try {
+      const g = drawFigure(placedNetlist(whole, f, wires), f.unit * scale), n = g.warnings.filter((w) => w.code === "W_CROWDED").length;
+      if (n < least) { least = n; best = g; }
+      if (!n) break;
+    } catch (e) { if (!(e instanceof CircuitError)) throw e; }
+  }
+  if (best) return fromFigure(best);
+  return tight;
 }
 
 /** Places for open terminals and rails around a finished rail drawing: out to the side their node reaches, or above it. */
@@ -833,7 +852,6 @@ export function layoutSchematic(s: Schematic): CircuitLayout {
     const pins = world.map(view) as [Pt, Pt];
     if (kind === "ground") {
       const g = groundSymbol(pins[0]);
-      extraSvg += `<g data-component="${c.id.replace(/[&<>"']/g, "")}">${g.svg}</g>`;
       bodies.push(g.box);
       comps.set(c.id, { c, kind, pins, out: [{ x: 0, y: -1 }, { x: 0, y: -1 }], box: g.box });
       terminals.push({ part: c.id, terminal: "0", at: pins[0], pin: pins[0], out: null }, { part: c.id, terminal: "1", at: pins[0], pin: pins[0], out: null });
@@ -881,6 +899,11 @@ export function layoutSchematic(s: Schematic): CircuitLayout {
     dots = joints(wires, [...terminals.map((t) => t.at), ...pinList, ...points]);
     const faults = schematicFaults(s, wires, dots, terminals, view);
     if (faults.length) throw new CircuitError(faults[0].code, `the schematic would not show its wiring: ${faults.slice(0, 3).map((f) => f.message).join("; ")}. Move the components or give the wires "via" points`, [...new Set(faults.flatMap((f) => f.parts))]);
+  }
+  // An earth symbol close beside a wire is drawn narrower, so that its bars never read as joined to it.
+  for (const c of list) if (c.kind === "ground") {
+    const p = c.pins[0], beside = wires.filter((w) => Math.abs(w.a.x - w.b.x) < 0.5 && Math.abs(w.a.x - p.x) > 1 && Math.max(w.a.y, w.b.y) > p.y + 8 && Math.min(w.a.y, w.b.y) < p.y + 30).map((w) => Math.abs(w.a.x - p.x));
+    extraSvg += `<g data-component="${c.c.id.replace(/[&<>"']/g, "")}">${groundSymbol(p, Math.max(5, Math.min(13, ...beside.map((d) => d - 7)))).svg}</g>`;
   }
   const frame = { x: 0, y: 0, w: s.width, h: s.height };
   const scene: Scene = { segments: wires, boxes: bodies.slice(), labels: [], frame };

@@ -66,13 +66,13 @@ export function renderTimingDiagram(spec: TimingSpec, opts: TimingRenderOptions)
   // Labels all to the right of their lines, one row each, always clear; the figure widens if the last one needs it.
   const placed=arrange([0,1,-1])??arrange([1])??[];
   const title=opts.title?fitLine(labelMarkup(opts.title),"title",opts.width-24):undefined;
-  const lift=Math.max(0,...placed.map(p=>p.row))*rowH+sink+(rowH-17), y0=40-lift-(notes.length?26:12)-(title?32+(textSpan(title.text,title.size).below-title.size*0.3)+(textSpan(title.text,title.size).above-title.size*0.85):0), y1=opts.height+4;
+  const lift=Math.max(0,...placed.map(p=>p.row))*rowH+sink+(rowH-17), guide=notes.length?42:Math.max(42,40+trackH*0.2-12), y0=(notes.length?14:guide-14)-lift-(title?32+(textSpan(title.text,title.size).below-title.size*0.3)+(textSpan(title.text,title.size).above-title.size*0.85):0), y1=opts.height+4;
   const cx=opts.width/2;
   if (title) out.push(text(cx, y0+21+(textSpan(title.text,title.size).above-title.size*0.85), title.text, "#222", title.size, "middle", "Inter, system-ui, sans-serif", "600"));
   // Time axis: round values, light guides behind the waveforms.
   for (const t of niceTicks(tMin, tMax, Math.min(8, innerW/56))) {
     const x = px(t);
-    out.push(line(x, 42, x, opts.height - 30, "#eee", 1));
+    out.push(line(x, guide, x, opts.height - 30, "#eee", 1));
     out.push(line(x, opts.height - 30, x, opts.height - 25, "#444", LINE.dimension));
     out.push(text(x, opts.height - 11, labelMarkup(tickText(t)), "#444", TYPE.tick, "middle"));
   }

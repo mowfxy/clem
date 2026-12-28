@@ -173,7 +173,7 @@ The op-amp is at `[3, 2]`, so R_1 on its − input is at y = 1.75.
 | `E_OPEN`, `E_SHORT` | the figure would show another circuit: check the node names and `layout` wires |
 | `E_TERMINAL`, `E_KIND`, `E_REF`, `E_INPUT` | fix the name or value the message quotes |
 | `W_SMALL_JOG` | a wire steps slightly: line the neighbour up with the terminal |
-| `W_CROWDED`, `W_LABEL_SIDE`, `W_LOOSE_END`, `W_PLACED`, `W_OFF_WIRE` | drawn, but look at the named part |
+| `W_CROWDED`, `W_CLOSE`, `W_LABEL_SIDE`, `W_LOOSE_END`, `W_PLACED`, `W_OFF_WIRE` | drawn, but look at the named part |
 
 ## Changing a drawn circuit
 

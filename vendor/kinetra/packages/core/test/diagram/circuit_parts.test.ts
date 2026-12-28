@@ -136,3 +136,51 @@ test("placed schematics: random wiring is drawn as given, without loose ends", (
     assert.deepEqual(compareWithNetlist(f).map((m) => m.message), [], `schematic ${n}`);
   }
 });
+
+test("placed schematics: an earth symbol beside a wire keeps clear of it", () => {
+  const l = layoutSchematic({ width: 600, height: 400, world: { xMin: 0, xMax: 6, yMin: 0, yMax: 4 }, components: [{ id: "R", kind: "resistor", position: { x: 2, y: 3 } }, { id: "G", kind: "ground", position: { x: 2.3, y: 2 } }, { id: "V", kind: "battery", position: { x: 2.48, y: 1 }, rotationDeg: 90 }, { id: "C", kind: "capacitor", position: { x: 4, y: 3 } }],
+    wires: [{ from: { componentId: "R", pin: 1 }, to: { componentId: "G", pin: 0 } }, { from: { componentId: "C", pin: 0 }, to: { componentId: "V", pin: 1 }, via: [{ x: 2.48, y: 3.4 }] }] });
+  const bar = Math.max(...[.../<g data-component="G">(.*?)<\/g>/.exec(l.svg)![1]!.matchAll(/ H([\d.]+)/g)].map((m) => Number(m[1])));
+  for (const s of l.segments) if (Math.abs(s.a.x - s.b.x) < 0.5 && s.a.x > bar - 0.1 && s.a.x < bar + 60) assert.ok(s.a.x - bar >= 5, `${s.a.x - bar} px from the bar to the wire`);
+});
+
+test("automatic layout: a crowded netlist is drawn larger rather than with labels beside the wrong part", () => {
+  const E = (id: string, kind: string, from: string, to: string, more: object = {}) => ({ id, kind, from, to, label: id, value: 1, unit: ({ resistor: "Ω", capacitor: "µF", inductor: "mH", "voltage-source": "V" } as Record<string, string>)[kind], ...more });
+  const l = layoutCircuit({ elements: [E("V_1", "voltage-source", "0", "a"), E("R_1", "resistor", "a", "b", { current: "i_1" }), E("L_1", "inductor", "b", "c"), E("C_1", "capacitor", "c", "d"), E("R_2", "resistor", "d", "0", { voltage: "v_2" }), E("C_2", "capacitor", "b", "0"), E("L_2", "inductor", "b", "0", { voltage: "v_3" }), E("R_3", "resistor", "a", "d"), E("R_4", "resistor", "b", "0"), E("C_3", "capacitor", "c", "a")] });
+  assert.ok(!l.warnings!.some((w) => w.code === "W_CROWDED"), JSON.stringify(l.warnings));
+});
+
+const awayFrom = (p: { x: number; y: number }, s: { a: { x: number; y: number }; b: { x: number; y: number } }) => { const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((p.x - s.a.x) * dx + (p.y - s.a.y) * dy) / l)) : 0; return Math.hypot(p.x - s.a.x - dx * t, p.y - s.a.y - dy * t); };
+
+test("circuit parts: a wire keeps clear of the dots of other nodes and goes round a bridge", () => {
+  const D = (id: string, from: string, to: string, at: [number, number]) => ({ id, kind: "diode", from, to, at });
+  const f = layoutCircuit({ earth: false, layout: { p: [3, 0], n: [3, 2], l: [2, 1], q: [4, 1] }, elements: [{ id: "T1", kind: "transformer", terminals: { p1: "a", p2: "b", s1: "l", s2: "q" }, at: [0.4, 1] }, D("D1", "l", "p", [2.5, 0.5]), D("D2", "q", "p", [3.5, 0.5]), D("D3", "n", "l", [2.5, 1.5]), D("D4", "n", "q", [3.5, 1.5]), R("RL", "p", "n", { at: [5, 1], direction: "down" })] }).figure!;
+  const { nets } = readNets(f.drawn);
+  for (const dot of f.dots) for (const net of nets) {
+    const d = Math.min(Infinity, ...net.pieces.map((s) => awayFrom(dot, s)));
+    assert.ok(d < 0.8 || d >= 0.25 * f.unit - 1 || d >= 14, `a foreign wire passes ${d.toFixed(1)} px from a dot`);
+  }
+  const s2 = nets.find((n) => n.terminals.includes("T1.s2"))!, U = f.unit;
+  assert.ok(!s2.pieces.some((s) => Math.abs(s.a.y - s.b.y) < 0.5 && s.a.y > 0.1 * U && s.a.y < 1.9 * U && Math.max(s.a.x, s.b.x) > 2.2 * U), "the wire runs through the bridge");
+});
+
+test("circuit parts: no wire stands between a label and its part", () => {
+  const Z = (id: string, from: string, to: string) => ({ id, kind: "impedance", from, to, label: id });
+  const f = layoutCircuit({ earth: false, layout: { a: [2, 0], b: [0, 3], c: [4, 3], n: [2, 1.9] }, elements: [Z("Z_{ab}", "a", "b"), Z("Z_{bc}", "b", "c"), Z("Z_{ca}", "a", "c"), R("Ra", "a", "n", { label: "R_a", at: [2, 0.95] }), R("Rb", "b", "n", { label: "R_b", at: [1, 2.45] }), R("Rc", "c", "n", { label: "R_c", at: [3, 2.45] })] }).figure!;
+  assert.deepEqual(f.warnings, []);
+  for (const id of ["Rb", "Rc"]) { const l = f.labels.find((q) => q.of === id)!; assert.ok(l.box.y + l.box.h < 3 * f.unit, `${id} is labelled below the bottom side`); }
+});
+
+test("readback: plain two-terminal circuits report their labels, voltages and currents too", () => {
+  const b = circuitReadback({ elements: [{ id: "V1", kind: "battery", from: "0", to: "a", label: "E" }, R("R1", "a", "b", { label: "R_1", current: "i" }), R("R2", "b", "0", { label: "R_2", voltage: "v_o" })] });
+  assert.deepEqual(b.parts.find((p) => p.id === "R2")!.voltage, { label: "v_o", plus: "top", minus: "bottom" });
+  assert.equal(b.parts.find((p) => p.id === "R1")!.currents![0]!.direction, "right"); assert.match(b.text, /voltage v_o with \+ at the top/);
+  assert.ok(circuitPlacement({ elements: [{ kind: "battery", from: "0", to: "a" }, R("R1", "a", "0", { label: "R_1" })] }).labels.some((l) => l.of === "R1"));
+});
+
+test("circuit parts: an open pair accepts a position that agrees with its nodes and refuses one that does not", () => {
+  const spec = (at?: [number, number]): CircuitSpec => ({ earth: false, layout: { x: [0, 0], a: [2, 0], 0: [[0, 2], [2, 2]] }, elements: [{ kind: "battery", from: "0", to: "x", at: [0, 1] }, R("R1", "x", "a"), { id: "O1", kind: "open", from: "a", to: "0", voltage: "V_{oc}", ...(at ? { at } : {}) }] });
+  const facts = (s: CircuitSpec) => circuitReadback(s).parts;
+  assert.deepEqual(facts(spec([2, 1])), facts(spec()));
+  assert.equal(error(spec([4, 1])).code, "E_POSITION");
+});

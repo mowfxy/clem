@@ -77,6 +77,8 @@ test("labels: long text breaks into even lines at good places", () => {
   assert.ok(lines.length >= 2 && lines.length <= 3);
   for (const l of lines) assert.ok(textMetrics(l, 13).w <= 200, l);
   assert.ok(!lines.some(l => /\d$/.test(l)), "a number stays with its unit");
+  const drawn = finishText(`<text x="0" y="0" font-size="13" text-anchor="middle">${w}</text>`);
+  assert.equal(drawn.replace(/<[^>]*>/g, "").replace(/\s+/g, " "), "The block slides down the rough incline at a constant speed of 3 m/s", "read back, lines are joined by a space");
   assert.equal(wrapText("Supercalifragilistic", 13, 20), "Supercalifragilistic", "a single word is not cut");
 });
 

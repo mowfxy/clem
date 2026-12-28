@@ -262,19 +262,32 @@ export function autoGrid(els: GridElement[], names: string[], ground: string): G
     if (rows < 2 && n > 3) continue;
     const cells = cols * rows;
     const pos = (c: number): XY => [c % cols, Math.floor(c / cols)];
+    // What an edge between two cells costs by itself, and for every node standing on it, looked up instead of measured.
+    const X = Array.from({ length: cells }, (_, c) => c % cols), Y = Array.from({ length: cells }, (_, c) => Math.floor(c / cols));
+    const base = new Float64Array(cells * cells), toll = new Uint8Array(cells * cells), between: number[][] = [];
+    for (let p = 0; p < cells; p++) for (let q = 0; q < cells; q++) {
+      const dx = Math.abs(X[p] - X[q]), dy = Math.abs(Y[p] - Y[q]), k = p * cells + q, on: number[] = [];
+      base[k] = dx && dy ? 1.5 + dx + dy : dx + dy - 1;
+      // A run past another node can go round the outside of the figure; inside it has no way past.
+      toll[k] = (!dx && (X[p] === 0 || X[p] === cols - 1)) || (!dy && (Y[p] === 0 || Y[p] === rows - 1)) ? 2 : 7;
+      for (let c = 0; c < cells; c++) if (c !== p && c !== q && (X[q] - X[p]) * (Y[c] - Y[p]) === (Y[q] - Y[p]) * (X[c] - X[p]) && (X[c] - X[p]) * (X[c] - X[q]) + (Y[c] - Y[p]) * (Y[c] - Y[q]) < 0) on.push(c);
+      between.push(on);
+    }
+    const from = edges.map((e) => e[0]), to = edges.map((e) => e[1]), count = edges.length, taken = new Uint8Array(cells);
     const energy = (slot: number[]) => {
-      const at = slot.slice(0, n).map(pos);
-      let c = (rows - 1 - at[g][1]) * 6;
-      for (let i = 0; i < edges.length; i++) {
-        const a = at[edges[i][0]], b = at[edges[i][1]], dx = Math.abs(a[0] - b[0]), dy = Math.abs(a[1] - b[1]);
-        c += dx && dy ? 1.5 + dx + dy : dx + dy - 1;
-        const s = { a: { x: a[0], y: a[1] }, b: { x: b[0], y: b[1] } };
-        // A run past another node can go round the outside of the figure; inside it has no way past.
-        for (let k = 0; k < n; k++) if (k !== edges[i][0] && k !== edges[i][1] && pointSeg({ x: at[k][0], y: at[k][1] }, s) < 0.1)
-          c += (!dx && (a[0] === 0 || a[0] === cols - 1)) || (!dy && (a[1] === 0 || a[1] === rows - 1)) ? 2 : 7;
-        for (let j = i + 1; j < edges.length; j++) {
-          const p = at[edges[j][0]], q = at[edges[j][1]];
-          if (properCross(s, { a: { x: p[0], y: p[1] }, b: { x: q[0], y: q[1] } })) c += 6;
+      let c = (rows - 1 - Y[slot[g]]) * 6;
+      taken.fill(0);
+      for (let i = 0; i < n; i++) taken[slot[i]] = 1;
+      for (let i = 0; i < count; i++) {
+        const p = slot[from[i]], q = slot[to[i]], k = p * cells + q, on = between[k];
+        c += base[k];
+        for (let m = 0; m < on.length; m++) if (taken[on[m]]) c += toll[k];
+        const ax = X[p], ay = Y[p], bx = X[q] - ax, by = Y[q] - ay;
+        for (let j = i + 1; j < count; j++) {
+          const r = slot[from[j]], t = slot[to[j]], px = X[r], py = Y[r], qx = X[t], qy = Y[t];
+          if ((bx * (py - ay) - by * (px - ax)) * (bx * (qy - ay) - by * (qx - ax)) >= 0) continue;
+          const ex = qx - px, ey = qy - py;
+          if ((ex * (ay - py) - ey * (ax - px)) * (ex * (ay + by - py) - ey * (ax + bx - px)) < 0) c += 6;
         }
       }
       return c;

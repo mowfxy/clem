@@ -6,7 +6,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { labelFaults, wireFaults } from "./svg_measure.js";
+import { labelFaults, measure, wireFaults } from "./svg_measure.js";
+import { renderFBD } from "../../src/diagram/freebody.js";
 import { TEMPLATE_FAMILIES, templateCases } from "./template_cases.js";
 import { GOLDEN_CASES } from "../compat/golden_cases.js";
 
@@ -82,4 +83,14 @@ test("clearance measurer: loose, doubled and through-running wires are faults", 
   assert.ok(!kinds(page(tee + `<circle cx="20" cy="100" r="3" fill="#222"/>`), true).has("missing-dot"));
   const ring = `<g data-component="R1">${stroke("M80 100 L85 95 L95 105 L100 100")}</g>`;
   assert.deepEqual(wireFaults(page(stroke("M80 100 L20 100 L20 160 L160 160 L160 100 L100 100") + ring)), []);
+});
+
+test("free-body labels stand at one distance from their arrow, whatever their length", () => {
+  const gap = (name: string) => {
+    const m = measure(renderFBD({ bodyPosition: { x: 0, y: 0 }, bodySize: { w: 2, h: 1.2 }, frameAngleDeg: 0, forces: [{ point: { x: 0, y: 0 }, components: { x: 0, y: 49 }, magnitude: 49, unit: "N", label: name }], world: { xMin: -6, xMax: 6, yMin: -4, yMax: 4 }, width: 600, height: 400 }));
+    const t = m.texts.find(q => /49/.test(q.text))!, tip = m.strokes.filter(s => s.color === "#c0392b").flatMap(s => s.pts).sort((a, b) => a.y - b.y)[0]!;
+    return Math.min(Math.abs(t.box.x0 - tip.x), Math.abs(t.box.x1 - tip.x));
+  };
+  const gaps = ["F_N = mg cos θ", "v_0^2", "x_{max}", "N"].map(gap);
+  assert.ok(Math.max(...gaps) - Math.min(...gaps) < 1.5 && Math.max(...gaps) < 14, gaps.join(", "));
 });

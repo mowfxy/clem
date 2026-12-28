@@ -194,7 +194,9 @@ export function renderScalarField(m: ScalarFieldModel): string {
     const fill = Number.isFinite(v) ? colorRamp(max === min ? 0.5 : (v - min) / (max - min)) : "#dedede";
     addShape(s, { kind: "rect", origin: { x: p.x - dx / 2, y: p.y - dy / 2 }, size: { w: dx, h: dy }, fill, stroke: fill, width: 0.6 });
   }
-  for (const contour of scalarContours(m))
+  // Contours are traced on a finer grid than the coloured cells, so that they read as curves.
+  const finer = (n: number) => Math.min(200, n * Math.max(1, Math.ceil(96 / n)));
+  for (const contour of scalarContours({ ...m, cols: finer(m.cols), rows: finer(m.rows) }))
     addShape(s, { kind: "segment", from: contour.from, to: contour.to, color: "#222", width: LINE.secondary });
   frame(s);
   if (max > min) colourBar(s, min, max, levels);

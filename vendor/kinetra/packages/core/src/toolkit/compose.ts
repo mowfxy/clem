@@ -12,7 +12,7 @@ import { ToolkitFailure, fail } from "./errors.js";
 import type { ToolkitIssue } from "./errors.js";
 import { LENGTH, dimLabel, evalLength, evalQuantity, qdimEqual, unitQuantity, variableScope } from "./expr.js";
 import type { TkQuantity } from "./expr.js";
-import { containedIn } from "./geometry.js";
+import { containedIn, pointInPolygon } from "./geometry.js";
 import { elementScope, runChecks } from "./checks.js";
 import type { CheckResult } from "./checks.js";
 import { makeBody, overSoft, runGate } from "./gate.js";
@@ -28,7 +28,7 @@ import { resolveLayout } from "./resolver.js";
 import type { Resolved } from "./resolver.js";
 import { tidyLabelBackdrops } from "./backdrops.js";
 import type { Box } from "./geometry.js";
-import { TOOLKIT_TEXT, checkToolkitStyle, withLabelSize } from "./style.js";
+import { TOOLKIT_TEXT, checkToolkitStyle, resolvePaletteColor, withLabelSize } from "./style.js";
 import { finishText, isStructured, wrapText } from "./formula.js";
 import { formatLabelMarkup, measureLabelWidth, measureTitleWidth, plainLabelText } from "./text_metrics.js";
 import type { ComposeModel, LabelPosition, LabelSpec } from "./types.js";
@@ -264,13 +264,16 @@ function composeInner(model: ComposeModel, report: ComposeReport, trace: Trace):
   // A label over grid lines gets a halo covering its whole collision box (glyphs and backdrop),
   // drawn immediately before the label so tidyLabelBackdrops can pair the two.
   const halos: Box[] = [];
+  // Text that would be too pale on the filled part it lies over is set in ink.
+  const fills = res.order.flatMap(id => { const inst = res.instances.get(id)!, f = inst.spec.fill === undefined ? undefined : resolvePaletteColor(String(inst.spec.fill)), o = f && f !== "none" ? res.defs.get(id)!.outline?.(inst).map(q => view.toView(q)) : undefined; return o && f ? [{ f, o }] : []; });
+  const onFill = (color: string, b: Box) => { const mid = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, under = fills.filter(q => pointInPolygon(mid, q.o)).pop(); return under && contrast(color, under.f) < 4.5 && contrast("#222", under.f) >= 4.5 ? "#222" : color; };
   for (const p of placed) {
     if (bodies.some(b => b.kind === "element" && overSoft(p.body, b))) {
       halos.push(p.body.box);
       const bx = p.body.box, lo = view.toWorld({ x: bx.x0, y: bx.y1 }), hi = view.toWorld({ x: bx.x1, y: bx.y0 });
       addShape(scene, { kind: "rect", origin: lo, size: { w: hi.x - lo.x, h: hi.y - lo.y }, fill: "#fff", stroke: "none" });
     }
-    addShape(scene, { kind: "label", at: view.toWorld(p.baseline), text: p.request.text, color: p.request.color, size: p.request.size, anchor: "start" });
+    addShape(scene, { kind: "label", at: view.toWorld(p.baseline), text: p.request.text, color: onFill(p.request.color, p.body.box), size: p.request.size, anchor: "start" });
   }
   const svg = finishText(tidyLabelBackdrops(renderScene2D(scene), halos));
   const style = checkToolkitStyle(svg, { title: model.title, caption });
@@ -279,6 +282,12 @@ function composeInner(model: ComposeModel, report: ComposeReport, trace: Trace):
   return { ok: true, svg, report };
 }
 
+/** Contrast ratio of two palette colours (WCAG). */
+function contrast(a: string, b: string): number {
+  const lum = (c: string) => { const h = c.length === 4 ? [...c.slice(1)].map(x => x + x).join("") : c.slice(1), [r, g, l] = [0, 2, 4].map(i => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * l; };
+  const x = lum(a), y = lum(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
 /** A label takes its owner's colour; the axis grey is a shade too pale for text (4.5:1), so its text is one step darker. */
 const legible = (c: string) => (c === "#777" ? "#666" : c);
 

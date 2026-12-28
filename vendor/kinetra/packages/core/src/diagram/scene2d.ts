@@ -8,7 +8,7 @@ import type { SvgElement } from "./primitives.js";
 import type { Color, Vec2 } from "./primitives.js";
 import { LINE, TYPE, arrowHead, canShade, fitLine, frameOf, headId, inkExtent, labelMarkup as markup, pathPoints, shadeDef, shadeId, shaftDash, textExtent, textSpan } from "./visual.js";
 import type { Extent, Shade } from "./visual.js";
-import { finishText, isStructured, textMetrics } from "../toolkit/formula.js";
+import { finishText, isStructured, textMetrics, wrapText } from "../toolkit/formula.js";
 
 export interface Scene2DModel {
   width: number;
@@ -193,11 +193,13 @@ export function renderScene2D(s: Scene2DModel): string {
   // Shapes: geometry first, then every label placed clear of strokes and of the labels before it.
   for (const sh of s.shapes) pushShape(s, sh, children, ctx);
   const grown = placeLabels(s, ctx, children);
+  const ink = inkExtent(children);
+  // A caption much wider than a narrow drawing breaks into lines instead of widening the page.
   // The toolkit passes a title and caption it has already formatted and fitted.
   const T = !s.title ? undefined : s.fixedLabels ? { text: s.title, size: s.textSizes?.title ?? TYPE.title } : fitLine(markup(s.title), "title", s.width - 24);
-  const K = !s.caption ? undefined : s.fixedLabels ? { text: s.caption, size: s.textSizes?.caption ?? TYPE.caption } : fitLine(markup(s.caption), "caption", s.width - 24);
+  const K = !s.caption ? undefined : s.fixedLabels ? { text: s.caption, size: s.textSizes?.caption ?? TYPE.caption } : fitLine(markup(s.caption), "caption", Math.min(s.width - 24, Math.max(300, (ink.x1 - ink.x0) * 1.35)));
   let view = { x: 0, y: 0, w: s.width, h: s.height, titleY: 17, captionY: s.height - 8 }, sizes = { title: T?.size ?? TYPE.title, caption: K?.size ?? TYPE.caption };
-  if (s.trim) view = frameOf(inkExtent(children), s.width, s.height, T?.text, K?.text, grown || !s.fixedLabels, sizes);
+  if (s.trim) view = frameOf(ink, s.width, s.height, T?.text, K?.text, grown || !s.fixedLabels, sizes);
   const cx = view.x + view.w / 2;
   if (T) children.unshift(text(cx, view.titleY, T.text, "#222", sizes.title, "middle", "Inter, system-ui, sans-serif", "600"));
   if (K) children.push(text(cx, view.captionY, K.text, "#555", sizes.caption, "middle"));
@@ -213,6 +215,8 @@ export type LabelRequest = {
   at: Vec2;
   /** Other points it may be set beside (along an arrow's shaft), tried at a small extra cost. */
   also?: Vec2[];
+  /** Unit direction (view) of an arrow ending at `at`: its label may also sit level with the tip, at one fixed gap. */
+  along?: Vec2;
   /** Drawn without a backdrop. Every placed label is; only fixed labels carry one. */
   clear?: boolean; upright?: boolean;
 };
@@ -221,7 +225,7 @@ type Context = { labels: LabelRequest[]; strokes: InkSegment[]; solids: Vec2[][]
 /** Holds a label for placement after all geometry, or draws it at its given spot when the scene asks for fixed labels. */
 function queue(s: Scene2DModel, ctx: Context, out: SvgElement[], l: LabelRequest) {
   if (!l.text) return;
-  if (!s.fixedLabels) return void ctx.labels.push({ ...l, text: markup(l.text) });
+  if (!s.fixedLabels) return void ctx.labels.push({ ...l, text: wrapText(markup(l.text), l.size, Math.max(180, s.width * 0.35)) });
   const tc = clampText(s, l.x, l.y, l.text, l.size, l.anchor, { dx: 0, dy: 0 });
   if (!l.clear) {
     const m = textMetrics(l.text, l.size), w = m.w;
@@ -287,15 +291,21 @@ export function placeLabels(s: Pick<Scene2DModel, "width" | "height" | "title" |
   const spots = (l: LabelRequest): Spot[] => {
     const list: Spot[] = [], { w, above, below } = textSpan(l.text, l.size), h = isStructured(l.text) ? above + below : l.size * 1.15, off = l.anchor === "middle" ? w / 2 : l.anchor === "end" ? w : 0;
     const add = (cx: number, cy: number, cost: number) => { const x = cx - w / 2 + off, y = cy - h / 2 + above; list.push({ x, y, box: boxAt(l, x, y), cost }); };
-    const first = s.trim ? { x: l.x, y: l.y } : clampText(s, l.x, l.y, l.text, l.size, l.anchor, { dx: 0, dy: 0 });
+    const nearby = l.at.x > -60 && l.at.x < W + 60 && l.at.y > -60 && l.at.y < H + 60;
+    // A point far off the canvas must not stretch the page to reach it.
+    const first = s.trim && nearby ? { x: l.x, y: l.y } : clampText(s, l.x, l.y, l.text, l.size, l.anchor, { dx: 0, dy: 0 });
     list.push({ ...first, box: boxAt(l, first.x, first.y), cost: 0 });
     const pc = { x: first.x - off + w / 2, y: first.y - above + h / 2 };
+    if (l.along) for (const [k, side] of [1, -1].entries()) {
+      const n = { x: -l.along.y * side, y: l.along.x * side }, sl = (v: number) => Math.max(-1, Math.min(1, v * 1.5));
+      add(l.at.x + n.x * 9 + sl(n.x) * w / 2, l.at.y + n.y * 9 + sl(n.y) * h / 2, 1.6 + k * 0.2);
+    }
     [l.at, ...(l.also ?? [])].forEach((at, n) => {
       const want = Math.atan2(pc.y - l.at.y, pc.x - l.at.x);
       for (const g of n ? [6, 11] : [6, 10, 15, 21, 29, 40, 54, 72, 95, 125, 170, 240, 340]) for (let k = 0; k < 32; k++) {
         const a = k * Math.PI / 16, ux = Math.cos(a), uy = Math.sin(a), sl = (v: number) => Math.max(-1, Math.min(1, v * 1.5));
         const turn = Math.abs(Math.atan2(Math.sin(a - want), Math.cos(a - want)));
-        add(at.x + ux * g + sl(ux) * w / 2, at.y + uy * g + sl(uy) * h / 2, 1.5 + (g - 6) * 0.7 + turn * 2.2 + n * 5);
+        add(at.x + ux * g + sl(ux) * w / 2, at.y + uy * g + sl(uy) * h / 2, 1.5 + (g - 6) * 0.7 + turn * 2.2 + n * 2);
       }
     });
     return list;
@@ -392,7 +402,7 @@ function pushShape(s: Scene2DModel, sh: Scene2DShape, out: SvgElement[], ctx: Co
       if (sh.label) {
         // Beyond the tip, on the line of the arrow, is where the eye looks first.
         const w = textExtent(sh.label, TYPE.label), d = 8;
-        queue(s, ctx, out, { text: sh.label, size: TYPE.label, color: sh.color ?? "#222", anchor: "middle", x: tip.x + u.x * d + Math.max(-1, Math.min(1, u.x * 1.5)) * w / 2, y: tip.y + u.y * d + Math.max(-1, Math.min(1, u.y * 1.5)) * TYPE.label * 0.575 + TYPE.label * 0.275, at: tip, also: length > 40 ? [0.75, 0.5].map(t => ({ x: a.x + (tip.x - a.x) * t, y: a.y + (tip.y - a.y) * t })) : [], clear: true });
+        queue(s, ctx, out, { text: sh.label, size: TYPE.label, color: sh.color ?? "#222", anchor: "middle", x: tip.x + u.x * d + Math.max(-1, Math.min(1, u.x * 1.5)) * w / 2, y: tip.y + u.y * d + Math.max(-1, Math.min(1, u.y * 1.5)) * TYPE.label * 0.575 + TYPE.label * 0.275, at: tip, also: length > 40 ? [0.75, 0.5].map(t => ({ x: a.x + (tip.x - a.x) * t, y: a.y + (tip.y - a.y) * t })) : [], along: u, clear: true });
       }
       return;
     }

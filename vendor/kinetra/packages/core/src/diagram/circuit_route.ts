@@ -6,7 +6,7 @@
 import { raysAt, segBox } from "./schematic_kit.js";
 import type { Box, Pt, Seg } from "./schematic_kit.js";
 
-export type Obstacles = { boxes: Box[]; foreign: Seg[]; /** Foreign points no wire may touch. */ points: Pt[] };
+export type Obstacles = { boxes: Box[]; foreign: Seg[]; /** Foreign points no wire may touch. */ points: Pt[]; /** How far wires stay from those points when there is room; 5 px at the least. */ berth?: number };
 /** A pin's short straight piece: other wires join it at its far end `b` only, so every wire leaves a symbol straight. */
 export type Stub = Seg & { stub?: boolean };
 export type Component = { segs: Stub[]; points: Pt[] };
@@ -52,11 +52,12 @@ export function connect(from: Component, others: Component[], obs: Obstacles, la
   for (const s of obs.foreign) {
     const b = segBox(s), h = b.h < EPS, v = b.w < EPS;
     if (!h && !v) { slants.push(s); continue; }
-    if (h) { fill(b.x - 11, b.x + b.w + 11, b.y - 11, b.y + 11, 8); fill(b.x, b.x + b.w, b.y - EPS, b.y + EPS, 2); }
-    if (v) { fill(b.x - 11, b.x + 11, b.y - 11, b.y + b.h + 11, 8); fill(b.x - EPS, b.x + EPS, b.y, b.y + b.h, 4); }
+    if (h) { fill(b.x - 17, b.x + b.w + 17, b.y - 17, b.y + 17, 8); fill(b.x, b.x + b.w, b.y - EPS, b.y + EPS, 2); }
+    if (v) { fill(b.x - 17, b.x + 17, b.y - 17, b.y + b.h + 17, 8); fill(b.x - EPS, b.x + EPS, b.y, b.y + b.h, 4); }
   }
   for (const c of own) for (const s of c.segs) if (s.stub) fill(s.a.x - 3, s.a.x + 3, s.a.y - 3, s.a.y + 3, 1);
-  for (const p of obs.points) fill(p.x - 5, p.x + 5, p.y - 5, p.y + 5, 1);
+  const berth = obs.berth ?? 5;
+  for (const p of obs.points) fill(p.x - berth, p.x + berth, p.y - berth, p.y + berth, 1);
   // The component's own vertices are open, except on foreign wires.
   const goal = new Int16Array(N).fill(-1);
   const vertices = (c: Component): number[] => {
@@ -82,7 +83,7 @@ export function connect(from: Component, others: Component[], obs: Obstacles, la
       const d = (p: Pt, q: Pt, r: Pt) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
       const l = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y), d1 = d(s.a, s.b, a) / l, d2 = d(s.a, s.b, b) / l;
       const cut = d(a, b, s.a) * d(a, b, s.b) < 0;
-      if (cut && d1 * d2 < 0) { if (Math.min(Math.abs(d1), Math.abs(d2)) < 0.05) return Infinity; cost += 70; }
+      if (cut && d1 * d2 < 0) { if (Math.min(Math.abs(d1), Math.abs(d2)) < 0.05) return Infinity; cost += 200; }
       else if (cut && Math.min(Math.abs(d1), Math.abs(d2)) < 4) return Infinity;
     }
     return cost;
@@ -113,7 +114,7 @@ export function connect(from: Component, others: Component[], obs: Obstacles, la
       const w = b * W + a, m = mark[w];
       if ((m & 1 && goal[w] < 0) || (m & 6) === 6 || (m & 6 && (e % 2 === 0 ? (m & 6) !== 4 : (m & 6) !== 2))) continue;
       const p = { x: xs[i], y: ys[j] }, q = { x: xs[a], y: ys[b] }, l = Math.abs(p.x - q.x) + Math.abs(p.y - q.y);
-      let c = g + l + (e !== d && !startSet.has(v) ? 26 : 0) + (m & 6 ? 70 : m & 8 ? 14 + l * 0.8 : 0);
+      let c = g + l + (e !== d && !startSet.has(v) ? 26 : 0) + (m & 6 ? 80 : m & 8 ? 14 + l * 0.8 : 0);
       if (slants.length) c += crossSlant(p, q);
       if (c < best[w * 4 + e] - 1e-6) { best[w * 4 + e] = c; prev[w * 4 + e] = k; heap.push(w * 4 + e, c + guess(w)); }
     }
