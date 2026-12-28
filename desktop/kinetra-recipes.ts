@@ -29,6 +29,20 @@ import fsm from "../vendor/kinetra/examples/toolkit/proof/25-moore-fsm.json" wit
 import datapath from "../vendor/kinetra/examples/toolkit/proof/27-cpu-datapath.json" with { type: "json" };
 import hydrogen from "../vendor/kinetra/examples/toolkit/proof/29-hydrogen-energy-levels.json" with { type: "json" };
 import minkowski from "../vendor/kinetra/examples/toolkit/proof/30-minkowski-diagram.json" with { type: "json" };
+import doubleSlit from "../vendor/kinetra/examples/toolkit/proof/33-double-slit-fringes.json" with { type: "json" };
+import titration from "../vendor/kinetra/examples/toolkit/proof/36-acid-base-titration.json" with { type: "json" };
+import daniell from "../vendor/kinetra/examples/toolkit/proof/37-daniell-cell.json" with { type: "json" };
+import energyProfile from "../vendor/kinetra/examples/toolkit/proof/38-reaction-energy-profile.json" with { type: "json" };
+import combustion from "../vendor/kinetra/examples/toolkit/proof/40-methane-combustion.json" with { type: "json" };
+import dijkstra from "../vendor/kinetra/examples/toolkit/proof/60-dijkstra-shortest-path.json" with { type: "json" };
+import heap from "../vendor/kinetra/examples/toolkit/proof/61-heap-as-array.json" with { type: "json" };
+import handshake from "../vendor/kinetra/examples/toolkit/proof/63-tcp-handshake.json" with { type: "json" };
+import unitCircle from "../vendor/kinetra/examples/toolkit/proof/65-unit-circle-supplementary.json" with { type: "json" };
+import dihybrid from "../vendor/kinetra/examples/toolkit/proof/70-dihybrid-cross.json" with { type: "json" };
+import pedigree from "../vendor/kinetra/examples/toolkit/proof/71-recessive-pedigree.json" with { type: "json" };
+import membrane from "../vendor/kinetra/examples/toolkit/proof/72-membrane-potential.json" with { type: "json" };
+import fault from "../vendor/kinetra/examples/toolkit/proof/73-normal-fault.json" with { type: "json" };
+import dna from "../vendor/kinetra/examples/toolkit/proof/74-dna-base-pairing.json" with { type: "json" };
 
 export type KinetraRecipe = { name: string; use: string; figure: { module: string; fn: string; args: unknown[] }; notes: string };
 
@@ -196,7 +210,7 @@ export const illustrationGuide = `${figureVocabulary}
 Call it as {"module":"clem","fn":"illustration","args":[{"items":[…],"view"?:{…}}]}. Start from the closest textbook figure recipe and change positions, sizes and labels; keep every id unique and refer only to anchors of items that exist. Give an id to every item you may want to move. Clem keeps labels clear of lines and each other; "labelPosition":"above"|"below"|"left"|"right" on any item asks for a side, and "fixed":true holds a text item exactly where it is.`;
 
 /**
- * Composed figures (vendor/kinetra/examples/toolkit/proof): checked toolkit models for engineering figures no other
+ * Composed figures (vendor/kinetra/examples/toolkit/proof): checked toolkit models for figures no other
  * recipe draws. Each is 1–4 kB, so they go only with a request about their topic (recipeTopics) or by name
  * ({"action":"recipes","name":…}); the long generated ones (dipole field lines, root locus) are left out, and the
  * K-map, flowchart, incline and Atwood figures already have recipes of their own.
@@ -232,6 +246,20 @@ export const composeRecipes: KinetraRecipe[] = [
   proof("CPU datapath", "single-cycle CPU datapath: PC, memories, register file, ALU and multiplexers", datapath),
   proof("hydrogen energy levels", "atomic energy level diagram with emission lines and wavelengths", hydrogen),
   proof("Minkowski diagram", "special relativity spacetime diagram with a moving frame's axes", minkowski),
+  proof("double-slit interference", "Young's double slit: geometry, fringes and their spacing", doubleSlit),
+  proof("titration apparatus", "burette, stand and flask with readings; the pattern for any laboratory set-up", titration),
+  proof("Daniell cell", "electrochemical cell: electrodes, solutions, salt bridge, electron flow", daniell),
+  proof("reaction energy profile", "reaction coordinate diagram: activation energy, catalyst, enthalpy change", energyProfile),
+  proof("molecules and a reaction", "structural formulas on both sides of a reaction with bond energies", combustion),
+  proof("weighted graph (shortest path)", "network graph with weights and a highlighted path", dijkstra),
+  proof("binary tree and its array", "heap or binary tree beside the array that stores it", heap),
+  proof("sequence diagram", "messages between two parties over time", handshake),
+  proof("unit circle", "sine and cosine of an angle on the unit circle", unitCircle),
+  proof("Punnett square", "dihybrid cross with gametes and phenotype ratio", dihybrid),
+  proof("pedigree chart", "family pedigree of an inherited trait", pedigree),
+  proof("cell membrane and ion channel", "lipid bilayer with a channel and ion concentrations", membrane),
+  proof("geological fault", "rock layers displaced along a fault", fault),
+  proof("DNA base pairing", "two complementary strands with their bases", dna),
 ];
 // A Kinetra with named terminals gets the guide to them in place of the two-terminal one, and the worked circuits.
 Object.assign(kinetraRecipes.find((r) => r.name === "circuit schematic")!, { use: circuitUse, notes: circuitGuide });
@@ -310,6 +338,20 @@ export const recipeTopics: Record<string, RegExp> = {
   "composed: CPU datapath": /datapath|data path|\bcpu\b|\balu\b|register file|instruction (?:fetch|cycle|set)|single[- ]cycle|pipelin|mips|risc[- ]?v|computer architecture|control unit/i,
   "composed: hydrogen energy levels": /energy levels?|bohr|hydrogen atom|emission (?:line|spectr)|absorption spectr|electron transition|spectral lines?|photon emi/i,
   "composed: Minkowski diagram": /minkowski|spacetime|space-time|special relativity|lorentz|light cone|time dilation|length contraction|worldline/i,
+  "composed: double-slit interference": /double[- ]slit|young'?s (?:experiment|slits)|fringe|interference pattern|diffraction/i,
+  "composed: titration apparatus": /titrat|burette|pipette|conical flask|erlenmeyer|lab(?:oratory)? (?:set-?up|apparatus|equipment)|distillation/i,
+  "composed: Daniell cell": /daniell|(?:galvanic|voltaic|electrochemical|electrolytic) cells?|electrolysis|salt bridge|anode|cathode/i,
+  "composed: reaction energy profile": /(?:reaction|energy) profile|activation energy|transition state|reaction coordinate|catalys|exothermic|endothermic/i,
+  "composed: molecules and a reaction": /molecul|lewis structure|structural formula|bond energ|combustion|covalent|organic chemistry/i,
+  "composed: weighted graph (shortest path)": /dijkstra|shortest path|weighted graph|graph (?:theory|algorithm|traversal)|adjacency|spanning tree/i,
+  "composed: binary tree and its array": /\bheaps?\b|binary (?:search )?tree|data structures?|heapsort/i,
+  "composed: sequence diagram": /handshake|sequence diagram|client[- ]server|protocol/i,
+  "composed: unit circle": /unit circle|supplementary angle|\bcast rule/i,
+  "composed: Punnett square": /punnett|hybrid cross|genotype|phenotype|allele|mendel/i,
+  "composed: pedigree chart": /pedigree|autosomal|inherited (?:trait|disease)|recessive|x-linked/i,
+  "composed: cell membrane and ion channel": /membrane|ion channel|bilayer|nernst|action potential|resting potential/i,
+  "composed: geological fault": /(?:normal|reverse|thrust|strike[- ]slip|geological) fault|rock layer|stratigraph|hanging wall|footwall|geolog/i,
+  "composed: DNA base pairing": /\bdna\b|base[- ]pair|nucleotide|double helix|complementary strand/i,
   ...Object.fromEntries(activeCircuits.map((r) => [r.name, r.topic])),
 };
 

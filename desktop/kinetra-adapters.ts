@@ -55,7 +55,8 @@ export function composeCheck(model: ComposeModel) {
     errors: r.ok ? [] : r.errors.map(issueText),
   };
 }
-const PART_GROUPS = ["basic", "general", "mechanics", "fields", "fluids", "circuits", "logic", "plots"];
+/** Read from the toolkit itself, so a subject added to Kinetra is always on the list the AI sees. */
+export const PART_GROUPS = [...new Set(["basic", ...TOOLKIT_PART_CATALOG.map((p) => p.category as string)])];
 /** A seeded generator, so a part's example is the same every time (scripts/toolkit-parts-doc.mjs uses the same one). */
 function seeded(seed: number) {
   let a = seed >>> 0;
@@ -63,7 +64,7 @@ function seeded(seed: number) {
 }
 /**
  * The reference for the toolkit parts a composition needs, and only those: names or aliases ("beam", "pinSupport",
- * "opamp") or a category (basic, general, mechanics, fields, fluids, circuits, logic, plots), each with its options,
+ * "opamp") or a category (basic, mechanics, chemistry, biology…), each with its options,
  * anchors and an example. No argument lists every part type by category.
  */
 export function composeParts(names?: string | string[]) {
