@@ -5,6 +5,7 @@
  * Kinetra, core/illustration.ts, core/visual-print.ts and desktop/kinetra-diagrams.ts write, not SVG in general.
  */
 import { glyphsWidth } from "../core/glyph-widths.ts";
+import "../core/glyph-widths-sans.ts";
 export type Pt = [number, number];
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
 type Common = { box: Rect; order: number; /** The part drawn (the nearest data-part around it). */ part?: string };

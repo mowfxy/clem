@@ -21,7 +21,9 @@ import {gzipSync} from 'node:zlib';
 // loaded when a skill is opened or imported).
 // largestLazy 655_000 → 660_000 and total 1_970_000 → 1_975_000 in 0.4.0: App keeps scheduled tasks' failures from putting back an
 // older workspace, starts the AI while the person types and sends Cc and Bcc (about 4 KB, needed on the first screen).
-const BUDGET = {initial: 145_000, largestLazy: 660_000, total: 1_975_000};
+// total 1_975_000 → 1_977_000 for figures that never overlap or print LaTeX: placing every label clear of lines and setting
+// its maths (about 7 KB, in the visuals' own chunk; App itself is 37 KB smaller, as that chunk now loads with the first visual).
+const BUDGET = {initial: 145_000, largestLazy: 660_000, total: 1_977_000};
 const manifestPath = path.join('dist', '.vite', 'manifest.json');
 if (!fs.existsSync(manifestPath)) throw Error(`No build manifest at ${manifestPath}. Run the build first (npm run build).`);
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));

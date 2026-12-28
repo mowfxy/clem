@@ -4,6 +4,7 @@
  * hand-written picture. Every label is escaped and every size is bounded.
  */
 import { glyphsWidth } from "../core/glyph-widths.ts";
+import "../core/glyph-widths-sans.ts";
 import { figureText, runOffsets, SCRIPT_SIZE, tidyFigureText } from "../core/figure-text.ts";
 const ACCENT = "#1f4e79", INK = "#1b1d21", MUTED = "#5c6169", LINE = "#8a9098", PAPER = "#ffffff";
 const FILLS = ["#e8f0f8", "#fbeee6", "#e9f4e6", "#fbf3e0", "#efe9f6", "#e4f3f2"];
