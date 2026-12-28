@@ -41,7 +41,7 @@ export const kinetraToolSpec = {
     // A call's own fields are named too: a model that fills arguments from the schema (Gemini) otherwise left "fn" out of
     // calls now and then, and each such call cost a round trip to correct.
     properties: {
-      action: { type: "string", enum: [...ACTIONS], description: "call, pdf, docx, pptx, xlsx, file, image, open, recipes, api, skill, help, files, read, search, look, regions, crop, editpdf, find, attach, guc.* (GUC: guc.help lists them), or batch (several requests in one call: {\"action\":\"batch\",\"requests\":[…]})" },
+      action: { type: "string", enum: [...ACTIONS], description: "call, figure (map, picture and edits of a drawn figure), pdf, docx, pptx, xlsx, file, image, open, recipes, api, skill, help, files, read, search, look, regions, crop, editpdf, find, attach, guc.* (GUC: guc.help lists them), or batch (several requests in one call: {\"action\":\"batch\",\"requests\":[…]})" },
       module: { type: "string", description: "For call: the module, e.g. \"clem\" or \"diagram/circuit_schematic\" (required with call). For api: the module to describe." },
       fn: { type: "string", description: "For call: the function in that module, e.g. \"solveCircuit\" (required with call)." },
       args: { type: "array", items: {}, description: "For call: the function's arguments in order, e.g. [model] (required with call)." },

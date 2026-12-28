@@ -12,7 +12,7 @@ import {illustratedPdf} from "./illustrated-pdf";
 import { FILE_ACTIONS, makeFile, MIME } from "./file-maker";
 import { DRAFTS, LIBRARY, TEXT, laneFolders, mirrorFor, mirroredId, newOutputs, removeOldFolders, spaceFolders, syncMirror, workspaceLane, workspaceParts, workspacePath, workspaceRelative, type MirrorFile } from "./ai-workspace";
 import { officeText } from "./office-text";
-import { answerReview, calculationIntent, editReview, figureDrawReview, retractedStatus } from "./answer-review";
+import { answerReview, calculationIntent, editReview, retractedStatus } from "./answer-review";
 import { inflight, stoppedRuns } from "./inflight";
 import { wordDocument } from "./docx-document";
 import { powerpointDeck } from "./pptx-deck";
@@ -108,6 +108,8 @@ import { isEditAction } from '../core/workspace-edit';
 import {youtubeCaptions,youtubePlaylist} from './video-captions';
 import {runKinetraTurn,SessionLost,UsageLimit,type AnswerGates} from './kinetra-turn';
 import {LiveScreen,NOTE_HOLD} from './live-reply';
+import {chatFigures} from './chat-figures';
+import {rasterizer} from './rasterize';
 import {inlinePictures} from './kinetra-mcp';
 import {CropAssets,cropTools,memoryIo,readAsset,temporaryStores,type AssetIo} from './pdf-assets';
 import type {EditHelpers} from './pdf-edit-tools';
@@ -2815,9 +2817,11 @@ void app.whenReady().then(async () => {
       let opened = false;
       const emit = (event: any) => {
         if (event.type === "toolsteps" || event.type === "worked" || (!claude && event.type === "status" && event.text)) opened = true;
-        if (event.type === "delta") answered += event.text || "";
-        else if (event.type === "separator") answered += "\n\n";
-        else if (event.type === "retract") answered = "";
+        // A figure named by its id is filled in on the way to the chat, so the message holds the figure itself.
+        if (event.type === "delta") return written.push(event.text || "");
+        if (event.type === "retract") { written.reset(); answered = ""; }
+        else if (event.type !== "status") written.flush();
+        if (event.type === "separator") answered += "\n\n";
         if (event.type === "done") deliver();
         send(event);
       };
@@ -2828,14 +2832,20 @@ void app.whenReady().then(async () => {
       const madeNow = new Map<string, any>();
       // Figures the model has already been shown pictures of in this answer (desktop/figure-review.ts): each is sent once.
       const figuresSeen = new Set<string>();
+      // This conversation's figures (desktop/chat-figures.ts): drawn with a picture and a map, changed part by part, checked before they show.
+      const figures = chatFigures<Picture>({ draw: (figure) => kinetraCall({ action: "call", ...figure }), raster: rasterizer, save: savePictures, messages: request.messages, seen: figuresSeen });
+      const written = figures.stream((text) => { answered += text; send({ id: request.id, type: "delta", text }); });
       const before = new Map<string, { blob: string; at: number; summary: string; size: number }>();
       // The answer's own numbers (desktop/answer-review.ts): its checks recomputed, and a calculation's results verified.
       const calculation = calculationIntent(query);
       // Proposed changes to linked-folder files are tried against the live files first, so one that cannot apply goes back.
-      const review: AnswerGates["review"] = async (answer, history) =>
-        (folders.length ? await editReview(answer, (edit) => changeProblem(folders, edit)) : undefined) ?? answerReview(answer, history, { calculation }) ??
-        // Every chat figure drawn first, so one Kinetra refuses (a composition that fails its checks) goes back, not to the person.
-        await figureDrawReview(answer, (figure) => kinetraCall({ action: "call", ...figure }));
+      const review: AnswerGates["review"] = async (answer, history) => {
+        const edits = folders.length ? await editReview(answer, (edit) => changeProblem(folders, edit)) : undefined;
+        if (edits) return edits;
+        // An answer goes back once, so its numbers and its figures are both checked before it does.
+        const [said, drawn] = [answerReview(figures.expand(answer), history, { calculation }), await figures.review(answer)];
+        return [said, drawn].filter(Boolean).join("\n") || undefined;
+      };
       const known = await Promise.all((request.documents || []).map((doc) => blobs.hasFile(user.id, "spec-" + doc.id)));
       (request.documents || []).forEach((doc, i) => { if (known[i]) documents.set(doc.id, doc.name); });
       // The Markdown file each document was last made from (kept with its source): written back when it is missing from
@@ -2929,7 +2939,7 @@ void app.whenReady().then(async () => {
       };
       const renderPages = async (bytes: Uint8Array, pages: number[], name = "edited PDF", size?: number) => (await windowTask("render", { bytes, pages, name, size })).images.map((i) => ({ name: i.name, image: new Uint8Array(Buffer.from(i.data, "base64")) }));
       // The files this answer makes, and what each still lacks (desktop/document-maker.ts).
-      const { unfinished, makeOrRevise } = documentMaker({ request, user, blobs, work, library, pdfs, spaceOf, documents, madeNow, before, delivery, figuresSeen, fileWork, savePictures, cropIo, editHelpers, renderPages, window: { isDestroyed: () => window.isDestroyed() } });
+      const { unfinished, makeOrRevise } = documentMaker({ request, user, blobs, work, library, pdfs, spaceOf, documents, madeNow, before, delivery, figuresSeen, fileWork, savePictures, cropIo, editHelpers, renderPages, window: { isDestroyed: () => window.isDestroyed() }, resolveFigures: figures.resolve });
       // Clem's own actions run once per turn (core/main-thread/once.ts): a reminder, undo, hand-off or file send asked twice
       // is done once. File tools stay as they are (a page read again after an edit must be read again).
       const toolsOnce = onceEach((tool: any) => tools(tool));
@@ -3052,6 +3062,7 @@ void app.whenReady().then(async () => {
         if (tool?.action === "attach" && work && !driveFile)
           return { error: "Every file the person keeps in Clem is already in your working folder (Subjects/, Projects/, Files/): find it there with your own file tools (list, glob, grep) and open it by its path. attach is for Google Drive files (\"drive:ID\")." };
         if (tool?.action === "help" && work) return grokTurn ? kinetraFiles : kinetraCli;
+        if (figures.handles(tool)) { try { return await figures.run(tool); } catch (error) { return { error: (error as Error).message }; } }
         const read = fileTool(library, tool);
         if (read) return read;
         if (tool?.action === "regions" || tool?.action === "crop") {
@@ -3113,7 +3124,7 @@ void app.whenReady().then(async () => {
       // A plain request (a document edit that answers in JSON) runs without tools, so it can never make another file.
       // What this request adds to the tool guide (recipes, a file design guide) and this conversation's files change from
       // turn to turn, so they go in the message.
-      const madeFiles = documentsNote([...documents].map(([id, name]) => ({ id, name, draft: drafts.get(id) }))), fileTools = work ? cliFileToolsGuide() : fileToolsGuide(library, pictures.length > 0), fileNotes = madeFiles + fileTools;
+      const madeFiles = documentsNote([...documents].map(([id, name]) => ({ id, name, draft: drafts.get(id) }))), fileTools = work ? cliFileToolsGuide() : fileToolsGuide(library, pictures.length > 0), figureNote = figures.note(), fileNotes = madeFiles + figureNote + fileTools;
       // The topic is what the person said and this answer's own sources, never Clem's rules (which name pulleys, inclines and
       // charges) or the working folder's list of every file the person keeps: with those, a Math chat carried the circuit,
       // mechanics and optics recipes (~7k tokens re-read at every step). Recipes left out stay one {"action":"recipes"} away.
@@ -3129,7 +3140,7 @@ void app.whenReady().then(async () => {
       // This conversation's files come before what this message chose (recipes, a design guide), so the prompt cache keeps more.
       const extraBlocks = request.plain ? [] : kinetraExtraBlocks(query, documents.size > 0, topic), extras = renderBlocks(extraBlocks);
       // They join this message's context, after the conversation, so the prompt starts the same way on every message.
-      const blocks = request.plain || !cli && !work ? contextBlocks : [...contextBlocks, ...partOf("Kinetra guide", guide), ...partOf("files made in this conversation", madeFiles.trim()), ...partOf("file tools", fileTools.trim()), ...extraBlocks];
+      const blocks = request.plain || !cli && !work ? contextBlocks : [...contextBlocks, ...partOf("Kinetra guide", guide), ...partOf("files made in this conversation", madeFiles.trim()), ...partOf("figures in this conversation", figureNote.trim()), ...partOf("file tools", fileTools.trim()), ...extraBlocks];
       const turn = promptWith(blocks), fresh = turn.fresh;
       // A chat's answers go on one CLI session (desktop/chat-sessions.ts), whichever AI answers: the next message continues it
       // when the conversation is as the session left it. Its fingerprints leave out the files attached as source material.

@@ -27,6 +27,7 @@ import * as m24 from "../vendor/kinetra/packages/core/src/math/linear";
 
 import * as adapters from "./kinetra-adapters";
 import { normalizeCall } from "./kinetra-call-shape";
+import { drawPlaced, withinFrame } from "./figure-draw";
 import * as expression from "../vendor/kinetra/packages/core/src/math/expression";
 import * as symbolic from "../vendor/kinetra/packages/core/src/math/symbolic";
 import * as numeric from "../vendor/kinetra/packages/core/src/math/eval";
@@ -63,7 +64,17 @@ const modules: Record<string, any> = {
 };
 /** One call. Async so a lazily loaded function (clem.visual) can be awaited; every other function returns at once. */
 const functionsOf = (name: string) => Object.keys(modules[name] || {}).filter((key) => typeof modules[name][key] === "function");
-async function execute(request: { module: string; fn: string; args: any[] }) {
+/** `place`: also where everything went (desktop/figure-draw.ts), after `edits` to the figure's model. */
+type Request = { module: string; fn: string; args: any[]; place?: boolean; edits?: unknown };
+async function execute(request: Request) {
+  if (request.place !== true) return callFunction(request);
+  const mended = normalizeCall({ module: request.module, fn: request.fn, args: request.args }, Object.keys(modules), functionsOf) as { module: string; fn: string; args: any[] };
+  // A call that cannot run fails here, with the same words as an ordinary one.
+  if (!Array.isArray(mended.args) || !Object.hasOwn(modules, mended.module) || typeof modules[mended.module][mended.fn] !== "function") return callFunction(request);
+  const placed = await drawPlaced(mended, request.edits, callFunction);
+  return JSON.parse(JSON.stringify(placed));
+}
+async function callFunction(request: { module: string; fn: string; args: any[] }) {
   // Near-misses (a source path for the module, "clem.fn", a bare argument instead of a list) are mended first.
   const { module: moduleName, fn, args } = normalizeCall(request, Object.keys(modules), functionsOf) as { module: string; fn: string; args: any[] };
   // A call the model got wrong says exactly what to change, so it is corrected in one step rather than after reading
@@ -85,7 +96,9 @@ async function execute(request: { module: string; fn: string; args: any[] }) {
         throw Error("Invalid review date");
     }
   }
-  const result = await modules[moduleName][fn](...args);
+  const returned = await modules[moduleName][fn](...args);
+  // A label a renderer put a little past its own frame gets the room it needs; compositions guarantee theirs.
+  const result = typeof returned === "string" && returned.includes("<svg") && fn !== "compose" ? withinFrame(returned) : returned;
   const json = JSON.stringify(result, (_, v) =>
     typeof v === "bigint"
       ? v.toString()

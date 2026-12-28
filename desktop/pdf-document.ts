@@ -1,6 +1,6 @@
 import { htmlDirections } from "../core/rtl.ts";
 import { figureRetries, FIGURE_ATTEMPTS } from "./figure-retry.ts";
-import { textProblems } from "./figure-audit.ts";
+import { drawingFaults } from "./figure-audit.ts";
 import { kinetraCall } from "./kinetra-runtime.ts";
 import { markdownHtml } from "./pdf-markdown.ts";
 import { katexPrintCss } from "./katex-print.ts";
@@ -293,12 +293,12 @@ export async function renderFigures(spec: any, { checkVoice = true, leaveOut }: 
           throw Error(`${s.figure.module}.${s.figure.fn} returned data, not a drawing. Use a render function (see the figure recipes).`);
         if (unsafeSvg.test(svg)) throw Error("the generated figure contained unsupported content");
         // Overlapping or clipped text goes back once with the reason; the same figure sent again is accepted as it is.
-        const crowded = checkVoice ? textProblems(svg) : [];
+        const crowded = checkVoice && !(s.figure.module === "clem" && s.figure.fn === "compose") ? drawingFaults(svg, s.figure) : [];
         const key = JSON.stringify(s.figure);
         if (crowded.length && !accepted.has(key)) {
           accepted.add(key);
           if (accepted.size > 500) accepted.delete(accepted.values().next().value!);
-          throw Error(`its text collides: ${crowded.slice(0, 6).join("; ")}. Shorten or move those labels (or give the figure more room: a larger world range, width or spacing), then send it again`);
+          throw Error(`its text collides or its content is cut off: ${crowded.slice(0, 6).join(" ")} Shorten or move what is named (or give the figure more room: a larger world range, width or spacing), then send it again`);
         }
         return svg;
       } catch (error) {

@@ -15,7 +15,7 @@ import './math-selection';
 import { mathMacros, normalizeMath } from '../../core/math-markdown';
 import { linkCitations, readCitation, type Citation } from '../../core/citations';
 import { withoutBareRoutes } from '../../core/guc/hub';
-import { parseVisual } from '../../core/visual-spec';
+import type { CompiledVisual } from '../../core/visual-spec';
 import { parseModelJson } from '../../core/model-json';
 import { KinetraFigure } from './KinetraFigure';
 import { ExpandButton, FigureViewer } from '../visuals/FigureViewer';
@@ -33,6 +33,9 @@ import type { EditOutcome } from '../../core/types';
 import { ClemCardBlock, type CardHandlers } from '../main-thread/ClemCard';
 
 const SpecVisual = lazy(() => import('../visuals/SpecVisual'));
+/** The visuals' parser and textbook renderer load with the first visual in a chat, like the view that draws them. */
+let visualCore: typeof import('../../core/visual-spec') | undefined;
+const loadVisualCore = () => import('../../core/visual-spec').then((m) => (visualCore = m));
 /** While a block is still arriving: the pencil at work for a visual, a quiet line for the rest. */
 function Drafting({ art = false, children }: { art?: boolean; children: ReactNode }) {
   return <div className={`visual-drafting ${art ? 'with-art' : 'line'}`} role="status">{art && <Illustration scene="pencil" viewBox="60 30 360 300" className="drafting-art" />}<span className="drafting-text">{children}</span></div>;
@@ -153,7 +156,9 @@ function CodeBlock({ lang, code, streaming, runs }: { lang: string; code: string
 }
 
 function VisualBlock({ body, streaming }: { body: string; streaming: boolean }) {
-  const result = useMemo(() => { try { return { visual: parseVisual(body), spec: parseModelJson(body) as unknown }; } catch (e) { return { error: (e as Error).message }; } }, [body]);
+  const [core, setCore] = useState(() => visualCore), [offline, setOffline] = useState('');
+  useEffect(() => { if (core) return; let live = true; loadVisualCore().then((m) => { if (live) setCore(() => m); }, (e) => { if (live) setOffline((e as Error).message); }); return () => { live = false; }; }, [core]);
+  const result = useMemo((): { visual?: CompiledVisual; spec?: unknown; error?: string } => { if (!core) return { error: offline }; try { return { visual: core.parseVisual(body), spec: parseModelJson(body) as unknown }; } catch (e) { return { error: (e as Error).message }; } }, [body, core, offline]);
   const saves = useContext(VisualSaveContext);
   if (result.visual) {
     const saved = !!saves?.saved(result.spec);
@@ -163,7 +168,7 @@ function VisualBlock({ body, streaming }: { body: string; streaming: boolean }) 
       </button>} /></Suspense>
     </div>;
   }
-  if (streaming) return <Drafting art>Drawing the visual…</Drafting>;
+  if (streaming || (!core && !offline)) return <Drafting art>Drawing the visual…</Drafting>;
   return <details className="block-error"><summary><Icon name="visuals" size={15} />This visual could not be drawn. {result.error}</summary><pre>{body.slice(0, 4000)}</pre></details>;
 }
 

@@ -238,3 +238,26 @@ spread shown (±, over 5 runs).
 
 A branch that changes an entry point the harness calls updates `scripts/bench-ai/adapter.ts` only. The scenario file
 stays as it is, so runs compare.
+
+## Figures
+`scripts/bench-figures/run.ts` measures how well Clem catches and corrects figure mistakes, with no AI calls. A scripted
+AI makes the mistakes in `cases.ts` through the real tool loop, once drawing the figure first and once writing it straight
+into the answer, and corrects only what Clem tells it about. A browser that shares no code with Clem's own checks then
+judges the figure the person would see. `stress.ts` holds hard figures for Clem's own renderers.
+
+| | before | after |
+|---|---|---|
+| cases where the AI was told of the mistake (of 30) | 6 | 20 |
+| cases where a faulty figure reached the person (of 30) | 22 | 4 |
+| extra steps spent on corrections | 9 | 28 |
+| tokens written by the AI (about) | 6596 | 4869 |
+| text tokens sent to the AI (about) | 8228 | 12415 |
+| pictures sent to the AI | 0 | 32 |
+| hard figures drawn with a fault (of 36) | 16 | 0 |
+
+The 4 left are parts in the wrong place, with nothing overlapping, in figures written straight into the answer: the AI
+never saw those drawn, and no check can know where it meant a part to go.
+
+Run `node --experimental-strip-types --import ./vendor/kinetra/scripts/_register.mjs scripts/bench-figures/run.ts`. For
+the numbers before a change, add `--root <a checkout of the old commit>` with `node_modules` linked and
+`scripts/build-kinetra.mjs` run there. `scripts/verify/figure-control.mjs` takes pictures of the same figures in the chat.

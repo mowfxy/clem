@@ -29,7 +29,8 @@ import {
   type ComposeModel,
   type ToolkitIssue,
 } from "../vendor/kinetra/packages/core/src/toolkit/index";
-const issueText = (e: ToolkitIssue) =>
+/** One toolkit issue in words: its code, the parts it is about, what was measured and how to fix it. */
+export const issueText = (e: ToolkitIssue) =>
   `${e.code}${e.elements.length ? ` [${e.elements.join(", ")}]` : ""}: ${e.message}${e.measured ? ` (measured ${JSON.stringify(e.measured)})` : ""}${e.suggestion ? ` Fix: ${e.suggestion}` : ""}`;
 /**
  * A composed engineering or physics figure (beams, trusses, Mohr's circle, P–V cycles, Bode plots, block diagrams, state

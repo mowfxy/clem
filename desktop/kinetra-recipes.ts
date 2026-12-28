@@ -186,7 +186,7 @@ export const illustrationRecipes: KinetraRecipe[] = figureRecipes.map((r) => ({ 
 
 /** The full item list for {"module":"clem","fn":"illustration"} figures, returned by {"action":"skill","name":"figures"}. */
 export const illustrationGuide = `${figureVocabulary}
-Call it as {"module":"clem","fn":"illustration","args":[{"items":[…],"view"?:{…}}]}. Start from the closest textbook figure recipe and change positions, sizes and labels; keep every id unique and refer only to anchors of items that exist.`;
+Call it as {"module":"clem","fn":"illustration","args":[{"items":[…],"view"?:{…}}]}. Start from the closest textbook figure recipe and change positions, sizes and labels; keep every id unique and refer only to anchors of items that exist. Give an id to every item you may want to move. Clem keeps labels clear of lines and each other; "labelPosition":"above"|"below"|"left"|"right" on any item asks for a side, and "fixed":true holds a text item exactly where it is.`;
 
 /**
  * Composed figures (vendor/kinetra/examples/toolkit/proof): checked toolkit models for engineering figures no other
