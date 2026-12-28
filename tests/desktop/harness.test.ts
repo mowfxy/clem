@@ -314,6 +314,33 @@ test("every figure recipe the model is shown renders with the real worker", asyn
   assert.ok(kinetraInstructions.includes('"fn":"renderProjectile"'));
 });
 
+test("the words of active circuits bring the circuit guide; worked circuits go by topic, and only when Kinetra can draw them", async () => {
+  const { activeCircuits, circuitGuide, namedTerminals } = await import("../../desktop/circuit-recipes.ts"), { circuitRecipes, recipesFor, recipesNamed } = await import("../../desktop/kinetra-recipes.ts"), { needsKinetra } = await import("../../desktop/kinetra-runtime.ts");
+  for (const ask of ["How does a transistor work?", "Explain the MOSFET", "What is an op-amp?", "op amp gain", "How does a step-up transformer change the voltage?", "Show a potentiometer", "How does a rectifier work?", "zener regulation", "Explain a common-emitter stage"]) {
+    assert.ok(needsKinetra(ask), ask);
+    assert.ok(recipesFor(ask).recipes.some((r) => r.name === "circuit schematic"), ask);
+  }
+  for (const other of ["Which transformer model should I fine-tune?", "Write a review of the Transformers film", "relay race tactics"]) assert.ok(!needsKinetra(other), other);
+  const topics = (ask: string) => activeCircuits.filter((r) => r.topic.test(ask)).map((r) => r.name.slice(9));
+  assert.deepEqual([topics("biasing a BJT"), topics("the inverting op amp"), topics("full-wave rectifier"), topics("two resistors in series")], [["transistor amplifier"], ["op-amp"], ["bridge rectifier"], []]);
+  assert.ok(circuitGuide.length < 5200, `the guide stays compact: ${circuitGuide.length}`);
+  assert.equal(circuitRecipes.length, namedTerminals ? 3 : 0);
+  assert.equal(recipesNamed("circuit: ").length, circuitRecipes.length);
+  assert.equal(recipesFor("biasing a BJT").recipes.some((r) => r.name === "circuit: transistor amplifier"), namedTerminals);
+  assert.equal(kinetraRecipes.find((r) => r.name === "circuit schematic")!.notes === circuitGuide, namedTerminals);
+  for (const r of circuitRecipes) {
+    const drawn: any = await kinetraCall({ action: "call", ...r.figure, place: true });
+    assert.deepEqual([drawn.failed, drawn.placement.warnings], [undefined, []], r.name);
+  }
+  if (!namedTerminals) return;
+  // What the notes say can be solved is solved, and every kind of edit the guide teaches is one Kinetra takes.
+  const solve = async (elements: any[], like: any) => (await kinetraCall({ module: "clem", fn: "solveCircuit", args: [{ ...like, elements }] })).summary.join("\n");
+  const [amp, opamp] = circuitRecipes.map((r) => r.figure.args[0] as any);
+  assert.match(await solve(amp.elements.filter((e: any) => !["C1", "C2", "T1", "T2"].includes(e.id)), amp), /Q_1 .*active/);
+  assert.match(await solve(opamp.elements, opamp), /node out: -2\.35 V/);
+  for (const edit of [{ op: "connect", id: "C2", terminal: "from", node: "e" }, { op: "node", node: "e", to: [3, 2.6] }, { op: "figure", props: { symbols: "iec" } }, { op: "move", id: "C1", dx: 0.1 }, { op: "label", id: "R1", label: "R_9", side: "left" }]) assert.equal((await kinetraCall({ action: "call", ...circuitRecipes[0].figure, place: true, edits: [edit] })).failed, undefined, edit.op);
+});
+
 test("the circuit recipe solves and draws from one netlist", async () => {
   const recipe = kinetraRecipes.find((r) => r.name === "circuit schematic")!;
   const netlist = recipe.figure.args[0] as any;

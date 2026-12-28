@@ -15,9 +15,9 @@ export type PlacedFigure = { figure: FigureCall; svg?: string; placement?: Place
  * A circuit in plain facts, for comparing with the picture it was copied from: every part with its nodes, and what meets
  * at each node. Kinetra's own readback is rebuilt from the drawn wires; until it is vendored this one reads the netlist.
  */
-const circuitKit = { ...circuit, ...schematic } as unknown as { circuitReadback?: (netlist: unknown) => { ok: boolean; error?: string; text: string; warnings?: string[] }; circuitPlacement?: (netlist: unknown) => Placement; editCircuit?: EditModel };
+const circuitKit = { ...circuit, ...schematic } as unknown as { circuitReadback?: (netlist: unknown) => { ok: boolean; error?: string | { message: string }; text: string; warnings?: string[] }; circuitPlacement?: (netlist: unknown) => Placement; editCircuit?: EditModel };
 export function readback(netlist: any): string | undefined {
-  if (circuitKit.circuitReadback) { const r = circuitKit.circuitReadback(netlist); return r.ok === false && r.error ? `${r.text}\nFAULT: ${r.error}` : r.text; }
+  if (circuitKit.circuitReadback) { const r = circuitKit.circuitReadback(netlist); return r.ok === false && r.error ? `${r.text}\nFAULT: ${typeof r.error === "string" ? r.error : r.error.message}` : r.text; }
   if (!Array.isArray(netlist?.elements)) return undefined;
   const at = new Map<string, string[]>(), parts = netlist.elements.map((e: any, i: number) => {
     const name = String(e.label ?? e.id ?? `${e.kind} ${i + 1}`), value = e.value !== undefined ? ` ${e.value}${e.unit ? " " + e.unit : ""}` : "";

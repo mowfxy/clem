@@ -100,7 +100,7 @@ export function solveCircuit(netlist: Netlist) {
     ...solved,
     summary: [
       ...Object.entries(solved.nodes).filter(([n]) => n !== solved.ground).map(([n, x]) => `node ${n}: ${v(x)}`),
-      ...solved.elements.map((e) => `${e.label} (${e.kind}, ${e.from}→${e.to}): ${v(e.voltage)}, ${a(e.current)}, ${w(e.power)} absorbed${e.conducting === undefined ? "" : e.conducting ? ", conducting" : ", off"}`),
+      ...solved.elements.map((e) => `${e.label} (${e.kind}, ${e.from}→${e.to}): ${v(e.voltage)}, ${a(e.current)}, ${w(e.power)} absorbed${e.conducting === undefined ? "" : e.conducting ? ", conducting" : ", off"}${(e as { region?: string }).region ? `, ${(e as { region?: string }).region}` : ""}`),
       ...Object.entries(solved.quantities).map(([name, x]) => `${name} = ${voltages.has(name) ? v(x) : a(x)}`),
     ],
   };

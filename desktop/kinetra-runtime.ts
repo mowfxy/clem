@@ -62,6 +62,9 @@ const kinetraIntent = new RegExp([
   String.raw`\bgraph(?:s|ing)?\b|\bcharts?\b|\bflow ?charts?\b|\btimelines?\b|\bmind ?maps?\b|\bvenn\b|\bhierarch(?:y|ies)\b`,
   // Circuits and logic
   String.raw`\bcircuits?\b(?! training| breaker)|\bresistors?\b|\bcapacitors?\b|\binductors?\b|\bvoltages?\b|\bohm'?s law\b|\b(?:electric|alternating|direct|induced|load|branch|mesh|loop|short[- ]circuit|peak|rms) currents?\b|\bcurrents? (?:through|in (?:the|a|each)|flow|source|divider|density)\b`,
+  // Bare "op amp", "relay", "transformer" and "amplifier" also name a running race, a film or a neural network.
+  String.raw`\btransistors?\b|\bmosfets?\b|\bj-?fets?\b|\bbjts?\b|\b(?:npn|pnp|igbt|[np]mos|cmos)\b|\bop[- ]?amps?\b|\boperational amplifiers?\b|\bpotentiometers?\b|\brheostats?\b|\brectifiers?\b|\bthyristors?\b|\btriacs?\b|\bzener\b|\bdiodes?\b|\bkirchhoff|\bth[eé]venin\b|\bnorton equivalent\b|\bcommon[- ](?:emitter|collector|base|source|drain|gate)\b|\b(?:emitter|source|voltage) follower\b|\bcurrent mirror\b|\bschmitt\b`,
+  String.raw`\b(?:step[- ]?(?:up|down)|ideal|centre[- ]tapped|center[- ]tapped|isolation|power|voltage|current|electrical|iron[- ]core) transformers?\b|\btransformers?\b(?=[^.?!\n]{0,50}(?:turns|windings?|primary|secondary|coils?|voltage|core|volts?|\d ?V\b))|\b(?:turns|windings?|coils?|volts?)\b[^.?!\n]{0,40}\btransformers?\b|\b(?:inverting|summing|difference|differential|instrumentation|audio|power|small[- ]signal|feedback) amplifiers?\b|\bbridge rectif`,
   String.raw`\bk-?maps?\b|\bkarnaugh\b|\btruth tables?\b|\bboolean\b|\blogic gates?\b`,
   // Mechanics, optics, fields, fluids
   String.raw`\bprojectiles?\b|\btrajector(?:y|ies)\b|\bfree[- ]?body\b|\bpulleys?\b|\batwood\b|\boptics\b|\bray diagrams?\b|\b(?:concave|convex|plane|spherical|curved) mirrors?\b|\b(?:convex|concave|converging|diverging|thin|biconvex|biconcave) lens(?:es)?\b|\blens (?:equation|formula)\b|\bfocal length\b`,

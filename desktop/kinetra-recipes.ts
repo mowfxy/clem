@@ -4,6 +4,7 @@
  * guessing argument shapes. Adapt values; keep the structure.
  */
 import { figureRecipes, figureVocabulary } from "../core/figure-recipes.ts";
+import { activeCircuits, circuitGuide, circuitUse, namedTerminals } from "./circuit-recipes.ts";
 import beam from "../vendor/kinetra/examples/toolkit/proof/01-beam-shear-moment.json" with { type: "json" };
 import truss from "../vendor/kinetra/examples/toolkit/proof/02-truss-method-of-joints.json" with { type: "json" };
 import ladder from "../vendor/kinetra/examples/toolkit/proof/03-ladder-equilibrium.json" with { type: "json" };
@@ -232,10 +233,14 @@ export const composeRecipes: KinetraRecipe[] = [
   proof("hydrogen energy levels", "atomic energy level diagram with emission lines and wavelengths", hydrogen),
   proof("Minkowski diagram", "special relativity spacetime diagram with a moving frame's axes", minkowski),
 ];
+// A Kinetra with named terminals gets the guide to them in place of the two-terminal one, and the worked circuits.
+if (namedTerminals) Object.assign(kinetraRecipes.find((r) => r.name === "circuit schematic")!, { use: circuitUse, notes: circuitGuide });
+/** Worked circuits (transistor, op-amp, bridge) that the vendored Kinetra can draw: sent by topic, as the composed figures are. */
+export const circuitRecipes: KinetraRecipe[] = namedTerminals ? activeCircuits.map(({ topic: _topic, ...r }) => r) : [];
 /** One recipe by name, or every one whose name has the word ("composed" lists the composed figures). */
 export function recipesNamed(name: string) {
   const want = name.trim().toLowerCase();
-  return [...allRecipes(), ...composeRecipes].filter((r) => r.name.toLowerCase().includes(want));
+  return [...allRecipes(), ...circuitRecipes, ...composeRecipes].filter((r) => r.name.toLowerCase().includes(want));
 }
 
 /** Every recipe: the science recipes, the concept diagrams and the textbook figures. */
@@ -267,7 +272,7 @@ export const recipeTopics: Record<string, RegExp> = {
   "thin lens / mirror": /lens|mirror|optic|ray diagram|focal|refract|reflect|image distance|magnif|light/i,
   "charged rods": topic(`\\brods?\\b|rubb|attract|repel|${ELECTROSTATICS}`),
   "vector field": topic(`vector field|electric field|magnetic field|\\bflows?\\b|flux|gradient|divergence|curl|potential|${ELECTROSTATICS}`),
-  "circuit schematic": /circuit|resistor|resistance|capacitor|inductor|voltage|current|\bohms?\b|Ω|kirchhoff|kvl|kcl|nodal|mesh analysis|th[eé]venin|norton|diode|battery|power supply|op-?amp|\brlc?\b|\brc\b|transistor|ammeter|voltmeter|electronic|electric|schematic|netlist/i,
+  "circuit schematic": /circuit|resistor|resistance|capacitor|inductor|voltage|current|\bohms?\b|Ω|kirchhoff|kvl|kcl|nodal|mesh analysis|th[eé]venin|norton|diode|battery|power supply|\bop[- ]?amp|\brlc?\b|\brc\b|transistor|ammeter|voltmeter|electronic|electric|schematic|netlist|\bbjts?\b|\b[np]mos\b|\bcmos\b|mosfet|j-?fet|\b(?:npn|pnp|igbt)\b|thyristor|triac|transformer|potentiometer|rheostat|rectif|zener|\bleds?\b|\brelay|solenoid|amplifier|voltage follower|two-port|\bvcc\b|\bvdd\b/i,
   "logic circuit": /logic|boolean|\bgates?\b|nand|\bnor\b|xor|k-?map|karnaugh|truth table|digital|flip-?flop|combinational|sum of products|minterm/i,
   "timing diagram": /timing diagram|waveform|flip-?flop|latch|counter|shift register|clock (?:edge|cycle|pulse|signal)|sequential (?:logic|circuit)/i,
   "textbook figure: spring scale between two hanging masses": topic(`spring (?:scale|balance)|scale|pulley|hanging|${MECHANICS}`),
@@ -305,7 +310,11 @@ export const recipeTopics: Record<string, RegExp> = {
   "composed: CPU datapath": /datapath|data path|\bcpu\b|\balu\b|register file|instruction (?:fetch|cycle|set)|single[- ]cycle|pipelin|mips|risc[- ]?v|computer architecture|control unit/i,
   "composed: hydrogen energy levels": /energy levels?|bohr|hydrogen atom|emission (?:line|spectr)|absorption spectr|electron transition|spectral lines?|photon emi/i,
   "composed: Minkowski diagram": /minkowski|spacetime|space-time|special relativity|lorentz|light cone|time dilation|length contraction|worldline/i,
+  ...Object.fromEntries(activeCircuits.map((r) => [r.name, r.topic])),
 };
+
+// The guide goes with every worked circuit, and with their topics when Kinetra cannot draw them yet.
+recipeTopics["circuit schematic"] = new RegExp([recipeTopics["circuit schematic"], ...activeCircuits.map((r) => r.topic)].map((r) => r.source).join("|"), "i");
 
 /**
  * The recipes for one request: every concept diagram, and each science recipe whose topic `text` mentions (a recipe
@@ -316,6 +325,6 @@ export function recipesFor(text: string, { pictures = false }: { pictures?: bool
   const science = [...kinetraRecipes, ...illustrationRecipes];
   const chosen = new Set(pictures ? science : science.filter((r) => recipeTopics[r.name]?.test(text) ?? true));
   // Composed figures go only by topic, pictures or not: all of them would be most of the prompt.
-  const composed = composeRecipes.filter((r) => recipeTopics[r.name].test(text));
+  const composed = [...circuitRecipes, ...composeRecipes].filter((r) => recipeTopics[r.name].test(text));
   return { recipes: [...allRecipes().filter((r) => !science.includes(r) || chosen.has(r)), ...composed], omitted: science.length - chosen.size, composed: composed.length };
 }
