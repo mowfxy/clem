@@ -399,7 +399,10 @@ export async function spilled(result: unknown, spill: SpillResult): Promise<unkn
     return { truncated: true, chars: text.length, preview: text.slice(0, SPILL_PREVIEW), file: await spill(text), note: "This result was too long to send whole. The preview is its start; open or search the file for the rest." };
   } catch { return result; }
 }
-export type AnswerGates = { spill?: SpillResult; unfinished?: () => string | undefined; review?: (answer: string, history: { request: any; result: any }[]) => string | undefined | Promise<string | undefined> };
+/** What is wrong with a final answer, with pictures that show it. `keep`: the answer to show when the model replies KEEP. */
+export type Reviewed<Picture = any> = string | { problem: string; attachPictures?: Picture[]; keep?: string } | undefined;
+const KEEP = /^[\s"'`*]*KEEP[\s"'`*.]*$/;
+export type AnswerGates<Picture = any> = { spill?: SpillResult; unfinished?: () => string | undefined; review?: (answer: string, history: { request: any; result: any }[]) => Reviewed<Picture> | Promise<Reviewed<Picture>> };
 /** Why a final answer went back: its own review, or a document it made that is not finished yet. */
 export type SentBack = "review" | "unfinished";
 /** Times one answer can be sent back over its own numbers (`review` in runKinetraTurn). Once: an answer the person has
@@ -475,7 +478,7 @@ export async function runKinetraTurn<Picture = unknown>(
   /** `continued`: the first step goes on a session the provider already has (the chat's kept session,
    *  desktop/chat-sessions.ts), so `prompt` holds only this message; `fresh` is the whole prompt, sent instead if that
    *  session is gone (with `freshInstructions` in place of `instructions`, which a kept session may not need again). */
-  options: { stateful?: boolean; limit?: number; spill?: SpillResult; unfinished?: () => string | undefined; review?: (answer: string, history: { request: any; result: any }[]) => string | undefined | Promise<string | undefined>; sentBack?: (why: SentBack) => void; stats?: TurnStats; continued?: boolean; fresh?: string; freshInstructions?: string } = {},
+  options: { stateful?: boolean; limit?: number; spill?: SpillResult; unfinished?: () => string | undefined; review?: AnswerGates<Picture>["review"]; sentBack?: (why: SentBack) => void; stats?: TurnStats; continued?: boolean; fresh?: string; freshInstructions?: string } = {},
 ) {
   const { limit = 3_000_000, unfinished, review, sentBack, stats = { steps: 0, calls: 0, broken: 0 } } = options;
   const backAgain = (why: "review" | "unfinished") => {
@@ -497,7 +500,7 @@ export async function runKinetraTurn<Picture = unknown>(
   };
   let sent = 0, calls = 0, reported = 0, closing = false, lastGap = "", stale = 0, brokenInRow = 0, lastBroken = "";
   // The last final answer sent back: what the person gets if the model cannot write the next one.
-  let rejected = "";
+  let rejected = "", kept: string | undefined;
   // Pictures from "look" results: all of them go with every request when there is no thread, the new ones when there is.
   const looked: Picture[] = [];
   let newPictures: Picture[] = [];
@@ -643,6 +646,8 @@ export async function runKinetraTurn<Picture = unknown>(
     const requests = toolRequests(text);
     const broken = requests ? null : brokenToolRequest(text);
     if (!requests && !broken) {
+      // Looked at again and right as it stands: the word goes off the screen and the answer comes back.
+      if (rejected && KEEP.test(text)) { sentBack?.("review"); return kept ?? rejected; }
       // A document planned in parts is finished before the answer: the model is sent back to write what its own
       // plan still lacks, as long as each round adds something (two rounds without progress end it).
       const gap = !closing && calls < MAX_CALLS ? unfinished?.() : undefined;
@@ -658,11 +663,15 @@ export async function runKinetraTurn<Picture = unknown>(
           history.push({ request: { answer: "not accepted yet" }, result: { error: claim } });
           continue;
         }
-        const problem = !closing && calls < MAX_CALLS && reviewed.size < REVIEWS ? await review?.(text, history) : undefined;
+        const found = !closing && calls < MAX_CALLS && reviewed.size < REVIEWS ? await review?.(text, history) : undefined;
+        const { problem, attachPictures = [], keep } = typeof found === "string" ? { problem: found } as { problem: string; attachPictures?: Picture[]; keep?: string } : found ?? { problem: undefined };
         if (!problem || reviewed.has(problem)) return text;
         reviewed.add(problem);
         calls++;
         rejected = text;
+        kept = keep;
+        looked.push(...attachPictures);
+        newPictures.push(...attachPictures);
         backAgain("review");
         history.push({ request: { answer: "not accepted yet" }, result: { error: problem } });
         continue;

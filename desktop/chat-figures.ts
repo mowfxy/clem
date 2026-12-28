@@ -24,6 +24,13 @@ const WARNINGS = 8;
 /** Comparisons of a copied circuit with its picture before the AI answers with what still differs. */
 const COMPARISONS = 4;
 const isCircuit = (f: FigureCall) => /^render(?:Circuit|Schematic)$/.test(f.fn);
+/** Figures whose parts the AI places itself: only the AI can tell that one is in the wrong place. Templates and plots place their own. */
+const placedByHand = ({ fn, args }: FigureCall) => {
+  const m: any = args[0];
+  return /^(?:compose|illustration|renderScene2D)$/.test(fn) || (fn === "visual" && m?.kind === "figure") || (isCircuit({ module: "", fn, args }) && (!!m?.layout || (Array.isArray(m?.elements) && m.elements.some((e: any) => e?.at))));
+};
+/** Pictures of figures nobody looked at, sent back with one answer. */
+const LOOKS = 6;
 const FENCE = /^([ \t]*)```(kinetra|visual)[^\n]*\n([\s\S]*?)\n[ \t]*```/gm;
 const specOf = (f: FigureCall) => JSON.stringify([f.module, f.fn, f.args]);
 /** The key figure-review.ts knows a drawing by, so a figure seen here is not sent again when a file is made with it. */
@@ -215,34 +222,54 @@ export function chatFigures<P>({ draw, raster, save, messages = [], seen = new S
   /**
    * The answer's figures checked before the person sees them, whichever renderer draws them: one that does not draw, or
    * whose text overlaps, is crossed or is cut off, goes back once with what is wrong, where, and the edit that fixes it.
-   * The same figure sent again is shown as it is, so an answer neither hangs nor loses its figure.
+   * One the AI placed by hand and wrote straight into the answer goes back once too, with its picture and map: a part in
+   * the wrong place breaks no rule, so only the AI, looking, can see it. The same figure sent again is shown as it is, so
+   * an answer neither hangs nor loses its figure. `keep`: the answer with its figures as they then stand, shown when the
+   * AI replies KEEP, so a figure that is right, or was put right by an edit, costs no second writing of the answer.
+   * `rewrite`: the answer must be written again anyway, for something else in it.
    */
-  async function review(text: string): Promise<string | undefined> {
-    const answer = expand(text), problems: string[] = [];
-    let n = 0;
-    const blocks = [...answer.matchAll(FENCE)].slice(0, 16).flatMap(([, , kind, body]) => { n++; const v: any = parse(body); if (!v) return []; const at = n; if (typeof v.figure === "string") { problems.push(`Figure ${at} names "${v.figure}", which is not a figure of this conversation${entries.size ? ` (${[...entries.keys()].join(", ")})` : ""}.`); return []; } const call = callOf(kind, v); return call ? [{ at, v, kind, call }] : []; });
+  async function review(text: string, rewrite = false): Promise<{ problem: string; attachPictures: P[]; keep?: string } | undefined> {
+    const answer = expand(text), problems: { at: number; text: string }[] = [], looks: { at: number; e: Entry }[] = [], held = new Map<number, string>();
+    let n = 0, wrong = false;
+    const fault = (at: number, text: string) => { wrong = true; problems.push({ at, text }); };
+    const blocks = [...answer.matchAll(FENCE)].slice(0, 16).flatMap(([, , kind, body]) => { n++; const v: any = parse(body); if (!v) return []; const at = n; if (typeof v.figure === "string") { fault(at, `Figure ${at} names "${v.figure}", which is not a figure of this conversation${entries.size ? ` (${[...entries.keys()].join(", ")})` : ""}.`); return []; } const call = callOf(kind, v); return call ? [{ at, v, kind, call }] : []; });
     await Promise.all(blocks.map(async ({ at, v, kind, call }) => {
       const spec = specOf(call);
       if (accepted.has(spec)) return;
       let e = (typeof v.id === "string" ? entries.get(v.id) : undefined) ?? [...entries.values()].find((x) => specOf(x) === spec);
-      if (e && specOf(e.good ?? e) === spec && e.tries >= FIGURE_ATTEMPTS) return;
+      const same = !!e && specOf(e.good ?? e) === spec;
+      if (same && e!.tries >= FIGURE_ATTEMPTS) return;
       let r: PlacedFigure;
-      if (e?.svg && specOf(e.good!) === spec) r = { figure: e.good!, svg: e.svg, placement: e.placement };
+      if (same && e!.svg) r = { figure: e!.good!, svg: e!.svg, placement: e!.placement, readback: e!.readback };
       else try { r = await draw({ ...call, place: true }); } catch (error) { r = { figure: call, failed: String((error as Error)?.message || error) }; }
       if (!r.svg && !r.failed) r.failed = "it returned data, not a drawing.";
       const faults = r.failed ? [] : (r.placement?.warnings || []).filter((w) => holds(w, call));
-      // A circuit written straight into an answer that has a picture to copy was never compared with it.
-      const unseen = !r.failed && isCircuit(call) && !!sources?.().length && !e?.compared;
+      // Seen: drawn by a call of this answer, or shown by an earlier one. A circuit is also compared with the picture it may copy.
+      const compare = !r.failed && isCircuit(call) && !!sources?.().length && !e?.compared, unseen = !r.failed && (compare || (placedByHand(call) && !(same && (e!.svg || known.has(e!.id)))));
       if (!r.failed && !faults.length && !unseen) return;
       accepted.add(spec);
-      e ??= register(call, { title: words(v.title), caption: words(v.caption) || undefined, visual: kind === "visual" });
+      if (e) Object.assign(e, call); else e = register(call, { title: words(v.title), caption: words(v.caption) || undefined, visual: kind === "visual" });
       if (r.svg) Object.assign(e, { good: r.figure, svg: r.svg, placement: r.placement, readback: r.readback });
-      if (unseen) problems.push(`Figure ${at} (${e.id}) is a circuit you have not compared with the picture it may copy. As drawn: ${(r.readback || "").slice(0, 3000)} Draw it with a call and compare it part by part with the source (if it copies none, send the same answer again).`);
-      if (r.failed || faults.length) problems.push(`Figure ${at} (${e.id}, ${call.module} ${call.fn}): ${r.failed ? `did not draw: ${r.failed.slice(0, 1500)}` : faults.slice(0, 6).map(warningText).join(" ")}`);
+      held.set(at, JSON.stringify({ figure: e.id, ...(words(v.title) ? { title: v.title } : {}), ...(words(v.caption) ? { caption: v.caption } : {}) }));
+      const name = `Figure ${at} (${e.id}, ${call.module} ${call.fn})`;
+      if (unseen) looks.push({ at, e });
+      if (compare) { e.compared = 1; problems.push({ at, text: `${name} is a circuit you have not compared with the picture it may copy. As drawn: ${(r.readback || "").slice(0, 3000)} Compare it part by part with the source: every part and its kind, what each node joins, polarities, arrows, values and labels.` }); }
+      else if (unseen) problems.push({ at, text: `${name} was never drawn for you to see. ${r.placement ? `Its map: ${mapText(r.placement)}` : ""}` });
+      if (r.failed || faults.length) fault(at, `${name}: ${r.failed ? `did not draw: ${r.failed.slice(0, 1500)}` : faults.slice(0, 6).map(warningText).join(" ")}`);
     }));
     if (!problems.length) return undefined;
-    problems.sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]));
-    return `Your answer's figures need correcting before the person sees them. ${problems.join(" ")} Correct each one in place, changing only what is named: {"action":"figure","id":"fig-…","edits":[{"op":"move"|"set"|"add"|"remove"|"label",…}]} returns its new picture and map. Then write your whole answer again, with each corrected figure as a \`\`\`kinetra block holding only {"figure":"fig-…","title":…,"caption":…}. The person sees only the new answer.`;
+    problems.sort((a, b) => a.at - b.at);
+    looks.sort((a, b) => a.at - b.at);
+    const pictured = (await Promise.all(looks.slice(0, LOOKS).map(async ({ e }) => ({ e, pictures: (await picture(e)).attachPictures ?? [] })))).filter((x) => x.pictures.length);
+    const from = pictured.some(({ e }) => e.compared) ? (sources?.() ?? []).slice(shownSources).slice(-2) : [];
+    if (from.length) shownSources = sources!().length;
+    const attached = pictured.length ? ` Attached${from.length ? `: ${from.length === 1 ? "the source" : `${from.length} source pictures`}, then` : ":"} ${pictured.map(({ e }) => e.id).join(", ")}, ruled in the map's units.` : "";
+    n = 0;
+    return {
+      problem: `${wrong ? "Your answer's figures need correcting before the person sees them." : "Look at your answer's figures before the person sees them: is every part where you meant it, joined to the right things and pointing the right way?"}${attached} ${problems.map((p) => p.text).join(" ")} Correct ${wrong ? "each one" : "what is wrong"} in place, changing only what is named: {"action":"figure","id":"fig-…","edits":[{"op":"move"|"set"|"add"|"remove"|"label",…}]} returns its new picture and map. ${rewrite ? "Then write your whole answer again, with each figure" : `${wrong ? "Then" : "Then, or at once if nothing is wrong,"} reply with only the word KEEP: the person gets your answer as you wrote it, with the figures as they then stand. Only if its words must change, write your whole answer again, with each figure`} as a \`\`\`kinetra block holding only {"figure":"fig-…","title":…,"caption":…}.`,
+      attachPictures: [...from, ...pictured.flatMap((x) => x.pictures)],
+      keep: rewrite ? undefined : answer.replace(FENCE, (whole, indent) => { const ref = held.get(++n); return ref ? `${indent}\`\`\`kinetra\n${ref}\n${indent}\`\`\`` : whole; }),
+    };
   }
 
   /** A file's sections or slides may name a figure of the conversation: it is filled in, so the file holds its own copy. */

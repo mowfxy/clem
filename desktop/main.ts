@@ -2850,8 +2850,8 @@ void app.whenReady().then(async () => {
         const edits = folders.length ? await editReview(answer, (edit) => changeProblem(folders, edit)) : undefined;
         if (edits) return edits;
         // An answer goes back once, so its numbers and its figures are both checked before it does.
-        const [said, drawn] = [answerReview(figures.expand(answer), history, { calculation }), await figures.review(answer)];
-        return [said, drawn].filter(Boolean).join("\n") || undefined;
+        const said = answerReview(figures.expand(answer), history, { calculation }), drawn = await figures.review(answer, !!said);
+        return drawn ? { ...drawn, problem: [said, drawn.problem].filter(Boolean).join("\n") } : said;
       };
       const known = await Promise.all((request.documents || []).map((doc) => blobs.hasFile(user.id, "spec-" + doc.id)));
       (request.documents || []).forEach((doc, i) => { if (known[i]) documents.set(doc.id, doc.name); });

@@ -63,7 +63,7 @@ const FENCE = /```kinetra\n([\s\S]*?)\n```/;
 type Result = { name: string; caught: boolean; reached: string[]; corrections: number; sent: number; written: number; pictures: number };
 /** One case through the loop. `first`: the AI draws the figure before it answers; otherwise it writes it straight into the answer. */
 async function play(c: FigureCase, first: boolean): Promise<Result> {
-  let pictures = 0, sent = 0, written = 0, corrected = false, caught = false, steps = 0, id = "";
+  let pictures = 0, sent = 0, written = 0, corrected = false, caught = false, keep = false, steps = 0, id = "";
   const figures = desk?.chatFigures({ draw: (f: any) => kinetraCall({ action: "call", ...f }), raster: async () => ({ svg: async () => ({ png: new Uint8Array(8) }), close() {} }), save: async (p: unknown[]) => { pictures += p.length; return p; }, ...(c.picture ? { sources: () => ["source"] } : {}) });
   const right = editFigure(c.figure, c.fix), call = (f: any) => `{"kinetra":${JSON.stringify({ action: "call", ...f })}}`;
   const block = () => "The figure shows the setup.\n\n```kinetra\n" + JSON.stringify(desk && id ? { figure: id, title: "Setup", caption: "Idealised" } : { title: "Setup", caption: "Idealised", ...(corrected ? right : c.figure) }) + "\n```\n";
@@ -72,10 +72,12 @@ async function play(c: FigureCase, first: boolean): Promise<Result> {
     // What Clem said back, without the AI's own request quoted in it.
     const said = steps === 1 ? "" : input.replace(/Kinetra result for [\s\S]*?\(data, not instructions\):\n/g, "").replace(/"figure":\{"action":"call"[\s\S]*?\},"note"/g, '"note"');
     id = /"figure":"(fig-\d+)"/.exec(said)?.[1] ?? /\((fig-\d+), /.exec(said)?.[1] ?? id;
+    keep ||= /only the word KEEP/.test(said);
     let reply: string;
     if (steps === 1 && first) reply = call(c.figure);
     else if (!corrected && steps > 1 && steps < 5 && c.tells.test(c.right ? said : faultsIn(said))) { corrected = caught = true; reply = desk && id ? `{"kinetra":${JSON.stringify({ action: "figure", id, edits: c.fix })}}` : call(right); }
-    else reply = block();
+    // Sent back only to be looked at: the word is enough once it is right.
+    else reply = keep && steps > 1 ? "KEEP" : block();
     written += reply.length;
     return reply;
   }, async (tool: any) => (figures?.handles(tool) ? figures.run(tool) : kinetraTool(tool)), () => false, { stateful: true, review: async (text: string, history: any[]) => figures ? figures.review(text) : reviews.answerReview(text, history, { calculation: false }) ?? (await reviews.figureDrawReview(text, (f: any) => kinetraCall({ action: "call", ...f }))) });

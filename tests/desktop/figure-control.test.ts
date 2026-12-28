@@ -251,19 +251,45 @@ test("every source of figures is checked before the person sees it, once, and th
   const { figures } = desk();
   const bad = block({ title: "T", module: "clem", fn: "illustration", args: [held(0.05)] });
   const sent = await figures.review(bad);
-  assert.match(sent!, /Figure 1 \(fig-1, clem illustration\): "Before the collision" overlaps "Velocity is constant".*Move/);
-  assert.match(sent!, /write your whole answer again/);
+  assert.match(sent!.problem, /Figure 1 \(fig-1, clem illustration\): "Before the collision" overlaps "Velocity is constant".*Move/);
+  assert.match(sent!.problem, /write your whole answer again/);
   assert.equal(await figures.review(bad), undefined, "the same figure goes back once only");
-  assert.equal(await figures.review(block({ title: "T", module: "clem", fn: "illustration", args: [held(1)] })), undefined);
-  assert.match((await figures.review(block({ kind: "figure", title: "V", ...held(0.06) }, "visual")))!, /Velocity/);
-  assert.match((await figures.review(block({ figure: "fig-77" })))!, /not a figure of this conversation/);
-  assert.match((await figures.review(block({ module: "clem", fn: "tree", args: [{}] })))!, /did not draw: tree needs "root"/);
+  assert.match((await figures.review(block({ kind: "figure", title: "V", ...held(0.06) }, "visual")))!.problem, /Velocity/);
+  assert.match((await figures.review(block({ figure: "fig-77" })))!.problem, /not a figure of this conversation/);
+  assert.match((await figures.review(block({ module: "clem", fn: "tree", args: [{}] })))!.problem, /did not draw: tree needs "root"/);
   assert.equal(await figures.review("No figure."), undefined);
   // A template that places its own labels is not sent back for a line it draws itself; the AI is still told.
   const projectile = { module: "diagram/projectile", fn: "renderProjectile", args: [{ initialPosition: { x: 0, y: 0 }, initialSpeed: 20, launchAngleDeg: 40, gravity: 9.81, width: 640, height: 400, showInitialVectors: true, showKeyPoints: true }] };
   assert.equal(await figures.review(block(projectile)), undefined);
   assert.equal(holds({ code: "text-on-line", elements: [], message: "" }, projectile), false);
   assert.equal(holds({ code: "text-overlap", elements: [], message: "" }, projectile), true);
+});
+
+test("a figure placed by hand and written straight into the answer is looked at once; KEEP shows the answer without writing it again", async () => {
+  const block = (figure: object, lang = "kinetra") => "Here.\n\n```" + lang + "\n" + JSON.stringify(figure) + "\n```\n\nThat is all.", { figures } = desk();
+  const sent = (await figures.review(block({ title: "Plant", ...plant() })))!;
+  assert.deepEqual(sent.attachPictures, ["fig-1.png"]);
+  assert.match(sent.problem, /^Look at your answer's figures.*Attached: fig-1.*never drawn for you to see\. Its map: .*pump[^;\n]*\d,\d.*only the word KEEP/s);
+  assert.equal(await figures.review(block({ title: "Plant", ...plant() })), undefined, "once");
+  assert.equal(sent.keep, 'Here.\n\n```kinetra\n{"figure":"fig-1","title":"Plant"}\n```\n\nThat is all.');
+  // Every kind the AI places itself; not a template, a plot, a circuit laid out for it, or a figure already seen.
+  const scene = { module: "diagram/scene2d", fn: "renderScene2D", args: [{ width: 300, height: 200, world: { xMin: 0, xMax: 3, yMin: 0, yMax: 2 }, shapes: [{ kind: "circle", center: { x: 1, y: 1 }, radius: 0.5 }] }] };
+  const laid = bridge(); laid.args[0].layout = { 0: [[0, 2], [4, 2]], 1: [0, 0], 2: [4, 0] };
+  for (const f of [scene, laid, { module: "clem", fn: "illustration", args: [{ items: [{ type: "ball", id: "b", x: 0, y: 0, r: 1 }] }] }]) assert.match((await figures.review(block(f)))!.problem, /never drawn for you/, f.fn);
+  assert.match((await figures.review(block({ kind: "figure", title: "V", items: [{ type: "ball", id: "b", x: 0, y: 0, r: 2 }] }, "visual")))!.keep!, /"figure":"fig-5"/);
+  for (const f of [bridge(), { module: "clem", fn: "plot", args: [{ title: "Line", xRange: [0, 1], functions: [{ expression: "x" }] }] }, { module: "clem", fn: "flowchart", args: [{ nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges: [{ from: "a", to: "b" }] }] }]) assert.equal(await figures.review(block(f)), undefined, f.fn);
+  const drawn = desk().figures; await drawn.run({ action: "call", ...plant() });
+  assert.equal(await drawn.review(block(plant())), undefined, "seen as a call");
+  assert.equal(await desk({ messages: [{ role: "assistant", content: block({ id: "fig-1", ...plant() }) }] }).figures.review(block({ id: "fig-1", ...plant() })), undefined, "shown before");
+  assert.doesNotMatch((await desk().figures.review(block(plant()), true))!.problem, /KEEP/);
+  // Through the loop: the picture goes with the answer sent back, an edit corrects it, and KEEP brings the answer back.
+  for (const edits of [true, false]) {
+    const { figures } = desk(), seen: string[][] = [], back: string[] = [], replies = [block({ title: "Plant", ...plant() }), ...(edits ? ['{"kinetra":{"action":"figure","id":"fig-1","edits":[{"op":"move","id":"pump","dx":1}]}}'] : []), "KEEP"];
+    const answer = await runKinetraTurn<string>("draw", "", async (_input, _follow, pictures) => { seen.push(pictures); return replies[seen.length - 1]; }, (t) => figures.run(t), () => false, { stateful: true, review: (text) => figures.review(text), sentBack: (why) => back.push(why) });
+    assert.deepEqual(seen, edits ? [[], ["fig-1.png"], ["fig-1.png"]] : [[], ["fig-1.png"]]);
+    assert.deepEqual(back, ["review", "review"], "the answer, then the word, leaves the screen");
+    assert.match(figures.expand(answer), edits ? /^Here\.[\s\S]*"x":6[\s\S]*That is all\.$/ : /^Here\.[\s\S]*"x":5[\s\S]*That is all\.$/);
+  }
 });
 
 const bridge = (more: any[] = []) => ({ module: "diagram/circuit_schematic", fn: "renderCircuit", args: [{ elements: [{ kind: "voltage-source", from: "0", to: "1", label: "V_s", value: 12, unit: "V" }, { kind: "resistor", from: "1", to: "2", label: "R_1", value: 4, unit: "Ω" }, { kind: "diode", from: "2", to: "0", label: "D_1" }, ...more] }] as any[] });
@@ -283,7 +309,7 @@ test("a circuit copied from a picture goes back beside its source with what was 
   assert.equal(await figures.review('```kinetra\n{"figure":"fig-1"}\n```'), undefined);
   // Written straight into the answer it was never compared: it goes back once with the facts, then shows.
   const straight = "```kinetra\n" + JSON.stringify({ title: "C", ...bridge([{ kind: "resistor", from: "2", to: "0", label: "R_2", value: 1, unit: "Ω" }]) }) + "\n```";
-  assert.match((await figures.review(straight))!, /not compared with the picture[\s\S]*R_2(?:: resistor 1 Ω|, 1 Ω": resistor)/);
+  assert.match((await figures.review(straight))!.problem, /not compared with the picture[\s\S]*R_2(?:: resistor 1 Ω|, 1 Ω": resistor)/);
   assert.equal(await figures.review(straight), undefined);
   // With no picture in the answer nothing is held; a follow-up is told to look at the picture again.
   assert.equal(await desk().figures.review(straight), undefined);
