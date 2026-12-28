@@ -5,11 +5,17 @@
  * knows where it meant the pump to be notices once it is told where the pump is.
  */
 import type { FigureEdit } from "../../desktop/figure-edit.ts";
-export type FigureCase = { name: string; figure: { module: string; fn: string; args: any[] }; fix: FigureEdit[]; tells: RegExp; /** For a mistake no drawing check can see: whether the figure shown is right. */ right?: (model: any) => boolean };
+export type FigureCase = { name: string; figure: { module: string; fn: string; args: any[] }; fix: FigureEdit[]; tells: RegExp; /** For a mistake no drawing check can see: whether the figure shown is right. */ right?: (model: any) => boolean; /** The person sent a picture of the figure to copy. */ picture?: true };
 const canvas = { width: 800, height: 500, world: { xMin: 0, xMax: 8, yMin: 0, yMax: 5 } };
 const compose = (elements: any[], more: object = {}) => ({ module: "clem", fn: "compose", args: [{ canvas, elements, ...more }] });
 const illustration = (items: any[], more: object = {}) => ({ module: "clem", fn: "illustration", args: [{ items, ...more }] });
 const at = (x: number, y: number) => ({ x, y });
+const circuit = (elements: any[]) => ({ module: "diagram/circuit_schematic", fn: "renderCircuit", args: [{ elements }] });
+const part = (kind: string, from: string, to: string, label: string, value?: number, unit?: string) => ({ kind, from, to, label, ...(value === undefined ? {} : { value, unit }) });
+const source = part("voltage-source", "0", "1", "V_s", 12, "V"), r1 = part("resistor", "1", "2", "R_1", 4, "Ω");
+/** Labels as an AI writes them. */
+const written = ["$F_N = mg\\cos\\theta$", "v_0^2", "\\frac{1}{2}mv^2", "\\vec{F}_{net}", "\\sqrt{2gh}", "x_{max}", "10^{-6} m", "\\Delta x", "R_{eq} = 4 \\Omega", "ΣF_x = 0", "The block slides down without friction until it meets the spring", "السرعة الابتدائية"];
+const none: FigureEdit[] = [{ op: "set", id: "model", props: { title: "Setup" } }], never = /^$a/;
 const ground = { type: "ground", y: 0, left: -4, right: 4 };
 
 export const figureCases: FigureCase[] = [
@@ -28,4 +34,14 @@ export const figureCases: FigureCase[] = [
   { name: "flowchart: twenty long steps with loops", figure: { module: "clem", fn: "flowchart", args: [{ nodes: Array.from({ length: 14 }, (_, i) => ({ id: "n" + i, label: i % 3 ? "Check the next record" : "Read the configuration file from disk and validate it", shape: i % 5 === 2 ? "decision" : "process" })), edges: [...Array.from({ length: 13 }, (_, i) => ({ from: "n" + i, to: "n" + (i + 1), label: i % 5 === 2 ? "yes, it is valid" : undefined })), { from: "n2", to: "n6", label: "no" }, { from: "n7", to: "n3", label: "try again" }] }] }, fix: [{ op: "set", id: "model", props: { title: "Records" } }], tells: /"(?:no|try again|yes)/ },
   { name: "chart: many long categories", figure: { module: "clem", fn: "chart", args: [{ labels: Array.from({ length: 14 }, (_, i) => ["Administration and support", "Research", "Manufacturing", "Distribution"][i % 4] + " " + (i + 1)), series: [{ name: "Cost", values: Array.from({ length: 14 }, (_, i) => 1000 + i * 137.25) }] }] }, fix: [{ op: "set", id: "model", props: { type: "hbar" } }], tells: /Administration|Manufacturing|Distribution/ },
   { name: "mind map: many branches", figure: { module: "clem", fn: "mindMap", args: [{ center: "Thermodynamics", branches: Array.from({ length: 9 }, (_, i) => ({ label: "Branch number " + (i + 1), children: ["conservation of energy", "entropy of an isolated system", "absolute zero", "state functions", "reversible paths"] })) }] }, fix: [{ op: "remove", id: "branches[8]" }], tells: /entropy|Branch/ },
+  { name: "circuit copied from a picture: a resistor on the wrong node", picture: true, figure: circuit([source, r1, part("resistor", "1", "0", "R_2", 6, "Ω")]), fix: [{ op: "set", id: "elements[2]", props: { from: "2" } }], tells: /R_2: resistor 6 Ω, node 1/, right: (m) => m.elements[2].from === "2" },
+  { name: "circuit copied from a picture: a diode the wrong way round", picture: true, figure: circuit([source, r1, part("diode", "0", "2", "D_1")]), fix: [{ op: "set", id: "elements[2]", props: { from: "2", to: "0" } }], tells: /D_1: diode, node 0 to node 2/, right: (m) => m.elements[2].from === "2" },
+  { name: "circuit copied from a picture: a part left out", picture: true, figure: circuit([source, r1, part("resistor", "2", "0", "R_2", 6, "Ω")]), fix: [{ op: "add", element: part("capacitor", "2", "0", "C_1", 10, "µF") }], tells: /3 parts/, right: (m) => m.elements.length === 4 },
+  { name: "circuit copied from a picture: a misread value", picture: true, figure: circuit([source, { ...r1, value: 40 }, part("resistor", "2", "0", "R_2", 6, "Ω")]), fix: [{ op: "set", id: "elements[1]", props: { value: 4 } }], tells: /R_1: resistor 40/, right: (m) => m.elements[1].value === 4 },
+  { name: "nothing fits: a free composition with LaTeX labels", figure: compose([{ id: "a", type: "polygon", points: [at(1, 1), at(3, 1), at(2, 3)], label: "$P = \\frac{1}{2}\\rho v^2$" }, { id: "b", type: "circle", at: at(6, 2.5), r: 0.6, label: "\\vec{F}_{net}" }]), fix: none, tells: never },
+  { name: "nothing fits: a layout the AI cannot mend", figure: compose([{ id: "a", type: "block", at: at(2, 2.5), w: 2, h: 1, label: "A" }, { id: "b", type: "circle", at: at(3, 2.5), r: 0.5, label: "B" }, { id: "c", type: "block", at: at(8.2, 2), w: 1, h: 1, label: "C" }]), fix: [{ op: "move", id: "b", dx: 0.05 }], tells: /E_|Fix/ },
+  { name: "text: an illustration's labels in LaTeX", figure: illustration(written.map((label, i) => ({ type: "force", id: "f" + i, at: [(i % 4) * 3, -Math.floor(i / 4) * 1.6], dir: 0, length: 1, label }))), fix: none, tells: never },
+  { name: "text: a flowchart in LaTeX", figure: { module: "clem", fn: "flowchart", args: [{ nodes: written.map((label, i) => ({ id: "n" + i, label })), edges: written.slice(1).map((label, i) => ({ from: "n" + i, to: "n" + (i + 1), label: i < 4 ? label : undefined })) }] }, fix: none, tells: never },
+  { name: "text: a free-body diagram in LaTeX", figure: { module: "diagram/freebody", fn: "renderFBD", args: [{ bodyPosition: at(0, 0), bodySize: { w: 2, h: 1.2 }, bodyLabel: "m_{1}", frameAngleDeg: 0, forces: [{ point: at(0, 0), components: at(0, 40), magnitude: 40, unit: "N", label: written[0] }], world: { xMin: -5, xMax: 5, yMin: -4, yMax: 4 }, width: 520, height: 420 }] }, fix: none, tells: never },
+  { name: "text: a graph whose axes are in LaTeX", figure: { module: "clem", fn: "plot", args: [{ title: "$V_{th}$", xRange: [0, 1], xLabel: "x_{max}", yLabel: written[2], functions: [{ expression: "x", label: "E" }] }] }, fix: none, tells: never },
 ];

@@ -16,7 +16,7 @@ const arg = (name: string) => { const i = process.argv.indexOf(name); return i <
 const root = resolve(arg("--root") || "."), load = (path: string) => import(pathToFileURL(resolve(root, path)).href);
 process.chdir(root);
 mkdirSync("desktop-dist", { recursive: true });
-await build({ entryPoints: ["desktop/kinetra-worker.ts"], outfile: "desktop-dist/kinetra-worker.cjs", bundle: true, platform: "node", format: "cjs", logLevel: "error" });
+await build({ absWorkingDir: root, entryPoints: ["desktop/kinetra-worker.ts"], outfile: "desktop-dist/kinetra-worker.cjs", bundle: true, platform: "node", format: "cjs", logLevel: "error" });
 const { runKinetraTurn } = await load("desktop/kinetra-turn.ts"), { kinetraCall, kinetraTool } = await load("desktop/kinetra-runtime.ts"), reviews = await load("desktop/answer-review.ts");
 const desk = await load("desktop/chat-figures.ts").catch((e: any) => { if (e?.code === "ERR_MODULE_NOT_FOUND") return null; throw e; });
 
@@ -30,6 +30,7 @@ const judge = (svg: string): Promise<string[]> => page.evaluate((markup: string)
   const tilted = (t: Element) => !!t.closest("[transform*=rotate],[transform*=matrix]");
   const core = (r: DOMRect) => ({ x0: r.left + 1.5, x1: r.right - 1.5, y0: r.top + r.height * 0.2, y1: r.bottom - r.height * 0.2 });
   texts.forEach((a, i) => {
+    if (/\\[A-Za-z]{2,}|\$[^$]+\$|[_^]\{/.test(a.s)) out.push(`markup: ${a.s}`);
     if (a.r.left < frame.left - 3 || a.r.right > frame.right + 3 || a.r.top < frame.top - 3 || a.r.bottom > frame.bottom + 3) out.push(`cut off: ${a.s}`);
     for (const b of texts.slice(i + 1)) { if (tilted(a.t) || tilted(b.t)) continue; const p = core(a.r), q = core(b.r); if (!(a.s === b.s && Math.abs(a.r.left - b.r.left) < 1) && Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0) > 1.5 && Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0) > 1) out.push(`overlap: ${a.s} / ${b.s}`); }
     // The topmost thing at points of the text must be the text or paper behind it; a visible line under it crosses it.
@@ -63,7 +64,7 @@ type Result = { name: string; caught: boolean; reached: string[]; corrections: n
 /** One case through the loop. `first`: the AI draws the figure before it answers; otherwise it writes it straight into the answer. */
 async function play(c: FigureCase, first: boolean): Promise<Result> {
   let pictures = 0, sent = 0, written = 0, corrected = false, caught = false, steps = 0, id = "";
-  const figures = desk?.chatFigures({ draw: (f: any) => kinetraCall({ action: "call", ...f }), raster: async () => ({ svg: async () => ({ png: new Uint8Array(8) }), close() {} }), save: async (p: unknown[]) => { pictures += p.length; return p; } });
+  const figures = desk?.chatFigures({ draw: (f: any) => kinetraCall({ action: "call", ...f }), raster: async () => ({ svg: async () => ({ png: new Uint8Array(8) }), close() {} }), save: async (p: unknown[]) => { pictures += p.length; return p; }, ...(c.picture ? { sources: () => ["source"] } : {}) });
   const right = editFigure(c.figure, c.fix), call = (f: any) => `{"kinetra":${JSON.stringify({ action: "call", ...f })}}`;
   const block = () => "The figure shows the setup.\n\n```kinetra\n" + JSON.stringify(desk && id ? { figure: id, title: "Setup", caption: "Idealised" } : { title: "Setup", caption: "Idealised", ...(corrected ? right : c.figure) }) + "\n```\n";
   const answer = await runKinetraTurn("Draw the setup.", "", async (input: string) => {
@@ -73,13 +74,14 @@ async function play(c: FigureCase, first: boolean): Promise<Result> {
     id = /"figure":"(fig-\d+)"/.exec(said)?.[1] ?? /\((fig-\d+), /.exec(said)?.[1] ?? id;
     let reply: string;
     if (steps === 1 && first) reply = call(c.figure);
-    else if (!corrected && steps > 1 && c.tells.test(c.right ? said : faultsIn(said))) { corrected = caught = true; reply = desk && id ? `{"kinetra":${JSON.stringify({ action: "figure", id, edits: c.fix })}}` : call(right); }
+    else if (!corrected && steps > 1 && steps < 5 && c.tells.test(c.right ? said : faultsIn(said))) { corrected = caught = true; reply = desk && id ? `{"kinetra":${JSON.stringify({ action: "figure", id, edits: c.fix })}}` : call(right); }
     else reply = block();
     written += reply.length;
     return reply;
   }, async (tool: any) => (figures?.handles(tool) ? figures.run(tool) : kinetraTool(tool)), () => false, { stateful: true, review: async (text: string, history: any[]) => figures ? figures.review(text) : reviews.answerReview(text, history, { calculation: false }) ?? (await reviews.figureDrawReview(text, (f: any) => kinetraCall({ action: "call", ...f }))) });
   const shown = JSON.parse(FENCE.exec(figures ? figures.expand(answer) : answer)![1]);
-  const svg = await kinetraCall({ action: "call", module: shown.module, fn: shown.fn, args: shown.args }).catch((e: Error) => e.message);
+  // As the chat draws it: with the best attempt where there is one.
+  const svg = await kinetraCall({ action: "call", module: shown.module, fn: shown.fn, args: shown.args }).catch(async (e: Error) => (desk && (await kinetraCall({ action: "call", module: shown.module, fn: shown.fn, args: shown.args, place: true, best: true }).catch(() => null))?.svg) || e.message);
   const reached = !svg.includes("<svg") ? ["does not draw"] : [...(await judge(svg)), ...(c.right && !c.right(shown.args[0]) ? ["misplaced"] : [])];
   return { name: c.name + (first ? "" : " (written straight into the answer)"), caught, reached, corrections: steps - (first ? 2 : 1), sent, written, pictures };
 }
