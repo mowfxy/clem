@@ -7,6 +7,7 @@
  * negative arm duplicates one element per case (no mayTouch) and requires
  * E_COLLISION.
  */
+import { pathStrokes } from "./parts_helpers.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkToolkitStyle, compose } from "../../src/toolkit/index.js";
@@ -106,6 +107,11 @@ export function oracle(svg: string, width: number, height: number): string[] {
   for (const l of lines) for (const b of backdrops) {
     const d = segRectDist({ x: +l.x1!, y: +l.y1! }, { x: +l.x2!, y: +l.y2! }, b);
     if (d < +l["stroke-width"]! / 2) problems.push(`line crosses a label backdrop (${d.toFixed(2)} px)`);
+  }
+  for (const l of pathStrokes(svg)) for (const b of backdrops) for (let k = 1; k < l.pts.length; k++) {
+    const p = l.pts[k - 1]!, q = l.pts[k]!;
+    if (Math.max(p.x, q.x) < b.x0 - 2 || Math.min(p.x, q.x) > b.x1 + 2 || Math.max(p.y, q.y) < b.y0 - 2 || Math.min(p.y, q.y) > b.y1 + 2) continue;
+    if (segRectDist(p, q, b) < l.w / 2) { problems.push("path crosses a label backdrop"); break; }
   }
   return problems;
 }

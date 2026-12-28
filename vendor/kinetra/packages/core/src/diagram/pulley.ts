@@ -2,7 +2,8 @@
  * Atwood pair), two equal-height fixed wheels, or an explicitly anchored single
  * movable wheel. Unspecified compound routing is rejected rather than guessed. */
 import { createArtifact, withRendering } from "../artifacts.js";
-import { addShape, newScene2D, renderScene2D, validateScene2D } from "./scene2d.js";
+import { addShape, hatchShapes, newScene2D, renderScene2D, sceneTransform, validateScene2D } from "./scene2d.js";
+import { LINE } from "./visual.js";
 import type { Scene2DModel } from "./scene2d.js";
 import type { Vec2 } from "./primitives.js";
 export interface PulleyModel {
@@ -84,27 +85,36 @@ export function pulleyTangent(point: Vec2, center: Vec2, radius: number, side: "
 }
 export function buildSceneFromPulley(m: PulleyModel): Scene2DModel {
   validatePulley(m);
-  const s = newScene2D({ width: m.width, height: m.height, world: m.world, title: m.title, padding: { left: 18, right: 18, top: 28, bottom: 32 } });
+  const s = newScene2D({ width: m.width, height: m.height, world: m.world, title: m.title, padding: { left: 18, right: 18, top: 28, bottom: 32 }, trim: true });
+  const px = 1 / sceneTransform(s).sx;
   s.caption = "Ideal rope · uniform tension T = " + m.tension.toFixed(2) + " N · geometry schematic";
   const ceiling = m.world.yMax - (m.world.yMax - m.world.yMin) * 0.045;
-  const segment = (from: Vec2, to: Vec2, color = "#555", width = 1.5) => addShape(s, { kind: "segment", from, to, color, width });
-  segment({ x: m.world.xMin, y: ceiling }, { x: m.world.xMax, y: ceiling }, "#888", 3);
+  const segment = (from: Vec2, to: Vec2, color = "#444", width: number = LINE.body) => addShape(s, { kind: "segment", from, to, color, width });
+  // The support spans the apparatus, not the whole view.
+  const reach = [...m.pulleys.flatMap(p => [p.center.x - p.radius, p.center.x + p.radius]), ...m.masses.flatMap(p => [p.position.x - p.size.w / 2, p.position.x + p.size.w / 2])];
+  const x0 = Math.max(m.world.xMin, Math.min(...reach) - 34 * px), x1 = Math.min(m.world.xMax, Math.max(...reach) + 34 * px);
+  for (const h of hatchShapes(s, { x: x0, y: ceiling }, { x: x1, y: ceiling }, { x: 0, y: 1 })) addShape(s, h);
+  segment({ x: x0, y: ceiling }, { x: x1, y: ceiling }, "#222", 2);
   for (const p of m.pulleys) {
     if (p.center.y + p.radius >= ceiling)
       throw new Error("Pulley: wheel must be below support");
-    if (p.fixed)
-      segment({ x: p.center.x, y: ceiling }, p.center, "#888", 2);
-    addShape(s, { kind: "circle", center: p.center, r: p.radius, fill: "#e8edef", stroke: "#65757d" });
-    addShape(s, { kind: "point", at: p.center, color: "#65757d", label: p.label });
+    addShape(s, { kind: "circle", center: p.center, r: p.radius, fill: "#e8edef", stroke: "#526873", shade: "ball" });
+    // The groove the rope lies in.
+    if (p.radius > 14 * px) addShape(s, { kind: "circle", center: p.center, r: p.radius - 5 * px, stroke: "#8a969c", width: LINE.construction });
+    if (p.fixed) segment({ x: p.center.x, y: ceiling }, p.center, "#50616b", 3);
+    addShape(s, { kind: "circle", center: p.center, r: Math.min(4.5 * px, p.radius * 0.4), fill: "#50616b", stroke: "none" });
+    // Named beside its rim, where the rope leaves room.
+    if (p.label) addShape(s, { kind: "label", at: { x: p.center.x + p.radius * 0.72, y: p.center.y + p.radius * 0.72 }, offset: { dx: 9, dy: -5 }, text: p.label, color: "#333" });
   }
   if (m.configuration === "movable") {
     const p = m.pulleys[0], mass = m.masses[0];
     segment({ x: p.center.x - p.radius, y: ceiling }, { x: p.center.x - p.radius, y: p.center.y });
-    addShape(s, { kind: "arc", center: p.center, r: p.radius, fromDeg: 180, toDeg: 360, color: "#444", width: 1.5 });
-    const end = { x: p.center.x + p.radius, y: ceiling - 0.25 };
+    addShape(s, { kind: "arc", center: p.center, r: p.radius, fromDeg: 180, toDeg: 360, color: "#444", width: LINE.body });
+    // The free end stops well below the support and is pulled up from there.
+    const free = ceiling - p.center.y, end = { x: p.center.x + p.radius, y: ceiling - Math.min(free * 0.7, 52 * px) };
     segment({ x: p.center.x + p.radius, y: p.center.y }, end);
-    addShape(s, { kind: "vector", at: end, v: { x: 0, y: 0.2 }, label: "effort", color: "#237f9b" });
-    segment(p.center, { x: mass.position.x, y: mass.position.y + mass.size.h / 2 });
+    addShape(s, { kind: "vector", at: end, v: { x: 0, y: Math.min(free * 0.45, 34 * px) }, label: "effort", color: "#c0392b" });
+    segment(p.center, { x: mass.position.x, y: mass.position.y + mass.size.h / 2 }, "#50616b", 2.5);
   }
   else {
     const wheels = [...m.pulleys].sort((a, b) => a.center.x - b.center.x), left = wheels[0], right = wheels.at(-1)!;
@@ -119,18 +129,18 @@ export function buildSceneFromPulley(m: PulleyModel): Scene2DModel {
     const angle = (p: Vec2, c: Vec2) => Math.atan2(p.y - c.y, p.x - c.x) * 180 / Math.PI;
     const aa = angle(contactA, left.center), bb = angle(contactB, right.center);
     if (wheels.length === 1)
-      addShape(s, { kind: "arc", center: left.center, r: left.radius, fromDeg: aa < 0 ? aa + 360 : aa, toDeg: bb, color: "#444", width: 1.5 });
+      addShape(s, { kind: "arc", center: left.center, r: left.radius, fromDeg: aa < 0 ? aa + 360 : aa, toDeg: bb, color: "#444", width: LINE.body });
     else {
-      addShape(s, { kind: "arc", center: left.center, r: left.radius, fromDeg: aa < 0 ? aa + 360 : aa, toDeg: 90, color: "#444", width: 1.5 });
+      addShape(s, { kind: "arc", center: left.center, r: left.radius, fromDeg: aa < 0 ? aa + 360 : aa, toDeg: 90, color: "#444", width: LINE.body });
       segment({ x: left.center.x, y: left.center.y + left.radius }, { x: right.center.x, y: right.center.y + right.radius });
-      addShape(s, { kind: "arc", center: right.center, r: right.radius, fromDeg: 90, toDeg: bb, color: "#444", width: 1.5 });
+      addShape(s, { kind: "arc", center: right.center, r: right.radius, fromDeg: 90, toDeg: bb, color: "#444", width: LINE.body });
     }
     if (!b)
-      addShape(s, { kind: "vector", at: end, v: { x: 0, y: -0.3 }, label: "effort", color: "#237f9b" });
+      addShape(s, { kind: "vector", at: end, v: { x: 0, y: -34 * px }, label: "effort", color: "#c0392b" });
   }
   for (const mass of m.masses) {
-    addShape(s, { kind: "rect", origin: { x: mass.position.x - mass.size.w / 2, y: mass.position.y - mass.size.h / 2 }, size: mass.size, fill: "#d6e1e6", stroke: "#586d78" });
-    addShape(s, { kind: "label", at: { x: mass.position.x, y: mass.position.y - mass.size.h / 2 }, offset: { dx: 0, dy: 18 }, text: mass.label ?? mass.mass + " kg", anchor: "middle" });
+    addShape(s, { kind: "rect", origin: { x: mass.position.x - mass.size.w / 2, y: mass.position.y - mass.size.h / 2 }, size: mass.size, fill: "#d6e1e6", stroke: "#526873", shade: "down" });
+    addShape(s, { kind: "label", at: { x: mass.position.x, y: mass.position.y - mass.size.h / 2 }, offset: { dx: 0, dy: 19 }, text: mass.label ?? mass.mass + " kg", anchor: "middle" });
   }
   return s;
 }

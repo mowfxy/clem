@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "canvas": { "width": 640, "height": 440, "world": { "xMin": -3.6, "xMax": 3.6, "yMin": -2.8, "yMax": 2.2 } },
+  "canvas": { "width": 640, "height": 440, "world": { "xMin": -3.1, "xMax": 4.1, "yMin": -3.35, "yMax": 1.65 } },
   "title": "Kirchhoff's current law at a node",
   "vars": { "I1": "2 A", "I2": "1.5 A", "I3": "3.5 A" },
   "scales": { "current": { "per": "1.25 A" } },

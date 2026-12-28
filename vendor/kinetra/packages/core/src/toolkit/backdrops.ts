@@ -4,7 +4,7 @@
  * Scene2D paints an opaque white rect behind every label, sized from the
  * character count (0.62 em per character). On white paper that is invisible,
  * but inside a filled shape it shows as a white box, usually wider than the
- * text and off-centre. Scene2D is frozen, so the toolkit fixes its own output:
+ * text and off-centre. The toolkit fixes its own output:
  *
  * - the backdrop is narrowed to the measured glyphs (never beyond the label's
  *   collision footprint, which is the union of glyph box and backdrop);
@@ -12,6 +12,9 @@
  *   fill, so it still hides lines behind the text without showing as a box;
  * - the halo compose() draws for a label over grid lines gets the same
  *   treatment.
+ *
+ * - a backdrop inside a shaded (gradient) shape is left unpainted: the gate has
+ *   already kept every line clear of the text, so there is nothing to hide.
  *
  * A backdrop on white, or one that straddles a shape's edge, keeps
  * fill="#ffffff", so it stays recognisable to SVG oracles.
@@ -61,7 +64,9 @@ function fillUnder(box: Box, stack: Filled[]): string | undefined {
   for (let k = stack.length - 1; k >= 0; k--) {
     const n = pts.filter(p => stack[k]!.contains(p)).length;
     if (n === 0) continue;
-    return n === pts.length && !isWhite(stack[k]!.fill) ? stack[k]!.fill : undefined;
+    if (n !== pts.length || isWhite(stack[k]!.fill)) return undefined;
+    // On a shaded part any flat patch would show; nothing runs behind its text, so the patch is left unpainted.
+    return stack[k]!.fill.startsWith("url(") ? "none" : stack[k]!.fill;
   }
   return undefined;
 }

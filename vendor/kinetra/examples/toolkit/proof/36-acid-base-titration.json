@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "title": "Titration of hydrochloric acid with sodium hydroxide",
+  "caption": "25.0 mL HCl needs 22.4 mL of 0.100 mol/L NaOH: c(HCl) = c V_b / V_a = 0.0896 mol/L",
+  "canvas": { "width": 564, "height": 640, "world": { "xMin": -2.6, "xMax": 3.4, "yMin": -0.5, "yMax": 6.3 } },
+  "vars": { "V1": "1.6", "V2": "24", "Vb": "V2 - V1", "Va": "25", "cb": "0.1", "ca": "cb*Vb/Va" },
+  "elements": [
+    { "id": "st", "type": "retortStand", "at": { "x": -1.2, "y": 0 }, "h": 5.9, "clampHeight": 3.72, "arm": 1, "grip": 0.4 },
+    { "id": "bu", "type": "burette", "at": { "x": -0.2, "y": 1.9 }, "h": 3.9, "w": 0.36, "reading": "V2", "mayTouch": ["st"] },
+    { "id": "fl", "type": "flask", "at": { "x": -0.2, "y": 0.2 }, "w": 1, "h": 1.4, "level": 0.35, "mayTouch": ["st"] },
+    { "id": "bench", "type": "ground", "from": { "x": -2.4, "y": 0 }, "to": { "x": 2.4, "y": 0 }, "mayTouch": ["st"] },
+    { "id": "cb1", "type": "leader", "target": "bu.surface", "text": "reading 24.0 mL", "dx": 0.95, "dy": 0, "marker": "none", "mayTouch": ["bu"] },
+    { "id": "cn", "type": "leader", "target": { "ref": "bu.tap", "dx": 0.32 }, "text": "tap", "dx": 0.6, "dy": 0.3, "marker": "none", "mayTouch": ["bu"] },
+    { "id": "cf", "type": "leader", "target": "fl.surface", "text": "25.0 mL HCl + indicator", "dx": 0.95, "dy": 0.45, "mayTouch": ["fl"] }
+  ],
+  "checks": [
+    { "id": "volume_delivered", "type": "equal", "left": "bu.reading - V1", "right": "22.4", "tol": 1e-9 },
+    { "id": "equal_moles", "type": "equal", "left": "ca*Va", "right": "cb*Vb", "tol": 1e-12 },
+    { "id": "acid_concentration", "type": "equal", "left": "ca", "right": "0.0896", "tol": 1e-9 },
+    { "id": "jet_above_flask", "type": "equal", "left": "bu.tip.x", "right": "fl.mouth.x", "tol": "1e-9 m" },
+    { "id": "jet_clear_of_flask", "type": "greater", "left": "bu.tip.y - fl.mouth.y", "right": "0.1 m" }
+  ]
+}

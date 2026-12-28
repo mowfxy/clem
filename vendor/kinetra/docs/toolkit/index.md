@@ -13,7 +13,7 @@ the elements involved and how to fix them. Output goes through the same
 | --- | --- |
 | [rules.md](rules.md) | The rules an agent follows, a cheat-sheet and six worked examples |
 | [engine.md](engine.md) | Model format, pipeline, relations, expressions, checks, gate, error codes |
-| [parts.md](parts.md) | All 92 library parts (plus 11 basic shapes): options, anchors, samples |
+| [parts.md](parts.md) | All 220 library parts (plus 11 basic shapes): options, anchors, samples |
 | [style-contract.md](style-contract.md) | The SVG rules toolkit output must meet |
 | [contact-sheet/](contact-sheet/) | Every part, the worked examples and the 30-diagram proof set (`proof.html`, `proof.png`) |
 | [HANDOFF.md](HANDOFF.md) | What each of the three build stages added, test counts and open issues |
@@ -57,7 +57,7 @@ npm run test:compat          # golden outputs, API lock and style contract of th
 
 ## Proof set
 
-`examples/toolkit/proof/` holds 30 diagrams built only from toolkit parts:
+`examples/toolkit/proof/` holds 74 diagrams built only from toolkit parts:
 beam with shear and moment diagrams, truss by the method of joints, ladder,
 incline with friction, Atwood machine, mass–spring–damper with response,
 Mohr's circle, stress–strain curve, Carnot P–V cycle, heat-engine energy flow,

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "title": "Catalysed and uncatalysed reaction",
+  "caption": "kJ/mol at 298 K: lowering E_a from 90 to 60 makes the reaction 1.8 × 10^5 times faster",
+  "canvas": { "width": 680, "height": 460, "world": { "xMin": -0.6, "xMax": 6.6, "yMin": -0.7, "yMax": 4.3 } },
+  "vars": { "Hr": "50 kJ", "Hp": "10 kJ", "Ht": "140 kJ", "Hc": "110 kJ", "Rg": "8.314 J/K", "Tk": "298 K", "ratio": "exp((Ht - Hc)/(Rg*Tk))" },
+  "elements": [
+    { "id": "pr", "type": "energyProfile", "at": { "x": 0, "y": 0 }, "w": 6.2, "h": 3.9, "reactants": "Hr", "products": "Hp", "transition": "Ht", "catalysed": "Hc", "EaText": "E_a = 90", "dHText": "ΔH = −40", "reactantsText": "reactants", "productsText": "products" },
+    { "id": "lc", "type": "leader", "target": "pr.catalysedState", "text": "with catalyst: 60", "dx": 1.15, "dy": 0.45, "marker": "none", "color": "rayAlt", "mayTouch": ["pr"] },
+    { "id": "lu", "type": "leader", "target": "pr.transitionState", "text": "transition state", "dx": 0.9, "dy": 0.15, "marker": "none", "mayTouch": ["pr"] }
+  ],
+  "checks": [
+    { "id": "activation_energy", "type": "equal", "left": "pr.Ea", "right": "90 kJ", "tol": "1e-6 kJ" },
+    { "id": "enthalpy_change", "type": "equal", "left": "pr.dH", "right": "-40 kJ", "tol": "1e-6 kJ" },
+    { "id": "reverse_barrier", "type": "equal", "left": "pr.Ea - pr.dH", "right": "130 kJ", "tol": "1e-6 kJ" },
+    { "id": "catalyst_leaves_dH", "type": "less", "left": "pr.EaCat", "right": "pr.Ea" },
+    { "id": "rate_ratio", "type": "equal", "left": "ratio", "right": "1.8e5", "tol": "5e3" }
+  ]
+}

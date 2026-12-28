@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "title": "Archimedes: cone, sphere and cylinder",
+  "caption": "With height h = 2r the volumes are in the ratio 1 : 2 : 3",
+  "canvas": { "width": 820, "height": 420, "world": { "xMin": -5, "xMax": 5, "yMin": -2.5, "yMax": 2.4 } },
+  "vars": { "r": "1.1 m", "h": "2*r" },
+  "elements": [
+    { "id": "c", "type": "coneSolid", "at": { "x": -3.3, "y": -1.1 }, "r": "r", "h": "h", "texts": { "r": "r", "h": "2r" } },
+    { "id": "s", "type": "sphereSolid", "at": { "x": 0, "y": 0 }, "r": "r", "texts": { "r": "r" } },
+    { "id": "y", "type": "cylinderSolid", "at": { "x": 3.3, "y": 0 }, "r": "r", "h": "h", "texts": { "r": "r", "h": "2r" } },
+    { "id": "t1", "type": "text", "text": "V = 2πr^3/3", "at": { "x": -3.3, "y": -1.85 } },
+    { "id": "t2", "type": "text", "text": "V = 4πr^3/3", "at": { "x": 0, "y": -1.85 } },
+    { "id": "t3", "type": "text", "text": "V = 2πr^3", "at": { "x": 3.3, "y": -1.85 } }
+  ],
+  "checks": [
+    { "id": "sphere_is_two_cones", "type": "equal", "left": "s.volume", "right": "2*c.volume", "tol": "1e-9 m^3" },
+    { "id": "cylinder_is_three_cones", "type": "equal", "left": "y.volume", "right": "3*c.volume", "tol": "1e-9 m^3" },
+    { "id": "sum", "type": "equal", "left": "c.volume + s.volume", "right": "y.volume", "tol": "1e-9 m^3" }
+  ]
+}

@@ -19,7 +19,8 @@ import type { ComposeModel, ComposeResult, ElementSpec } from "../../src/toolkit
 import { svgOracle } from "./parts_helpers.js";
 
 const DIR = new URL("../../../../examples/toolkit/proof/", import.meta.url);
-const FILES = readdirSync(DIR).filter(f => f.endsWith(".json")).sort();
+/** This file covers 01-30; proof_set_parts.test.ts covers the later diagrams. */
+const FILES = readdirSync(DIR).filter(f => f.endsWith(".json") && Number(f.slice(0, 2)) <= 30).sort();
 const load = (name: string): ComposeModel => JSON.parse(readFileSync(new URL(name, DIR), "utf8"));
 const file = (prefix: string) => FILES.find(f => f.startsWith(prefix))!;
 type Ok = Extract<ComposeResult, { ok: true }>;

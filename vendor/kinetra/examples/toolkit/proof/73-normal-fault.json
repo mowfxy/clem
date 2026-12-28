@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "title": "Normal fault",
+  "caption": "Throw 30 m on a plane dipping 60°: slip along the fault 34.6 m, heave (horizontal extension) 17.3 m",
+  "canvas": { "width": 760, "height": 480, "world": { "xMin": -0.9, "xMax": 7, "yMin": -0.7, "yMax": 4.3 } },
+  "vars": { "thr": "30 m", "dip": "60 deg", "slip": "thr/sin(dip)", "heave": "thr/tan(dip)", "k": "10 m" },
+  "elements": [
+    { "id": "R", "type": "rockLayers", "at": { "x": 0, "y": 0 }, "w": 5.4, "h": 3.5, "fault": { "x": 0.5, "dip": 60, "throw": 3 }, "layers": [{ "rock": "sandstone", "t": 4, "text": "sandstone 40 m" }, { "rock": "shale", "t": 3, "text": "shale 30 m" }, { "rock": "limestone", "t": 5, "text": "limestone 50 m" }, { "rock": "igneous", "t": 3, "text": "basement" }] },
+    { "id": "t1", "type": "leader", "target": "R.faultTop", "text": "fault plane", "dx": 0.5, "dy": 0.12, "marker": "none", "mayTouch": ["R"] },
+    { "id": "hw", "type": "text", "text": "hanging wall down", "at": { "x": 0.95, "y": 3.35 } }
+  ],
+  "checks": [
+    { "id": "slip", "type": "equal", "left": "slip", "right": "34.64 m", "tol": "0.01 m" },
+    { "id": "heave", "type": "equal", "left": "heave", "right": "17.32 m", "tol": "0.01 m" },
+    { "id": "components", "type": "equal", "left": "slip^2", "right": "thr^2 + heave^2", "tol": "1e-9 m^2" },
+    { "id": "normal_fault", "type": "greater", "left": "thr", "right": "0 m" }
+  ]
+}

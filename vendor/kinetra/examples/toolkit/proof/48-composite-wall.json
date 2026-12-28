@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "title": "Heat flow through an insulated wall",
+  "caption": "Brick 0.10 m, mineral wool 0.08 m, plaster 0.02 m: q = 9.3 W/m^2 from 20 °C to −1.5 °C",
+  "canvas": { "width": 700, "height": 440, "world": { "xMin": -1.9, "xMax": 5.4, "yMin": -0.8, "yMax": 3.6 } },
+  "vars": { "Ti": "293.15 K", "To": "271.65 K", "t1": "0.02 m", "k1": "0.5 W/(m*K)", "t2": "0.08 m", "k2": "0.037 W/(m*K)", "t3": "0.1 m", "k3": "0.9 W/(m*K)", "R": "t1/k1 + t2/k2 + t3/k3", "q": "(Ti - To)/R", "Ta": "Ti - q*t1/k1", "Tb": "Ta - q*t2/k2" },
+  "elements": [
+    { "id": "W", "type": "compositeWall", "at": { "x": 0, "y": 0 }, "w": 3.6, "h": 3, "T1": "Ti", "T2": "To", "layers": [{ "t": "t1", "k": "k1" }, { "t": "t2", "k": "k2", "text": "mineral wool" }, { "t": "t3", "k": "k3", "text": "brick" }] },
+    { "id": "q1", "type": "heatFlow", "from": { "x": -1.6, "y": 1.1 }, "to": { "x": -0.15, "y": 1.1 }, "label": "q" },
+    { "id": "ti", "type": "text", "text": "20 °C", "at": { "x": -0.7, "y": 2.7 } },
+    { "id": "to", "type": "text", "text": "−1.5 °C", "at": { "x": 4.3, "y": 0.65 } },
+    { "id": "pl", "type": "leader", "target": { "x": 0.18, "y": 2.95 }, "text": "plaster", "dx": -0.55, "dy": 0.3, "marker": "none", "mayTouch": ["W"] }
+  ],
+  "checks": [
+    { "id": "heat_flux", "type": "equal", "left": "W.q", "right": "q", "tol": "1e-9 W/m^2" },
+    { "id": "value", "type": "equal", "left": "q", "right": "9.29 W/m^2", "tol": "0.01 W/m^2" },
+    { "id": "inner_interface", "type": "equal", "left": "W.T1", "right": "Ta", "tol": "1e-9 K" },
+    { "id": "outer_interface", "type": "equal", "left": "W.T2", "right": "Tb", "tol": "1e-9 K" },
+    { "id": "wool_takes_most", "type": "greater", "left": "(Ta - Tb)/(Ti - To)", "right": 0.9 }
+  ]
+}

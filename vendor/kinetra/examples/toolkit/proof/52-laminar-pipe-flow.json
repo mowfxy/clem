@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "title": "Laminar flow in a pipe",
+  "caption": "D = 20 mm, u_{max} = 0.10 m/s, water: mean speed 0.05 m/s, Re = 1000, Q = 15.7 mL/s, wall shear 0.020 Pa",
+  "canvas": { "width": 760, "height": 400, "world": { "xMin": -1, "xMax": 5.8, "yMin": -0.9, "yMax": 2.7 } },
+  "vars": { "Dp": "20 mm", "um": "0.1 m/s", "mu": "0.001 Pa*s", "rho": "1000 kg/m^3", "V": "um/2", "Q": "V*pi*Dp^2/4", "Re": "rho*V*Dp/mu", "tw": "4*mu*um/Dp" },
+  "elements": [
+    { "id": "v", "type": "velocityProfile", "at": { "x": 0.8, "y": 0 }, "kind": "laminar", "h": 2, "u": 2.4, "arrows": 9 },
+    { "id": "dp", "type": "dimension", "from": "v.base(0)", "to": "v.base(1)", "offset": 0.9, "text": "D", "mayTouch": ["v"] },
+    { "id": "mean", "type": "segment", "from": { "x": 2, "y": 0 }, "to": { "x": 2, "y": 2 }, "dashed": true, "color": "force", "mayTouch": ["v"] },
+    { "id": "lm", "type": "leader", "target": "v.max", "text": "u_{max} on the axis", "dx": 0.6, "dy": 0.45, "marker": "none", "mayTouch": ["v"] },
+    { "id": "ln", "type": "leader", "target": { "x": 2, "y": 1.72 }, "text": "mean speed = u_{max}/2", "dx": 1.8, "dy": 0.02, "marker": "none", "color": "force", "mayTouch": ["v", "mean"] }
+  ],
+  "checks": [
+    { "id": "mean_is_half_of_maximum", "type": "equal", "left": "v.meanRatio", "right": "V/um", "tol": 1e-12 },
+    { "id": "mean_line_drawn_there", "type": "equal", "left": "(mean.end.x - v.x)/(v.max.x - v.x)", "right": "V/um", "tol": 1e-9 },
+    { "id": "reynolds", "type": "equal", "left": "Re", "right": "1000", "tol": 0.000001 },
+    { "id": "laminar", "type": "less", "left": "Re", "right": 2300 },
+    { "id": "flow", "type": "equal", "left": "Q", "right": "15.708 mL/s", "tol": "0.001 mL/s" },
+    { "id": "force_balance_shear", "type": "equal", "left": "tw", "right": "0.02 Pa", "tol": "1e-9 Pa" }
+  ]
+}

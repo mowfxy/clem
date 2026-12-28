@@ -70,8 +70,11 @@ export function evaluate(e: Expr, ctx: EvalContext = { vars: {} }): number {
     case "matrix":
     case "vector":
       throw new KinetraError("unsupported", "Use evalVector/evalMatrix for aggregate types");
-    case "deriv":
-      return evaluate(derivative(e.var, e.body), ctx);
+    case "deriv": {
+      let d = e.body;
+      for (let i = 0; i < e.order; i++) d = derivative(e.var, d);
+      return evaluate(d, ctx);
+    }
   }
 }
 

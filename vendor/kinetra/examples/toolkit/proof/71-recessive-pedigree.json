@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "title": "Pedigree of an autosomal recessive trait",
+  "caption": "Two unaffected carriers (half filled) have an affected child: each child is affected with probability 1/4",
+  "canvas": { "width": 760, "height": 520, "world": { "xMin": -3.8, "xMax": 3.8, "yMin": -3.9, "yMax": 1.3 } },
+  "vars": { "q": "1/2", "risk": "q*q", "carrier": "(2*q*(1 - q))/(1 - risk)" },
+  "elements": [
+    { "id": "F", "type": "pedigree", "at": { "x": 0.2, "y": 0.7 }, "r": 0.27, "levelGap": 1.5, "spacing": 1.25, "people": [{ "sex": "m", "generation": 1, "x": 1, "carrier": true }, { "sex": "f", "generation": 1, "x": 2, "carrier": true }, { "sex": "f", "generation": 2, "x": 0 }, { "sex": "m", "generation": 2, "x": 1, "affected": true }, { "sex": "f", "generation": 2, "x": 2, "carrier": true }, { "sex": "m", "generation": 2, "x": 3.4, "carrier": true }, { "sex": "f", "generation": 3, "x": 2.2 }, { "sex": "m", "generation": 3, "x": 3.2, "affected": true }], "couples": [[0, 1, [2, 3, 4]], [5, 4, [6, 7]]] }
+  ],
+  "checks": [
+    { "id": "risk", "type": "equal", "left": "risk", "right": "0.25", "tol": 1e-12 },
+    { "id": "unaffected_sib_is_carrier", "type": "equal", "left": "carrier", "right": "2/3", "tol": 1e-12 },
+    { "id": "affected_shown", "type": "equal", "left": "F.affected", "right": "2", "tol": 1e-12 },
+    { "id": "people_shown", "type": "equal", "left": "F.people", "right": "8", "tol": 1e-12 }
+  ]
+}

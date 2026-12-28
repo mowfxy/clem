@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "title": "Real image formed by a converging lens",
+  "caption": "1/f = 1/d_o + 1/d_i with f = 1.5 m, d_o = 4 m: d_i = 2.4 m, magnification −0.6",
+  "canvas": { "width": 760, "height": 400, "world": { "xMin": -5, "xMax": 4.6, "yMin": -2.2, "yMax": 2.4 } },
+  "vars": { "f": "1.5 m", "do": "4 m", "ho": "1.2 m", "di": "1/(1/f - 1/do)", "mag": "-di/do", "hi": "mag*ho" },
+  "elements": [
+    { "id": "L1", "type": "lens", "at": { "x": 0, "y": 0 }, "h": 3, "f": "f", "axis": 9, "mayTouch": ["obj", "img"] },
+    { "id": "F1", "type": "point", "at": "L1.F1", "label": "F", "mayTouch": ["L1", "r3"] },
+    { "id": "F2", "type": "point", "at": "L1.F2", "label": "F′", "mayTouch": ["L1", "r1"] },
+    { "id": "obj", "type": "arrow", "from": { "x": "-do", "y": 0 }, "to": { "x": "-do", "y": "ho" }, "color": "normal", "label": { "text": "object", "position": "above" } },
+    { "id": "img", "type": "arrow", "from": { "x": "di", "y": 0 }, "to": { "x": "di", "y": "hi" }, "color": "rayAlt", "label": { "text": "image", "position": "right" } },
+    { "id": "r1", "type": "lightRay", "points": ["obj.tip", { "x": 0, "y": "ho" }, "img.tip"], "mayTouch": ["obj", "img"] },
+    { "id": "r2", "type": "lightRay", "points": ["obj.tip", { "x": 0, "y": 0 }, "img.tip"], "color": "velocity", "mayTouch": ["obj", "img"] },
+    { "id": "r3", "type": "lightRay", "points": ["obj.tip", { "x": 0, "y": "hi" }, "img.tip"], "color": "body", "mayTouch": ["obj", "img"] },
+    { "id": "dO", "type": "dimension", "from": { "ref": "obj.tail" }, "to": { "x": 0, "y": 0 }, "offset": -1.7, "text": "d_o = 4 m", "mayTouch": ["obj", "L1", "r1", "r2", "r3"] },
+    { "id": "dI", "type": "dimension", "from": { "x": 0, "y": 0 }, "to": { "ref": "img.tail" }, "offset": -1.7, "text": "d_i = 2.4 m", "mayTouch": ["img", "L1", "r1", "r2", "r3", "dO"] }
+  ],
+  "checks": [
+    { "id": "lens_equation", "type": "equal", "left": "1/do + 1/di", "right": "1/f", "tol": "1e-12 1/m" },
+    { "id": "parallel_ray_through_focus", "type": "equal", "left": "tan(r1.angleOut)", "right": "-ho/L1.f", "tol": 1e-12 },
+    { "id": "focal_ray_leaves_parallel", "type": "equal", "left": "r3.angleOut", "right": "0 deg", "tol": "1e-9 deg" },
+    { "id": "central_ray_undeviated", "type": "equal", "left": "r2.angleOut", "right": "r2.angle", "tol": "1e-9 deg" },
+    { "id": "magnification", "type": "equal", "left": "img.tip.y/obj.tip.y", "right": "-0.6", "tol": 1e-9 }
+  ]
+}

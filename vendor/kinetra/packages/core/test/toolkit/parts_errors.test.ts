@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TOOLKIT_ERROR_CODES, compose } from "../../src/toolkit/index.js";
 import type { ComposeModel, ElementSpec } from "../../src/toolkit/index.js";
-import { model } from "./helpers.js";
+import { model, ok } from "./helpers.js";
 
 const O = { x: 0, y: 0 };
 const AX: ElementSpec = { id: "ax", type: "axes", at: { x: -4.5, y: -2.8 }, w: 9, h: 5.6, x: { min: 0, max: 4 }, y: { min: 0, max: 3 } };
@@ -74,8 +74,6 @@ const CASES: [string, ComposeModel, keyof typeof TOOLKIT_ERROR_CODES, string, Re
   ["rope around a missing pulley", model([{ id: "r", type: "rope", route: [{ x: -2, y: 0 }, { around: "ghost" }, { x: 2, y: 0 }] }]), "E_UNKNOWN_REF", "r"],
   ["off-palette colour in a legend", model([{ id: "l", type: "legend", at: O, entries: [{ text: "a", color: "pink" }] }]), "E_STYLE", "l", /palette/],
   ["text size off the contract", model([{ id: "b", type: "roundedBox", at: O, w: 2, h: 1, text: "A", textSize: 14 }]), "E_STYLE", "b"],
-  ["unknown symbol in part text", model([{ id: "b", type: "roundedBox", at: O, w: 2, h: 1, text: "\\foo_N" }]), "E_TEXT_UNSUPPORTED", "b"],
-  ["non-Latin script in part text", model([{ id: "b", type: "roundedBox", at: O, w: 2, h: 1, text: "F_{→}" }]), "E_TEXT_UNSUPPORTED", "b"],
   // gate
   ["an allowed contact through text", model([{ ...AX, x: { min: -2, max: 2, ticks: [-2, -1, 1, 2] }, y: { min: -2, max: 2, ticks: [-2, 2] }, frame: "cross" }, { id: "s", type: "series", axes: "ax", fn: "x - 1.15" }]), "E_COLLISION", "s", /text/],
   ["two parts overlapping", model([{ id: "a", type: "pulley", at: O, r: 1 }, { id: "b", type: "gear", at: { x: 0.5, y: 0 }, r: 1 }]), "E_COLLISION", "b"],
@@ -96,4 +94,10 @@ for (const [name, m, code, id, re] of CASES) {
 
 test("part errors: every code used is in the engine's table (no new codes)", () => {
   for (const [, , code] of CASES) assert.ok(code in TOOLKIT_ERROR_CODES);
+});
+
+test("part text: an unknown command and a symbol in a script are drawn as readable text", () => {
+  const shown = (text: string) => { const r = ok(model([{ id: "b", type: "roundedBox", at: O, w: 2, h: 1, text }])); assert.doesNotMatch(r.svg, /\\|[{}$]|[\ue000-\uf8ff]/); return [...r.svg.matchAll(/<text [\s\S]*?<\/text>/g)].map(m => m[0].replace(/<[^>]*>/g, "").trim()); };
+  assert.deepEqual(shown("\\foo_N"), ["fooN"]);
+  assert.deepEqual(shown("F_{→}"), ["F→"]);
 });

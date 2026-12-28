@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "title": "Shortest path with Dijkstra’s algorithm",
+  "caption": "From A to F: A → C → B → D → F costs 2 + 1 + 5 + 2 = 10",
+  "canvas": { "width": 720, "height": 460, "world": { "xMin": -3.6, "xMax": 3.6, "yMin": -2.3, "yMax": 2.3 } },
+  "vars": { "dC": "2", "dB": "min(4, dC + 1)", "dD": "min(dB + 5, dC + 8)", "dE": "min(dC + 10, dD + 2)", "dF": "min(dD + 2, dE + 3)" },
+  "elements": [
+    { "id": "G", "type": "networkGraph", "at": { "x": 0, "y": 0 }, "r": 0.28, "nodes": [{ "name": "A", "x": -2.8, "y": 0 }, { "name": "B", "x": -1.1, "y": 1.4 }, { "name": "C", "x": -1.1, "y": -1.4 }, { "name": "D", "x": 1.1, "y": 1.4 }, { "name": "E", "x": 1.1, "y": -1.4 }, { "name": "F", "x": 2.8, "y": 0 }], "edges": [["A", "B", 4], ["A", "C", 2], ["C", "B", 1], ["B", "D", 5], ["C", "D", 8], ["C", "E", 10], ["D", "E", 2], ["D", "F", 2], ["E", "F", 3]], "path": ["A", "C", "B", "D", "F"] }
+  ],
+  "checks": [
+    { "id": "distance_to_B", "type": "equal", "left": "dB", "right": "3", "tol": 1e-12 },
+    { "id": "distance_to_D", "type": "equal", "left": "dD", "right": "8", "tol": 1e-12 },
+    { "id": "distance_to_F", "type": "equal", "left": "dF", "right": "10", "tol": 1e-12 },
+    { "id": "graph_size", "type": "equal", "left": "G.edges", "right": "9", "tol": 1e-12 }
+  ]
+}

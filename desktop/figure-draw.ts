@@ -1,6 +1,6 @@
 import * as toolkit from "../vendor/kinetra/packages/core/src/toolkit/index";
-import * as schematic from "../vendor/kinetra/packages/core/src/diagram/circuit_schematic";
-import * as circuit from "../vendor/kinetra/packages/core/src/circuit/circuit";
+import { editCircuit } from "../vendor/kinetra/packages/core/src/diagram/circuit_edit";
+import { circuitPlacement, circuitReadback } from "../vendor/kinetra/packages/core/src/diagram/circuit_readback";
 import { placedIllustration } from "../core/illustration";
 import { plainWords } from "../core/figure-text";
 import { withinFrame } from "./figure-audit";
@@ -11,22 +11,11 @@ import { issueText } from "./kinetra-adapters";
 /** A drawn figure as the worker returns it when asked where things are: its (edited) call, the drawing and the map; or
  *  why it did not draw, with the map of what was placed; or the plain value of a function that draws nothing. */
 export type PlacedFigure = { figure: FigureCall; svg?: string; placement?: Placement; failed?: string; value?: unknown; /** A circuit as it was drawn, in words. */ readback?: string; /** What is not as asked in a best attempt. */ imperfect?: string[] };
-/**
- * A circuit in plain facts, for comparing with the picture it was copied from: every part with its nodes, and what meets
- * at each node. Kinetra's own readback is rebuilt from the drawn wires; until it is vendored this one reads the netlist.
- */
-const circuitKit = { ...circuit, ...schematic } as unknown as { circuitReadback?: (netlist: unknown) => { ok: boolean; error?: string | { message: string }; text: string; warnings?: string[] }; circuitPlacement?: (netlist: unknown) => Placement; editCircuit?: EditModel };
+/** A circuit in plain facts, rebuilt by Kinetra from the drawn wires, for comparing with the picture it was copied from. */
 export function readback(netlist: any): string | undefined {
-  if (circuitKit.circuitReadback) { const r = circuitKit.circuitReadback(netlist); return r.ok === false && r.error ? `${r.text}\nFAULT: ${typeof r.error === "string" ? r.error : r.error.message}` : r.text; }
   if (!Array.isArray(netlist?.elements)) return undefined;
-  const at = new Map<string, string[]>(), parts = netlist.elements.map((e: any, i: number) => {
-    const name = String(e.label ?? e.id ?? `${e.kind} ${i + 1}`), value = e.value !== undefined ? ` ${e.value}${e.unit ? " " + e.unit : ""}` : "";
-    for (const node of [e.from, e.to]) at.set(String(node), [...(at.get(String(node)) || []), name]);
-    // Which way it points, for the parts where that matters.
-    const way = /voltage|battery|^ac/.test(e.kind) ? `, + at ${e.to}` : /current-source/.test(e.kind) ? `, arrow ${e.from} to ${e.to}` : /diode|led/.test(e.kind) ? `, points ${e.from} to ${e.to}` : "";
-    return `${name}: ${e.kind}${value}, node ${e.from} to node ${e.to}${way}${e.current ? `, current ${e.current} ${e.from} to ${e.to}` : ""}${e.voltage ? `, voltage ${e.voltage}` : ""}`;
-  });
-  return `${parts.length} parts. ${parts.join("; ")}. Nodes: ${[...at].map(([node, meet]) => `${node} joins ${meet.join(", ")}${meet.length < 2 ? " only (an open end)" : ""}`).join("; ")}.`;
+  const r = circuitReadback(netlist);
+  return r.ok === false && r.error ? `${r.text}\nFAULT: ${r.error.message}` : r.text;
 }
 /**
  * The best that can be drawn of a composition whose layout keeps failing: parts that touch are allowed to, the canvas
@@ -66,7 +55,7 @@ const kit = toolkit as unknown as { editModel?: EditModel };
 
 /** Draws one figure with its placement. `run` calls the function as an ordinary Kinetra call would. */
 export async function drawPlaced(call: FigureCall, edits: unknown, run: (call: FigureCall) => Promise<unknown>, best = false): Promise<PlacedFigure> {
-  const edited = edits === undefined ? call : editFigure(call, edits, kit.editModel, circuitKit.editCircuit), figure = edited.fn === "compose" ? { ...edited, args: plainWords(edited.args) } : edited;
+  const edited = edits === undefined ? call : editFigure(call, edits, kit.editModel, editCircuit as unknown as EditModel), figure = edited.fn === "compose" ? { ...edited, args: plainWords(edited.args) } : edited;
   if (figure.module === "clem" && figure.fn === "compose") {
     const r = toolkit.compose(figure.args[0] as any), report = r.report as typeof r.report & { placement?: Placement }, placement = report.placement ?? placementFromReport(report);
     if (!r.ok && best) { const b = bestAttempt(figure.args[0]); if (b) return { ...(await drawPlaced({ ...figure, args: [b.model] }, undefined, run)), imperfect: b.imperfect }; }
@@ -78,7 +67,7 @@ export async function drawPlaced(call: FigureCall, edits: unknown, run: (call: F
   if (typeof value !== "string" || !value.includes("<svg")) return { figure, value };
   if (figure.fn === "renderCircuit") {
     let placed: Placement | undefined;
-    try { placed = circuitKit.circuitPlacement?.(figure.args[0]); } catch { /* read from the drawing, then */ }
+    try { placed = circuitPlacement(figure.args[0] as any) as unknown as Placement; } catch { /* read from the drawing, then */ }
     return { figure, svg: value, placement: placed ? withFree({ ...placed, canvas: { ...placed.canvas, yDown: true }, labels: placed.labels ?? [], free: placed.free ?? [], warnings: placed.warnings ?? [] }, value) : placementOf(value), readback: readback(figure.args[0]) };
   }
   const spec = figure.args[0] as any, drawing = figure.fn === "illustration" || (figure.fn === "visual" && spec?.kind === "figure");

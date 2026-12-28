@@ -4,7 +4,8 @@
  * the optical element, the object, image, and the principal/focal rays.
  */
 import { createArtifact, withRendering } from "../artifacts.js";
-import { addShape, newScene2D, renderScene2D, validateScene2D } from "./scene2d.js";
+import { addShape, hatchShapes, headShape, newScene2D, renderScene2D, sceneTransform, validateScene2D } from "./scene2d.js";
+import { LINE } from "./visual.js";
 import type { Scene2DModel } from "./scene2d.js";
 import type { Vec2 } from "./primitives.js";
 export type OpticalElement = {
@@ -140,15 +141,13 @@ export function lensImage(m: OpticsModel): OpticsResult {
 }
 export function buildSceneFromOptics(m: OpticsModel): Scene2DModel {
   const r = lensImage(m), e = m.element, y = axis(m);
-  const s = newScene2D({ width: m.width, height: m.height, world: m.world, title: m.title, padding: { left: 24, right: 24, top: 32, bottom: 38 }, caption: "Paraxial model · solid: light rays · dashed: backward extensions" });
-  const span = m.world.yMax - m.world.yMin, tick = span * 0.018;
-  addShape(s, { kind: "segment", from: { x: m.world.xMin, y }, to: { x: m.world.xMax, y }, color: "#a0a0a0" });
+  const s = newScene2D({ width: m.width, height: m.height, world: m.world, title: m.title, padding: { left: 24, right: 24, top: 32, bottom: 38 }, trim: true, caption: "Paraxial model · solid: light rays · dashed: backward extensions" });
+  const span = m.world.yMax - m.world.yMin, px = 1 / sceneTransform(s).sx;
+  addShape(s, { kind: "segment", from: { x: m.world.xMin, y }, to: { x: m.world.xMax, y }, color: "#777", width: LINE.dimension });
   if (e.kind === "plane-mirror") {
-    addShape(s, { kind: "segment", from: { x: e.x, y: e.yMin }, to: { x: e.x, y: e.yMax }, color: "#50616b", width: 3 });
-    for (let k = 0; k < 12; k++) {
-      const yy = e.yMin + (e.yMax - e.yMin) * k / 12;
-      addShape(s, { kind: "segment", from: { x: e.x, y: yy }, to: { x: e.x + tick * 2, y: yy + tick }, color: "#8a969c" });
-    }
+    // Silvered face toward the object, hatching behind it.
+    for (const h of hatchShapes(s, { x: e.x, y: e.yMin }, { x: e.x, y: e.yMax }, { x: 1, y: 0 })) addShape(s, h);
+    addShape(s, { kind: "segment", from: { x: e.x, y: e.yMin }, to: { x: e.x, y: e.yMax }, color: "#50616b", width: 2.5 });
   }
   else {
     if (isMirror(m)) {
@@ -156,38 +155,36 @@ export function buildSceneFromOptics(m: OpticsModel): Scene2DModel {
       // ends indicating concavity. Rays attach to that plane, not to a separate
       // spherical outline that would imply exact non-paraxial ray tracing.
       const half = Math.max(m.objectHeight * 1.75, span * 0.22), flat = half * 0.65, curl = (e.focal > 0 ? -1 : 1) * half * 0.12;
+      for (const h of hatchShapes(s, { x: e.x, y: y - flat }, { x: e.x, y: y + flat }, { x: 1, y: 0 })) addShape(s, h);
       addShape(s, { kind: "path", d: "M " + (e.x + curl) + " " + (y + half) + " Q " + e.x + " " + (y + half) + " " + e.x + " " + (y + flat) + " L " + e.x + " " + (y - flat) + " Q " + e.x + " " + (y - half) + " " + (e.x + curl) + " " + (y - half), stroke: "#526873", width: 2.5 });
     }
     else {
-      const half = Math.max(Math.min(m.objectHeight * 1.3, span * 0.38), span * 0.2);
-      addShape(s, { kind: "segment", from: { x: e.x, y: y - half }, to: { x: e.x, y: y + half }, color: "#526873", width: 2 });
-      for (const sign of [-1, 1]) {
-        const yy = y + sign * half, delta = sign * (e.focal > 0 ? -1 : 1) * tick * 2;
-        addShape(s, { kind: "path", d: "M " + (e.x - tick * 1.5) + " " + (yy + delta) + " L " + e.x + " " + yy + " L " + (e.x + tick * 1.5) + " " + (yy + delta), stroke: "#526873", width: 2 });
-      }
+      // The lens body is a slim solid; rays bend at its mid-plane, as the thin-lens model has it.
+      const half = Math.max(Math.min(m.objectHeight * 1.3, span * 0.38), span * 0.2), edge = e.focal > 0 ? 1 * px : 9 * px, mid = e.focal > 0 ? 9 * px : 2.5 * px;
+      const face = (side: 1 | -1) => Array.from({ length: 25 }, (_, k) => { const t = k / 12 - 1; return { x: e.x + side * (mid + (edge - mid) * t * t), y: y + side * t * half }; });
+      addShape(s, { kind: "polygon", points: [...face(1), ...face(-1)], fill: "#cfe4ff", stroke: "#526873", width: LINE.body });
+      addShape(s, { kind: "segment", from: { x: e.x, y: y - half }, to: { x: e.x, y: y + half }, color: "#526873", width: LINE.construction, dashed: true });
     }
     const foci = isMirror(m) ? [{ x: e.x - e.focal, label: "F" }, { x: e.x - 2 * e.focal, label: "C" }] : [{ x: e.x - Math.abs(e.focal), label: "F" }, { x: e.x + Math.abs(e.focal), label: "F′" }];
     for (const f of foci)
       if (f.x > m.world.xMin && f.x < m.world.xMax) {
-        addShape(s, { kind: "segment", from: { x: f.x, y: y - tick }, to: { x: f.x, y: y + tick }, color: "#666" });
-        addShape(s, { kind: "label", at: { x: f.x, y: y - 3 * tick }, text: f.label, anchor: "middle", size: 12 });
+        addShape(s, { kind: "point", at: { x: f.x, y }, color: "#444" });
+        addShape(s, { kind: "label", at: { x: f.x, y }, offset: { dx: 0, dy: 19 }, text: f.label, anchor: "middle", color: "#333" });
       }
   }
   for (const ray of r.rayPath) {
-    addShape(s, { kind: "segment", ...ray, width: 1.3 });
+    addShape(s, { kind: "segment", ...ray, width: ray.dashed ? LINE.secondary : LINE.body });
     if (!ray.dashed) {
-      const dx = ray.to.x - ray.from.x, dy = ray.to.y - ray.from.y;
-      addShape(s, { kind: "vector", at: { x: ray.from.x + dx * 0.48, y: ray.from.y + dy * 0.48 }, v: { x: dx * 0.12, y: dy * 0.12 }, color: ray.color });
+      // A direction mark on each stretch long enough to carry one.
+      const dx = ray.to.x - ray.from.x, dy = ray.to.y - ray.from.y, L = Math.hypot(dx, dy) / px;
+      if (L > 26) { const t = 0.55 + 5 / L; addShape(s, headShape(s, { x: ray.from.x + dx * t, y: ray.from.y + dy * t }, { x: dx, y: dy }, ray.color!, 11)); }
     }
   }
-  addShape(s, { kind: "vector", at: m.objectBase, v: { x: 0, y: m.objectHeight }, color: "#333" });
-  addShape(s, { kind: "label", at: { x: m.objectBase.x, y: y + m.objectHeight }, offset: { dx: -8, dy: -12 }, anchor: "end", text: "object" });
+  addShape(s, { kind: "vector", at: m.objectBase, v: { x: 0, y: m.objectHeight }, color: "#222", label: "object" });
   if (!r.atInfinity) {
     const tip = { x: r.imageBase.x, y: y + r.imageHeight };
-    if (tip.x >= m.world.xMin && tip.x <= m.world.xMax && tip.y >= m.world.yMin && tip.y <= m.world.yMax) {
-      addShape(s, { kind: "vector", at: r.imageBase, v: { x: 0, y: r.imageHeight }, color: "#38775c", dashed: r.virtual });
-      addShape(s, { kind: "label", at: tip, offset: { dx: 8, dy: r.imageHeight < 0 ? 18 : -12 }, text: r.virtual ? "virtual image" : "real image", size: 12 });
-    }
+    if (tip.x >= m.world.xMin && tip.x <= m.world.xMax && tip.y >= m.world.yMin && tip.y <= m.world.yMax)
+      addShape(s, { kind: "vector", at: r.imageBase, v: { x: 0, y: r.imageHeight }, color: "#38775c", dashed: r.virtual, label: r.virtual ? "virtual image" : "real image" });
     else
       s.caption = "Image outside viewport: enlarge world bounds · paraxial model";
   }

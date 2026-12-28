@@ -1,13 +1,9 @@
 /**
- * The circuit guide for a Kinetra that draws parts with named terminals (transistors, op-amps, transformers), open
- * terminals and supplies, and three worked circuits. kinetra-recipes.ts sends them only when the vendored Kinetra has
- * them, the guide only with circuit requests and each worked circuit only when its topic is named.
+ * The circuit guide: parts with named terminals (transistors, op-amps, transformers), open terminals and supplies, and
+ * three worked circuits. kinetra-recipes.ts sends the guide only with circuit requests and each worked circuit only
+ * when its topic is named.
  */
-import * as kit from "../vendor/kinetra/packages/core/src/diagram/schematic_kit.ts";
 import type { KinetraRecipe } from "./kinetra-recipes.ts";
-
-/** The Zener diode came with the named-terminal parts. */
-export const namedTerminals = (kit.SYMBOLS as string[]).includes("zener");
 
 export const circuitUse = "circuits from a netlist: R, L, C, sources, diodes, transistors, op-amps, transformers, switches, relays, meters, supplies, open terminals, gates and chips";
 export const circuitGuide = [

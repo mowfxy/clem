@@ -4,7 +4,7 @@
  * guessing argument shapes. Adapt values; keep the structure.
  */
 import { figureRecipes, figureVocabulary } from "../core/figure-recipes.ts";
-import { activeCircuits, circuitGuide, circuitUse, namedTerminals } from "./circuit-recipes.ts";
+import { activeCircuits, circuitGuide, circuitUse } from "./circuit-recipes.ts";
 import beam from "../vendor/kinetra/examples/toolkit/proof/01-beam-shear-moment.json" with { type: "json" };
 import truss from "../vendor/kinetra/examples/toolkit/proof/02-truss-method-of-joints.json" with { type: "json" };
 import ladder from "../vendor/kinetra/examples/toolkit/proof/03-ladder-equilibrium.json" with { type: "json" };
@@ -234,9 +234,9 @@ export const composeRecipes: KinetraRecipe[] = [
   proof("Minkowski diagram", "special relativity spacetime diagram with a moving frame's axes", minkowski),
 ];
 // A Kinetra with named terminals gets the guide to them in place of the two-terminal one, and the worked circuits.
-if (namedTerminals) Object.assign(kinetraRecipes.find((r) => r.name === "circuit schematic")!, { use: circuitUse, notes: circuitGuide });
+Object.assign(kinetraRecipes.find((r) => r.name === "circuit schematic")!, { use: circuitUse, notes: circuitGuide });
 /** Worked circuits (transistor, op-amp, bridge) that the vendored Kinetra can draw: sent by topic, as the composed figures are. */
-export const circuitRecipes: KinetraRecipe[] = namedTerminals ? activeCircuits.map(({ topic: _topic, ...r }) => r) : [];
+export const circuitRecipes: KinetraRecipe[] = activeCircuits.map(({ topic: _topic, ...r }) => r);
 /** One recipe by name, or every one whose name has the word ("composed" lists the composed figures). */
 export function recipesNamed(name: string) {
   const want = name.trim().toLowerCase();

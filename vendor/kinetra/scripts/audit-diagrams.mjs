@@ -35,7 +35,7 @@ check('Nonzero drag is implemented or explicitly rejected', dragRejected || drag
 const focalSvg = renderOptics({ ...optic, objectBase: { x: -1, y: 0 } });
 check('Object at focus does not emit nonfinite SVG coordinates', !/NaN|Infinity/.test(focalSvg), { nonfinite: /NaN|Infinity/.test(focalSvg) });
 const contour = renderScalarField({ ...base, type: 'scalar', field: p => p.x + p.y, cols: 4, rows: 4, contours: [0.123] });
-const contourLines = [...contour.matchAll(/<line ([^>]+)>?/g)].map(m => Object.fromEntries([...m[1].matchAll(/([\w-]+)="([^"]*)"/g)].map(a => [a[1], a[2]]))).filter(a => a['stroke-width'] === '0.6');
+const contourLines = [...contour.matchAll(/<line ([^>]+)>?/g)].map(m => Object.fromEntries([...m[1].matchAll(/([\w-]+)="([^"]*)"/g)].map(a => [a[1], a[2]]))).filter(a => a.stroke === '#222' && a['stroke-width'] === '1.2');
 check('Linear scalar field produces nonzero contour segments', contourLines.length > 0 && contourLines.every(a => a.x1 !== a.x2 || a.y1 !== a.y2), { segments: contourLines.length, nonzero: contourLines.filter(a => a.x1 !== a.x2 || a.y1 !== a.y2).length });
 const circuit = renderSchematic({ ...base, components: [{ id: 'R', kind: 'resistor', position: { x: 0, y: 0 }, label: 'R' }], wires: [{ from: { componentId: 'R', pin: 0 }, to: { point: { x: -2, y: 0 } } }] });
 const circuitLayout = layoutSchematic({ ...base, components: [{ id: 'R', kind: 'resistor', position: { x: 0, y: 0 }, label: 'R' }], wires: [{ from: { componentId: 'R', pin: 0 }, to: { point: { x: -2, y: 0 } } }] });

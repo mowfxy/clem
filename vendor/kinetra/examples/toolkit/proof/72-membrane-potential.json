@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "title": "Equilibrium potential of potassium",
+  "caption": "37 °C, [K^+]_{in} = 140, [K^+]_{out} = 5 mmol/L: E_K = (RT/F) ln(5/140) = −89 mV",
+  "canvas": { "width": 760, "height": 440, "world": { "xMin": -3.8, "xMax": 3.8, "yMin": -2.2, "yMax": 2.2 } },
+  "vars": { "Rg": "8.314 J/K", "Tk": "310.15 K", "F": "96485 C", "co": "5", "ci": "140", "E": "Rg*Tk/F*ln(co/ci)" },
+  "elements": [
+    { "id": "M", "type": "cellMembrane", "at": { "x": 0, "y": 0 }, "w": 6.8, "h": 1.4, "protein": "channel" },
+    { "id": "J", "type": "arrow", "from": { "x": 0, "y": -1.35 }, "to": { "x": 0, "y": 1.35 }, "color": "velocity", "label": { "text": "K^+", "position": "above" }, "mayTouch": ["M"] },
+    { "id": "o", "type": "text", "text": "outside: 5 mmol/L K^+", "at": { "x": -2.2, "y": 1.3 } },
+    { "id": "i", "type": "text", "text": "inside: 140 mmol/L K^+", "at": { "x": -2.2, "y": -1.3 } },
+    { "id": "e", "type": "text", "text": "E_K = −89 mV", "at": { "x": 2.4, "y": -1.3 } }
+  ],
+  "checks": [
+    { "id": "nernst", "type": "equal", "left": "E", "right": "-0.0890 V", "tol": "0.0002 V" },
+    { "id": "inside_negative", "type": "less", "left": "E", "right": "0 V" },
+    { "id": "flow_down_the_gradient", "type": "greater", "left": "ci", "right": "co" },
+    { "id": "ions_through_the_pore", "type": "equal", "left": "J.tail.x", "right": "M.pore.x", "tol": "1e-9 m" }
+  ]
+}

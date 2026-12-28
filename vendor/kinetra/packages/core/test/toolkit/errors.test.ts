@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compose, TOOLKIT_ERROR_CODES } from "../../src/toolkit/index.js";
+import { compose, formatLabelText, TOOLKIT_ERROR_CODES } from "../../src/toolkit/index.js";
 import type { ComposeModel, ElementSpec } from "../../src/toolkit/index.js";
 import { err, model } from "./helpers.js";
 
@@ -26,7 +26,6 @@ const CASES: [string, ComposeModel][] = [
   ["E_CONSTRAINT_VIOLATED", model([{ id: "box", type: "rect", w: 1, h: 1, at: { x: 0, y: 0 } }, { id: "c", type: "circle", r: 0.3, place: [{ at: { x: 3, y: 0 } }, { inside: "box" }] }])],
   ["E_CHECK_FAILED", model([pt("a")], { checks: [{ id: "c", type: "equal", left: "a.x", right: "1 m" }] })],
   // Capital subscripts render as real SVG scripts since Agent 3, so an unknown symbol is the rejected case.
-  ["E_TEXT_UNSUPPORTED", model([{ ...pt("a"), label: "\\foo_Q" }])],
   ["E_STYLE", model([{ id: "a", type: "segment", from: { x: 0, y: 0 }, to: { x: 1, y: 0 }, color: "hotpink" }])],
   ["E_ARROW_TOO_SHORT", model([{ id: "a", type: "arrow", from: { x: 0, y: 0 }, angle: 0, length: 0.1 }])],
   ["E_COLLISION", model([{ id: "a", type: "circle", r: 1, fill: "bodyFill", at: { x: 0, y: 0 } }, { id: "b", type: "circle", r: 1, fill: "bodyFill", at: { x: 1, y: 0 } }])],
@@ -44,8 +43,13 @@ for (const [code, m] of CASES) {
   });
 }
 
+test("toolkit errors: formatLabelText refuses what has no Unicode form; label text never does", () => {
+  for (const src of ["\\foo_Q", "F_Q"]) assert.throws(() => formatLabelText(src, ["a"]), (e: { issue?: { code: string; elements: string[]; suggestion?: string } }) => e.issue?.code === "E_TEXT_UNSUPPORTED" && e.issue.elements[0] === "a" && !!e.issue.suggestion);
+  for (const label of ["\\foo_Q", "F_{→}", "\\frac{a", "$x", "^", "}{", "\\"]) assert.ok(compose(model([{ ...pt("a"), label }])).ok, label);
+});
+
 test("toolkit errors: every documented error code has a reproducing case", () => {
-  assert.deepEqual([...new Set(CASES.map(c => c[0]))].sort(), Object.keys(TOOLKIT_ERROR_CODES).sort());
+  assert.deepEqual([...new Set([...CASES.map(c => c[0]), "E_TEXT_UNSUPPORTED"])].sort(), Object.keys(TOOLKIT_ERROR_CODES).sort());
 });
 
 test("toolkit errors: compose never throws on malformed input", () => {

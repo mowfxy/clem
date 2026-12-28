@@ -5,7 +5,8 @@
  */
 
 import { createArtifact, withRendering } from "../artifacts.js";
-import { addShape, newScene2D, renderScene2D } from "./scene2d.js";
+import { addShape, newScene2D, renderScene2D, sceneTransform } from "./scene2d.js";
+import { LINE, TYPE, niceTicks, tickText } from "./visual.js";
 import type { Scene2DModel } from "./scene2d.js";
 import type { Vec2 } from "./primitives.js";
 
@@ -125,19 +126,32 @@ export function buildSceneFromProjectile(m: ProjectileModel): Scene2DModel {
     if (p.y < minY) minY = p.y;
     if (p.y > maxY) maxY = p.y;
   }
+  // Axes along the ground and up the side the motion starts from, with room for their numbers.
+  const axisX = minX < 0 || minX > 0.25 * (maxX - Math.min(0, minX)) ? minX : 0;
   const world = m.world ?? { xMin: minX - 1, xMax: maxX + 1, yMin: Math.min(0, minY) - 1, yMax: maxY + 1 };
-  const s = newScene2D({ width: m.width, height: m.height, world, axes: { xLabel: "x (m)", yLabel: "y (m)", grid: true } });
-  // Ground line
-  addShape(s, { kind: "segment", from: { x: world.xMin, y: 0 }, to: { x: world.xMax, y: 0 }, color: "#888" });
+  // The numbered part of each axis.
+  const end = m.world ? { x: world.xMax, y: world.yMax } : { x: maxX > minX ? maxX : minX + 1, y: maxY > 0 ? maxY : 1 };
+  const s = newScene2D({ width: m.width, height: m.height, world, trim: true });
+  const px = 1 / sceneTransform(s).sx, left = m.world ? world.xMin : axisX, floor = 0, right = end.x + (m.world ? 0 : 26 * px), top = end.y + (m.world ? 0 : 26 * px);
+  const axis = (to: Vec2, label: string) => addShape(s, { kind: "vector", at: { x: left, y: floor }, v: { x: to.x - left, y: to.y - floor }, color: "#444", width: LINE.secondary, label });
+  const tick = (at: Vec2, d: Vec2, text: string, anchor: "middle" | "end", offset: { dx: number; dy: number }) => {
+    addShape(s, { kind: "segment", from: at, to: { x: at.x + d.x * px, y: at.y + d.y * px }, color: "#444", width: LINE.dimension });
+    addShape(s, { kind: "label", at, text, anchor, offset, size: TYPE.tick, color: "#444" });
+  };
+  for (const x of niceTicks(left, end.x, Math.max(2, (end.x - left) / px / 90))) if (x > left + 8 * px) tick({ x, y: floor }, { x: 0, y: -5 }, tickText(x), "middle", { dx: 0, dy: 20 });
+  for (const y of niceTicks(floor, end.y, Math.max(1, (end.y - floor) / px / 55))) if (y > floor + 8 * px) tick({ x: left, y }, { x: -5, y: 0 }, tickText(y), "end", { dx: -9, dy: 4 });
   // Trajectory
   const d = positions.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
-  addShape(s, { kind: "path", d, fill: "none", stroke: "#1f4f8b", width: 1.6 });
+  addShape(s, { kind: "path", d, fill: "none", stroke: "#1f4f8b", width: 2 });
+  axis({ x: right, y: floor }, "x (m)");
+  axis({ x: left, y: top }, "y (m)");
   // Launch point
   addShape(s, { kind: "point", at: m.initialPosition, color: "#c0392b", label: "launch" });
   if (m.showInitialVectors ?? true) {
     const v = projectileVelocity(m, 0);
-    const scale = Math.min(world.xMax - world.xMin, world.yMax - world.yMin) * 0.18 / Math.max(1, m.initialSpeed);
-    addShape(s, { kind: "vector", at: m.initialPosition, v: { x: v.x * scale, y: v.y * scale }, label: "v0", color: "#c0392b" });
+    // The arrow shows the launch direction at one readable length whatever the range.
+    const scale = Math.min(64, Math.max(40, m.width * 0.09)) * px / Math.max(1e-9, m.initialSpeed);
+    if (m.initialSpeed > 0) addShape(s, { kind: "vector", at: m.initialPosition, v: { x: v.x * scale, y: v.y * scale }, label: "v_0", color: "#c0392b" });
   }
   if (m.showKeyPoints ?? true) {
     // Skip the apex label if apex == launch (vy == 0); it would just duplicate

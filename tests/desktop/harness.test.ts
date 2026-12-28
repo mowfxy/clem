@@ -315,7 +315,7 @@ test("every figure recipe the model is shown renders with the real worker", asyn
 });
 
 test("the words of active circuits bring the circuit guide; worked circuits go by topic, and only when Kinetra can draw them", async () => {
-  const { activeCircuits, circuitGuide, namedTerminals } = await import("../../desktop/circuit-recipes.ts"), { circuitRecipes, recipesFor, recipesNamed } = await import("../../desktop/kinetra-recipes.ts"), { needsKinetra } = await import("../../desktop/kinetra-runtime.ts");
+  const { activeCircuits, circuitGuide } = await import("../../desktop/circuit-recipes.ts"), { circuitRecipes, recipesFor, recipesNamed } = await import("../../desktop/kinetra-recipes.ts"), { needsKinetra } = await import("../../desktop/kinetra-runtime.ts");
   for (const ask of ["How does a transistor work?", "Explain the MOSFET", "What is an op-amp?", "op amp gain", "How does a step-up transformer change the voltage?", "Show a potentiometer", "How does a rectifier work?", "zener regulation", "Explain a common-emitter stage"]) {
     assert.ok(needsKinetra(ask), ask);
     assert.ok(recipesFor(ask).recipes.some((r) => r.name === "circuit schematic"), ask);
@@ -324,15 +324,14 @@ test("the words of active circuits bring the circuit guide; worked circuits go b
   const topics = (ask: string) => activeCircuits.filter((r) => r.topic.test(ask)).map((r) => r.name.slice(9));
   assert.deepEqual([topics("biasing a BJT"), topics("the inverting op amp"), topics("full-wave rectifier"), topics("two resistors in series")], [["transistor amplifier"], ["op-amp"], ["bridge rectifier"], []]);
   assert.ok(circuitGuide.length < 5200, `the guide stays compact: ${circuitGuide.length}`);
-  assert.equal(circuitRecipes.length, namedTerminals ? 3 : 0);
+  assert.equal(circuitRecipes.length, 3);
   assert.equal(recipesNamed("circuit: ").length, circuitRecipes.length);
-  assert.equal(recipesFor("biasing a BJT").recipes.some((r) => r.name === "circuit: transistor amplifier"), namedTerminals);
-  assert.equal(kinetraRecipes.find((r) => r.name === "circuit schematic")!.notes === circuitGuide, namedTerminals);
+  assert.equal(recipesFor("biasing a BJT").recipes.some((r) => r.name === "circuit: transistor amplifier"), true);
+  assert.equal(kinetraRecipes.find((r) => r.name === "circuit schematic")!.notes === circuitGuide, true);
   for (const r of circuitRecipes) {
     const drawn: any = await kinetraCall({ action: "call", ...r.figure, place: true });
     assert.deepEqual([drawn.failed, drawn.placement.warnings], [undefined, []], r.name);
   }
-  if (!namedTerminals) return;
   // What the notes say can be solved is solved, and every kind of edit the guide teaches is one Kinetra takes.
   const solve = async (elements: any[], like: any) => (await kinetraCall({ module: "clem", fn: "solveCircuit", args: [{ ...like, elements }] })).summary.join("\n");
   const [amp, opamp] = circuitRecipes.map((r) => r.figure.args[0] as any);
@@ -353,8 +352,9 @@ test("the circuit recipe solves and draws from one netlist", async () => {
   assert.equal(solved.elements.length, netlist.elements.length);
   assert.ok(solved.summary.some((line: string) => /^R_2 \(resistor, 2→0\): 1\.203 V, 1\.203 A/.test(line)), solved.summary.join("\n"));
   // Every element drawn has its numbers: the labels in the figure are the elements solved.
-  const svg = await kinetraCall(recipe.figure);
-  for (const e of netlist.elements.filter((x: any) => x.label)) assert.ok(svg.includes(e.label.split("_")[0]), e.label);
+  // (A label such as 4i_o is set in styled runs, so the words are read without their tags.)
+  const words = (await kinetraCall(recipe.figure) as string).replace(/<[^>]+>/g, "");
+  for (const e of netlist.elements.filter((x: any) => x.label)) assert.ok(words.includes(e.label.split("_")[0]), e.label);
   const response = await kinetraCall({ module: "clem", fn: "circuitTransient", args: [{ elements: [{ kind: "voltage-source", from: "0", to: "1", value: 5 }, { kind: "resistor", from: "1", to: "2", value: 1000, id: "R" }, { kind: "capacitor", from: "2", to: "0", value: 1, unit: "µF" }] }, { endTime: 0.005, dt: 1e-6 }] });
   assert.ok(response.times.length <= 202 && response.nodes["2"].at(-1) > 4.9);
   await assert.rejects(kinetraCall({ module: "clem", fn: "solveCircuit", args: [{ elements: [{ kind: "resistor", from: "1", to: "0", value: 1, unit: "V" }] }] }), /unit "V"/);

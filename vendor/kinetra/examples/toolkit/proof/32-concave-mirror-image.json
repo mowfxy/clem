@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "title": "Image in a concave mirror",
+  "caption": "R = 3 m, f = R/2 = 1.5 m, object at 4 m: image at 2.4 m, real, inverted, reduced",
+  "canvas": { "width": 760, "height": 420, "world": { "xMin": -5, "xMax": 1.2, "yMin": -1.7, "yMax": 1.8 } },
+  "vars": { "R": "3 m", "f": "R/2", "do": "4 m", "ho": "0.9 m", "di": "1/(1/f - 1/do)", "hi": "-di/do*ho" },
+  "elements": [
+    { "id": "M", "type": "mirror", "at": { "x": 0, "y": 0 }, "kind": "concave", "h": 2.4, "R": "R", "axis": 4.7 },
+    { "id": "C", "type": "point", "at": "M.C", "label": "C", "mayTouch": ["M"] },
+    { "id": "F", "type": "point", "at": "M.F", "label": { "text": "F", "position": "above-left" }, "mayTouch": ["M", "r2"] },
+    { "id": "obj", "type": "arrow", "from": { "x": "-do", "y": 0 }, "to": { "x": "-do", "y": "ho" }, "color": "normal", "mayTouch": ["M"], "label": { "text": "object", "position": "above" } },
+    { "id": "img", "type": "arrow", "from": { "x": "-di", "y": 0 }, "to": { "x": "-di", "y": "hi" }, "color": "rayAlt", "mayTouch": ["M"], "label": { "text": "image", "position": "below-left" } },
+    { "id": "r1", "type": "lightRay", "points": ["obj.tip", { "x": 0, "y": 0 }, "img.tip"], "color": "velocity", "mayTouch": ["obj", "img"] },
+    { "id": "r2", "type": "lightRay", "points": ["obj.tip", { "x": 0, "y": "ho" }, "img.tip"], "mayTouch": ["obj", "img"] }
+  ],
+  "checks": [
+    { "id": "mirror_equation", "type": "equal", "left": "1/do + 1/di", "right": "2/M.R", "tol": "1e-12 1/m" },
+    { "id": "vertex_ray_reflects_equally", "type": "equal", "left": "tan(r1.angleOut)", "right": "-tan(r1.angle)", "tol": 1e-12 },
+    { "id": "parallel_ray_through_F", "type": "equal", "left": "abs(tan(r2.angleOut))", "right": "ho/M.f", "tol": 1e-12 },
+    { "id": "image_height", "type": "equal", "left": "img.length/obj.length", "right": "di/do", "tol": 1e-12 }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "title": "Round-robin scheduling, quantum 2 ms",
+  "caption": "Bursts 5, 3 and 4 ms, all ready at t = 0: turnaround 12, 9 and 11 ms, average 10.7 ms",
+  "canvas": { "width": 760, "height": 360, "world": { "xMin": -1.4, "xMax": 8, "yMin": -1.2, "yMax": 3.3 } },
+  "vars": { "b1": "5", "b2": "3", "b3": "4", "T1": "12", "T2": "9", "T3": "11", "avg": "(T1 + T2 + T3)/3" },
+  "elements": [
+    { "id": "g", "type": "ganttChart", "at": { "x": 0, "y": 0 }, "w": 7.4, "rowHeight": 0.8, "unit": "t / ms", "rows": [{ "name": "P1", "bars": [[0, 2, "2"], [6, 8, "2"], [11, 12, "1"]] }, { "name": "P2", "bars": [[2, 4, "2"], [8, 9, "1"]] }, { "name": "P3", "bars": [[4, 6, "2"], [9, 11, "2"]] }] }
+  ],
+  "checks": [
+    { "id": "cpu_always_busy", "type": "equal", "left": "g.end", "right": "b1 + b2 + b3", "tol": 1e-12 },
+    { "id": "average_turnaround", "type": "equal", "left": "avg", "right": "10.667", "tol": 0.001 },
+    { "id": "last_finisher", "type": "equal", "left": "T1", "right": "g.end", "tol": 1e-12 }
+  ]
+}

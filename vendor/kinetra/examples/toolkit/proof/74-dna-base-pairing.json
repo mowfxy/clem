@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "title": "Complementary strands and melting temperature",
+  "caption": "Wallace rule: T_m = 2 °C per A–T + 4 °C per G–C pair = 2 · 5 + 4 · 7 = 38 °C",
+  "canvas": { "width": 860, "height": 380, "world": { "xMin": -5.2, "xMax": 5.2, "yMin": -2.3, "yMax": 2.2 } },
+  "vars": { "AT": "5", "GC": "7", "Tm": "2*AT + 4*GC", "bonds": "2*AT + 3*GC" },
+  "elements": [
+    { "id": "D", "type": "dna", "at": { "x": 0, "y": 0.1 }, "sequence": "ATGCGTCAGGCT", "w": 8.8, "h": 2.2 }
+  ],
+  "checks": [
+    { "id": "pairs", "type": "equal", "left": "D.pairs", "right": "AT + GC", "tol": 1e-12 },
+    { "id": "gc_fraction", "type": "equal", "left": "D.gc", "right": "GC/(AT + GC)", "tol": 1e-12 },
+    { "id": "melting_temperature", "type": "equal", "left": "Tm", "right": "38", "tol": 1e-12 },
+    { "id": "hydrogen_bonds", "type": "equal", "left": "bonds", "right": "31", "tol": 1e-12 }
+  ]
+}

@@ -12,7 +12,7 @@ import type { Box } from "./geometry.js";
 import { collides, contactReason, makeBody, outOfBounds } from "./gate.js";
 import type { Allowances, Body } from "./gate.js";
 import { textBox } from "./parts.js";
-import { plainLabelText } from "./text_metrics.js";
+import { measureLabelWidth, plainLabelText } from "./text_metrics.js";
 import type { LabelPosition } from "./types.js";
 
 export const LABEL_POSITIONS: LabelPosition[] = ["right", "above-right", "above", "above-left", "left", "below-left", "below", "below-right", "center"];
@@ -51,9 +51,11 @@ const LEADER_MIN = 6;
 
 const DIRS: Record<LabelPosition, Vec2> = { right: { x: 1, y: 0 }, "above-right": { x: 1, y: -1 }, above: { x: 0, y: -1 }, "above-left": { x: -1, y: -1 }, left: { x: -1, y: 0 }, "below-left": { x: -1, y: 1 }, below: { x: 0, y: 1 }, "below-right": { x: 1, y: 1 }, center: { x: 0, y: 0 } };
 
+/** Label box about its baseline start (tb.y0 above, tb.y1 below), and the offset that centres the visible text on a point. */
 function metrics(r: LabelRequest) {
   const tb = textBox(0, 0, r.text, r.size, "start");
-  return { tb, W: tb.x1 - tb.x0, H: tb.y1 - tb.y0 };
+  // The box may be wider than the glyphs (it covers the backdrop Scene2D draws), so centring uses the glyphs.
+  return { tb, W: tb.x1 - tb.x0, H: tb.y1 - tb.y0, centred: tb.x0 - measureLabelWidth(r.text, r.size) / 2 };
 }
 
 function bodyAt(r: LabelRequest, L: number, T: number, inside: boolean): { body: Body; baseline: Vec2 } {
@@ -62,25 +64,28 @@ function bodyAt(r: LabelRequest, L: number, T: number, inside: boolean): { body:
   return { body: makeBody(`label:${r.owner}`, "label", r.owner, [{ kind: "area", points: [{ x: box.x0, y: box.y0 }, { x: box.x1, y: box.y0 }, { x: box.x1, y: box.y1 }, { x: box.x0, y: box.y1 }] }], inside), baseline: { x: L - tb.x0, y: T - tb.y0 } };
 }
 
-function candidateBody(r: LabelRequest, pos: LabelPosition): { body: Body; baseline: Vec2 } | undefined {
-  const { W, H } = metrics(r);
+/** `nudged` centres the whole box instead of the glyphs: a slight shift, tried only when the centred place is taken. */
+function candidateBody(r: LabelRequest, pos: LabelPosition, nudged = false): { body: Body; baseline: Vec2 } | undefined {
+  const { W, H, centred: exact } = metrics(r), centred = nudged ? -W / 2 : exact;
   const E = r.extent, a = r.anchor, g = LABEL_GAP, d = g * 0.6;
   let L: number, T: number;
   switch (pos) {
     case "right": L = E.x1 + g; T = a.y - H / 2; break;
     case "left": L = E.x0 - g - W; T = a.y - H / 2; break;
-    case "above": L = a.x - W / 2; T = E.y0 - g - H; break;
-    case "below": L = a.x - W / 2; T = E.y1 + g; break;
+    case "above": L = a.x + centred; T = E.y0 - g - H; break;
+    case "below": L = a.x + centred; T = E.y1 + g; break;
     case "above-right": L = E.x1 + d; T = E.y0 - d - H; break;
     case "above-left": L = E.x0 - d - W; T = E.y0 - d - H; break;
     case "below-right": L = E.x1 + d; T = E.y1 + d; break;
     case "below-left": L = E.x0 - d - W; T = E.y1 + d; break;
     case "center": {
       if (!r.outline) return undefined;
-      L = a.x - W / 2; T = a.y - H / 2;
+      L = a.x + centred; T = a.y - H / 2;
       const c = bodyAt(r, L, T, true);
-      const poly = (c.body.shapes[0] as { points: Vec2[] }).points;
-      return containedIn(poly, r.outline, 2) ? c : undefined;
+      // The visible text must fit inside; the backdrop is trimmed to it when drawn.
+      const b = c.body.box, x0 = c.baseline.x, x1 = x0 + measureLabelWidth(r.text, r.size);
+      const ink = [{ x: x0, y: b.y0 }, { x: x1, y: b.y0 }, { x: x1, y: b.y1 }, { x: x0, y: b.y1 }];
+      return containedIn(ink, r.outline, 2) ? c : undefined;
     }
   }
   return bodyAt(r, L, T, false);
@@ -142,8 +147,9 @@ export function placeLabels(requests: LabelRequest[], obstacles: Body[], width: 
   const unplaced: LabelRequest[] = [];
   for (const r of queue) {
     if (r.pinned) {
-      const c = candidateBody(r, r.pinned);
       const others = placedBodies(r.owner);
+      const loose = candidateBody(r, r.pinned, true), centred = candidateBody(r, r.pinned);
+      const c = centred && !fits(centred.body, w, others) && loose && fits(loose.body, w, others) ? loose : centred ?? loose;
       if (c && fits(c.body, w, others)) { placed.set(r.owner, { request: r, position: r.pinned, baseline: c.baseline, body: c.body }); continue; }
       const free = freePositions(r);
       const oob = c ? outOfBounds(c.body, width, height) : undefined;
@@ -158,8 +164,8 @@ export function placeLabels(requests: LabelRequest[], obstacles: Body[], width: 
       continue;
     }
     let done = false;
-    for (const pos of r.candidates) {
-      const c = candidateBody(r, pos);
+    for (const nudged of [false, true]) for (const pos of done ? [] : r.candidates) {
+      const c = candidateBody(r, pos, nudged);
       if (c && fits(c.body, w, placedBodies(r.owner))) { placed.set(r.owner, { request: r, position: pos, baseline: c.baseline, body: c.body }); done = true; break; }
     }
     if (!done) unplaced.push(r);

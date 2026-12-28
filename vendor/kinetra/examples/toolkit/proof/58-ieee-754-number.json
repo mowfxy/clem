@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "title": "−6.25 as a single-precision number",
+  "caption": "−6.25 = −1.5625 × 2^2: sign 1, biased exponent 2 + 127 = 129, fraction 0.5625 = 0.1001_2",
+  "canvas": { "width": 900, "height": 280, "world": { "xMin": -7, "xMax": 7, "yMin": -2.1, "yMax": 2.2 } },
+  "vars": { "s": "1", "E": "129", "frac": "1/2 + 1/16", "val": "(1 - 2*s)*(1 + frac)*2^(E - 127)" },
+  "elements": [
+    { "id": "W", "type": "bitField", "at": { "x": 0, "y": 0.1 }, "w": 13, "h": 0.7, "fields": [{ "name": "S", "bits": 1, "value": "1" }, { "name": "exponent", "bits": 8, "value": "10000001" }, { "name": "fraction", "bits": 23, "value": "100 1000 0000 0000 0000 0000" }] }
+  ],
+  "checks": [
+    { "id": "word_length", "type": "equal", "left": "W.bits", "right": "32", "tol": 1e-12 },
+    { "id": "value", "type": "equal", "left": "val", "right": "-6.25", "tol": 1e-12 },
+    { "id": "normalised", "type": "less", "left": "frac", "right": 1 }
+  ]
+}

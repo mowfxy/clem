@@ -11,12 +11,24 @@ interface BBox { x: number; y: number; w: number; h: number; }
 interface ParsedShape { kind: "text" | "rect" | "circle" | "line"; label?: string; bbox: BBox; }
 
 function parseShapes(svg: string): { width: number; height: number; shapes: ParsedShape[] } {
-  const wm = svg.match(/viewBox="0 0 (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"/);
-  const width = wm ? parseFloat(wm[1]) : 600;
-  const height = wm ? parseFloat(wm[2]) : 400;
+  // The viewBox is a window onto the drawing's coordinates; shapes are reported relative to its corner.
+  const wm = svg.match(/viewBox="(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"/);
+  if (!wm) throw Error("no viewBox");
+  const [x0, y0, width, height] = wm.slice(1).map(Number) as [number, number, number, number];
   const shapes: ParsedShape[] = [];
-  for (const m of svg.matchAll(/<text\s+x="([^"]+)"\s+y="([^"]+)"[^>]*font-size="([^"]+)"[^>]*text-anchor="([^"]+)"[^>]*>([^<]*)<\/text>/g)) {
-    const x = parseFloat(m[1]); const y = parseFloat(m[2]); const size = parseFloat(m[3]); const anchor = m[4]; const t = m[5].trim();
+  // The translate/scale of the groups around a position (the only transforms the renderers put on text and rects).
+  const placed = (at: number) => {
+    const stack: { k: number; x: number; y: number }[] = [{ k: 1, x: 0, y: 0 }];
+    for (const g of svg.slice(0, at).matchAll(/<g(?:\s[^>]*)?>|<\/g>/g)) {
+      if (g[0] === "</g>") { stack.pop(); continue; }
+      const t = /transform="translate\(([-\d.]+)[ ,]+([-\d.]+)\)(?: scale\(([-\d.]+)\))?"/.exec(g[0]), up = stack[stack.length - 1]!;
+      stack.push(t ? { k: up.k * Number(t[3] ?? 1), x: up.x + up.k * Number(t[1]), y: up.y + up.k * Number(t[2]) } : up);
+    }
+    return stack[stack.length - 1]!;
+  };
+  for (const m of svg.matchAll(/<text\s+x="([^"]+)"\s+y="([^"]+)"[^>]*font-size="([^"]+)"[^>]*text-anchor="([^"]+)"[^>]*>((?:[^<]|<\/?tspan[^>]*>)*)<\/text>/g)) {
+    const g = placed(m.index!);
+    const x = parseFloat(m[1]) * g.k + g.x - x0; const y = parseFloat(m[2]) * g.k + g.y - y0; const size = parseFloat(m[3]) * g.k; const anchor = m[4]; const t = m[5].replace(/<[^>]*>/g, "").trim();
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
     const w = textWidth(t, size);
     const h = size * 1.15;
@@ -27,7 +39,8 @@ function parseShapes(svg: string): { width: number; height: number; shapes: Pars
     shapes.push({ kind: "text", label: t, bbox: { x: left, y: top, w, h } });
   }
   for (const m of svg.matchAll(/<rect\s+x="([^"]+)"\s+y="([^"]+)"\s+width="([^"]+)"\s+height="([^"]+)"[^>]*>/g)) {
-    const x = parseFloat(m[1]); const y = parseFloat(m[2]); const w = parseFloat(m[3]); const h = parseFloat(m[4]);
+    const g = placed(m.index!);
+    const x = parseFloat(m[1]) * g.k + g.x - x0; const y = parseFloat(m[2]) * g.k + g.y - y0; const w = parseFloat(m[3]) * g.k; const h = parseFloat(m[4]) * g.k;
     if ([x, y, w, h].some((v) => !Number.isFinite(v))) continue;
     if (x === 0 && y === 0 && w >= width - 1 && h >= height - 1) continue;
     shapes.push({ kind: "rect", bbox: { x, y, w, h } });

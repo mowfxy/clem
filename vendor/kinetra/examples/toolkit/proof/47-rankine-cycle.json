@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "title": "Ideal Rankine cycle",
+  "caption": "Specific energies in kJ/kg: q_{in} = 3214, w_t = 1095, w_p = 8, q_{out} = 2127; efficiency 33.8%",
+  "canvas": { "width": 760, "height": 540, "world": { "xMin": -4, "xMax": 4, "yMin": -3.1, "yMax": 3.1 } },
+  "vars": { "h1": "192 kJ/kg", "h2": "200 kJ/kg", "h3": "3414 kJ/kg", "h4": "2319 kJ/kg", "qin": "h3 - h2", "wt": "h3 - h4", "wp": "h2 - h1", "qout": "h4 - h1", "eta": "(wt - wp)/qin" },
+  "elements": [
+    { "id": "B", "type": "heatExchanger", "at": { "x": -0.6, "y": 1.5 }, "w": 2, "h": 1.1, "text": "Boiler" },
+    { "id": "Tb", "type": "turbine", "at": { "x": 2.4, "y": 0.3 }, "w": 1.1, "h": 1.5, "text": "T" },
+    { "id": "C", "type": "heatExchanger", "at": { "x": -0.6, "y": -1.4 }, "w": 2, "h": 1.1, "text": "Condenser" },
+    { "id": "Pu", "type": "pump", "at": { "x": -2.6, "y": 0 }, "r": 0.35, "rotation": 90 },
+    { "id": "s3", "type": "connector", "from": "B.tubeOut", "to": "Tb.inletTop", "route": "orthogonal" },
+    { "id": "s4", "type": "connector", "from": "Tb.outletBottom", "to": "C.tubeOut", "route": "orthogonal" },
+    { "id": "s1", "type": "connector", "from": "C.tubeIn", "to": "Pu.inlet", "route": "orthogonal" },
+    { "id": "s2", "type": "connector", "from": "Pu.outlet", "to": "B.tubeIn", "route": "orthogonal" },
+    { "id": "qi", "type": "arrow", "from": { "ref": "B.top", "dx": 0, "dy": 0.55 }, "to": "B.top", "color": "force", "mayTouch": ["B"], "label": { "text": "q_{in}", "position": "above-right" } },
+    { "id": "qo", "type": "arrow", "from": "C.bottom", "to": { "ref": "C.bottom", "dx": 0, "dy": -0.5 }, "color": "rayAlt", "mayTouch": ["C"], "label": { "text": "q_{out}", "position": "right" } },
+    { "id": "w", "type": "arrow", "from": "Tb.shaftOut", "to": { "ref": "Tb.shaftOut", "dx": 0.75, "dy": 0 }, "color": "velocity", "label": "w_t", "mayTouch": ["Tb"] },
+    { "id": "wp", "type": "arrow", "from": { "ref": "Pu.center", "dx": -1.1, "dy": 0 }, "to": { "ref": "Pu.center", "dx": -0.4, "dy": 0 }, "color": "velocity", "label": "w_p" },
+    { "id": "n3", "type": "text", "text": "3", "at": { "x": 1, "y": 1.62 } },
+    { "id": "n4", "type": "text", "text": "4", "at": { "x": 1.5, "y": -1.35 } },
+    { "id": "n1", "type": "text", "text": "1", "at": { "x": -2.35, "y": -1.5 } },
+    { "id": "n2", "type": "text", "text": "2", "at": { "x": -2.35, "y": 1.45 } }
+  ],
+  "checks": [
+    { "id": "first_law", "type": "equal", "left": "qin + wp", "right": "wt + qout", "tol": "1e-6 kJ/kg" },
+    { "id": "efficiency", "type": "equal", "left": "eta", "right": "0.338", "tol": 0.0005 },
+    { "id": "efficiency_from_heat", "type": "equal", "left": "eta", "right": "1 - qout/qin", "tol": 1e-9 },
+    { "id": "below_carnot", "type": "less", "left": "eta", "right": "1 - 319 K/(873 K)" }
+  ]
+}

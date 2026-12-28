@@ -11,7 +11,7 @@ import type { PartInstance as PI } from "../parts.js";
 import type { PointRef, NumLike } from "../types.js";
 import {
   ABOVE_FIRST, AROUND, CLOSED, DEG, P, add, addSample, alongPolyline, angleOf, angleProp, angleQ, arc, arcSamples, between, boolProp, circle, colorProp,
-  definePart, dist, dot, enumProp, fittedText, frameOf, frameProps, fp, head, lengthProp, lengthQ, lerp, line, listOf, listProp, mkQuantity, mul, numProp,
+  definePart, dist, dot, enumProp, fittedText, frameOf, frameProps, fp, head, lengthProp, lengthQ, lerp, line, lit, listOf, listProp, mkQuantity, mul, numProp,
   perp, pickOf, polar, poly, polylineLen, propPath, ptsOf, px, refElement, rot, shape, sizeProp, strokeWidthProp, sub, text, textProp, textPx, unit, v, vector,
 } from "./kit.js";
 import type { Geo, PartContext, PartInstance, Prim, Vec2, ElementSpec } from "./kit.js";
@@ -27,7 +27,7 @@ export function hatch(a: Vec2, b: Vec2, side: 1 | -1, ctx: PartContext, color = 
   const back = mul(u, -px(ctx, depthPx * 0.7)), down = mul(n, px(ctx, depthPx));
   for (let k = 0; k < count; k++) {
     const p = lerp(a, b, (k + 0.5) / count);
-    out.push(line(add(p, mul(n, px(ctx, 1))), add(add(p, down), back), color, 1));
+    out.push(line(add(p, mul(n, px(ctx, 1))), add(add(p, down), back), color, 0.8));
   }
   return out;
 }
@@ -52,7 +52,7 @@ definePart<BeamProps>({
     const corners = [add(a, mul(n, -h)), add(b, mul(n, -h)), add(b, mul(n, h)), add(a, mul(n, h))];
     const t01 = (g: (t: number) => Vec2) => (t: number) => t >= 0 && t <= 1 ? g(t) : undefined;
     return {
-      prims: [shape(corners, i.props.fill, i.props.stroke)], outline: corners, segment: [corners[3]!, corners[2]!], curve: [a, b],
+      prims: [lit(shape(corners, i.props.fill, i.props.stroke), "down")], outline: corners, segment: [corners[3]!, corners[2]!], curve: [a, b],
       anchors: { start: a, end: b, mid: lerp(a, b, 0.5), center: lerp(a, b, 0.5), topStart: corners[3]!, topEnd: corners[2]!, bottomStart: corners[0]!, bottomEnd: corners[1]! },
       argAnchors: { at: t01(t => lerp(a, b, t)), atDistance: d => d >= 0 && d <= L + 1e-12 ? add(a, mul(u, d)) : undefined, top: t01(t => lerp(corners[3]!, corners[2]!, t)), bottom: t01(t => lerp(corners[0]!, corners[1]!, t)) },
       label: { at: lerp(a, b, 0.5), candidates: ["center", ...ABOVE_FIRST] }, refs: { length: lengthQ(L, ctx), depth: lengthQ(i.props.depth, ctx) },
@@ -85,16 +85,16 @@ const supportBase = (kind: "pin" | "roller" | "fixed", i: PartInstance<SupportPr
   } else {
     const h = 0.26, w = 0.2;
     const tri = [P2(0, 0), P2(w, -h), P2(-w, -h)];
-    prims.push(shape(tri, i.props.fill, "#526873"));
-    prims.push(circle(P2(0, 0), 0.045 * f.s, "#fff", "#526873"));
+    prims.push(lit(shape(tri, i.props.fill, "#526873"), "down"));
+    prims.push(circle(P2(0, 0), 0.045 * f.s, "#fff", "#526873", 1.4));
     let gy = -h;
     if (kind === "roller") {
       const rr = 0.05;
-      for (const x of [-0.11, 0.11]) prims.push(circle(P2(x, -h - rr), rr * f.s, "#fff", "#526873"));
+      for (const x of [-0.11, 0.11]) prims.push(circle(P2(x, -h - rr), rr * f.s, "#fff", "#526873", 1.4));
       gy = -h - 2 * rr;
     }
     base = [P2(-0.3, gy - 0.01), P2(0.3, gy - 0.01)];
-    prims.push(line(base[0], base[1], "#222", 1.4));
+    prims.push(line(base[0], base[1], "#222", 2));
     prims.push(...hatch(base[1], base[0], 1, ctx));
     anchors.base = lerp(base[0], base[1], 0.5);
     anchors.left = base[0]; anchors.right = base[1];
@@ -134,11 +134,12 @@ definePart<HingeProps>({
   hooks: ["radius", "outline"],
   geometry: (i, ctx) => ({ prims: [circle(i.origin, i.props.r, "#fff", "#222")], radius: i.props.r, outline: arcSamples(i.origin, i.props.r, 0, 2 * Math.PI).slice(0, -1), anchors: { center: i.origin }, argAnchors: { rim: a => polar(i.origin, i.props.r, a) }, label: { at: i.origin, candidates: AROUND } }),
 });
+// The hinge is attached to the first beam, so it is drawn after both and lies over their ends.
 addSample("hinge", (id, c) => [
-  { id: `${id}_a`, type: "beam", from: P(c.x - 1.4, c.y), to: P(c.x - 0.05, c.y), depth: 0.16 },
+  { id, type: "hinge", at: { ref: `${id}_a.end`, dx: 0.05 }, r: 0.12, mayTouch: [`${id}_a`, `${id}_b`] },
   { id: `${id}_b`, type: "beam", from: P(c.x + 0.05, c.y), to: P(c.x + 1.4, c.y - 0.3), depth: 0.16 },
-  { id, type: "hinge", at: P(c.x, c.y), r: 0.12, mayTouch: [`${id}_a`, `${id}_b`] },
-].sort((a, b) => (a.id === id ? -1 : b.id === id ? 1 : 0)));
+  { id: `${id}_a`, type: "beam", from: P(c.x - 1.4, c.y), to: P(c.x - 0.05, c.y), depth: 0.16 },
+]);
 
 // --- ground / wall / ceiling -----------------------------------------------------------------
 
@@ -146,12 +147,12 @@ interface GroundProps { side: 1 | -1; color: string; width: number }
 definePart<GroundProps>({
   type: "ground", aliases: ["wall", "ceiling", "hatch", "surface"], category: "mechanics",
   description: "Hatched surface from `from` to `to`. Hatching goes on the `side` of the direction of travel; defaults: ground/surface/hatch right (below a left-to-right line), ceiling left (above), wall left (behind an upward line). Its surface is straight, so round parts can be tangentTo it.",
-  options: { from: "point", to: "point", side: "left | right of from->to", width: "surface line px (default 1.5)", color: "palette colour (default ink)" },
+  options: { from: "point", to: "point", side: "left | right of from->to", width: "surface line px (default 2)", color: "palette colour (default ink)" },
   positioning: "points", pointProps: [{ name: "from" }, { name: "to" }],
   propKeys: ["from", "to", "side", "width"],
   props: s => {
     const def = s.type === "ceiling" || s.type === "wall" ? "left" : "right";
-    return { side: enumProp(s, "side", ["left", "right"] as const, def) === "left" ? 1 : -1, color: colorProp(s, "color", "#222"), width: strokeWidthProp(s, "width", 1.5) };
+    return { side: enumProp(s, "side", ["left", "right"] as const, def) === "left" ? 1 : -1, color: colorProp(s, "color", "#222"), width: strokeWidthProp(s, "width", 2) };
   },
   anchors: ["start", "end", "mid", "at(t)"], anchorArgs: { at: "number" },
   hooks: ["segment", "curve"],
@@ -170,15 +171,18 @@ interface PulleyProps { r: number; fill: string; stroke: string; hanger: boolean
 definePart<PulleyProps>({
   type: "pulley", aliases: ["sheave"], category: "mechanics",
   description: "Pulley wheel with its axle; origin at the centre. Ropes wrap it with exact tangency (rope `route` items {around: id}).",
-  options: { r: "radius", fill: "palette colour (default surfaceFill)", stroke: "palette colour (default mechanismLight)" },
+  options: { r: "radius", fill: "palette colour (default surfaceFill)", stroke: "palette colour (default mechanism)" },
   positioning: "placed",
   propKeys: ["r", "fill", "stroke"],
-  props: (s, ctx) => ({ r: lengthProp(s, "r", ctx, { positive: true }), fill: colorProp(s, "fill", "#e8edef"), stroke: colorProp(s, "stroke", "#65757d"), hanger: false }),
+  props: (s, ctx) => ({ r: lengthProp(s, "r", ctx, { positive: true }), fill: colorProp(s, "fill", "#e8edef"), stroke: colorProp(s, "stroke", "#526873"), hanger: false }),
   anchors: ["center", "axle", "top", "bottom", "left", "right", "rim(angle)"], anchorArgs: { rim: "angle" },
   hooks: ["radius", "outline"],
   geometry: (i, ctx) => {
     const c = i.origin, r = i.props.r;
-    const prims: Prim[] = [circle(c, r, i.props.fill, i.props.stroke), circle(c, Math.min(r * 0.22, px(ctx, 5)), "#65757d", "#65757d")];
+    const prims: Prim[] = [lit(circle(c, r, i.props.fill, i.props.stroke), "ball")];
+    // The groove the rope lies in, then the axle.
+    if (r * ctx.view.scale > 16) prims.push(circle(c, r - px(ctx, 5), "none", "#8a969c", 0.8));
+    prims.push(circle(c, Math.min(r * 0.22, px(ctx, 5)), "#50616b", "#50616b", 1));
     return { prims, radius: r, outline: arcSamples(c, r, 0, 2 * Math.PI).slice(0, -1), anchors: { center: c, axle: c, top: polar(c, r, Math.PI / 2), bottom: polar(c, r, -Math.PI / 2), left: polar(c, r, Math.PI), right: polar(c, r, 0) }, argAnchors: { rim: a => polar(c, r, a) }, label: { at: c, candidates: ["right", "left", "above-right", "above-left", "below-right", "below-left"] }, refs: { r: lengthQ(r, ctx) } };
   },
 });
@@ -207,7 +211,7 @@ export function beltTangent(c1: Vec2, p1: number, c2: Vec2, p2: number): [Vec2, 
 definePart<RopeProps>({
   type: "rope", aliases: ["string", "belt"], category: "mechanics",
   description: "Rope along `route`: point references and {around: pulleyId, dir: cw|ccw} items. Straight runs are exact common tangents of the wrapped wheels and the rope follows each rim between its contact points. It may touch the wheels it wraps and the parts its end points name.",
-  options: { route: "[point, {around: id, dir: \"cw\"|\"ccw\"}, ..., point]", color: "palette colour (default dimension #444)", width: "px (default 1.5)" },
+  options: { route: "[point, {around: id, dir: \"cw\"|\"ccw\"}, ..., point]", color: "palette colour (default dimension #444)", width: "px (default 1.6)" },
   positioning: "points", pointProps: [],
   propKeys: ["route", "width"],
   props: s => {
@@ -223,7 +227,7 @@ definePart<RopeProps>({
       return { kind: "point", ref: it as PointRef };
     });
     if (route[0]!.kind !== "point" || route[route.length - 1]!.kind !== "point") fail("E_SCHEMA", [s.id], `The route of rope "${s.id}" must start and end at points`, { path: propPath(s, "route"), suggestion: "Start and end with point references such as \"ceiling.at(0.3)\" or \"mass.top\"." });
-    return { route, color: colorProp(s, "color", "#444"), width: strokeWidthProp(s, "width", 1.5) };
+    return { route, color: colorProp(s, "color", "#444"), width: strokeWidthProp(s, "width", 1.6) };
   },
   elementRefs: s => Array.isArray(s.route) ? (s.route as unknown[]).flatMap(it => it && typeof it === "object" && "around" in (it as object) ? [String((it as { around: unknown }).around)] : [refElement(it)].filter((x): x is string => !!x)) : [],
   link: (i, get, ctx) => {
@@ -288,10 +292,10 @@ interface SpringProps { coils?: number; amplitude?: number; lead: number; color:
 definePart<SpringProps>({
   type: "coilSpring", aliases: ["zigzagSpring"], category: "mechanics",
   description: "Zig-zag spring from `from` to `to`. The coil count adapts to the length (about one coil per 12 px) unless `coils` is given; the gate rejects a pitch under 5 px.",
-  options: { from: "point", to: "point", coils: "number of coils (default adaptive)", amplitude: "half-width (world, default 7 px)", lead: "straight end fraction (default 0.15)", color: "palette colour", width: "px (default 1.4)" },
+  options: { from: "point", to: "point", coils: "number of coils (default adaptive)", amplitude: "half-width (world, default 7 px)", lead: "straight end fraction (default 0.15)", color: "palette colour", width: "px (default 1.6)" },
   positioning: "points", pointProps: [{ name: "from" }, { name: "to" }], touchRefs: ["from", "to"],
   propKeys: ["from", "to", "coils", "amplitude", "lead", "width"],
-  props: (s, ctx) => ({ coils: s.coils === undefined ? undefined : numProp(s, "coils", ctx, { min: 1, max: 60, integer: true }), amplitude: s.amplitude === undefined ? undefined : lengthProp(s, "amplitude", ctx, { positive: true }), lead: numProp(s, "lead", ctx, { default: 0.15, min: 0, max: 0.4 }), color: colorProp(s, "color", "#222"), width: strokeWidthProp(s, "width", 1.4) }),
+  props: (s, ctx) => ({ coils: s.coils === undefined ? undefined : numProp(s, "coils", ctx, { min: 1, max: 60, integer: true }), amplitude: s.amplitude === undefined ? undefined : lengthProp(s, "amplitude", ctx, { positive: true }), lead: numProp(s, "lead", ctx, { default: 0.15, min: 0, max: 0.4 }), color: colorProp(s, "color", "#222"), width: strokeWidthProp(s, "width", 1.6) }),
   anchors: ["start", "end", "mid"],
   geometry: (i, ctx) => {
     const a = ptsOf(i, "from"), b = ptsOf(i, "to"), L = dist(a, b), Lpx = L * ctx.view.scale;
@@ -320,10 +324,10 @@ interface DamperProps { color: string; width: number; bodyWidth?: number }
 definePart<DamperProps>({
   type: "damper", aliases: ["dashpot"], category: "mechanics",
   description: "Viscous damper (dashpot) from `from` to `to`: a cylinder on the `from` side and a piston on a rod from `to`.",
-  options: { from: "point", to: "point", bodyWidth: "cylinder width (world, default 14 px)", color: "palette colour", width: "px (default 1.4)" },
+  options: { from: "point", to: "point", bodyWidth: "cylinder width (world, default 14 px)", color: "palette colour", width: "px (default 1.6)" },
   positioning: "points", pointProps: [{ name: "from" }, { name: "to" }], touchRefs: ["from", "to"],
   propKeys: ["from", "to", "bodyWidth", "width"],
-  props: (s, ctx) => ({ color: colorProp(s, "color", "#222"), width: strokeWidthProp(s, "width", 1.4), bodyWidth: s.bodyWidth === undefined ? undefined : lengthProp(s, "bodyWidth", ctx, { positive: true }) }),
+  props: (s, ctx) => ({ color: colorProp(s, "color", "#222"), width: strokeWidthProp(s, "width", 1.6), bodyWidth: s.bodyWidth === undefined ? undefined : lengthProp(s, "bodyWidth", ctx, { positive: true }) }),
   anchors: ["start", "end", "mid"],
   geometry: (i, ctx) => {
     const a = ptsOf(i, "from"), b = ptsOf(i, "to"), L = dist(a, b);
@@ -332,9 +336,11 @@ definePart<DamperProps>({
     const Q = (t: number, s: number) => add(add(a, mul(u, L * t)), mul(n, s));
     const col = i.props.color, wd = i.props.width;
     const prims: Prim[] = [
+      // The fluid between the piston and the closed end.
+      shape([Q(0.3, w), Q(0.3, -w), Q(0.55, -w), Q(0.55, w)], "#e8edef", "none"),
       line(a, Q(0.3, 0), col, wd),
       poly([Q(0.72, w), Q(0.3, w), Q(0.3, -w), Q(0.72, -w)], col, wd),
-      line(Q(0.55, w * 0.75), Q(0.55, -w * 0.75), col, 2),
+      line(Q(0.55, w * 0.72), Q(0.55, -w * 0.72), col, 2.5),
       line(Q(0.55, 0), b, col, wd),
     ];
     return { prims, anchors: { start: a, end: b, mid: lerp(a, b, 0.5) }, label: { at: Q(0.5, w), candidates: Math.abs(u.x) >= Math.abs(u.y) ? ABOVE_FIRST : ["right", "left", "above", "below"] }, refs: { length: lengthQ(L, ctx) } };
@@ -365,13 +371,13 @@ definePart<MassProps>({
     const p = i.props, c = i.origin, fits: NonNullable<Geo["fits"]> = [];
     if (p.shape === "ball") {
       const r = p.w / 2, outline = arcSamples(c, r, 0, 2 * Math.PI).slice(0, -1);
-      const prims: Prim[] = [circle(c, r, p.fill, p.stroke)];
+      const prims: Prim[] = [lit(circle(c, r, p.fill, p.stroke), "ball")];
       if (p.text) prims.push(fittedText(fits, c, p.text, p.textSize, "#222", outline));
       return { prims, fits, outline, radius: r, anchors: { center: c, top: polar(c, r, Math.PI / 2), hook: polar(c, r, Math.PI / 2), bottom: polar(c, r, -Math.PI / 2), left: polar(c, r, Math.PI), right: polar(c, r, 0) }, label: { at: c, candidates: AROUND } };
     }
     const f = (x: number, y: number) => add(c, rot(v(x * p.w / 2, y * p.h / 2), p.rotation));
     const outline = [f(-1, -1), f(1, -1), f(1, 1), f(-1, 1)];
-    const prims: Prim[] = [p.rotation === 0 ? { k: "rect", c, w: p.w, h: p.h, rxPx: 0, fill: p.fill, stroke: p.stroke } : shape(outline, p.fill, p.stroke)];
+    const prims: Prim[] = [lit(p.rotation === 0 ? { k: "rect", c, w: p.w, h: p.h, rxPx: 0, fill: p.fill, stroke: p.stroke } : shape(outline, p.fill, p.stroke), "down")];
     if (p.text) prims.push(fittedText(fits, c, p.text, p.textSize, "#222", outline));
     return { prims, fits, outline, radius: Math.min(p.w, p.h) / 2, anchors: { center: c, top: f(0, 1), hook: f(0, 1), bottom: f(0, -1), left: f(-1, 0), right: f(1, 0), topLeft: f(-1, 1), topRight: f(1, 1), bottomLeft: f(-1, -1), bottomRight: f(1, -1) }, label: { at: c, candidates: AROUND }, refs: { w: lengthQ(p.w, ctx), h: lengthQ(p.h, ctx) } };
   },
@@ -393,7 +399,7 @@ definePart<PivotProps>({
     const f = frameOf(i), Q = (x: number, y: number) => fp(f, x, y);
     const tri = [Q(0, 0), Q(0.22, -0.32), Q(-0.22, -0.32)];
     const g0 = Q(-0.34, -0.33), g1 = Q(0.34, -0.33);
-    return { prims: [shape(tri, i.props.fill, "#526873"), line(g0, g1, "#222", 1.4), ...hatch(g1, g0, 1, ctx)], anchors: { apex: Q(0, 0), center: Q(0, 0), base: Q(0, -0.33), left: g0, right: g1 }, label: { at: Q(0, -0.33), candidates: ["below", "below-right", "below-left", "right", "left"] } };
+    return { prims: [lit(shape(tri, i.props.fill, "#526873"), "down"), line(g0, g1, "#222", 2), ...hatch(g1, g0, 1, ctx)], anchors: { apex: Q(0, 0), center: Q(0, 0), base: Q(0, -0.33), left: g0, right: g1 }, label: { at: Q(0, -0.33), candidates: ["below", "below-right", "below-left", "right", "left"] } };
   },
 });
 addSample("pivot", (id, c) => [{ id, type: "pivot", at: P(c.x, c.y + 0.3), scale: 1.8 }]);
@@ -404,17 +410,19 @@ interface WheelProps { r: number; spokes: number; fill: string; stroke: string }
 definePart<WheelProps>({
   type: "spokedWheel", aliases: ["cartWheel", "roller"], category: "mechanics",
   description: "Wheel with a hub and spokes; origin at the centre. Round, so it can be tangentTo a ground, incline or another wheel.",
-  options: { r: "radius", spokes: "0-12 (default 6)", fill: "palette colour (default surfaceFill)", stroke: "palette colour (default mechanismLight)" },
+  options: { r: "radius", spokes: "0-12 (default 6)", fill: "palette colour (default surfaceFill)", stroke: "palette colour (default mechanism)" },
   positioning: "placed",
   propKeys: ["r", "spokes", "fill", "stroke"],
-  props: (s, ctx) => ({ r: lengthProp(s, "r", ctx, { positive: true }), spokes: numProp(s, "spokes", ctx, { default: 6, min: 0, max: 12, integer: true }), fill: colorProp(s, "fill", "#e8edef"), stroke: colorProp(s, "stroke", "#65757d") }),
+  props: (s, ctx) => ({ r: lengthProp(s, "r", ctx, { positive: true }), spokes: numProp(s, "spokes", ctx, { default: 6, min: 0, max: 12, integer: true }), fill: colorProp(s, "fill", "#e8edef"), stroke: colorProp(s, "stroke", "#526873") }),
   anchors: ["center", "hub", "top", "bottom", "left", "right", "contact", "rim(angle)"], anchorArgs: { rim: "angle" },
   hooks: ["radius", "outline"],
   geometry: (i, ctx) => {
     const c = i.origin, r = i.props.r, hub = Math.min(r * 0.18, px(ctx, 5));
-    const prims: Prim[] = [circle(c, r, i.props.fill, i.props.stroke)];
-    for (let k = 0; k < i.props.spokes; k++) { const a = k * 2 * Math.PI / i.props.spokes + Math.PI / 2; prims.push(line(polar(c, hub, a), polar(c, r - px(ctx, 1), a), "#65757d", 1)); }
-    prims.push(circle(c, hub, "#65757d", "#65757d"));
+    const rim = r * ctx.view.scale > 16 ? px(ctx, 4) : 0;
+    const prims: Prim[] = [lit(circle(c, r, i.props.fill, i.props.stroke), "ball")];
+    if (rim) prims.push(circle(c, r - rim, "none", i.props.stroke, 1));
+    for (let k = 0; k < i.props.spokes; k++) { const a = k * 2 * Math.PI / i.props.spokes + Math.PI / 2; prims.push(line(polar(c, hub, a), polar(c, r - (rim || px(ctx, 1)), a), i.props.stroke, 1.4)); }
+    prims.push(circle(c, hub, "#50616b", "#50616b", 1));
     return { prims, radius: r, outline: arcSamples(c, r, 0, 2 * Math.PI).slice(0, -1), anchors: { center: c, hub: c, top: polar(c, r, Math.PI / 2), bottom: polar(c, r, -Math.PI / 2), contact: polar(c, r, -Math.PI / 2), left: polar(c, r, Math.PI), right: polar(c, r, 0) }, argAnchors: { rim: a => polar(c, r, a) }, label: { at: c, candidates: ["above-right", "above-left", "right", "left", "above", "below-right", "below-left"] }, refs: { r: lengthQ(r, ctx) } };
   },
 });
@@ -443,7 +451,7 @@ definePart<InclineProps>({
     const p = i.props, sx = p.rises === "right" ? 1 : -1, toe = i.origin;
     const corner = add(toe, v(sx * p.base, 0)), top = add(corner, v(0, p.base * Math.tan(p.angle)));
     const tri = [toe, corner, top];
-    const prims: Prim[] = [shape(tri, p.fill, p.stroke)];
+    const prims: Prim[] = [lit(shape(tri, p.fill, p.stroke), "down")];
     const a0 = sx > 0 ? 0 : Math.PI - p.angle, a1 = sx > 0 ? p.angle : Math.PI;
     if (p.mark) {
       const r = Math.min(p.base * 0.3, px(ctx, 34));
@@ -496,7 +504,7 @@ definePart<TrussProps>({
       if (dist(A, B) * ctx.view.scale < 2 * p.jointR + 6) fail("E_INVALID_VALUE", [i.id], `Truss member ${a}-${b} of "${i.id}" is too short to draw`, { measured: { lengthPx: dist(A, B) * ctx.view.scale } });
       prims.push(line(A, B, p.color, p.width));
     }
-    for (const q of J) prims.push(circle(q, px(ctx, p.jointR), "#fff", "#222"));
+    for (const q of J) prims.push(circle(q, px(ctx, p.jointR), "#fff", "#222", 1.4));
     const cen = v(J.reduce((s, q) => s + q.x, 0) / J.length, J.reduce((s, q) => s + q.y, 0) / J.length);
     return { prims, anchors: { centroid: cen, center: cen }, argAnchors: { joint: k => Number.isInteger(k) ? J[k] : undefined, member: k => Number.isInteger(k) && p.members[k] ? lerp(J[p.members[k]![0]]!, J[p.members[k]![1]]!, 0.5) : undefined }, label: { at: cen, candidates: ["above", "below", "right", "left"] }, refs: { joints: { value: J.length, dim: DIMLESS }, members: { value: p.members.length, dim: DIMLESS } } };
   },
@@ -509,10 +517,10 @@ interface CableProps { sag: number; color: string; width: number }
 definePart<CableProps>({
   type: "cable", aliases: ["catenary"], category: "mechanics",
   description: "Hanging cable from `from` to `to` that sags `sag` below the chord at mid-span (parabolic profile, exact for a uniform load per horizontal length). Exposes the lowest point.",
-  options: { from: "point", to: "point", sag: "mid-span sag below the chord (world, default 15% of the span)", color: "palette colour (default steel)", width: "px (default 1.6)" },
+  options: { from: "point", to: "point", sag: "mid-span sag below the chord (world, default 15% of the span)", color: "palette colour (default steel)", width: "px (default 2)" },
   positioning: "points", pointProps: [{ name: "from" }, { name: "to" }], touchRefs: ["from", "to"],
   propKeys: ["from", "to", "sag", "width"],
-  props: (s, ctx) => ({ sag: s.sag === undefined ? NaN : lengthProp(s, "sag", ctx, { min: 0 }), color: colorProp(s, "color", "#8a969c"), width: strokeWidthProp(s, "width", 1.6) }),
+  props: (s, ctx) => ({ sag: s.sag === undefined ? NaN : lengthProp(s, "sag", ctx, { min: 0 }), color: colorProp(s, "color", "#8a969c"), width: strokeWidthProp(s, "width", 2) }),
   anchors: ["start", "end", "mid", "lowest", "at(t)"], anchorArgs: { at: "number" },
   hooks: ["curve"],
   geometry: (i, ctx) => {
@@ -552,7 +560,10 @@ definePart<GearProps>({
       const a = i.props.phase + k * 2 * Math.PI / teeth, w = Math.PI / teeth;
       for (const [da, rr] of [[-w * 0.5, r - d / 2], [-w * 0.3, r + d / 2], [w * 0.3, r + d / 2], [w * 0.5, r - d / 2]] as const) pts.push(polar(c, rr, a + da));
     }
-    const prims: Prim[] = [shape(pts, i.props.fill, i.props.stroke), circle(c, Math.max(r * 0.18, px(ctx, 3)), "#fff", i.props.stroke)];
+    const bore = Math.max(r * 0.18, px(ctx, 3)), web = r - d * 1.6;
+    const prims: Prim[] = [lit(shape(pts, i.props.fill, i.props.stroke, 1.4), "ball")];
+    if ((web - bore) * ctx.view.scale > 8) prims.push(circle(c, web, "none", "#8a969c", 0.8));
+    prims.push(circle(c, bore, "#fff", i.props.stroke, 1.4));
     return { prims, radius: r, outline: pts, anchors: { center: c, top: polar(c, r, Math.PI / 2), bottom: polar(c, r, -Math.PI / 2), left: polar(c, r, Math.PI), right: polar(c, r, 0) }, argAnchors: { pitch: a => polar(c, r, a) }, label: { at: c, candidates: AROUND }, refs: { r: lengthQ(r, ctx), teeth: { value: teeth, dim: DIMLESS } } };
   },
 });
@@ -624,10 +635,10 @@ definePart<DistProps>({
       const t = k / (count - 1), h = h0 + (h1 - h0) * t;
       if (h * ctx.view.scale < 12) continue;
       const base = lerp(a, b, t);
-      prims.push(vector(add(base, mul(n, h)), add(base, mul(n, gap)), i.props.color));
+      prims.push(vector(add(base, mul(n, h)), add(base, mul(n, gap)), i.props.color, false, 1.4));
     }
     const ta = add(a, mul(n, h0)), tb = add(b, mul(n, h1));
-    prims.push(line(ta, tb, i.props.color, 1.2));
+    prims.push(line(ta, tb, i.props.color, 1.6));
     // Centroid of the trapezoid measured from `a`.
     const xc = h0 + h1 > 0 ? L * (h0 + 2 * h1) / (3 * (h0 + h1)) : L / 2;
     const res = add(a, mul(u, xc));
@@ -677,19 +688,20 @@ definePart<TriadProps>({
   geometry: (i, ctx) => {
     const p = i.props, o = i.origin, ex = v(Math.cos(p.rotation), Math.sin(p.rotation)), ey = perp(ex);
     const xt = add(o, mul(ex, p.length)), yt = add(o, mul(ey, p.length));
-    const prims: Prim[] = [vector(o, xt, p.color), vector(o, yt, p.color)];
+    const prims: Prim[] = [vector(o, xt, p.color, false, 1.6), vector(o, yt, p.color, false, 1.6)];
     const off = (d: Vec2, t: string) => { const tp = textPxOf(t); return px(ctx, Math.abs(d.x) * tp.w / 2 + Math.abs(d.y) * tp.h / 2 + 4); };
-    prims.push(text(add(xt, mul(ex, off(ex, p.x))), p.x, 12, p.color), text(add(yt, mul(ey, off(ey, p.y))), p.y, 12, p.color));
+    prims.push(text(add(xt, mul(ex, off(ex, p.x))), p.x, TRIAD_PX, p.color), text(add(yt, mul(ey, off(ey, p.y))), p.y, TRIAD_PX, p.color));
     if (p.z !== "none") {
       const zr = px(ctx, 6), zc = add(o, mul(add(mul(ex, -1), mul(ey, -1)), px(ctx, 13)));
-      prims.push(circle(zc, zr, "#fff", p.color));
+      prims.push(circle(zc, zr, "#fff", p.color, 1.4));
       if (p.z === "out") prims.push(circle(zc, zr * 0.3, p.color, p.color));
       else { const d = zr * 0.62; prims.push(line(add(zc, v(-d, -d)), add(zc, v(d, d)), p.color, 1.2), line(add(zc, v(-d, d)), add(zc, v(d, -d)), p.color, 1.2)); }
-      prims.push(text(add(zc, v(-px(ctx, 6 + textPxOf(p.zText).w / 2 + 3), 0)), p.zText, 12, p.color));
+      prims.push(text(add(zc, v(-px(ctx, 6 + textPxOf(p.zText).w / 2 + 3), 0)), p.zText, TRIAD_PX, p.color));
     }
     return { prims, anchors: { origin: o, center: o, xTip: xt, yTip: yt } };
   },
 });
-const textPxOf = (t: string) => textPx(t, 12);
+const TRIAD_PX = 13;
+const textPxOf = (t: string) => textPx(t, TRIAD_PX);
 addSample("triad", (id, c, r) => [{ id, type: "triad", at: P(c.x - 0.4, c.y - 0.5), length: 1.1, rotation: pickOf(r, [0, 20, 30]), z: pickOf(r, ["none", "out", "in"] as const) }]);
 

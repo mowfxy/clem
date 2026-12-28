@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "title": "Supersonic flow in a de Laval nozzle",
+  "caption": "Air, γ = 1.4: M = 2 at the exit of a plane nozzle needs A_e/A* = 1.69, with p_e/p_0 = 0.128",
+  "canvas": { "width": 760, "height": 400, "world": { "xMin": -3.4, "xMax": 3.4, "yMin": -1.6, "yMax": 1.9 } },
+  "vars": { "Me": "2", "ga": "1.4", "AR": "(1/Me)*((2/(ga + 1))*(1 + (ga - 1)/2*Me^2))^((ga + 1)/(2*(ga - 1)))", "pr": "(1 + (ga - 1)/2*Me^2)^(-ga/(ga - 1))", "ht": "1 m" },
+  "elements": [
+    { "id": "N", "type": "nozzle", "at": { "x": 0, "y": 0 }, "L": 5, "hIn": 2, "hThroat": "ht", "hExit": "ht*AR" },
+    { "id": "fi", "type": "arrow", "from": { "x": -3.2, "y": 0 }, "to": { "x": -2.55, "y": 0 }, "color": "velocity" },
+    { "id": "fo", "type": "arrow", "from": { "x": 2.55, "y": 0 }, "to": { "x": 3.2, "y": 0 }, "color": "velocity" },
+    { "id": "th", "type": "segment", "from": "N.wallTop(0.4)", "to": "N.wallBottom(0.4)", "dashed": true, "color": "force", "mayTouch": ["N"] },
+    { "id": "t1", "type": "text", "text": "M < 1", "at": { "x": -1.7, "y": 0.35 }, "mayTouch": ["N"] },
+    { "id": "t2", "type": "text", "text": "M = 1", "at": { "x": -0.5, "y": 0.95 } },
+    { "id": "t3", "type": "text", "text": "M > 1", "at": { "x": 1.4, "y": 0.35 }, "mayTouch": ["N"] },
+    { "id": "t4", "type": "text", "text": "M_e = 2", "at": { "x": 2.75, "y": 1.15 } },
+    { "id": "t5", "type": "text", "text": "p_0, T_0", "at": { "x": -2.7, "y": 1.35 } }
+  ],
+  "checks": [
+    { "id": "area_ratio_drawn", "type": "equal", "left": "N.hExit/N.hThroat", "right": "AR", "tol": 1e-9 },
+    { "id": "area_ratio", "type": "equal", "left": "AR", "right": "1.6875", "tol": 0.0001 },
+    { "id": "pressure_ratio", "type": "equal", "left": "pr", "right": "0.1278", "tol": 0.0001 },
+    { "id": "choked_throat_is_smallest", "type": "less", "left": "N.hThroat", "right": "N.hIn" }
+  ]
+}

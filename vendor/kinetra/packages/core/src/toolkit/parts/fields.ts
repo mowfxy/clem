@@ -9,8 +9,8 @@ import { pointPolylineDist } from "../geometry.js";
 import { getPart } from "../parts.js";
 import {
   ABOVE_FIRST, AROUND, CLOSED, DEG, P, add, addSample, alongPolyline, angleOf, angleProp, arcSamples, between, boolProp, circle, colorProp, definePart, dist,
-  enumProp, fittedText, frameOf, frameProps, fp, head, lengthProp, lengthQ, lerp, line, listOf, mul, numProp, perp, pickOf, polar, poly, polylineLen, propPath,
-  ptsOf, px, rot, shape, sizeProp, strokeWidthProp, sub, text, textProp, unit, v, vector,
+  enumProp, fittedText, frameOf, frameProps, fp, head, lengthProp, lengthQ, lerp, line, lit, listOf, mul, numProp, perp, pickOf, polar, poly, polylineLen, propPath,
+  ptsOf, px, rot, shape, sizeProp, strokeWidthProp, sub, text, textProp, unit, upright, v, vector,
 } from "./kit.js";
 import type { Geo, PartContext, Prim, Vec2, ElementSpec } from "./kit.js";
 import { outwardCandidates } from "./general.js";
@@ -54,8 +54,8 @@ addSample("charge", (id, c, r) => [{ id, type: "charge", at: P(c.x - 0.6, c.y), 
 
 interface PageProps { direction: "out" | "in"; r: number; color: string }
 const pagePrims = (c: Vec2, r: number, dir: "out" | "in", color: string): Prim[] => {
-  const out: Prim[] = [circle(c, r, "#fff", color)];
-  if (dir === "out") out.push(circle(c, r * 0.28, color, color));
+  const out: Prim[] = [circle(c, r, "#fff", color, 1.4)];
+  if (dir === "out") out.push(circle(c, r * 0.28, color, color, 1));
   else { const d = r * 0.62; out.push(line(add(c, v(-d, -d)), add(c, v(d, d)), color, 1.4), line(add(c, v(-d, d)), add(c, v(d, -d)), color, 1.4)); }
   return out;
 };
@@ -94,7 +94,7 @@ definePart<MagnetProps>({
     if (p.kind === "bar") {
       const W = p.w / 2, H = p.h / 2;
       const nq = [f(0, -H), f(W, -H), f(W, H), f(0, H)], sq = [f(-W, -H), f(0, -H), f(0, H), f(-W, H)];
-      const prims: Prim[] = [shape(nq, p.northColor, "#222"), shape(sq, p.southColor, "#222"), fittedText(fits, f(W / 2, 0), "N", 12, "#222", nq), fittedText(fits, f(-W / 2, 0), "S", 12, "#222", sq)];
+      const prims: Prim[] = [shape(nq, p.northColor, "#222"), shape(sq, p.southColor, "#222"), upright(fittedText(fits, f(W / 2, 0), "N", 13, "#fff", nq)), upright(fittedText(fits, f(-W / 2, 0), "S", 13, "#fff", sq))];
       return { prims, fits, outline: [f(-W, -H), f(W, -H), f(W, H), f(-W, H)], anchors: { center: c, north: f(W / 2, 0), south: f(-W / 2, 0), northFace: f(W, 0), southFace: f(-W, 0), top: f(0, H), bottom: f(0, -H) }, label: { at: c, candidates: ["above", "below", "right", "left"] } };
     }
     // Horseshoe: a U of thickness h opening toward +x; arm ends are the poles.
@@ -105,9 +105,9 @@ definePart<MagnetProps>({
     const body = [v(armLen, R), ...outer, v(armLen, -R), v(armLen, -ri), ...inner, v(armLen, ri)].map(q => f(q.x, q.y));
     const northTip = [v(armLen, ri), v(armLen + t * 1.1, ri), v(armLen + t * 1.1, R), v(armLen, R)].map(q => f(q.x, q.y));
     const southTip = [v(armLen, -R), v(armLen + t * 1.1, -R), v(armLen + t * 1.1, -ri), v(armLen, -ri)].map(q => f(q.x, q.y));
-    const prims: Prim[] = [shape(body, "#d6e1e6", "#222"), shape(northTip, p.northColor, "#222"), shape(southTip, p.southColor, "#222")];
+    const prims: Prim[] = [lit(shape(body, "#d6e1e6", "#222"), "down"), shape(northTip, p.northColor, "#222"), shape(southTip, p.southColor, "#222")];
     const nC = f(armLen + t * 0.55, (R + ri) / 2), sC = f(armLen + t * 0.55, -(R + ri) / 2);
-    prims.push(fittedText(fits, nC, "N", 11, "#222", northTip), fittedText(fits, sC, "S", 11, "#222", southTip));
+    prims.push(upright(fittedText(fits, nC, "N", 11, "#fff", northTip)), upright(fittedText(fits, sC, "S", 11, "#fff", southTip)));
     return { prims, fits, outline: [...body], anchors: { center: c, north: nC, south: sC, northFace: f(armLen + t * 1.1, (R + ri) / 2), southFace: f(armLen + t * 1.1, -(R + ri) / 2), top: f(0, R), bottom: f(0, -R) }, label: { at: f(-R, 0), candidates: ["left", "above-left", "below-left"] } };
   },
 });
@@ -118,11 +118,11 @@ addSample("magnet", (id, c, r) => pickOf(r, [0, 1]) ? [{ id, type: "magnet", at:
 interface CoilProps { turns: number; radius: number; color: string; width: number; leads: boolean; core: boolean }
 definePart<CoilProps>({
   type: "solenoid", aliases: ["coil"], category: "fields",
-  description: "Solenoid seen from the side along the axis `from` -> `to`: each turn is an ellipse whose front half is solid and back half dashed in guide grey, with optional leads and an iron core.",
-  options: { from: "axis start", to: "axis end", turns: "number of turns (default from length)", radius: "coil radius (world, default 0.35)", leads: "draw the two leads (default true)", core: "draw an iron core (default false)", color: "palette colour (default mechanism)", width: "px (default 1.4)" },
+  description: "Solenoid seen from the side along the axis `from` -> `to`: each turn is an ellipse whose front half is heavy and back half lighter (behind the core), with optional leads and an iron core.",
+  options: { from: "axis start", to: "axis end", turns: "number of turns (default from length)", radius: "coil radius (world, default 0.35)", leads: "draw the two leads (default true)", core: "draw an iron core (default false)", color: "palette colour (default mechanism)", width: "px (default 2)" },
   positioning: "points", pointProps: [{ name: "from" }, { name: "to" }],
   propKeys: ["from", "to", "turns", "radius", "leads", "core", "width"],
-  props: (s, ctx) => ({ turns: s.turns === undefined ? 0 : numProp(s, "turns", ctx, { min: 1, max: 80, integer: true }), radius: lengthProp(s, "radius", ctx, { default: 0.35, positive: true }), color: colorProp(s, "color", "#526873"), width: strokeWidthProp(s, "width", 1.4), leads: boolProp(s, "leads", true), core: boolProp(s, "core") }),
+  props: (s, ctx) => ({ turns: s.turns === undefined ? 0 : numProp(s, "turns", ctx, { min: 1, max: 80, integer: true }), radius: lengthProp(s, "radius", ctx, { default: 0.35, positive: true }), color: colorProp(s, "color", "#526873"), width: strokeWidthProp(s, "width", 2), leads: boolProp(s, "leads", true), core: boolProp(s, "core") }),
   anchors: ["start", "end", "mid", "leadStart", "leadEnd", "top", "bottom"],
   geometry: (i, ctx) => {
     const a = ptsOf(i, "from"), b = ptsOf(i, "to"), L = dist(a, b), u = unit(sub(b, a)), n = perp(u), R = i.props.radius;
@@ -132,13 +132,11 @@ definePart<CoilProps>({
     const ex = Math.min(pitch * 0.45, R * 0.35);
     const Q = (s: number, t: number) => add(add(a, mul(u, s)), mul(n, t));
     const prims: Prim[] = [];
-    if (i.props.core) prims.push(shape([Q(-px(ctx, 6), -R * 0.55), Q(L + px(ctx, 6), -R * 0.55), Q(L + px(ctx, 6), R * 0.55), Q(-px(ctx, 6), R * 0.55)], "#e8edef", "#888"));
-    for (let k = 0; k < turns; k++) {
-      const s0 = pitch * (k + 0.5);
-      const ell = (t0: number, t1: number) => Array.from({ length: 13 }, (_, m) => { const t = t0 + (t1 - t0) * m / 12; return Q(s0 + ex * Math.cos(t), R * Math.sin(t)); });
-      prims.push(poly(ell(Math.PI / 2, 1.5 * Math.PI), "#aaa", 1, false, true));
-      prims.push(poly(ell(-Math.PI / 2, Math.PI / 2), i.props.color, i.props.width));
-    }
+    const half = (k: number, t0: number) => poly(Array.from({ length: 13 }, (_, m) => { const t = t0 + Math.PI * m / 12; return Q(pitch * (k + 0.5) + ex * Math.cos(t), R * Math.sin(t)); }), t0 < 0 ? i.props.color : "#8a969c", t0 < 0 ? i.props.width : 1);
+    // Back halves, the core through them, then the front halves.
+    for (let k = 0; k < turns; k++) prims.push(half(k, Math.PI / 2));
+    if (i.props.core) prims.push(lit(shape([Q(-px(ctx, 6), -R * 0.55), Q(L + px(ctx, 6), -R * 0.55), Q(L + px(ctx, 6), R * 0.55), Q(-px(ctx, 6), R * 0.55)], "#d6e1e6", "#586d78", 1.2), Math.abs(u.x) >= Math.abs(u.y) ? "across" : "side"));
+    for (let k = 0; k < turns; k++) prims.push(half(k, -Math.PI / 2));
     const anchors: Record<string, Vec2> = { start: a, end: b, mid: lerp(a, b, 0.5), top: Q(L / 2, R), bottom: Q(L / 2, -R) };
     if (i.props.leads) {
       const ls = Q(pitch * 0.5, -R - px(ctx, 14)), le = Q(L - pitch * 0.5, -R - px(ctx, 14));
@@ -177,7 +175,7 @@ definePart<PlatesProps>({
     }
     if (p.field > 0) {
       if (p.gap * ctx.view.scale < 20) fail("E_ARROW_TOO_SHORT", [i.id], `Field arrows of "${i.id}" would be under 12 px; widen the gap`, { measured: { gapPx: p.gap * ctx.view.scale } });
-      for (let k = 0; k < p.field; k++) { const x = -L + p.length * (k + 0.5) / p.field; prims.push(vector(f(x, G - px(ctx, 4)), f(x, -G + px(ctx, 4)), FIELD)); }
+      for (let k = 0; k < p.field; k++) { const x = -L + p.length * (k + 0.5) / p.field; prims.push(vector(f(x, G - px(ctx, 4)), f(x, -G + px(ctx, 4)), FIELD, false, 1.6)); }
     }
     const ext = p.charges ? G + px(ctx, 14) : G + px(ctx, 2);
     return { prims, outline: [f(-L, -ext), f(L, -ext), f(L, ext), f(-L, ext)], anchors: { center: c, plus: f(0, G), minus: f(0, -G), plusStart: f(-L, G), plusEnd: f(L, G), minusStart: f(-L, -G), minusEnd: f(L, -G) }, label: { at: f(L, 0), candidates: ["right", "left", "above", "below"] }, refs: { gap: lengthQ(p.gap, ctx) } };
@@ -228,11 +226,10 @@ definePart<GridProps>({
     centers.forEach((q, k) => {
       const m = mags[k]!;
       if (!Number.isFinite(m)) fail("E_NON_FINITE", [i.id], `The field of "${i.id}" is not finite at (${q.x.toFixed(3)}, ${q.y.toFixed(3)})`, { measured: { at: q } });
-      let l = cell * 0.7 * (p.scaleByMagnitude ? m / max : 1);
+      const l = cell * 0.7 * (p.scaleByMagnitude ? m / max : 1);
       if (l * ctx.view.scale < minPx) return; // too weak to draw an arrow
       const d = unit(vals[k]!), h = mul(d, l / 2);
-      prims.push(vector(sub(q, h), add(q, h), p.color));
-      void l;
+      prims.push(vector(sub(q, h), add(q, h), p.color, false, l * ctx.view.scale < 34 ? 1.2 : 1.6));
     });
     if (!prims.length) fail("E_ARROW_TOO_SHORT", [i.id], `Every arrow of "${i.id}" is shorter than 12 px`, { measured: { cellPx: cell * ctx.view.scale } });
     return { prims, anchors: { center: v((x0 + x1) / 2, (y0 + y1) / 2) }, argAnchors: { cell: k => Number.isInteger(k) ? centers[k] : undefined }, label: { at: v(x1, y1), candidates: ["above-right", "right", "above", "below-right"] } };
@@ -248,19 +245,19 @@ interface FieldLineProps { arrows: number[]; color: string; width: number; dashe
 definePart<FieldLineProps>({
   type: "fieldLine", aliases: ["streamline"], category: "fields",
   description: "Field or flow line through `points` (smoothed with Catmull-Rom), with arrowheads at the fractions in `arrows` (default [0.5]). It may touch the parts its end points name.",
-  options: { points: "list of points (at least 2)", arrows: "head positions along the line, fractions in (0, 1]", color: "palette colour (default #225)", width: "px (default 1.2)", dashed: "boolean" },
+  options: { points: "list of points (at least 2)", arrows: "head positions along the line, fractions in (0, 1]", color: "palette colour (default #225)", width: "px (default 1.6)", dashed: "boolean" },
   positioning: "points", pointProps: [{ name: "points", list: true }], touchRefs: ["points"],
   propKeys: ["points", "arrows", "width", "dashed"],
   props: s => {
     const arrows = s.arrows === undefined ? [0.5] : Array.isArray(s.arrows) && s.arrows.every(t => typeof t === "number" && t > 0 && t <= 1) ? s.arrows as number[] : fail("E_SCHEMA", [s.id], `"arrows" of "${s.id}" must be a list of fractions in (0, 1]`, { path: propPath(s, "arrows") });
-    return { arrows, color: colorProp(s, "color", FIELD), width: strokeWidthProp(s, "width", 1.2), dashed: boolProp(s, "dashed") };
+    return { arrows, color: colorProp(s, "color", FIELD), width: strokeWidthProp(s, "width", 1.6), dashed: boolProp(s, "dashed") };
   },
   anchors: ["start", "end", "mid", "at(t)"], anchorArgs: { at: "number" },
   hooks: ["curve"],
   geometry: (i, ctx) => {
-    const ctrl = listOf(i, "points"), pts = catmull(ctrl, 8);
+    const ctrl = listOf(i, "points"), pts = catmull(ctrl, 16);
     const prims: Prim[] = [poly(pts, i.props.color, i.props.width, false, i.props.dashed)];
-    for (const t of i.props.arrows) { const q = alongPolyline(pts, t); const tip = add(q.p, mul(q.dir, px(ctx, 3))); prims.push(head(tip, angleOf(q.dir), i.props.color)); }
+    for (const t of i.props.arrows) { const q = alongPolyline(pts, t); const tip = add(q.p, mul(q.dir, px(ctx, 4.5))); prims.push(head(tip, angleOf(q.dir), i.props.color)); }
     const mid = alongPolyline(pts, 0.5);
     return { prims, curve: pts, anchors: { start: pts[0]!, end: pts[pts.length - 1]!, mid: mid.p }, argAnchors: { at: t => t >= 0 && t <= 1 ? alongPolyline(pts, t).p : undefined }, label: { at: mid.p, candidates: Math.abs(mid.dir.x) > Math.abs(mid.dir.y) ? ABOVE_FIRST : ["right", "left", "above", "below"] }, refs: { length: lengthQ(polylineLen(pts), ctx) } };
   },
@@ -307,7 +304,7 @@ definePart<CurrentProps>({
   geometry: (i, ctx) => {
     const a = ptsOf(i, "from"), b = ptsOf(i, "to"), u = unit(sub(b, a)), n = mul(perp(u), i.props.side), at = lerp(a, b, i.props.t);
     if (i.props.style === "inline") {
-      const tip = add(at, mul(u, px(ctx, 3.5)));
+      const tip = add(at, mul(u, px(ctx, 4.5)));
       return { prims: [head(tip, angleOf(u), i.props.color)], anchors: { at, tip, tail: at }, label: { at, candidates: outwardCandidates(n) } };
     }
     const o = add(at, mul(n, px(ctx, 9))), h = mul(u, px(ctx, i.props.lengthPx / 2));

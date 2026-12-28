@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "title": "Languages in a class of 40",
+  "caption": "18 take French, 23 Spanish and 6 both: 12 + 6 + 17 = 35 take at least one, so 5 take neither",
+  "canvas": { "width": 640, "height": 460, "world": { "xMin": -3.2, "xMax": 3.2, "yMin": -2.3, "yMax": 2.2 } },
+  "vars": { "N": "40", "F": "18", "Sp": "23", "both": "6", "onlyF": "F - both", "onlyS": "Sp - both", "none": "N - (F + Sp - both)" },
+  "elements": [
+    { "id": "V", "type": "vennDiagram", "at": { "x": 0, "y": 0 }, "r": 1.2, "names": ["French", "Spanish"], "shade": ["AB"], "texts": { "A": "12", "AB": "6", "B": "17", "outside": "5" } }
+  ],
+  "checks": [
+    { "id": "regions_add_up", "type": "equal", "left": "onlyF + both + onlyS + none", "right": "N", "tol": 1e-12 },
+    { "id": "french_only", "type": "equal", "left": "onlyF", "right": "12", "tol": 1e-12 },
+    { "id": "neither", "type": "equal", "left": "none", "right": "5", "tol": 1e-12 }
+  ]
+}

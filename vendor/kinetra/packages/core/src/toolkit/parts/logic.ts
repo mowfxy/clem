@@ -6,7 +6,7 @@
  *
  * The default IEC gate wraps diagram/logic_schematic.ts: the same 56-unit
  * body, height max(44, 16(n+1)), input pins 10 units out at (k+1)h/(n+1),
- * output pin 12 units out, 3-unit inversion bubble, #333 strokes and the
+ * output pin 12 units out, 3-unit inversion bubble, #222 strokes and the
  * &, ≥1, =1, 1 marks at 13 px. One unit is w/56 world units.
  */
 import { fail } from "../errors.js";
@@ -14,13 +14,13 @@ import { DIMLESS } from "../expr.js";
 import {
   ABOVE_FIRST, AROUND, DEG, P, add, addSample, angleOf, arc, arcSamples, between, boolProp, circle, colorProp, definePart, dist, dot, enumProp, fittedText,
   head, idProp, lengthProp, lengthQ, lerp, line, mul, numProp, perp, pickOf, polar, poly, propPath, px, rot, shape, sizeProp, strokeWidthProp, sub, text,
-  textProp, unit, v, vector, angleProp,
+  textProp, unit, upright, v, vector, angleProp,
 } from "./kit.js";
 import type { Geo, PartContext, PartInstance, Prim, Vec2 } from "./kit.js";
 import { arcArrowPrims, bendArc, outwardCandidates } from "./general.js";
 import { signPrims } from "./fields.js";
 
-const STROKE = "#333";
+const STROKE = "#222";
 export type GateKind = "AND" | "OR" | "NOT" | "NAND" | "NOR" | "XOR" | "XNOR" | "BUF";
 const KINDS: GateKind[] = ["AND", "OR", "NOT", "NAND", "NOR", "XOR", "XNOR", "BUF"];
 const IEC_MARK: Record<GateKind, string> = { AND: "&", NAND: "&", OR: "≥1", NOR: "≥1", XOR: "=1", XNOR: "=1", NOT: "1", BUF: "1" };
@@ -65,20 +65,20 @@ definePart<GateProps>({
     let bodyRight = 56;
     if (p.style === "iec") {
       outline = [Q(0, -H / 2), Q(56, -H / 2), Q(56, H / 2), Q(0, H / 2)];
-      prims.push(shape(outline, "#fff", "none"), poly(outline, STROKE, 1.4, true));
+      prims.push(shape(outline, "#fff", "none"), poly(outline, STROKE, 1.6, true));
       prims.push(fittedText(fits, Q(28, 0), p.text ?? IEC_MARK[p.kind], 13, "#222", outline));
-      for (const q of ins) prims.push(line(Q(q.x, q.y), Q(0, q.y), STROKE, 1.2));
+      for (const q of ins) prims.push(line(Q(q.x, q.y), Q(0, q.y), STROKE, 1.4));
     } else {
       const body = ansiBody(p.kind, H);
       outline = body.outline.map(q => Q(q.x, q.y));
-      prims.push(shape(outline, "#fff", "none"), poly(outline, STROKE, 1.4, true));
-      if (body.extra) prims.push(poly(body.extra.map(q => Q(q.x, q.y)), STROKE, 1.4));
-      for (const q of ins) prims.push(line(Q(q.x, q.y), Q(body.backX(q.y), q.y), STROKE, 1.2));
+      prims.push(shape(outline, "#fff", "none"), poly(outline, STROKE, 1.6, true));
+      if (body.extra) prims.push(poly(body.extra.map(q => Q(q.x, q.y)), STROKE, 1.6));
+      for (const q of ins) prims.push(line(Q(q.x, q.y), Q(body.backX(q.y), q.y), STROKE, 1.4));
       bodyRight = body.right;
       if (p.text) prims.push(fittedText(fits, Q(body.right * 0.42, 0), p.text, 12, "#222", outline));
     }
-    if (inv) prims.push(circle(Q(bodyRight + 3, 0), 3 * u, "#fff", STROKE));
-    prims.push(line(Q(bodyRight + (inv ? 6 : 0), 0), Q(term.output.x, 0), STROKE, 1.2));
+    if (inv) prims.push(circle(Q(bodyRight + 3, 0), 3 * u, "#fff", STROKE, 1.4));
+    prims.push(line(Q(bodyRight + (inv ? 6 : 0), 0), Q(term.output.x, 0), STROKE, 1.4));
     const anchors: Record<string, Vec2> = { center: Q(28, 0), out: Q(term.output.x, 0), top: Q(28, H / 2), bottom: Q(28, -H / 2) };
     ins.forEach((q, k) => { anchors[`in${k}`] = Q(q.x, q.y); });
     return { prims, fits, outline, anchors, argAnchors: { in: k => Number.isInteger(k) ? anchors[`in${k}`] : undefined }, label: { at: Q(28, H / 2), candidates: ABOVE_FIRST }, refs: { inputs: { value: p.inputs, dim: DIMLESS } } };
@@ -125,7 +125,7 @@ definePart<FFProps>({
   geometry: (i, ctx) => {
     const p = i.props, c = i.origin, W = p.w / 2, H = p.h / 2, lead = Math.max(px(ctx, 12), p.w * 0.18);
     const outline = [add(c, v(-W, -H)), add(c, v(W, -H)), add(c, v(W, H)), add(c, v(-W, H))];
-    const prims: Prim[] = [shape(outline, "#fff", "none"), poly(outline, STROKE, 1.4, true)];
+    const prims: Prim[] = [shape(outline, "#fff", "none"), poly(outline, STROKE, 1.6, true)];
     const anchors: Record<string, Vec2> = { center: c, top: add(c, v(0, H)), bottom: add(c, v(0, -H)) };
     const ins = FF_INPUTS[p.kind];
     const rows = p.clock ? [...ins.slice(0, 1), "clk", ...ins.slice(1)] : ins;
@@ -133,14 +133,14 @@ definePart<FFProps>({
     const tx = px(ctx, 4);
     rows.forEach((name, k) => {
       const y = yAt(k, rows.length), pin = add(c, v(-W - lead, y));
-      prims.push(line(pin, add(c, v(-W, y)), STROKE, 1.2));
+      prims.push(line(pin, add(c, v(-W, y)), STROKE, 1.4));
       anchors[name.toLowerCase()] = pin;
-      if (name === "clk") { const s = Math.min(px(ctx, 6), p.h * 0.08); prims.push(poly([add(c, v(-W, y + s)), add(c, v(-W + s * 1.3, y)), add(c, v(-W, y - s))], STROKE, 1.2)); }
-      else prims.push(text(add(c, v(-W + tx, y)), name, p.size, "#222", "start"));
+      if (name === "clk") { const s = Math.min(px(ctx, 6), p.h * 0.08); prims.push(poly([add(c, v(-W, y + s)), add(c, v(-W + s * 1.3, y)), add(c, v(-W, y - s))], STROKE, 1.4)); }
+      else prims.push(upright(text(add(c, v(-W + tx, y)), name, p.size, "#222", "start")));
     });
     for (const [k, name, key] of [[0, "Q", "q"], [1, "Q̄", "qbar"]] as const) {
       const y = yAt(k, 2), pin = add(c, v(W + lead, y));
-      prims.push(line(add(c, v(W, y)), pin, STROKE, 1.2), text(add(c, v(W - tx, y)), name, p.size, "#222", "end"));
+      prims.push(line(add(c, v(W, y)), pin, STROKE, 1.4), upright(text(add(c, v(W - tx, y)), name, p.size, "#222", "end")));
       anchors[key] = pin;
     }
     return { prims, outline, anchors, label: { at: add(c, v(0, H)), candidates: ABOVE_FIRST } };
@@ -176,14 +176,14 @@ definePart<SumProps>({
     const c = i.origin, r = i.props.r, fits: NonNullable<Geo["fits"]> = [];
     const outline = arcSamples(c, r, 0, 2 * Math.PI).slice(0, -1);
     const prims: Prim[] = [circle(c, r, "#fff", "#222")];
-    if (i.props.style === "cross") { const d = r * Math.SQRT1_2; prims.push(line(add(c, v(-d, -d)), add(c, v(d, d)), "#222", 1.2), line(add(c, v(-d, d)), add(c, v(d, -d)), "#222", 1.2)); }
+    if (i.props.style === "cross") { const d = r * Math.SQRT1_2; prims.push(line(add(c, v(-d, -d)), add(c, v(d, d)), "#222", 1.4), line(add(c, v(-d, d)), add(c, v(d, -d)), "#222", 1.4)); }
     if (i.props.style === "sigma") prims.push(fittedText(fits, c, "Σ", 12, "#222", outline));
     const dirs: Record<Port, number> = { right: 0, top: Math.PI / 2, left: Math.PI, bottom: -Math.PI / 2 };
     const sz = px(ctx, 3.2);
     for (const [port, sign] of Object.entries(i.props.signs) as [Port, "+" | "-"][]) {
       // The sign sits outside the rim, 40 degrees anticlockwise of its port.
       const at = polar(c, r + sz + px(ctx, 4), dirs[port] + 40 * DEG);
-      prims.push(...signPrims(at, sz, sign, "#222", 1.2));
+      prims.push(...signPrims(at, sz, sign, "#222", 1.4));
     }
     return { prims, fits, radius: r, outline, anchors: { center: c, left: polar(c, r, Math.PI), right: polar(c, r, 0), top: polar(c, r, Math.PI / 2), bottom: polar(c, r, -Math.PI / 2) }, argAnchors: { rim: a => polar(c, r, a) }, label: { at: c, candidates: ["above-right", "below-right", "above-left", "below-left"] } };
   },
@@ -230,12 +230,12 @@ definePart<StateProps>({
     const outline = arcSamples(c, r, 0, 2 * Math.PI).slice(0, -1);
     const prims: Prim[] = [circle(c, r, i.props.fill, "#222")];
     const inner = r - px(ctx, 4);
-    if (i.props.accepting) prims.push(circle(c, inner, "none", "#222"));
+    if (i.props.accepting) prims.push(circle(c, inner, "none", "#222", 1.2));
     if (i.props.text) prims.push(fittedText(fits, c, i.props.text, i.props.textSize, "#222", i.props.accepting ? arcSamples(c, inner, 0, 2 * Math.PI).slice(0, -1) : outline));
     const anchors: Record<string, Vec2> = { center: c, top: polar(c, r, Math.PI / 2), bottom: polar(c, r, -Math.PI / 2), left: polar(c, r, Math.PI), right: polar(c, r, 0) };
     if (i.props.initial !== undefined) {
       const a = i.props.initial, tail = polar(c, r + Math.max(px(ctx, 26), r * 0.9), a);
-      prims.push(vector(tail, polar(c, r + px(ctx, 1), a), "#222"));
+      prims.push(vector(tail, polar(c, r + px(ctx, 1), a), "#222", false, 1.6));
       anchors.initialTail = tail;
     }
     return { prims, fits, radius: r, outline, anchors, argAnchors: { rim: a => polar(c, r, a) }, label: { at: c, candidates: ["above-right", "below-right", "above-left", "below-left", "above", "below"] } };
@@ -249,10 +249,10 @@ interface TransProps { from: string; to: string; bend: number; color: string; wi
 definePart<TransProps>({
   type: "transition", aliases: ["fsmTransition"], category: "logic",
   description: "Transition arrow between two round parts (states): straight when bend is 0, otherwise a circular arc bulging to the left of from->to by bend x the centre distance (use opposite signs for the two directions of a pair). It starts and ends exactly on the rims and may touch both states.",
-  options: { from: "state id", to: "state id", bend: "-0.45..0.45 (default 0)", color: "palette colour", width: "px (default 1.4)", labelAt: "label slot t (default 0.5)" },
+  options: { from: "state id", to: "state id", bend: "-0.45..0.45 (default 0)", color: "palette colour", width: "px (default 1.6)", labelAt: "label slot t (default 0.5)" },
   positioning: "points", pointProps: [],
   propKeys: ["from", "to", "bend", "width", "labelAt"],
-  props: (s, ctx) => ({ from: idProp(s, "from"), to: idProp(s, "to"), bend: numProp(s, "bend", ctx, { default: 0, min: -0.45, max: 0.45 }), color: colorProp(s, "color", "#222"), width: strokeWidthProp(s, "width", 1.4), labelAt: numProp(s, "labelAt", ctx, { default: 0.5, min: 0.05, max: 0.95 }) }),
+  props: (s, ctx) => ({ from: idProp(s, "from"), to: idProp(s, "to"), bend: numProp(s, "bend", ctx, { default: 0, min: -0.45, max: 0.45 }), color: colorProp(s, "color", "#222"), width: strokeWidthProp(s, "width", 1.6), labelAt: numProp(s, "labelAt", ctx, { default: 0.5, min: 0.05, max: 0.95 }) }),
   elementRefs: s => [s.from, s.to].filter((x): x is string => typeof x === "string"),
   link: (i, get, ctx) => {
     const A = get(i.props.from), B = get(i.props.to);
@@ -278,7 +278,7 @@ definePart<TransProps>({
     const g = i.props.geo!;
     if (g.kind === "line") {
       const s = lerp(g.a, g.b, i.props.labelAt);
-      return { prims: [vector(g.a, g.b, i.props.color)], anchors: { start: g.a, end: g.b, mid: lerp(g.a, g.b, 0.5) }, argAnchors: { slot: t => t >= 0 && t <= 1 ? lerp(g.a, g.b, t) : undefined }, label: { at: s, candidates: Math.abs(g.b.x - g.a.x) >= Math.abs(g.b.y - g.a.y) ? ABOVE_FIRST : ["right", "left", "above", "below"] } };
+      return { prims: [vector(g.a, g.b, i.props.color, false, i.props.width)], anchors: { start: g.a, end: g.b, mid: lerp(g.a, g.b, 0.5) }, argAnchors: { slot: t => t >= 0 && t <= 1 ? lerp(g.a, g.b, t) : undefined }, label: { at: s, candidates: Math.abs(g.b.x - g.a.x) >= Math.abs(g.b.y - g.a.y) ? ABOVE_FIRST : ["right", "left", "above", "below"] } };
     }
     const at = (t: number) => polar(g.c, g.R, g.a0 + (g.a1 - g.a0) * t);
     const s = at(i.props.labelAt);
@@ -298,10 +298,10 @@ interface LoopProps { state: string; angle: number; size: number; direction: "cc
 definePart<LoopProps>({
   type: "selfLoop", aliases: ["loop"], category: "logic",
   description: "Self-loop on a round part (a state): a loop centred in direction `angle` (default 90, on top) that leaves and re-enters the rim, with its arrowhead on re-entry.",
-  options: { state: "state id", angle: "where the loop sits (degrees, default 90)", size: "loop radius as a fraction of the state radius (default 0.7)", direction: "ccw (default) | cw", color: "palette colour", width: "px (default 1.4)" },
+  options: { state: "state id", angle: "where the loop sits (degrees, default 90)", size: "loop radius as a fraction of the state radius (default 0.7)", direction: "ccw (default) | cw", color: "palette colour", width: "px (default 1.6)" },
   positioning: "points", pointProps: [],
   propKeys: ["state", "angle", "size", "direction", "width"],
-  props: (s, ctx) => ({ state: idProp(s, "state"), angle: angleProp(s, "angle", ctx, 90 * DEG), size: numProp(s, "size", ctx, { default: 0.7, min: 0.25, max: 1.2 }), direction: enumProp(s, "direction", ["ccw", "cw"] as const, "ccw"), color: colorProp(s, "color", "#222"), width: strokeWidthProp(s, "width", 1.4) }),
+  props: (s, ctx) => ({ state: idProp(s, "state"), angle: angleProp(s, "angle", ctx, 90 * DEG), size: numProp(s, "size", ctx, { default: 0.7, min: 0.25, max: 1.2 }), direction: enumProp(s, "direction", ["ccw", "cw"] as const, "ccw"), color: colorProp(s, "color", "#222"), width: strokeWidthProp(s, "width", 1.6) }),
   elementRefs: s => typeof s.state === "string" ? [s.state] : [],
   link: (i, get, ctx) => {
     const S = get(i.props.state);

@@ -14,7 +14,7 @@ export type GridElement = { id: string; kind: SymbolKind; from: string; to: stri
 export type GridLayout = Record<string, XY | XY[]>;
 /** A routed element: the points it runs through from its `from` node, and the body on leg `leg` (points[leg] to points[leg + 1]). */
 export type GridRoute = { id: string; points: Pt[]; leg: number; c: Pt; e: Pt; scale: number };
-export type Grid = { routes: GridRoute[]; nodes: Map<string, Pt[]>; rails: (Seg & { net: string })[]; cost: number; problem?: string };
+export type Grid = { routes: GridRoute[]; nodes: Map<string, Pt[]>; rails: (Seg & { net: string })[]; cost: number; problem?: string; /** Pixels per grid unit, and the positions drawn. */ unit?: number; layout?: GridLayout };
 
 type Piece = Seg & { net: string; body?: number };
 /** A cost at or above this means the drawing would connect something the netlist does not, or hide a symbol. */
@@ -248,7 +248,7 @@ export function routeGrid(els: GridElement[], layout: GridLayout, slantCost = 0,
     if (now >= BROKEN) problem ??= `element ${e.id} (${e.from} to ${e.to}) runs into another node, wire or symbol`;
   }
   const routes = els.filter((e) => chosen.has(e.id)).map((e) => { const { o, made } = chosen.get(e.id)!; return { id: e.id, points: o.points, leg: o.leg, c: made.c, e: made.e, scale }; });
-  return { routes, nodes, rails: rails.map(({ a, b, net }) => ({ a, b, net })), cost, problem };
+  return { routes, nodes, rails: rails.map(({ a, b, net }) => ({ a, b, net })), cost, problem, unit, layout };
 }
 
 /** Node positions with short, uncrossed connections, found by a seeded search so the same circuit always draws the same. */

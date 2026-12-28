@@ -8,9 +8,15 @@
  * found in introductory electronics.
  */
 
+import { symbolKind } from "../diagram/schematic_kit.js";
+import type { DeviceDCResult } from "./devices.js";
 import { validateCircuit, normalizeNetlist, circuitFromNetlist } from "./circuit.js";
 import type { Circuit, Netlist, NormalElement } from "./circuit.js";
 import type { AnyComponent, CircuitNodeId } from "./circuit.js";
+import { solveDevices } from "./devices.js";
+
+export { circuitSolvability, solveNetlistAC } from "./devices.js";
+export type { CircuitSolvability, DeviceDCResult, DeviceElementResult, NetlistACResult, Phasor } from "./devices.js";
 
 export interface DCResult {
   /** Node voltages (index = nodeId, value = voltage in volts; node 0 = 0). */
@@ -340,6 +346,13 @@ export interface NetlistDCResult {
   units: { voltage: "V"; current: "A"; power: "W" };
 }
 
+const CLASSIC = new Set(["resistor", "variable-resistor", "capacitor", "inductor", "voltage-source", "current-source", "dependent-voltage-source", "dependent-current-source", "ac-source", "battery", "switch", "diode", "led", "lamp", "ammeter", "voltmeter", "wire"]);
+/** Whether an element goes beyond two-terminal parts written with `from` and `to`. */
+function needsDevices(e: Netlist["elements"][number]): boolean {
+  if (e.terminals || e.node !== undefined || e.voltagePlus === "to" || e.currentDirection === "to-from") return true;
+  try { return !CLASSIC.has(symbolKind(e.kind)); } catch { return false; }
+}
+
 /** Diode forward voltages when the netlist gives none. */
 const FORWARD: Record<string, number> = { diode: 0.7, led: 2 };
 
@@ -350,7 +363,8 @@ const FORWARD: Record<string, number> = { diode: 0.7, led: 2 };
  * (their value in volts, else 0.7 V; LEDs 2 V). Every element gets its own current unknown, so a current used as a
  * control is available whatever kind of element carries it.
  */
-export function solveNetlist(spec: Netlist): NetlistDCResult {
+export function solveNetlist(spec: Netlist): DeviceDCResult {
+  if (Array.isArray(spec?.elements) && spec.elements.some((e) => e && typeof e === "object" && needsDevices(e))) return solveDevices(spec);
   const net = normalizeNetlist(spec);
   const { nodes, elements } = net;
   for (const e of elements) {

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "title": "Two draws without replacement",
+  "caption": "3 red and 2 blue balls: P(one of each) = 3/5 · 1/2 + 2/5 · 3/4 = 0.6",
+  "canvas": { "width": 640, "height": 420, "world": { "xMin": -0.6, "xMax": 5.8, "yMin": -2.2, "yMax": 2 } },
+  "vars": { "r": "3", "b": "2", "n": "r + b", "mixed": "2*r*b/(n*(n - 1))" },
+  "elements": [
+    { "id": "t", "type": "probabilityTree", "at": { "x": 0, "y": 0 }, "levelWidth": 2, "leafGap": 0.9, "products": true, "branches": [{ "name": "R", "p": "3/5", "branches": [{ "name": "R", "p": "2/4" }, { "name": "B", "p": "2/4" }] }, { "name": "B", "p": "2/5", "branches": [{ "name": "R", "p": "3/4" }, { "name": "B", "p": "1/4" }] }] }
+  ],
+  "checks": [
+    { "id": "all_paths", "type": "equal", "left": "t.total", "right": "1", "tol": 1e-12 },
+    { "id": "one_of_each", "type": "equal", "left": "t.p1 + t.p2", "right": "mixed", "tol": 1e-12 },
+    { "id": "two_red", "type": "equal", "left": "t.p0", "right": "r*(r - 1)/(n*(n - 1))", "tol": 1e-12 }
+  ]
+}

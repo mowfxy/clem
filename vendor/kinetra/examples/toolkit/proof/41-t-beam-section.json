@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "title": "Bending stress in a T-section",
+  "caption": "A = 80 cm^2, centroid 15.5 cm above the base, I = 3767 cm^4; M = 10 kN·m puts 41.1 MPa tension at the bottom",
+  "canvas": { "width": 800, "height": 504, "worldUnit": "cm", "world": { "xMin": -16, "xMax": 34, "yMin": -20, "yMax": 11.5 } },
+  "vars": { "b": "20 cm", "h": "22 cm", "t": "2 cm", "M": "10 kN*m", "A1": "b*t", "A2": "(h - t)*t", "yb": "(A1*(h - t/2) + A2*(h - t)/2)/(A1 + A2)", "I": "b*t^3/12 + A1*(h - t/2 - yb)^2 + t*(h - t)^3/12 + A2*((h - t)/2 - yb)^2", "sb": "M*yb/I", "st": "M*(h - yb)/I", "k": "5 MPa/cm" },
+  "elements": [
+    { "id": "S", "type": "crossSection", "at": { "x": 0, "y": 0 }, "kind": "T", "b": "b", "h": "h", "tf": "t", "tw": "t" },
+    { "id": "db", "type": "dimension", "from": "S.topLeft", "to": "S.topRight", "offset": 2, "text": "20 cm", "mayTouch": ["S"] },
+    { "id": "dy", "type": "dimension", "from": { "x": -10, "y": "-yb" }, "to": { "x": -10, "y": 0 }, "offset": 2, "text": "15.5 cm", "mayTouch": ["S"] },
+    { "id": "ax", "type": "segment", "from": { "x": 18, "y": "-yb" }, "to": { "x": 18, "y": "h - yb" }, "width": 1.5 },
+    { "id": "na", "type": "segment", "from": { "x": 12, "y": 0 }, "to": { "x": 29, "y": 0 }, "dashed": true, "color": "guide", "mayTouch": ["ax", "ten", "com"] },
+    { "id": "ten", "type": "polygon", "points": [{ "x": 18, "y": 0 }, { "x": 18, "y": "-yb" }, { "x": "18 cm + sb/k", "y": "-yb" }], "fill": "bodyFill", "stroke": "body", "mayTouch": ["ax", "na", "com"] },
+    { "id": "com", "type": "polygon", "points": [{ "x": 18, "y": 0 }, { "x": 18, "y": "h - yb" }, { "x": "18 cm - st/k", "y": "h - yb" }], "fill": "surfaceFill", "stroke": "force", "mayTouch": ["ax", "na", "ten"] },
+    { "id": "t1", "type": "text", "text": "41.1 MPa tension", "at": { "x": 25.5, "y": -17 } },
+    { "id": "t2", "type": "text", "text": "17.3 MPa compression", "at": { "x": 23.6, "y": 7.6 } },
+    { "id": "t3", "type": "text", "text": "neutral axis", "at": { "x": 26, "y": 1 } }
+  ],
+  "checks": [
+    { "id": "centroid", "type": "equal", "left": "S.yBottom", "right": "yb", "tol": "1e-9 cm" },
+    { "id": "second_moment", "type": "equal", "left": "S.Ix", "right": "I", "tol": "1e-6 cm^4" },
+    { "id": "area", "type": "equal", "left": "S.A", "right": "80 cm^2", "tol": "1e-9 cm^2" },
+    { "id": "bottom_stress", "type": "equal", "left": "sb", "right": "41.15 MPa", "tol": "0.01 MPa" },
+    { "id": "tension_side_governs", "type": "greater", "left": "sb", "right": "st" }
+  ]
+}

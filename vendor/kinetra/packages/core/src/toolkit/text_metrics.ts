@@ -7,6 +7,7 @@
  *   v_{max} -> v + subscript max.
  */
 import { fail } from "./errors.js";
+import { isStructured, plainText1, textMetrics, typesetText } from "./formula.js";
 
 const ASCII: Record<string, number> = {
   " ": 278, "!": 278, "\"": 355, "#": 556, "$": 556, "%": 889, "&": 667, "'": 191, "(": 333, ")": 333, "*": 389, "+": 584, ",": 278, "-": 333, ".": 278, "/": 278,
@@ -20,6 +21,9 @@ const EXTRA: Record<string, number> = {
   "α": 578, "β": 575, "γ": 500, "δ": 556, "ε": 446, "ζ": 441, "η": 556, "θ": 556, "ι": 222, "κ": 500, "λ": 500, "μ": 576, "ν": 500, "ξ": 446, "ο": 556, "π": 690, "ρ": 571, "σ": 618, "ς": 500, "τ": 395, "υ": 546, "φ": 648, "χ": 524, "ψ": 713, "ω": 781,
   "Γ": 551, "Δ": 668, "Θ": 778, "Λ": 667, "Ξ": 649, "Π": 722, "Σ": 618, "Υ": 667, "Φ": 798, "Ψ": 835, "Ω": 747,
   "°": 400, "·": 278, "×": 584, "÷": 584, "−": 584, "±": 584, "≈": 584, "≠": 584, "≤": 584, "≥": 584, "→": 1000, "←": 1000, "∞": 713, "√": 549, "∑": 713, "∫": 274, "∂": 494, "′": 191, "″": 355, "…": 1000, "µ": 556, "Å": 667,
+  "∓": 838, "∗": 838, "≅": 838, "≡": 583, "≪": 1047, "≫": 1047, "∝": 714, "↔": 1000, "↑": 500, "↓": 500, "⇒": 954, "⇐": 954, "⇔": 1000, "⇌": 838, "∏": 823, "∮": 521, "∬": 789, "∇": 669, "∠": 896, "⊥": 871, "∥": 500, "‖": 413, "ℓ": 323, "ħ": 556, "†": 556, "⋆": 626,
+  "∈": 871, "∉": 871, "⊂": 838, "⊆": 838, "∪": 732, "∩": 719, "∅": 685, "∀": 684, "∃": 632, "∧": 732, "∨": 732, "¬": 584, "⊕": 1390, "⊗": 1390, "⊙": 838, "∴": 636, "∵": 636, "⟨": 390, "⟩": 390, "⌊": 390, "⌋": 390, "⌈": 390, "⌉": 390, "□": 604, "✓": 884,
+  "•": 350, "–": 556, "—": 1000, "‐": 333, "‑": 333, "½": 834, "¼": 834, "¾": 834, "’": 222, "‘": 222, "“": 333, "”": 333, "\u2002": 500, "\u2003": 1000, "\u2009": 200, "\u00a0": 278, "é": 556, "è": 556, "ü": 556, "ö": 556, "ä": 556, "ñ": 556,
 };
 const SUB = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢⱼᵣᵤᵥᵦᵧᵨᵩᵪ";
 const SUB_SRC = "0123456789+-=()aeoxəhklmnpstijruvβγρφχ";
@@ -67,9 +71,7 @@ export function charWidth(ch: string): number {
 
 /** Advance width in px of rendered (already formatted) text at a font size. */
 export function measureLabelWidth(text: string, size: number): number {
-  let w = 0;
-  for (const ch of text) w += charWidth(ch);
-  return w * size / 1000;
+  return textMetrics(text, size).w;
 }
 
 // --- real sub- and superscripts (Agent 3) ------------------------------------------------
@@ -91,47 +93,33 @@ const SCRIPT_MEASURE = 0.77;
 /** Baseline shift (px, SVG y down): subscripts +0.3 em, superscripts -0.4 em, one decimal. */
 export const scriptShift = (size: number, kind: "sub" | "sup") => Math.round(size * (kind === "sub" ? 3 : -4)) / 10;
 
+/** A hyphen in a script is a minus sign. */
+const glyph = (c: number) => (c === 0x2d ? "−" : String.fromCodePoint(c));
+
 export function scriptOf(ch: string): { kind: "sub" | "sup"; ch: string } | undefined {
   const c = ch.codePointAt(0)!;
-  if (c >= SUB_BASE && c < SUB_BASE + SCRIPT_RANGE) return { kind: "sub", ch: String.fromCodePoint(c - SUB_BASE) };
-  if (c >= SUP_BASE && c < SUP_BASE + SCRIPT_RANGE) return { kind: "sup", ch: String.fromCodePoint(c - SUP_BASE) };
+  if (c >= SUB_BASE && c < SUB_BASE + SCRIPT_RANGE) return { kind: "sub", ch: glyph(c - SUB_BASE) };
+  if (c >= SUP_BASE && c < SUP_BASE + SCRIPT_RANGE) return { kind: "sup", ch: glyph(c - SUP_BASE) };
   return undefined;
 }
 
 /**
- * Convert label markup for rendering with real SVG scripts. Like
- * formatLabelText, but any character below U+0400 (Latin, digits, Greek,
- * punctuation) may be a sub- or superscript, capitals included.
+ * Label source, in plain text or LaTeX, formatted for measuring and drawing
+ * (formula.ts). Never fails: an unknown command degrades to readable words.
  */
-export function formatLabelMarkup(src: string, owner: string[] = []): string {
-  const s = src.replace(/\\([A-Za-z]+)/g, (m, name: string) => GREEK[name] ?? m);
-  if (/\\[A-Za-z]/.test(s)) {
-    const bad = s.match(/\\[A-Za-z]+/)![0];
-    fail("E_TEXT_UNSUPPORTED", owner, `Unknown symbol ${bad} in label "${src}"`, { suggestion: `Use one of ${Object.keys(GREEK).slice(0, 12).map(k => "\\" + k).join(", ")}, ... or type the Unicode character.` });
-  }
-  return s.replace(/([_^])(\{([^}]*)\}|(.))/gu, (_m, kind: string, _g, group: string | undefined, single: string | undefined) => {
-    const body = group ?? single ?? "";
-    const bad = [...body].filter(c => c.codePointAt(0)! >= SCRIPT_RANGE || scriptOf(c));
-    if (bad.length || body === "") fail("E_TEXT_UNSUPPORTED", owner, body === "" ? `Empty ${kind === "_" ? "subscript" : "superscript"} in label "${src}"` : `"${bad.join("")}" cannot be a ${kind === "_" ? "subscript" : "superscript"} in label "${src}"`, { suggestion: "Scripts take Latin letters, digits, Greek and punctuation; write other symbols inline." });
-    const base = kind === "_" ? SUB_BASE : SUP_BASE;
-    return [...body].map(c => String.fromCodePoint(base + c.codePointAt(0)!)).join("");
-  });
+export function formatLabelMarkup(src: string, _owner: string[] = []): string {
+  return typesetText(src);
 }
 
 /** Visible text of a formatted label (scripts as their plain characters). */
 export function plainLabelText(text: string): string {
+  if (isStructured(text)) return plainText1(text);
   return [...text].map(c => scriptOf(c)?.ch ?? c).join("");
 }
 
 /** Vertical extent around the baseline (px) of formatted text, scripts included. */
 export function labelVerticalExtentFor(text: string, size: number): { above: number; below: number } {
-  const e = labelVerticalExtent(size), ss = scriptFontSize(size);
-  let { above, below } = e;
-  for (const ch of text) {
-    const k = scriptOf(ch)?.kind;
-    if (k === "sub") below = Math.max(below, scriptShift(size, "sub") + ss * 0.22);
-    if (k === "sup") above = Math.max(above, -scriptShift(size, "sup") + ss * 0.92);
-  }
+  const { above, below } = textMetrics(text, size);
   return { above, below };
 }
 
