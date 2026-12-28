@@ -1,28 +1,26 @@
 # Production status
 
-## Current release: Clem 0.4.3 for Windows
+## Current release: Clem 0.4.4 for Windows
 
 Update this section in the same pull request as each release (see [MAINTAINING.md](MAINTAINING.md#release-the-windows-installer)). It describes the version in `package.json` and `public/desktop-release.json`; anything older belongs in the history below.
 
 | | |
 |---|---|
-| Version | **0.4.3**, released 27 December 2026 (commit `982c01c`) |
+| Version | **0.4.4**, released 28 December 2026 (commit `c27674f`) |
 | Channel | Preview. Download at `/download/windows`, release files at [mowfxy/clem-releases](https://github.com/mowfxy/clem-releases/releases) |
-| Installer | `Clem-Setup-0.4.3.exe`, 256.8 MB, SHA-256 `9cf004eb1a880826ca818dfa15bef918e64dc3746ac42faae1bf80089edadaa4` |
+| Installer | `Clem-Setup-0.4.4.exe`, 257.1 MB, SHA-256 `9747d4522d9f389facad9ec08672a027de9ee76a82f22d34933eb4dd2bff8f3c` |
 | Signing | Clem signs the update feed. The installer has no Windows publisher signature and SmartScreen may warn. |
 | Updates | Installed copies update themselves from the release's `latest.yml` (version, SHA-512 and Clem's own signature checked before installing) |
 
-**Changes in 0.4.3**
+**Changes in 0.4.4**
 
-- A drafted email can be a real reply in the same conversation (Exchange's `ReplyToItem`), with files. The card says "Reply to …" or "New email" before Send.
-- A slow, queued or half-loaded transcript no longer holds back mail, marks or course pages, drops a known grade, or brings a viewed grade back as new.
-- A teacher's short and long names are joined in more cases (an address that respells or joins names, one not read yet, a similar name teaching other groups).
-- A subject's CMS tab is called GUC and shows only on a subject linked to a course; linking is done on the course's page in the hub.
-- A finished task leaves Home's Today's plan after five seconds.
+- GUC works the cumulative GPA out again the night after a final grade. Until it does, Clem gives the GPA with that grade counted and says GUC's follows, reading the transcript every half hour.
+- Refresh and Sync now always read this study year's transcript page, never end on what a background pulse was reading, and say when GUC wouldn't show the transcript.
+- The upgraded Kinetra (mowfxy/kinetra `9590636`): 128 new drawing parts, transistors, op-amps and more in circuits, one text module for formulas, and every subject offered to the AI. Clem sees each figure it draws, corrects single parts, sends back faulty ones and compares copied circuits with their picture (PRs 274 and 275).
 
 **Release checks**
 
-[mowfxy/clem PR 272](https://github.com/mowfxy/clem/pull/272) passed the Linux and Windows checks. All unit and desktop tests passed locally, the browser checks for the changed screens passed in both themes, and the packaged app started in the smoke test. Replies and the teacher list were checked with a stand-in Exchange and invented names, not with a real GUC account.
+[mowfxy/clem PR 276](https://github.com/mowfxy/clem/pull/276) passed the Linux and Windows checks. All unit and desktop tests passed locally, the figure and grade planner browser checks passed, and the packaged app started in the smoke test. The GPA fix was checked with a stand-in portal; the worked-out GPA was checked against a real transcript before and after a new grade. Not yet seen: the refresh on the live portal, and a live AI copying a photographed circuit.
 
 **Account Worker:** deployed 25 December 2026 with 0.4.0 (`npm run db:admin` run first, for two indexes). All its secrets are set, `FILE_GATE_SECRET` included. `ENGINE_TOKEN_IDLE_DAYS`, `ENGINE_TOKEN_SCOPE` and `PROVIDER_FRESH_MINUTES` are off, and `cloudflare/cleanup-indexes.sql` has not been run.
 
@@ -31,6 +29,16 @@ Update this section in the same pull request as each release (see [MAINTAINING.m
 **Not checked automatically:** the signed-in flows with real accounts (AI providers, Google, GUC, Telegram), the NSIS installer and uninstaller themselves, and updating from one release to the next on a real PC (`node scripts/verify/update-flow.mjs` covers the update check against a local feed).
 
 ## History
+
+### 27 December 2026, version 0.4.3
+
+- A drafted email can be a real reply in the same conversation (Exchange's `ReplyToItem`), with files. The card says "Reply to …" or "New email" before Send.
+- A slow, queued or half-loaded transcript no longer holds back mail, marks or course pages, drops a known grade, or brings a viewed grade back as new.
+- A teacher's short and long names are joined in more cases (an address that respells or joins names, one not read yet, a similar name teaching other groups).
+- A subject's CMS tab is called GUC and shows only on a subject linked to a course; linking is done on the course's page in the hub.
+- A finished task leaves Home's Today's plan after five seconds.
+
+[mowfxy/clem PR 272](https://github.com/mowfxy/clem/pull/272) passed the Linux and Windows checks. All unit and desktop tests passed locally, the browser checks for the changed screens passed in both themes, and the packaged app started in the smoke test. Replies and the teacher list were checked with a stand-in Exchange and invented names, not with a real GUC account.
 
 ### 25 December 2026, version 0.4.2
 
