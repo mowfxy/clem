@@ -152,6 +152,6 @@ export function editFigure(figure: FigureCall, edits: unknown, kit?: EditModel):
   if (!composed || !kit) return { ...figure, args: [edited(model, list as FigureEdit[], composed ? "ref" : "at"), ...rest] };
   const done = kit(structuredClone(model), list as FigureEdit[]);
   // Kinetra may answer with the model itself or with a result that holds it.
-  if (done?.ok === false || Array.isArray(done?.errors) && done.errors.length) throw Error((done.errors || []).map((e: any) => e?.message ?? String(e)).join(" ") + " Nothing was changed.");
+  if (done?.ok === false || Array.isArray(done?.errors) && done.errors.length) throw Error((done.errors || []).map((e: any) => (e?.message ? `${e.message}.${e.suggestion ? ` ${e.suggestion}` : ""}` : String(e))).join(" ") + " Nothing was changed.");
   return { ...figure, args: [Array.isArray(done?.elements) ? done : done?.model ?? done, ...rest] };
 }

@@ -6,7 +6,7 @@ import { boxOf, contrast, crosses, insidePoly, meets, penetration, readDrawing, 
  * nearest clear spot where there is one, in the same shape as Kinetra's own placement warnings, so one correction loop
  * serves every figure (desktop/chat-figures.ts, desktop/pdf-document.ts, desktop/pptx-deck.ts).
  */
-export type FigureWarning = { code: string; elements: string[]; message: string; measured?: Record<string, unknown>; suggestion?: string };
+export type FigureWarning = { code: string; elements: string[]; message: string; measured?: Record<string, unknown>; suggestion?: string; /** Edits that put it right, when Kinetra could work them out. */ fix?: unknown[] };
 /** World coordinates of a drawing, when its renderer has them: a suggestion is then in the units the figure is written in. */
 export type Scale = { pxPerWorldUnit: number };
 
@@ -108,7 +108,7 @@ export const auditFigure = (svg: string, scale?: Scale) => auditDrawing(readDraw
 export const textBoxes = (svg: string) => readDrawing(svg).shapes.filter((s): s is TextShape => s.kind === "text").map((t) => ({ x: t.box.x0, y: t.box.y0, w: t.box.x1 - t.box.x0, h: t.box.y1 - t.box.y0, text: t.text }));
 
 /** A warning as one line for the AI: what is wrong and what to change. */
-export const warningText = (w: FigureWarning) => `${w.message}${w.measured && typeof w.measured.px === "number" ? ` by ${w.measured.px} px` : ""}.${w.suggestion ? " " + w.suggestion : ""}`;
+export const warningText = (w: FigureWarning) => `${w.message}${w.measured && typeof w.measured.px === "number" ? ` by ${w.measured.px} px` : ""}${/[.!?]$/.test(w.message) ? "" : "."}${w.suggestion ? " " + w.suggestion : ""}${w.fix?.length ? ` Edits: ${JSON.stringify(w.fix)}` : ""}`;
 
 /** Text lines that overlap another line, or stick out of the figure's frame, in words. */
 export const textProblems = (svg: string): string[] => auditFigure(svg).filter((w) => w.code === "text-overlap" || w.code === "text-clipped").map((w) => w.message);
@@ -116,6 +116,8 @@ export const textProblems = (svg: string): string[] => auditFigure(svg).filter((
 /** Figures whose text the AI places or can change: a line through a label there is worth another try. Kinetra's fixed
  *  templates (and curves on a plot) put their own labels, so the same fault is reported there but never holds an answer. */
 export function holds(w: FigureWarning, f: { module?: unknown; fn?: unknown; args?: unknown }) {
+  // Kinetra's tidiness notes (W_…) are advice on a sound figure; only a line drawn through a part is a fault a reader sees.
+  if (w.code.startsWith("W_")) return w.code === "W_CROSSES_PART";
   if (w.code !== "text-on-line") return true;
   const kind = Array.isArray(f.args) ? f.args[0]?.kind : undefined;
   return f.module === "clem" && (f.fn === "visual" ? kind === "figure" || kind === "diagram" : !["plot", "chart", "vectorField", "scalarField", "logicDiagram"].includes(String(f.fn)));

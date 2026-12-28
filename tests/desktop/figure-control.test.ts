@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { kinetraCall, kinetraTool, composeGuide, kinetraInstructions } from "../../desktop/kinetra-runtime.ts";
 import { runKinetraTurn } from "../../desktop/kinetra-turn.ts";
-import { auditFigure, holds, withinFrame } from "../../desktop/figure-audit.ts";
+import { auditFigure, holds, warningText, withinFrame } from "../../desktop/figure-audit.ts";
 import { chatFigures, ruled } from "../../desktop/chat-figures.ts";
 import { editFigure, editModel } from "../../desktop/figure-edit.ts";
 import { mapText, placementFromReport, toWorld, type Placement } from "../../desktop/figure-placement.ts";
@@ -92,6 +92,11 @@ test("Kinetra's own editModel and placement are used as soon as the toolkit has 
   assert.equal((editFigure({ ...plant(), fn: "illustration" }, [{ op: "remove", id: "pump" }], kit).args[0] as any).by, undefined, "only for compositions");
   assert.throws(() => editFigure(plant(), [{ op: "remove", id: "x" }], () => ({ ok: false, errors: [{ message: "no x" }] })), /no x/);
   assert.equal(calls.length, 1);
+  // Its tidiness notes are told to the AI with their ready edits, and never hold an answer back.
+  const advice = { code: "W_NEARLY_ALIGNED", elements: ["a"], message: "nearly level", fix: [{ op: "move", id: "a", dy: 0.1 }] };
+  assert.equal(holds(advice, plant()), false);
+  assert.equal(holds({ ...advice, code: "W_CROSSES_PART" }, plant()), true);
+  assert.equal(warningText(advice), 'nearly level. Edits: [{"op":"move","id":"a","dy":0.1}]');
   // The agreed shape, as task 1 describes it: the map gives every number in world units.
   const p: Placement = { canvas: { width: 800, height: 500, pxPerWorldUnit: 100, world: canvas.world }, parts: { pump: { type: "pump", box: { x0: 1, y0: 2, x1: 2, y1: 3 }, px: { x0: 100, y0: 200, x1: 200, y1: 300 }, anchors: { inlet: [1, 2.5], outlet: [2, 2.5] } } }, labels: [{ of: "pump", text: "Pump", px: { x0: 100, y0: 305, x1: 150, y1: 320 }, position: "below", leader: false }], free: [{ x0: 4, y0: 0, x1: 8, y1: 5 }], warnings: [] };
   assert.equal(mapText(p), "canvas x 0..8, y 0..5 (+y up), 100 px/unit\nparts x0,y0..x1,y1: pump 1,2..2,3\nlabels: pump \"Pump\" below 1,1.8..1.5,1.95\nfree: 4,0..8,5");

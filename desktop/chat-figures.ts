@@ -103,7 +103,7 @@ export function chatFigures<P>({ draw, raster, save, messages = [], seen = new S
       rendered: true, figure: e.id, ...(p ? { map: mapText(p, { full: detail, only }) } : {}),
       ...(warnings.length ? { warnings: [...warnings.slice(0, WARNINGS).map(warningText), ...(warnings.length > WARNINGS ? [`${warnings.length - WARNINGS} more`] : [])] } : {}),
       ...pic,
-      note: tired ? `This figure still has faults after ${e.tries} drawings. Stop correcting it: simplify it (fewer parts, shorter labels) or show it as it is.` : faulty ? `Fix the warnings with edits before showing it. ${note}` : note,
+      note: tired ? `This figure still has faults after ${e.tries} drawings. Stop correcting it: simplify it (fewer parts, shorter labels) or show it as it is.` : faulty ? `Fix the warnings with edits before showing it. ${note}` : warnings.length ? `The warnings are advice on tidiness: take the ones that help, in one request. ${note}` : note,
     };
   }
   const keep = (e: Entry, r: PlacedFigure) => {
