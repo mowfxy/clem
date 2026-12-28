@@ -361,10 +361,10 @@ test("the circuit recipe solves and draws from one netlist", async () => {
 });
 
 test("a figure with colliding text goes back once with the reason, then draws as sent", async () => {
-  // A label wider than the whole figure cannot be placed anywhere clear.
-  const crowded = { module: "diagram/freebody", fn: "renderFBD", args: [{ bodyPosition: { x: 0, y: 0 }, bodySize: { w: 2, h: 1.2 }, bodyLabel: "5 kg", frameAngleDeg: 0, forces: [{ point: { x: 0, y: 0 }, components: { x: 20, y: 0 }, magnitude: 20, unit: "N", label: "The applied force from the rope that is pulling the block toward the right-hand wall" }], world: { xMin: -5, xMax: 5, yMin: -4, yMax: 4 }, width: 300, height: 260 }] };
+  // Two texts held in one place: the drawing engines place every label they are free to move, so only this still collides.
+  const crowded = { module: "clem", fn: "illustration", args: [{ items: [{ type: "block", id: "m", x: 0, y: 0.5, w: 2, h: 1, label: "m" }, { type: "text", id: "t1", at: [0, 1.6], text: "Before the collision", fixed: true }, { type: "text", id: "t2", at: [0.3, 1.65], text: "Velocity is constant", fixed: true }] }] };
   const svg = await kinetraCall(crowded);
-  assert.ok(textProblems(svg).length, "the label does not fit");
+  assert.ok(textProblems(svg).length, "the two texts overlap");
   const spec = { title: "Forces", sections: [{ heading: "Forces on the block", text: "The block is pulled by two ropes.", figure: crowded }] };
   await assert.rejects(renderFigures(spec), /text collides/);
   await renderFigures(spec);
