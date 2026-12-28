@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "title": "Temperature sensing with an NTC thermistor",
+  "caption": "R_{25} = 10 kΩ, B = 3950 K: at 50 °C R_T = 3.59 kΩ and V_{out} = 5 V · R/(R + R_T) = 3.68 V",
+  "canvas": { "width": 680, "height": 480, "world": { "xMin": -2.4, "xMax": 4.4, "yMin": -2.4, "yMax": 2.4 } },
+  "vars": { "Vcc": "5 V", "R": "10 kohm", "R25": "10 kohm", "B": "3950 K", "T0": "298.15 K", "Tk": "323.15 K", "RT": "R25*exp(B*(1/Tk - 1/T0))", "Vo": "Vcc*R/(R + RT)", "I": "Vcc/(R + RT)" },
+  "elements": [
+    { "id": "B1", "type": "battery", "at": { "x": -1.3, "y": 0 }, "scale": 2, "rotation": -90, "label": "5 V" },
+    { "id": "Th", "type": "thermistor", "at": { "x": 1.2, "y": 0.95 }, "scale": 2, "rotation": -90, "variant": "ntc", "label": "R_T" },
+    { "id": "R1", "type": "impedance", "at": { "x": 1.2, "y": -0.95 }, "scale": 2, "rotation": -90, "label": "R = 10 kΩ" },
+    { "id": "o", "type": "point", "at": { "x": 2.9, "y": 0 }, "label": "V_{out}" },
+    { "id": "gn", "type": "circuitGround", "at": { "x": 1.2, "y": -1.75 }, "scale": 1 },
+    { "id": "a", "type": "wire", "points": ["B1.pin0", { "x": -1.3, "y": 1.75 }, { "x": 1.2, "y": 1.75 }, "Th.pin0"] },
+    { "id": "b", "type": "wire", "points": ["Th.pin1", "R1.pin0"] },
+    { "id": "c", "type": "wire", "points": ["B1.pin1", { "x": -1.3, "y": -1.75 }, "gn.pin0"] },
+    { "id": "d", "type": "wire", "points": ["R1.pin1", "gn.pin0"], "mayTouch": ["c"] },
+    { "id": "e", "type": "wire", "points": [{ "x": 1.2, "y": 0 }, "o"] },
+    { "id": "j", "type": "junction", "at": { "x": 1.2, "y": 0 }, "wires": ["b", "e"] }
+  ],
+  "checks": [
+    { "id": "same_current", "type": "equal", "left": "(Vcc - Vo)/RT", "right": "Vo/R", "tol": "1e-12 A" },
+    { "id": "thermistor_resistance", "type": "equal", "left": "RT", "right": "3.588 kohm", "tol": "0.002 kohm" },
+    { "id": "output", "type": "equal", "left": "Vo", "right": "3.680 V", "tol": "0.002 V" },
+    { "id": "falls_when_hot", "type": "less", "left": "RT", "right": "R25" }
+  ]
+}

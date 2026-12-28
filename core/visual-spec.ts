@@ -370,7 +370,7 @@ export function compileVisual(raw: unknown): CompiledVisual {
       for (const x of xTicks) if (!(Math.abs(x) < stepX * 1e-6 || X(x) < b.l + 12 || X(x) > b.r - 12)) number(X(x), nx, minus(fmt(x, dX)), 'middle');
       const left = ax - 7 < b.l + 30, nyx = left ? ax + 6 : ax - 6;
       for (const y of yTicks) if (!(Math.abs(y) < stepY * 1e-6 || Y(y) < b.t + 12 || Y(y) > b.b - 12)) number(nyx, Y(y) + tick * 0.36, minus(fmt(y, dY)), left ? 'start' : 'end');
-      if (X(0) >= b.l && X(0) <= b.r && Y(0) >= b.t && Y(0) <= b.b) number(ax - 6, nx, '0', 'end');
+      if (X(0) >= b.l && X(0) <= b.r && Y(0) >= b.t && Y(0) <= b.b) number(Math.max(ax - 6, b.l + textWidth('0', tick) + 4), nx, '0', 'end');
       // Axis names in the corners they point to, small and quiet.
       const name = fs(13);
       if (spec.x?.label) pen.text(b.r - 10, Math.max(ay - 8, b.t + name + 6), spec.x.label, { size: name, weight: 500, color: palette.soft, align: 'end', ui: true });
@@ -381,6 +381,8 @@ export function compileVisual(raw: unknown): CompiledVisual {
       // card shows on demand. Each entry carries the colour and the mark it is drawn with.
       const key: KeyItem[] = [];
       const tag = (label: string | undefined, col: string, mark: KeyMark = 'line') => { if (label && !key.some(k => k.label === label)) key.push({ label, color: col, mark }); };
+      // A graph too plain for a key would lose its names altogether: there they stand beside what they name.
+      const spots: { label: string; x: number; y: number; color: string; at?: 'middle' }[] = [];
       for (const item of layers) {
         const l = item.l, col = tone(l.color, l.type === 'function' || l.type === 'parametric' || l.type === 'polar' || l.type === 'implicit' || l.type === 'points' ? series[legend % series.length] as Tone : 'ink');
         if (item.l.type === 'function' && 'f' in item && item.f) {
@@ -440,10 +442,11 @@ export function compileVisual(raw: unknown): CompiledVisual {
             // A short name on a point that moves carries its coordinates, so the picture reads like the readouts.
             const moving = typeof l.x === 'string' || typeof l.y === 'string', trim = (n: number) => minus(fmt(n, 2).replace(/\.?0+$/, ''));
             tag(l.label && moving && l.label.length <= 3 ? `${l.label} (${trim(px)}, ${trim(py)})` : l.label, cc, 'point');
+            if (l.label) spots.push({ label: l.label, x: X(px) + r + 6, y: Y(py) - r - 4, color: cc });
           }
         } else if (l.type === 'vector') {
           const vl = item as { x: Compiled; y: Compiled; dx: Compiled; dy: Compiled }, px = safeEval(vl.x, v), py = safeEval(vl.y, v), dx = safeEval(vl.dx, v), dy = safeEval(vl.dy, v);
-          if ([px, py, dx, dy].every(Number.isFinite)) { const cc = tone(l.color, 'blue'); arrow(pen, X(px), Y(py), X(px + dx), Y(py + dy), { stroke: cc, width: 2.2 }, 10); tag(l.label, cc); }
+          if ([px, py, dx, dy].every(Number.isFinite)) { const cc = tone(l.color, 'blue'); arrow(pen, X(px), Y(py), X(px + dx), Y(py + dy), { stroke: cc, width: 2.2 }, 10); tag(l.label, cc); if (l.label) spots.push({ label: l.label, x: X(px + dx) + 8, y: Y(py + dy) - 8, color: cc }); }
         } else if (l.type === 'segment') {
           const sl = item as { x1: Compiled; y1: Compiled; x2: Compiled; y2: Compiled }, a = [safeEval(sl.x1, v), safeEval(sl.y1, v), safeEval(sl.x2, v), safeEval(sl.y2, v)];
           if (a.every(Number.isFinite)) { const cc = tone(l.color, 'soft'); pen.path([[X(a[0]), Y(a[1])], [X(a[2]), Y(a[3])]], { stroke: cc, width: 1.5, dash: l.dash ? [4, 5] : undefined }); tag(l.label, cc, l.dash ? 'dash' : 'line'); }
@@ -529,11 +532,15 @@ export function compileVisual(raw: unknown): CompiledVisual {
           if (l.label && pts.length) tag(l.label, col, 'point');
         } else if (l.type === 'text') {
           const tl = item as { x: Compiled; y: Compiled }, px = safeEval(tl.x, v), py = safeEval(tl.y, v);
-          if (Number.isFinite(px) && Number.isFinite(py)) tag(l.text, tone(l.color, 'soft'), 'note');
+          if (Number.isFinite(px) && Number.isFinite(py)) { tag(l.text, tone(l.color, 'soft'), 'note'); spots.push({ label: l.text, x: X(px), y: Y(py) + 5, color: tone(l.color, 'soft'), at: 'middle' }); }
         }
       }
       numbers.forEach(draw => draw());
       lastKey = key;
+      if (!showKey(key).length) for (const s of spots) {
+        const size = fs(14), w = textWidth(s.label, size), left = s.at ? s.x - w / 2 : s.x;
+        if (s.y > b.t && s.y < b.b) pen.text(Math.max(b.l + 6, Math.min(b.r - w - 6, left)), Math.max(b.t + size, s.y), s.label, { size, weight: 500, color: s.color, ui: true });
+      }
       // A printed or exported copy has no key button, so it carries the key as a small panel in its top-right corner.
       const shown = pen.keyed ? showKey(key) : [];
       if (shown.length) {

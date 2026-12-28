@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "title": "Why sin 140° = sin 40° and cos 140° = −cos 40°",
+  "caption": "The two points are mirror images in the vertical axis",
+  "canvas": { "width": 860, "height": 460, "world": { "xMin": -4.3, "xMax": 4.3, "yMin": -2.2, "yMax": 2.4 } },
+  "vars": { "a": "40 deg", "b": "180 deg - a" },
+  "elements": [
+    { "id": "U", "type": "unitCircle", "at": { "x": -2.1, "y": 0 }, "r": 1.6, "angle": "a" },
+    { "id": "V", "type": "unitCircle", "at": { "x": 2.1, "y": 0 }, "r": 1.6, "angle": "b" }
+  ],
+  "checks": [
+    { "id": "same_sine", "type": "equal", "left": "U.sin", "right": "V.sin", "tol": 1e-12 },
+    { "id": "opposite_cosine", "type": "equal", "left": "U.cos", "right": "-V.cos", "tol": 1e-12 },
+    { "id": "pythagoras", "type": "equal", "left": "V.sin^2 + V.cos^2", "right": "1", "tol": 1e-12 },
+    { "id": "equal_heights", "type": "equal", "left": "U.P.y", "right": "V.P.y", "tol": "1e-9 m" }
+  ]
+}

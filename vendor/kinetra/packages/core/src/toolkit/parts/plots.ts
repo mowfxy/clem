@@ -23,7 +23,7 @@ import {
 import type { ElementSpec, LinkLookup, PartContext, PartInstance, Prim, Vec2 } from "./kit.js";
 import { outwardCandidates, trimNum } from "./general.js";
 
-const AXIS = "#777", GRID = "#eee", TICK_TEXT = "#333";
+const AXIS = "#444", GRID = "#eee", TICK_TEXT = "#333";
 
 // --- expressions -----------------------------------------------------------------------------
 
@@ -133,9 +133,9 @@ definePart<AxesProps>({
       const over = px(ctx, 10);
       prims.push(...arrowLine(v(x0, xAxisY), v(x1 + over, xAxisY), ctx), ...arrowLine(v(yAxisX, y0), v(yAxisX, y1 + over), ctx));
     } else {
-      prims.push(line(v(x0, y0), v(x1, y0), AXIS, 1), line(v(x0, y0), v(x0, y1), AXIS, 1));
-      if (p.frame === "box") prims.push(line(v(x0, y1), v(x1, y1), AXIS, 1), line(v(x1, y0), v(x1, y1), AXIS, 1));
-      if (p.y2 && p.frame !== "box") prims.push(line(v(x1, y0), v(x1, y1), AXIS, 1));
+      prims.push(poly([v(x0, y1), v(x0, y0), v(x1, y0)], AXIS, 1.2));
+      if (p.frame === "box") prims.push(poly([v(x0, y1), v(x1, y1), v(x1, y0)], AXIS, 1.2));
+      if (p.y2 && p.frame !== "box") prims.push(line(v(x1, y0), v(x1, y1), AXIS, 1.2));
     }
     const boxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
     const placeText = (at: Vec2, t: string, anchor: "start" | "middle" | "end", what: string) => {
@@ -177,7 +177,7 @@ definePart<AxesProps>({
     return { prims, outline: [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)], anchors, argAnchors: { x: d => m.inX(d) ? v(m.X(d), y0) : undefined, y: d => m.inY(d) ? v(x0, m.Y(d)) : undefined, y2: d => p.y2 && m.inY(d, "y2") ? v(x1, m.Y(d, "y2")) : undefined } };
   },
 });
-const arrowLine = (a: Vec2, b: Vec2, ctx: PartContext): Prim[] => { const u = unit(sub(b, a)); return [line(a, sub(b, mul(u, px(ctx, 3))), AXIS, 1), head(b, angleOf(u), AXIS)]; };
+const arrowLine = (a: Vec2, b: Vec2, ctx: PartContext): Prim[] => { const u = unit(sub(b, a)); return [line(a, sub(b, mul(u, px(ctx, 6))), AXIS, 1.2), head(b, angleOf(u), AXIS, 8)]; };
 
 /** Common plumbing for parts drawn on axes: link to them, map data to world, may touch them. */
 function linkAxes<T extends { axes: string; map?: AxesMap; polar?: PolarMap }>(i: PartInstance<T>, get: LinkLookup, allowPolar = false) {
@@ -222,11 +222,11 @@ export function markerPrims(c: Vec2, kind: MarkerKind, color: string, ctx: PartC
   const s = px(ctx, 3.5);
   switch (kind) {
     case "dot": return [dot(c, color)];
-    case "circle": return [circle(c, s, "#fff", color)];
-    case "square": return [shape([add(c, v(-s, -s)), add(c, v(s, -s)), add(c, v(s, s)), add(c, v(-s, s))], "#fff", color)];
-    case "triangle": return [shape([add(c, v(0, s * 1.2)), add(c, v(-s, -s * 0.8)), add(c, v(s, -s * 0.8))], "#fff", color)];
-    case "cross": return [line(add(c, v(-s, 0)), add(c, v(s, 0)), color, 1.4), line(add(c, v(0, -s)), add(c, v(0, s)), color, 1.4)];
-    case "x": return [line(add(c, v(-s, -s)), add(c, v(s, s)), color, 1.4), line(add(c, v(-s, s)), add(c, v(s, -s)), color, 1.4)];
+    case "circle": return [circle(c, px(ctx, 3.3), "#fff", color, 1.4)];
+    case "square": return [shape([add(c, v(-s, -s)), add(c, v(s, -s)), add(c, v(s, s)), add(c, v(-s, s))], "#fff", color, 1.4)];
+    case "triangle": return [shape([add(c, v(0, s * 1.2)), add(c, v(-s, -s * 0.8)), add(c, v(s, -s * 0.8))], "#fff", color, 1.4)];
+    case "cross": return [line(add(c, v(-s, 0)), add(c, v(s, 0)), color, 1.6), line(add(c, v(0, -s)), add(c, v(0, s)), color, 1.4)];
+    case "x": return [line(add(c, v(-s, -s)), add(c, v(s, s)), color, 1.6), line(add(c, v(-s, s)), add(c, v(s, -s)), color, 1.6)];
     default: return [];
   }
 }
@@ -244,7 +244,7 @@ const range2 = (s: ElementSpec, key: string, ctx: PartContext): [number, number]
 definePart<SeriesProps>({
   type: "series", aliases: ["dataSeries", "graph"], category: "plots",
   description: "A data series on an axes (or polarAxes) element: y = fn(x) over `domain` (default the x range), parametric {x, y} over `t`, polar r = fn(theta) (theta in radians; domain in degrees), or `data` [[x, y], ...]. Drawn as a line, markers or both, clipped to the plot area; points off a log axis are skipped. It may touch its axes.",
-  options: { axes: "axes id", fn: "expression in x", domain: "[x0, x1]", x: "parametric x(t)", y: "parametric y(t)", t: "[t0, t1]", data: "[[x, y], ...]", style: "line | markers | both (default line; data: both)", marker: "dot | circle | square | triangle | cross | x", axis: "y (default) | y2", samples: "2-2000 (default 200)", color: "palette colour", width: "px (default 1.6)", dashed: "boolean" },
+  options: { axes: "axes id", fn: "expression in x", domain: "[x0, x1]", x: "parametric x(t)", y: "parametric y(t)", t: "[t0, t1]", data: "[[x, y], ...]", style: "line | markers | both (default line; data: both)", marker: "dot | circle | square | triangle | cross | x", axis: "y (default) | y2", samples: "2-2000 (default 200)", color: "palette colour", width: "px (default 2)", dashed: "boolean" },
   positioning: "points", pointProps: [],
   propKeys: ["axes", "fn", "domain", "x", "y", "t", "data", "style", "marker", "axis", "samples", "width", "dashed"],
   props: (s, ctx) => {
@@ -260,7 +260,7 @@ definePart<SeriesProps>({
     else if (s.x !== undefined && s.y !== undefined) source = { kind: "param", fx: plotFn(s.x, "t", s, "x", ctx), fy: plotFn(s.y, "t", s, "y", ctx), t: range2(s, "t", ctx) };
     else return fail("E_SCHEMA", [s.id], `series "${s.id}" needs "fn", "data", or "x" and "y" with "t"`, { path: propPath(s, "fn"), suggestion: "Example: {\"type\": \"series\", \"axes\": \"ax\", \"fn\": \"x^2\"}." });
     const style = enumProp(s, "style", ["line", "markers", "both"] as const, source.kind === "data" ? "both" : "line");
-    return { axes, which: enumProp(s, "axis", ["y", "y2"] as const, "y"), color: colorProp(s, "color", "#2679a0"), width: strokeWidthProp(s, "width", 1.6), dashed: boolProp(s, "dashed"), style, marker: enumProp(s, "marker", MARKERS, "dot"), samples: numProp(s, "samples", ctx, { default: 200, min: 2, max: 2000, integer: true }), source };
+    return { axes, which: enumProp(s, "axis", ["y", "y2"] as const, "y"), color: colorProp(s, "color", "#2679a0"), width: strokeWidthProp(s, "width", 2), dashed: boolProp(s, "dashed"), style, marker: enumProp(s, "marker", MARKERS, "dot"), samples: numProp(s, "samples", ctx, { default: 200, min: 2, max: 2000, integer: true }), source };
   },
   elementRefs: s => typeof s.axes === "string" ? [s.axes] : [],
   link: (i, get) => {
@@ -533,8 +533,8 @@ definePart<PolarProps>({
     const prims: Prim[] = [];
     const n = p.spokes > 0 ? Math.round(360 / p.spokes) : 0;
     for (let k = 0; k < n; k++) { const a = k * p.spokes * DEG; prims.push(line(c, polar(c, R, a), GRID, 1)); }
-    for (let k = 1; k < p.rings; k++) prims.push(circle(c, R * k / p.rings, "none", GRID));
-    prims.push(circle(c, R, "none", AXIS));
+    for (let k = 1; k < p.rings; k++) prims.push(circle(c, R * k / p.rings, "none", GRID, 1));
+    prims.push(circle(c, R, "none", AXIS, 1.2));
     if (p.labels) for (let k = 0; k < n; k++) {
       const a = k * p.spokes * DEG, t = `${trimNum(k * p.spokes, 2)}°`, tp = textPx(t, sz);
       const reach = Math.abs(Math.cos(a)) * tp.w / 2 + Math.abs(Math.sin(a)) * tp.h / 2 + 4;

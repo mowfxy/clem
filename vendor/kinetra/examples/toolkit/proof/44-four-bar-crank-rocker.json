@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "title": "Crank-rocker four-bar linkage",
+  "caption": "Links 0.7, 1.8, 1.3 and 2.0 m: s + l = 2.7 ≤ p + q = 3.1, so the shortest link turns fully (Grashof)",
+  "canvas": { "width": 760, "height": 490, "world": { "xMin": -1.4, "xMax": 3.4, "yMin": -1, "yMax": 2.1 } },
+  "vars": { "a": "0.7 m", "b": "1.8 m", "c": "1.3 m", "d": "2 m", "t2": "70 deg" },
+  "elements": [
+    { "id": "L", "type": "fourBar", "at": { "x": 0, "y": 0 }, "crank": "a", "coupler": "b", "follower": "c", "ground": "d", "angle": "t2" },
+    { "id": "g", "type": "segment", "from": { "x": 0.32, "y": 0 }, "to": { "x": 1.68, "y": 0 }, "dashed": true, "color": "guide", "width": 1, "mayTouch": ["L"] },
+    { "id": "an", "type": "angleArc", "vertex": "L.O2", "fromAngle": 0, "toAngle": "t2", "r": 0.42, "mayTouch": ["L", "g"], "label": "θ_2" },
+    { "id": "dd", "type": "dimension", "from": { "x": 0, "y": -0.25 }, "to": { "x": 2, "y": -0.25 }, "offset": -0.22, "text": "2.0 m", "mayTouch": ["L", "g"] }
+  ],
+  "checks": [
+    { "id": "grashof", "type": "lessEqual", "left": "L.grashof", "right": "0 m" },
+    { "id": "loop_x", "type": "equal", "left": "a*cos(t2) + b*cos(L.couplerAngle)", "right": "d + c*cos(L.followerAngle)", "tol": "1e-9 m" },
+    { "id": "loop_y", "type": "equal", "left": "a*sin(t2) + b*sin(L.couplerAngle)", "right": "c*sin(L.followerAngle)", "tol": "1e-9 m" }
+  ]
+}

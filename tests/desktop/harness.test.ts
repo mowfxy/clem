@@ -314,6 +314,32 @@ test("every figure recipe the model is shown renders with the real worker", asyn
   assert.ok(kinetraInstructions.includes('"fn":"renderProjectile"'));
 });
 
+test("the words of active circuits bring the circuit guide; worked circuits go by topic, and only when Kinetra can draw them", async () => {
+  const { activeCircuits, circuitGuide } = await import("../../desktop/circuit-recipes.ts"), { circuitRecipes, recipesFor, recipesNamed } = await import("../../desktop/kinetra-recipes.ts"), { needsKinetra } = await import("../../desktop/kinetra-runtime.ts");
+  for (const ask of ["How does a transistor work?", "Explain the MOSFET", "What is an op-amp?", "op amp gain", "How does a step-up transformer change the voltage?", "Show a potentiometer", "How does a rectifier work?", "zener regulation", "Explain a common-emitter stage"]) {
+    assert.ok(needsKinetra(ask), ask);
+    assert.ok(recipesFor(ask).recipes.some((r) => r.name === "circuit schematic"), ask);
+  }
+  for (const other of ["Which transformer model should I fine-tune?", "Write a review of the Transformers film", "relay race tactics"]) assert.ok(!needsKinetra(other), other);
+  const topics = (ask: string) => activeCircuits.filter((r) => r.topic.test(ask)).map((r) => r.name.slice(9));
+  assert.deepEqual([topics("biasing a BJT"), topics("the inverting op amp"), topics("full-wave rectifier"), topics("two resistors in series")], [["transistor amplifier"], ["op-amp"], ["bridge rectifier"], []]);
+  assert.ok(circuitGuide.length < 5200, `the guide stays compact: ${circuitGuide.length}`);
+  assert.equal(circuitRecipes.length, 3);
+  assert.equal(recipesNamed("circuit: ").length, circuitRecipes.length);
+  assert.equal(recipesFor("biasing a BJT").recipes.some((r) => r.name === "circuit: transistor amplifier"), true);
+  assert.equal(kinetraRecipes.find((r) => r.name === "circuit schematic")!.notes === circuitGuide, true);
+  for (const r of circuitRecipes) {
+    const drawn: any = await kinetraCall({ action: "call", ...r.figure, place: true });
+    assert.deepEqual([drawn.failed, drawn.placement.warnings], [undefined, []], r.name);
+  }
+  // What the notes say can be solved is solved, and every kind of edit the guide teaches is one Kinetra takes.
+  const solve = async (elements: any[], like: any) => (await kinetraCall({ module: "clem", fn: "solveCircuit", args: [{ ...like, elements }] })).summary.join("\n");
+  const [amp, opamp] = circuitRecipes.map((r) => r.figure.args[0] as any);
+  assert.match(await solve(amp.elements.filter((e: any) => !["C1", "C2", "T1", "T2"].includes(e.id)), amp), /Q_1 .*active/);
+  assert.match(await solve(opamp.elements, opamp), /node out: -2\.35 V/);
+  for (const edit of [{ op: "connect", id: "C2", terminal: "from", node: "e" }, { op: "node", node: "e", to: [3, 2.6] }, { op: "figure", props: { symbols: "iec" } }, { op: "move", id: "C1", dx: 0.1 }, { op: "label", id: "R1", label: "R_9", side: "left" }]) assert.equal((await kinetraCall({ action: "call", ...circuitRecipes[0].figure, place: true, edits: [edit] })).failed, undefined, edit.op);
+});
+
 test("the circuit recipe solves and draws from one netlist", async () => {
   const recipe = kinetraRecipes.find((r) => r.name === "circuit schematic")!;
   const netlist = recipe.figure.args[0] as any;
@@ -326,18 +352,19 @@ test("the circuit recipe solves and draws from one netlist", async () => {
   assert.equal(solved.elements.length, netlist.elements.length);
   assert.ok(solved.summary.some((line: string) => /^R_2 \(resistor, 2→0\): 1\.203 V, 1\.203 A/.test(line)), solved.summary.join("\n"));
   // Every element drawn has its numbers: the labels in the figure are the elements solved.
-  const svg = await kinetraCall(recipe.figure);
-  for (const e of netlist.elements.filter((x: any) => x.label)) assert.ok(svg.includes(e.label.split("_")[0]), e.label);
+  // (A label such as 4i_o is set in styled runs, so the words are read without their tags.)
+  const words = (await kinetraCall(recipe.figure) as string).replace(/<[^>]+>/g, "");
+  for (const e of netlist.elements.filter((x: any) => x.label)) assert.ok(words.includes(e.label.split("_")[0]), e.label);
   const response = await kinetraCall({ module: "clem", fn: "circuitTransient", args: [{ elements: [{ kind: "voltage-source", from: "0", to: "1", value: 5 }, { kind: "resistor", from: "1", to: "2", value: 1000, id: "R" }, { kind: "capacitor", from: "2", to: "0", value: 1, unit: "µF" }] }, { endTime: 0.005, dt: 1e-6 }] });
   assert.ok(response.times.length <= 202 && response.nodes["2"].at(-1) > 4.9);
   await assert.rejects(kinetraCall({ module: "clem", fn: "solveCircuit", args: [{ elements: [{ kind: "resistor", from: "1", to: "0", value: 1, unit: "V" }] }] }), /unit "V"/);
 });
 
 test("a figure with colliding text goes back once with the reason, then draws as sent", async () => {
-  // A label wider than the whole figure cannot be placed anywhere clear.
-  const crowded = { module: "diagram/freebody", fn: "renderFBD", args: [{ bodyPosition: { x: 0, y: 0 }, bodySize: { w: 2, h: 1.2 }, bodyLabel: "5 kg", frameAngleDeg: 0, forces: [{ point: { x: 0, y: 0 }, components: { x: 20, y: 0 }, magnitude: 20, unit: "N", label: "The applied force from the rope that is pulling the block toward the right-hand wall" }], world: { xMin: -5, xMax: 5, yMin: -4, yMax: 4 }, width: 300, height: 260 }] };
+  // Two texts held in one place: the drawing engines place every label they are free to move, so only this still collides.
+  const crowded = { module: "clem", fn: "illustration", args: [{ items: [{ type: "block", id: "m", x: 0, y: 0.5, w: 2, h: 1, label: "m" }, { type: "text", id: "t1", at: [0, 1.6], text: "Before the collision", fixed: true }, { type: "text", id: "t2", at: [0.3, 1.65], text: "Velocity is constant", fixed: true }] }] };
   const svg = await kinetraCall(crowded);
-  assert.ok(textProblems(svg).length, "the label does not fit");
+  assert.ok(textProblems(svg).length, "the two texts overlap");
   const spec = { title: "Forces", sections: [{ heading: "Forces on the block", text: "The block is pulled by two ropes.", figure: crowded }] };
   await assert.rejects(renderFigures(spec), /text collides/);
   await renderFigures(spec);

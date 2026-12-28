@@ -17,7 +17,7 @@
     { "id": "col1", "type": "rect", "at": { "x": 50, "y": "(D1/2 + h1)/2" }, "w": 6, "h": "h1 - D1/2", "fill": "bodyFill", "stroke": "white", "mayTouch": ["top", "top2", "fluid"] },
     { "id": "col2", "type": "rect", "at": { "x": 160, "y": "(D2/2 + h2)/2" }, "w": 6, "h": "h2 - D2/2", "fill": "bodyFill", "stroke": "white", "mayTouch": ["top2", "top3", "fluid"] },
     { "id": "v1a", "type": "arrow", "from": { "x": 10, "y": 0 }, "angle": 0, "magnitude": "v1", "color": "velocity", "label": "v_1", "mayTouch": ["fluid"] },
-    { "id": "v2a", "type": "arrow", "from": { "x": 135, "y": 0 }, "angle": 0, "magnitude": "v2", "color": "velocity", "label": "v_2", "mayTouch": ["fluid"] },
+    { "id": "v2a", "type": "arrow", "from": { "x": 165, "y": 0 }, "angle": 0, "magnitude": "v2", "color": "velocity", "label": "v_2", "mayTouch": ["fluid"] },
     { "id": "lvl1", "type": "segment", "from": "col1.top", "to": { "x": 120, "y": "h1" }, "dashed": true, "color": "guide", "width": 1, "mayTouch": ["col1", "top", "top2"] },
     { "id": "lvl2", "type": "segment", "from": "col2.top", "to": { "x": 120, "y": "h2" }, "dashed": true, "color": "guide", "width": 1, "mayTouch": ["col2", "top2"] },
     { "id": "dhd", "type": "dimension", "from": { "x": 120, "y": "h2" }, "to": { "x": 120, "y": "h1" }, "offset": 0, "text": "Δh = 124 cm", "mayTouch": ["lvl1", "lvl2"] },

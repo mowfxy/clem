@@ -15,7 +15,7 @@
     { "id": "y", "type": "series", "axes": "ax", "fn": "1 - exp(-z*wn*x)/sqrt(1 - z^2)*sin(wd*x*1 rad + phi)", "samples": 600, "color": "rayAlt", "mayTouch": ["ref", "bandHi", "bandLo"] },
     { "id": "pk", "type": "plotPoint", "axes": "ax", "series": "y", "x": "tp", "marker": "circle", "mayTouch": ["ref", "bandHi", "bandLo"] },
     { "id": "os", "type": "leader", "target": "pk", "text": "peak 1 + M_p = 1.372", "dx": 0.9, "dy": 0.55, "marker": "none", "mayTouch": ["y", "tpl", "ref", "bandHi", "bandLo"] },
-    { "id": "tpl", "type": "guideLine", "axes": "ax", "x": "tp", "color": "guide", "mayTouch": ["y", "pk", "ref", "bandHi", "bandLo"], "label": { "text": "t_p = 0.82 s", "color": "text" } },
+    { "id": "tpl", "type": "guideLine", "axes": "ax", "x": "tp", "color": "guide", "mayTouch": ["y", "pk", "ref", "bandHi", "bandLo"], "label": { "text": "t_p = 0.82 s", "color": "text", "anchor": "start", "candidates": ["above-right"] } },
     { "id": "tsl", "type": "guideLine", "axes": "ax", "x": "ts", "color": "guide", "mayTouch": ["y", "ref", "bandHi", "bandLo"], "label": { "text": "t_s ≈ 3.33 s", "color": "text" } }
   ],
   "checks": [

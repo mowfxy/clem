@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "title": "Electron configuration of iron and iron(II)",
+  "caption": "Fe [Ar] 3d^6 4s^2 loses its two 4s electrons first; both keep 4 unpaired 3d electrons: μ = √(4·6) = 4.90 Bohr magnetons",
+  "canvas": { "width": 820, "height": 420, "world": { "xMin": -4, "xMax": 4, "yMin": -2.1, "yMax": 2.1 } },
+  "vars": { "N": "4", "mu": "sqrt(N*(N + 2))" },
+  "elements": [
+    { "id": "fe", "type": "orbitalBoxes", "at": { "x": 0.3, "y": 1 }, "box": 0.44, "orbitals": [{ "label": "3d", "electrons": 6 }, { "label": "4s", "electrons": 2 }] },
+    { "id": "fe2", "type": "orbitalBoxes", "at": { "x": 0.3, "y": -0.8 }, "box": 0.44, "orbitals": [{ "label": "3d", "electrons": 6 }, { "label": "4s", "electrons": 0 }] },
+    { "id": "tile", "type": "elementTile", "at": { "x": -2.6, "y": 1 }, "symbol": "Fe", "number": 26, "mass": 55.85, "name": "Iron", "size": 1.4 },
+    { "id": "t2", "type": "text", "text": "Fe^{2+}", "at": { "x": -2.6, "y": -0.75 }, "size": 13 },
+    { "id": "ion", "type": "arrow", "from": { "x": 0.3, "y": 0.25 }, "to": { "x": 0.3, "y": -0.35 }, "label": { "text": "− 2 e^-", "position": "right" } }
+  ],
+  "checks": [
+    { "id": "atom_electrons", "type": "equal", "left": "18 + fe.electrons", "right": "tile.number", "tol": 1e-12 },
+    { "id": "ion_electrons", "type": "equal", "left": "18 + fe2.electrons", "right": "tile.number - 2", "tol": 1e-12 },
+    { "id": "unpaired", "type": "equal", "left": "fe2.unpaired", "right": "N", "tol": 1e-12 },
+    { "id": "4s_is_lost_first", "type": "equal", "left": "fe2.e1", "right": "0", "tol": 1e-12 },
+    { "id": "same_unpaired", "type": "equal", "left": "fe.unpaired", "right": "fe2.unpaired", "tol": 1e-12 },
+    { "id": "magnetic_moment", "type": "equal", "left": "mu", "right": "4.899", "tol": 0.001 }
+  ]
+}

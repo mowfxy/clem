@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "title": "Young's double slit: fringe spacing",
+  "caption": "λ = 633 nm, slit spacing d = 0.25 mm, screen at D = 2 m: Δy = λD/d = 5.06 mm (not to scale along the beam)",
+  "canvas": { "width": 860, "height": 440, "world": { "xMin": -4.6, "xMax": 5.6, "yMin": -2.75, "yMax": 2.4 } },
+  "vars": { "lam": "633 nm", "d": "0.25 mm", "L": "2 m", "dy": "lam*L/d", "k": "100", "W": "dy*k" },
+  "elements": [
+    { "id": "las", "type": "lightSource", "kind": "laser", "at": { "x": -3.8, "y": 0 }, "size": 1.2 },
+    { "id": "S", "type": "slits", "at": { "x": -1.8, "y": 0 }, "n": 2, "d": 0.5, "h": 3.4, "label": { "text": "d = 0.25 mm", "position": "above" } },
+    { "id": "beam", "type": "lightRay", "points": ["las.out", { "x": -1.85, "y": 0 }] },
+    { "id": "a", "type": "lightRay", "points": ["S.slit(0)", "pat.base(1)"], "color": "rayAlt" },
+    { "id": "b", "type": "lightRay", "points": ["S.slit(1)", "pat.base(1)"], "color": "rayAlt" },
+    { "id": "pat", "type": "fringePattern", "at": { "x": 2.2, "y": 0 }, "slits": 2, "fringe": "W", "envelope": 2.6, "h": 3.6, "depth": 1, "bands": true },
+    { "id": "sp", "type": "dimension", "from": "pat.base(0)", "to": "pat.base(1)", "offset": -1.35, "text": "Δy = 5.06 mm", "mayTouch": ["pat"] },
+    { "id": "D", "type": "dimension", "from": { "x": -1.8, "y": -1.75 }, "to": { "x": 2.2, "y": -1.75 }, "offset": -0.35, "text": "D = 2 m", "mayTouch": ["S", "pat", "a", "b"] }
+  ],
+  "checks": [
+    { "id": "fringe_spacing", "type": "equal", "left": "dy", "right": "5.064 mm", "tol": "0.001 mm" },
+    { "id": "drawn_to_scale", "type": "equal", "left": "pat.fringe/k", "right": "lam*L/d", "tol": "1e-12 m" },
+    { "id": "small_angle", "type": "less", "left": "dy/L", "right": 0.01 }
+  ]
+}

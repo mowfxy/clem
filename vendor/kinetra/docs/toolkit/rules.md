@@ -2,7 +2,7 @@
 
 These are the rules an agent follows to build an accurate, non-overlapping
 diagram with the composition toolkit. The engine is described in
-[engine.md](engine.md), every part in [parts.md](parts.md), and 30 worked
+[engine.md](engine.md), every part in [parts.md](parts.md), and 74 worked
 diagrams live in `examples/toolkit/proof/` (rendered in
 [contact-sheet/proof.html](contact-sheet/proof.html)).
 
@@ -63,11 +63,39 @@ Reading errors (stage tells you where it failed):
 | Code | What to do |
 | --- | --- |
 | `E_CHECK_FAILED` | The physics or the drawing disagrees with a declared law. Recompute; do not loosen the tolerance. |
-| `E_COLLISION` | Move one element, shorten text, or add `mayTouch` **only** if the contact is real (a force arrow starting on its body). |
+| `E_COLLISION` | Look up both parts in `report.placement`, then move one element, shorten text, or add `mayTouch` **only** if the contact is real (a force arrow starting on its body). |
 | `E_LABEL_UNPLACEABLE` | Remove `position` pins, shorten the label, enlarge the canvas, or use a `leader` part with an explicit elbow. |
 | `E_OUT_OF_BOUNDS` | Enlarge `canvas.world` or the canvas, or shorten the caption (arrow scales are appended to it). |
 | `E_UNIT_MISMATCH` | Fix the units in the expression; plot functions must return plain numbers (`"v/(1 m/s)"`). |
-| `E_TEXT_UNSUPPORTED` | Unknown `\symbol`, or a script character outside Latin/Greek/digits/punctuation. |
+| `E_TEXT_UNSUPPORTED` | Not raised for labels. Plain text and common LaTeX are accepted. |
+
+## Placing, looking and adjusting
+
+1. **Lay out with containers.** Use `row`, `column` and `gridLayout` for parts
+   that belong in a line or a table, and `group` to move a finished cluster.
+   Centre the whole with `"at": "canvas.center"`. Do not compute equal gaps
+   by hand.
+2. **Connect port to port.** Use `"route": "orthogonal"` without `via` or
+   `avoid`; the router goes around every part. Straight connectors need ports
+   at the same height, which a row gives you.
+3. **Read `report.placement` after every compose.** `parts` gives each part's
+   box and anchors, `labels` where the text went, and `free` where there is
+   room for something new.
+4. **Clear the warnings.** Each entry in `placement.warnings` has a
+   measurement and a suggestion; `fix` is ready for `editModel`. Keep a
+   flagged slope only if the figure needs it.
+5. **Change, do not resend.** Use `editModel(model, edits)`. Move the part
+   others are attached to and they follow. If a move is refused, the error
+   names the relation that holds the part.
+
+```ts
+let r = compose(model);
+for (const w of r.report.placement?.warnings ?? []) if (w.fix) {
+  const e = editModel(model, w.fix);
+  if (e.ok) { model = e.model; break; }      // then compose again: one fix can settle several warnings
+}
+editModel(model, [{ op: "move", id: "pump", dx: 0.4 }, { op: "label", id: "pump", label: "P_1" }]);
+```
 
 ## Practical rules learned from the proof set
 
@@ -127,8 +155,10 @@ World +y is up; both axes share one scale. Arrow quantities need
 **Points:** `{"x": .., "y": ..}` · `"id"` · `"id.anchor"` · `"id.anchor(arg)"` · `{"ref": "id.anchor", "dx": .., "dy": ..}`.
 
 **Relations (`place`, placed parts):** `at`, `attach`+`to`, `x`/`y`, `along {from, angle, distance}`,
-`alignedWith` + `axis`, `distance` + `from`, `tangentTo` (+`side`, `mode`), `leftOf`/`rightOf`/`above`/`below` (+`gap`, `align`), `inside`.
-Two solutions need `prefer`. `rightOf` measures bounding boxes (an initial arrow or ring widens a box): use `at` with a formula when spacing must be exact.
+`alignedWith` + `axis`, `distance` + `from`, `tangentTo` (+`side`, `mode`), `leftOf`/`rightOf`/`above`/`below` (+`gap`, `align`, `measure`), `inside`; most take a `dx`/`dy` shift.
+Two solutions need `prefer`. `rightOf` gaps are exact and run from body to body: start arrows and rings do not count, tick labels of plots do. `"measure": "box"` counts everything drawn.
+
+**Layout:** `row`, `column` (`items`, `gap` | `pitch` | `span`, `align`), `gridLayout` (`columns`, `gap`, `null` cells), `group` (`items`); page points `canvas.center`, `canvas.topLeft`, ...
 
 **Checks:** `equal`, `less`, `lessEqual`, `greater`, `greaterEqual`, `vectorSum` (+`equals`), `momentSum` (+`about`),
 `kcl`, `table` (`fn`, `var`, `rows`), `proportional`, `onCurve`.
@@ -221,7 +251,7 @@ Checks: `equal` `pk.dataY` vs `1 + Mp`, and `onCurve` `pk` on `y`. See `22-step-
 
 *Design:* output 1 after two consecutive 1s: A/0 →1 B/0 →1 C/1, any 0 returns to A, C loops on 1.
 Use `state` (`initial`, `accepting`), `transition` with opposite bends for the two directions of a pair,
-a deeper bend for the long return arc, and `selfLoop`s. Place states with `at` formulas so spacing is exact.
+a deeper bend for the long return arc, and `selfLoop`s. Put the states in a `row` with `pitch` so spacing is exact.
 The structure (one transition per state and input) is tested outside the model by simulating it; the model's
 own checks pin the layout. See `25-moore-fsm.json`.
 

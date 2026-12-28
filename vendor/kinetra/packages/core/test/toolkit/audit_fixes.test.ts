@@ -19,7 +19,7 @@ const canvas = { width: 400, height: 300, world: { xMin: 0, xMax: 8, yMin: 0, yM
 const attrs = (tag: string) => Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map(m => [m[1]!, m[2]!]));
 /** The backdrop rect drawn immediately before the <text> holding `content`. */
 function backdropOf(svg: string, content: string) {
-  const lines = svg.split("\n"), k = lines.findIndex(l => l.trim() === content);
+  const lines = svg.split("\n"), k = lines.findIndex(l => l.replace(/<\/?tspan[^>]*>/g, "").trim() === content);
   assert.ok(k >= 2, `text "${content}" not found`);
   const rect = attrs(lines[k - 2]!), text = attrs(lines[k - 1]!);
   return { fill: rect.fill!, x: Number(rect.x), w: Number(rect.width), textX: Number(text.x), anchor: text["text-anchor"]!, size: Number(text["font-size"]) };
@@ -57,7 +57,7 @@ test("backdrop: the pass is idempotent and leaves label-free SVG untouched", () 
 test("caption: script markup renders as real sub- and superscripts", () => {
   const r = run({ version: 1, canvas, caption: "T_H = 500 K, a = 2 m/s^2, v_{out}", elements: [{ id: "c", type: "circle", at: { x: 4, y: 3 }, r: 1 }] } as ComposeModel);
   assert.equal(r.report.caption, "TH = 500 K, a = 2 m/s2, vout");
-  assert.match(r.svg, /T<tspan font-size="8" dy="3\.3">H<\/tspan><tspan dy="-3\.3"> = 500 K, a = 2 m\/s<\/tspan><tspan font-size="8" dy="-4\.4">2<\/tspan>/);
+  assert.match(r.svg, /<tspan font-style="italic">T<\/tspan><tspan font-size="9" dy="3\.6" dx="1\.2">H<\/tspan><tspan dy="-3\.6"> = 500 K, <\/tspan><tspan font-style="italic">a<\/tspan> = 2 m\/s<tspan font-size="9" dy="-4\.8">2<\/tspan><tspan dy="4\.8">, <\/tspan>/);
   assert.doesNotMatch(r.svg, /T_H|s\^2/);
 });
 
@@ -81,7 +81,7 @@ test("supports: the under anchor clears the ground hatching", () => {
     const r = run(m);
     // The hatch strokes are the support's #777-free 1 px lines below the ground line; the arrow tip must lie below all of them.
     const tipY = Math.min(...[...r.svg.matchAll(/<line x1="[^"]*" y1="([^"]*)" x2="[^"]*" y2="([^"]*)"[^>]*marker-end/g)].flatMap(x => [Number(x[1]), Number(x[2])]));
-    const ground = [...r.svg.matchAll(/<line x1="[^"]*" y1="([^"]*)" x2="[^"]*" y2="([^"]*)" stroke="#222" stroke-width="1\.4"/g)].map(x => Number(x[1]));
+    const ground = [...r.svg.matchAll(/<line x1="[^"]*" y1="([^"]*)" x2="[^"]*" y2="([^"]*)" stroke="#222" stroke-width="2"/g)].map(x => Number(x[1]));
     assert.equal(ground.length, 1, "one ground line");
     assert.ok(tipY >= ground[0]! + 9, `${type}: arrow tip (y=${tipY}) is at least 9 px below the ground line (y=${ground[0]})`);
   }

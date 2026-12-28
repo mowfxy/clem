@@ -1,4 +1,5 @@
-﻿import { test } from "node:test";
+﻿import { charWidth } from "../../src/toolkit/text_metrics.js";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildSceneFromProjectile, renderProjectile } from "../../src/diagram/projectile.js";
 import { buildSceneFromOptics, renderOptics } from "../../src/diagram/optics.js";
@@ -6,17 +7,30 @@ import { renderSchematic } from "../../src/diagram/circuit_schematic.js";
 import { buildSceneFromFBD, renderFBD } from "../../src/diagram/freebody.js";
 import { renderScene2D, addShape } from "../../src/diagram/scene2d.js";
 
-function textWidth(contents: string, size: number) { return (contents.length || 1) * size * 0.62; }
+/** Arial's advance widths, as labels are drawn (measured text, not a guess per character). */
+function textWidth(contents: string, size: number) { let w = 0; for (const c of contents) w += charWidth(c); return Math.max(w, 300) * size / 1000; }
 interface BBox { x: number; y: number; w: number; h: number; }
 interface ParsedShape { kind: "text" | "rect" | "circle" | "line"; label?: string; bbox: BBox; }
 
 function parseShapes(svg: string): { width: number; height: number; shapes: ParsedShape[] } {
-  const wm = svg.match(/viewBox="0 0 (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"/);
-  const width = wm ? parseFloat(wm[1]) : 600;
-  const height = wm ? parseFloat(wm[2]) : 400;
+  // The viewBox is a window onto the drawing's coordinates; shapes are reported relative to its corner.
+  const wm = svg.match(/viewBox="(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"/);
+  if (!wm) throw Error("no viewBox");
+  const [x0, y0, width, height] = wm.slice(1).map(Number) as [number, number, number, number];
   const shapes: ParsedShape[] = [];
-  for (const m of svg.matchAll(/<text\s+x="([^"]+)"\s+y="([^"]+)"[^>]*font-size="([^"]+)"[^>]*text-anchor="([^"]+)"[^>]*>([^<]*)<\/text>/g)) {
-    const x = parseFloat(m[1]); const y = parseFloat(m[2]); const size = parseFloat(m[3]); const anchor = m[4]; const t = m[5].trim();
+  // The translate/scale of the groups around a position (the only transforms the renderers put on text and rects).
+  const placed = (at: number) => {
+    const stack: { k: number; x: number; y: number }[] = [{ k: 1, x: 0, y: 0 }];
+    for (const g of svg.slice(0, at).matchAll(/<g(?:\s[^>]*)?>|<\/g>/g)) {
+      if (g[0] === "</g>") { stack.pop(); continue; }
+      const t = /transform="translate\(([-\d.]+)[ ,]+([-\d.]+)\)(?: scale\(([-\d.]+)\))?"/.exec(g[0]), up = stack[stack.length - 1]!;
+      stack.push(t ? { k: up.k * Number(t[3] ?? 1), x: up.x + up.k * Number(t[1]), y: up.y + up.k * Number(t[2]) } : up);
+    }
+    return stack[stack.length - 1]!;
+  };
+  for (const m of svg.matchAll(/<text\s+x="([^"]+)"\s+y="([^"]+)"[^>]*font-size="([^"]+)"[^>]*text-anchor="([^"]+)"[^>]*>((?:[^<]|<\/?tspan[^>]*>)*)<\/text>/g)) {
+    const g = placed(m.index!);
+    const x = parseFloat(m[1]) * g.k + g.x - x0; const y = parseFloat(m[2]) * g.k + g.y - y0; const size = parseFloat(m[3]) * g.k; const anchor = m[4]; const t = m[5].replace(/<[^>]*>/g, "").trim();
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
     const w = textWidth(t, size);
     const h = size * 1.15;
@@ -27,7 +41,8 @@ function parseShapes(svg: string): { width: number; height: number; shapes: Pars
     shapes.push({ kind: "text", label: t, bbox: { x: left, y: top, w, h } });
   }
   for (const m of svg.matchAll(/<rect\s+x="([^"]+)"\s+y="([^"]+)"\s+width="([^"]+)"\s+height="([^"]+)"[^>]*>/g)) {
-    const x = parseFloat(m[1]); const y = parseFloat(m[2]); const w = parseFloat(m[3]); const h = parseFloat(m[4]);
+    const g = placed(m.index!);
+    const x = parseFloat(m[1]) * g.k + g.x - x0; const y = parseFloat(m[2]) * g.k + g.y - y0; const w = parseFloat(m[3]) * g.k; const h = parseFloat(m[4]) * g.k;
     if ([x, y, w, h].some((v) => !Number.isFinite(v))) continue;
     if (x === 0 && y === 0 && w >= width - 1 && h >= height - 1) continue;
     shapes.push({ kind: "rect", bbox: { x, y, w, h } });
@@ -166,6 +181,8 @@ test("Overlap audit: scene2d text clamp pushes out-of-frame text back inside", (
   const reports = audit(svg);
   const oof = reports.filter((r) => r.kind === "text-out-of-frame");
   assert.equal(oof.length, 0, "off-canvas label was not clamped: " + JSON.stringify(oof));
+  const [w, h] = /width="(\d+)" height="(\d+)"/.exec(svg)!.slice(1).map(Number) as [number, number];
+  assert.ok(w < 700 && h < 500, `the page must not stretch to the label: ${w} x ${h}`);
 });
 
 

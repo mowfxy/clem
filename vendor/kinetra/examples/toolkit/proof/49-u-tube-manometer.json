@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "title": "Gas pressure from a mercury manometer",
+  "caption": "h = 0.150 m of mercury (13 600 kg/m^3): p = p_{atm} + ρgh = 101.3 + 20.0 = 121.3 kPa",
+  "canvas": { "width": 640, "height": 520, "world": { "xMin": -2.7, "xMax": 2.5, "yMin": -0.6, "yMax": 3.7 } },
+  "vars": { "pa": "101.3 kPa", "rho": "13600 kg/m^3", "g": "9.81 m/s^2", "h": "0.15 m", "k": "8", "pg": "pa + rho*g*h" },
+  "elements": [
+    { "id": "M", "type": "manometer", "at": { "x": 0, "y": 0 }, "w": 1.2, "h": 2.9, "bore": 0.24, "dh": "h*k", "level": 1.6, "liquid": "steel" },
+    { "id": "G", "type": "roundedBox", "at": { "x": -1.7, "y": 3.05 }, "w": 1.2, "h": 0.9, "r": 0.15, "text": "gas, p", "fill": "surfaceFill" },
+    { "id": "pi", "type": "pipe", "points": ["G.right", { "x": -0.6, "y": 3.05 }, "M.leftEnd"], "d": 0.24, "flow": false, "fill": "white", "mayTouch": ["M"] },
+    { "id": "at", "type": "text", "text": "p_{atm}", "at": { "x": 0.6, "y": 3.2 } },
+    { "id": "dh", "type": "dimension", "from": { "ref": "M.leftSurface", "dx": 1.32, "dy": 0 }, "to": { "ref": "M.rightSurface", "dx": 0.12, "dy": 0 }, "offset": -0.5, "text": "h = 150 mm" }
+  ],
+  "checks": [
+    { "id": "hydrostatics", "type": "equal", "left": "(M.rightSurface.y - M.leftSurface.y)/k*rho*g", "right": "pg - pa", "tol": "1e-6 kPa" },
+    { "id": "pressure", "type": "equal", "left": "pg", "right": "121.31 kPa", "tol": "0.01 kPa" },
+    { "id": "gas_above_atmospheric", "type": "greater", "left": "pg", "right": "pa" }
+  ]
+}

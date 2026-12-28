@@ -177,7 +177,7 @@ export function simplify(e: Expr): Expr {
     case "piecewise": return { type: "piecewise", cases: e.cases.map((c) => ({ cond: simplify(c.cond), value: simplify(c.value) })), otherwise: simplify(e.otherwise) };
     case "vector": return { type: "vector", items: e.items.map(simplify) };
     case "matrix": return { type: "matrix", rows: e.rows.map((r) => r.map(simplify)) };
-    case "deriv": return derivative(e.var, e.body);
+    case "deriv": return nthDerivative(e);
   }
 }
 
@@ -220,6 +220,7 @@ export function derivative(v: string, e: Expr): Expr {
     case "pow": {
       // Constant exponent: n f^(n-1) f' (the general rule below needs ln f, so it fails for f <= 0).
       if (!collectVars(e.right).includes(v)) {
+        if (e.right.type === "num" && e.right.value === 0) return num(0);
         return { type: "mul", args: [e.right, { type: "pow", left: e.left, right: { type: "sub", left: e.right, right: num(1) } }, derivative(v, e.left)] };
       }
       // Constant base: f^g ln f g'
@@ -289,7 +290,7 @@ export function derivative(v: string, e: Expr): Expr {
       return { type: "piecewise", cases: e.cases.map((c) => ({ cond: c.cond, value: derivative(v, c.value) })), otherwise: derivative(v, e.otherwise) };
     case "vector": return { type: "vector", items: e.items.map((c) => derivative(v, c)) };
     case "matrix": return { type: "matrix", rows: e.rows.map((r) => r.map((c) => derivative(v, c))) };
-    case "deriv": return derivative(v, derivative(e.var, e.body));
+    case "deriv": return derivative(v, nthDerivative(e));
   }
 }
 
@@ -304,4 +305,11 @@ export function integratePoly(p: Poly, v: string): Poly {
     out.set(newKey, (out.get(newKey) ?? 0) + c / (exp + 1));
   }
   return out;
+}
+
+/** The derivative a `deriv` node stands for, taken `order` times. */
+function nthDerivative(e: Extract<Expr, { type: "deriv" }>): Expr {
+  let d = e.body;
+  for (let i = 0; i < e.order; i++) d = derivative(e.var, d);
+  return d;
 }

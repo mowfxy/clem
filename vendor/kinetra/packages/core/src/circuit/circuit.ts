@@ -6,6 +6,7 @@
 
 import { symbolKind } from "../diagram/schematic_kit.js";
 import type { SymbolKind } from "../diagram/schematic_kit.js";
+import type { CircuitElement } from "../diagram/circuit_spec.js";
 
 export type CircuitNodeId = number;
 
@@ -125,13 +126,13 @@ export function validateCircuit(c: Circuit): void {
 // The same netlist `renderCircuit` (diagram/circuit_schematic.ts) draws: elements between named nodes. One
 // description of a circuit is solved and drawn, so the numbers in a text and the figure beside it always agree.
 
-export interface NetlistElement {
+export interface NetlistElement extends Partial<Omit<CircuitElement, "kind">> {
   id?: string;
   /** resistor, variable-resistor, capacitor, inductor, voltage-source, current-source, dependent-voltage-source, dependent-current-source, ac-source, battery, switch, diode, led, lamp, ammeter, voltmeter, wire (and their aliases). */
   kind: string;
   /** Node names. Voltage sources and batteries have + at `to`; current sources and diodes point from `from` to `to`. */
-  from: string;
-  to: string;
+  from?: string;
+  to?: string;
   /** A name such as "R_1" or, for a dependent source, its expression such as "4i_o" or "2v_o". */
   label?: string;
   value?: number;

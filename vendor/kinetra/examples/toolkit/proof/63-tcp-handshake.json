@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "title": "TCP three-way handshake",
+  "caption": "Each side acknowledges the other’s initial sequence number plus one",
+  "canvas": { "width": 640, "height": 420, "world": { "xMin": -3.2, "xMax": 3.2, "yMin": -2.2, "yMax": 2 } },
+  "vars": { "x": "100", "y": "300", "ack1": "x + 1", "ack2": "y + 1" },
+  "elements": [
+    { "id": "S", "type": "sequenceDiagram", "at": { "x": 0, "y": 1.5 }, "gap": 4, "step": 0.8, "participants": ["Client", "Server"], "messages": [{ "from": 0, "to": 1, "text": "SYN, seq = 100" }, { "from": 1, "to": 0, "text": "SYN + ACK, seq = 300, ack = 101" }, { "from": 0, "to": 1, "text": "ACK, seq = 101, ack = 301" }] }
+  ],
+  "checks": [
+    { "id": "three_messages", "type": "equal", "left": "S.messages", "right": "3", "tol": 1e-12 },
+    { "id": "server_acknowledges", "type": "equal", "left": "ack1", "right": "101", "tol": 1e-12 },
+    { "id": "client_acknowledges", "type": "equal", "left": "ack2", "right": "301", "tol": 1e-12 }
+  ]
+}

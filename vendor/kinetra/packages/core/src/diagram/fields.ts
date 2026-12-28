@@ -4,7 +4,8 @@
  * (scalar field). The renderer is deterministic.
  */
 import { createArtifact, withRendering } from "../artifacts.js";
-import { addShape, newScene2D, renderScene2D } from "./scene2d.js";
+import { addShape, newScene2D, renderScene2D, sceneTransform } from "./scene2d.js";
+import { LINE, TYPE, niceTicks, tickText } from "./visual.js";
 import type { Scene2DModel } from "./scene2d.js";
 import type { Vec2 } from "./primitives.js";
 export type ScalarField2D = (p: Vec2) => number;
@@ -70,13 +71,29 @@ function buildBase(m: {
   height: number;
   title?: string;
 }): Scene2DModel {
-  return newScene2D({ width: m.width, height: m.height, world: m.world, title: m.title, padding: { left: 30, right: 30, top: 42, bottom: 34 }, axes: { xLabel: "x", yLabel: "y", grid: true } });
+  return newScene2D({ width: m.width, height: m.height, world: m.world, title: m.title, padding: { left: 30, right: 30, top: 42, bottom: 34 }, trim: true });
+}
+/** A frame around the plotted region with numbered ticks outside it, so no axis runs through the field. */
+function frame(s: Scene2DModel): void {
+  const w = s.world, px = 1 / sceneTransform(s).sx;
+  addShape(s, { kind: "rect", origin: { x: w.xMin, y: w.yMin }, size: { w: w.xMax - w.xMin, h: w.yMax - w.yMin }, stroke: "#444", width: LINE.dimension });
+  for (const x of niceTicks(w.xMin, w.xMax, Math.min(6, (w.xMax - w.xMin) / px / 60))) {
+    addShape(s, { kind: "segment", from: { x, y: w.yMin }, to: { x, y: w.yMin - 5 * px }, color: "#444", width: LINE.dimension });
+    addShape(s, { kind: "label", at: { x, y: w.yMin }, offset: { dx: 0, dy: 23 }, anchor: "middle", text: tickText(x), size: TYPE.tick, color: "#444" });
+  }
+  for (const y of niceTicks(w.yMin, w.yMax, Math.min(6, (w.yMax - w.yMin) / px / 45))) {
+    addShape(s, { kind: "segment", from: { x: w.xMin, y }, to: { x: w.xMin - 5 * px, y }, color: "#444", width: LINE.dimension });
+    addShape(s, { kind: "label", at: { x: w.xMin, y }, offset: { dx: -10, dy: 4 }, anchor: "end", text: tickText(y), size: TYPE.tick, color: "#444" });
+  }
+  addShape(s, { kind: "label", at: { x: (w.xMin + w.xMax) / 2, y: w.yMin }, offset: { dx: 0, dy: 43 }, anchor: "middle", text: "x" });
+  addShape(s, { kind: "label", at: { x: w.xMin, y: (w.yMin + w.yMax) / 2 }, offset: { dx: -44, dy: 4 }, anchor: "middle", text: "y" });
 }
 export function renderVectorField(m: VectorFieldModel): string {
   validateVectorField(m);
   const s = buildBase(m);
   const dx = (m.world.xMax - m.world.xMin) / m.cols;
   const dy = (m.world.yMax - m.world.yMin) / m.rows;
+  const pxPer = sceneTransform(s).sx;
   const scale = m.scale ?? Math.min(dx, dy) * 0.4;
   s.caption = m.encoding === "magnitude" ? "Arrow length = field magnitude × " + scale.toPrecision(3) : "Direction field · equal arrow lengths do not encode magnitude";
   for (let r = 0; r < m.rows; r++) {
@@ -93,9 +110,10 @@ export function renderVectorField(m: VectorFieldModel): string {
       if (!Number.isFinite(mag) || mag === 0)
         continue;
       const len = m.encoding === "magnitude" ? scale * mag : scale;
-      addShape(s, { kind: "vector", at: p, v: { x: (v.x / mag) * len, y: (v.y / mag) * len }, color: "#225", label: "" });
+      addShape(s, { kind: "vector", at: p, v: { x: (v.x / mag) * len, y: (v.y / mag) * len }, color: "#225", width: len * pxPer < 34 ? LINE.secondary : LINE.body });
     }
   }
+  frame(s);
   return renderScene2D(s);
 }
 /** Piecewise-linear contours on a consistently triangulated grid. Shared
@@ -166,40 +184,50 @@ export function renderScalarField(m: ScalarFieldModel): string {
     }
   const valid = cells.map(c => c.v).filter(Number.isFinite);
   const min = valid.length ? Math.min(...valid) : 0, max = valid.length ? Math.max(...valid) : 0;
-  s.caption = valid.length ? (min === max ? "Constant field = " + min.toPrecision(3) + " (green)" : "blue = " + min.toPrecision(3) + " · red = " + max.toPrecision(3)) + " · gray = undefined" : "Field undefined throughout viewport";
-  // Cells first, then axes/labels: leave the axis overlays visible.
-  s.axes = undefined;
+  const levels = [...new Set(m.contours ?? [])].filter(v => v >= min && v <= max).sort((a, b) => a - b);
+  s.caption = [
+    ...(!valid.length ? ["Field undefined throughout viewport"] : min === max ? ["Constant field = " + min.toPrecision(3)] : ["Colour scale: " + short(min) + " (light) to " + short(max) + " (dark)"]),
+    ...(levels.length ? ["contours at " + levels.map(short).join(", ")] : []),
+    ...(valid.length < cells.length && valid.length ? ["gray = undefined"] : []),
+  ].join(" · ");
   for (const { p, v } of cells) {
     const fill = Number.isFinite(v) ? colorRamp(max === min ? 0.5 : (v - min) / (max - min)) : "#dedede";
-    addShape(s, { kind: "rect", origin: { x: p.x - dx / 2, y: p.y - dy / 2 }, size: { w: dx, h: dy }, fill, stroke: fill });
+    addShape(s, { kind: "rect", origin: { x: p.x - dx / 2, y: p.y - dy / 2 }, size: { w: dx, h: dy }, fill, stroke: fill, width: 0.6 });
   }
-  for (const contour of scalarContours(m))
-    addShape(s, { kind: "segment", from: contour.from, to: contour.to, color: "#222", width: 0.6 });
+  // Contours are traced on a finer grid than the coloured cells, so that they read as curves.
+  const finer = (n: number) => Math.min(200, n * Math.max(1, Math.ceil(96 / n)));
+  for (const contour of scalarContours({ ...m, cols: finer(m.cols), rows: finer(m.rows) }))
+    addShape(s, { kind: "segment", from: contour.from, to: contour.to, color: "#222", width: LINE.secondary });
+  frame(s);
+  if (max > min) colourBar(s, min, max, levels);
   return renderScene2D(s);
+}
+const short = (v: number) => tickText(Number(v.toPrecision(3)));
+/** The scale of the colours, beside the plot, with the contour levels marked on it. */
+function colourBar(s: Scene2DModel, min: number, max: number, levels: number[]): void {
+  const w = s.world, px = 1 / sceneTransform(s).sx, x = w.xMax + 18 * px, bw = 14 * px, h = w.yMax - w.yMin, n = 48, y = (v: number) => w.yMin + (v - min) / (max - min) * h;
+  for (let k = 0; k < n; k++) { const fill = colorRamp((k + 0.5) / n); addShape(s, { kind: "rect", origin: { x, y: w.yMin + k * h / n }, size: { w: bw, h: h / n }, fill, stroke: fill, width: 0.6 }); }
+  addShape(s, { kind: "rect", origin: { x, y: w.yMin }, size: { w: bw, h }, stroke: "#444", width: LINE.dimension });
+  for (const v of levels) addShape(s, { kind: "segment", from: { x, y: y(v) }, to: { x: x + bw, y: y(v) }, color: "#222", width: LINE.secondary });
+  for (const v of niceTicks(min, max, Math.min(6, h / px / 45))) {
+    addShape(s, { kind: "segment", from: { x: x + bw, y: y(v) }, to: { x: x + bw + 5 * px, y: y(v) }, color: "#444", width: LINE.dimension });
+    addShape(s, { kind: "label", at: { x: x + bw, y: y(v) }, offset: { dx: 10, dy: 4 }, text: tickText(v), size: TYPE.tick, color: "#444" });
+  }
 }
 function colorRamp(t: number): string {
   const clamp = Math.max(0, Math.min(1, t));
-  // Blue -> cyan -> green -> yellow -> red.
+  // One-way in lightness (pale to deep blue), so it reads the same in greyscale and for colour-blind readers.
   const stops = [
-    { t: 0, r: 33, g: 102, b: 172 },
-    { t: 0.25, r: 67, g: 162, b: 208 },
-    { t: 0.5, r: 122, g: 209, b: 81 },
-    { t: 0.75, r: 247, g: 219, b: 60 },
-    { t: 1, r: 215, g: 25, b: 28 },
+    { t: 0, r: 247, g: 251, b: 226 },
+    { t: 0.25, r: 199, g: 233, b: 190 },
+    { t: 0.5, r: 127, g: 203, b: 196 },
+    { t: 0.75, r: 74, g: 155, b: 197 },
+    { t: 1, r: 45, g: 98, b: 163 },
   ];
-  let a = stops[0], b = stops[stops.length - 1];
-  for (let i = 0; i < stops.length - 1; i++) {
-    if (clamp >= stops[i].t && clamp <= stops[i + 1].t) {
-      a = stops[i];
-      b = stops[i + 1];
-      break;
-    }
-  }
-  const local = (clamp - a.t) / (b.t - a.t || 1);
-  const r = Math.round(a.r + (b.r - a.r) * local);
-  const g = Math.round(a.g + (b.g - a.g) * local);
-  const bl = Math.round(a.b + (b.b - a.b) * local);
-  return `rgb(${r},${g},${bl})`;
+  let a = stops[0]!, b = stops[stops.length - 1]!;
+  for (let i = 0; i < stops.length - 1; i++) if (clamp >= stops[i]!.t && clamp <= stops[i + 1]!.t) { a = stops[i]!; b = stops[i + 1]!; break; }
+  const local = (clamp - a.t) / (b.t - a.t || 1), mix = (p: number, q: number) => Math.round(p + (q - p) * local);
+  return `rgb(${mix(a.r, b.r)},${mix(a.g, b.g)},${mix(a.b, b.b)})`;
 }
 export function vectorFieldArtifact(m: VectorFieldModel, title = "Vector field"): ReturnType<typeof createArtifact<"vector-field", VectorFieldModel>> {
   const a = createArtifact({ kind: "vector-field", title, model: m });

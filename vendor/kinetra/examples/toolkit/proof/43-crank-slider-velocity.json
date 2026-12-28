@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "title": "Slider velocity of a crank mechanism",
+  "caption": "r = 0.5 m, l = 1.6 m, θ = 50°, ω = 20 rad/s: v_B = 9.2 m/s",
+  "canvas": { "width": 820, "height": 430, "world": { "xMin": -1.2, "xMax": 2.9, "yMin": -0.95, "yMax": 1.15 } },
+  "vars": { "r": "0.5 m", "l": "1.6 m", "th": "50 deg", "w": "20/(1 s)", "ph": "asin(r*sin(th)/l)", "vA": "r*w", "vB": "vA*sin(th + ph)/cos(ph)" },
+  "scales": { "velocity": { "per": "16 m/s" } },
+  "elements": [
+    { "id": "m", "type": "crankSlider", "at": { "x": 0, "y": 0 }, "crank": "r", "rod": "l", "angle": "th" },
+    { "id": "a", "type": "arrow", "from": "m.A", "angle": "th + 90 deg", "magnitude": "vA", "color": "velocity", "label": "v_A", "mayTouch": ["m"] },
+    { "id": "b", "type": "arrow", "from": { "ref": "m.B", "dx": 0, "dy": -0.48 }, "angle": 180, "magnitude": "vB", "color": "velocity", "label": "v_B" },
+    { "id": "tr", "type": "angleArc", "vertex": "m.O", "fromAngle": 0, "toAngle": "th", "r": 0.24, "mayTouch": ["m"], "label": "θ" }
+  ],
+  "checks": [
+    { "id": "slider_position", "type": "equal", "left": "m.x", "right": "r*cos(th) + sqrt(l^2 - (r*sin(th))^2)", "tol": "1e-9 m" },
+    { "id": "rod_angle", "type": "equal", "left": "m.rodAngle", "right": "ph", "tol": "1e-9 deg" },
+    { "id": "rod_is_rigid", "type": "equal", "left": "a.magnitude*cos(a.angle + ph)", "right": "b.magnitude*cos(b.angle + ph)", "tol": "1e-9 m/s" },
+    { "id": "stroke", "type": "equal", "left": "m.stroke", "right": "2*r", "tol": "1e-12 m" }
+  ]
+}

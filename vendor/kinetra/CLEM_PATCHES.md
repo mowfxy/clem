@@ -1,5 +1,13 @@
 # Clem integration patches
 
+**Since 2026-12-28 `packages/core/src` is upstream Kinetra's, unchanged** (vendored from `9590636`): every fix listed below was brought upstream first. To update, replace `packages/core/src`, `packages/core/test`, `packages/cli/src`, `packages/cli/test`, `examples`, `docs/toolkit`, `docs/circuits.md` and `benchmarks/circuits` with upstream's. What stays Clem's own:
+
+- `scripts/_register.mjs`, `package.json`, `README.md`, `docs/diagrams.md`, the plugin manifest and test, and the circuits, diagrams and kmap `SKILL.md`.
+- Not vendored: the Python `kinetra-textbook-diagrams` skill, `benchmarks/drawing` and its test, the contact sheets, and the `test/compat` goldens and API lock.
+
+The rest of this file is the history of those fixes.
+
+
 The vendored core has four small fixes for the desktop bridge:
 
 - Import the Boolean constructors used by truth-table expression conversion.

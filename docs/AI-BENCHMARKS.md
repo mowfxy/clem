@@ -238,3 +238,31 @@ spread shown (±, over 5 runs).
 
 A branch that changes an entry point the harness calls updates `scripts/bench-ai/adapter.ts` only. The scenario file
 stays as it is, so runs compare.
+
+## Figures
+`scripts/bench-figures/run.ts` measures how well Clem catches and corrects figure mistakes, with no AI calls. A scripted
+AI makes the mistakes in `cases.ts` through the real tool loop, once drawing the figure first and once writing it straight
+into the answer, and corrects only what Clem tells it about. A browser that shares no code with Clem's own checks then
+judges the figure the person would see. `stress.ts` holds hard figures for Clem's own renderers.
+
+| | before | checked | and looked at |
+|---|---|---|---|
+| cases where the AI was told of the mistake (of 50) | 8 | 30 | 34 |
+| cases where a faulty figure reached the person (of 50) | 42 | 4 | 0 |
+| extra steps spent on corrections | 15 | 44 | 54 |
+| tokens written by the AI (about) | 11025 | 8289 | 7820 |
+| text tokens sent to the AI (about) | 13912 | 22134 | 26351 |
+| pictures sent to the AI | 0 | 49 | 67 |
+| hard figures drawn with a fault (of 36) | 16 | 0 | 0 |
+
+"Looked at": a figure the AI placed by hand (a composition, an illustration, a 2D scene, a circuit with a layout) and
+wrote straight into the answer goes back once with its picture and map, because a part in the wrong place breaks no rule.
+Templates, plots and figures already seen do not. A figure that was right costs one step in which the AI writes one
+word (KEEP), about 220 to 450 tokens of text and one picture (at most 720 pixels a side); the answer is not written
+twice, which is why fewer tokens are written than before. The circuit cases assume an AI that notices a
+difference once the source, the drawing and the list of drawn parts are in front of it; only a live check can show how
+often a real one does.
+
+Run `node --experimental-strip-types --import ./vendor/kinetra/scripts/_register.mjs scripts/bench-figures/run.ts`. For
+the numbers before a change, add `--root <a checkout of the old commit>` with `node_modules` linked and
+`scripts/build-kinetra.mjs` run there. `scripts/verify/figure-control.mjs` takes pictures of the same figures in the chat.

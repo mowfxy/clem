@@ -21,13 +21,13 @@ test("scripts: capital and multi-letter scripts render as tspans, not Unicode", 
   for (const [src, plain] of [["F_N", "FN"], ["V_{CC}", "VCC"], ["R_L", "RL"], ["I_B", "IB"], ["x^2", "x2"], ["v_{max}", "vmax"]] as const) {
     const r = ok(model([{ id: "p", type: "point", at: O, label: src }]));
     assert.equal(plainLabelText(formatLabelMarkup(src)), plain);
-    assert.match(r.svg, /<tspan font-size="9" dy="(3\.6|-4\.8)">/, src);
+    assert.match(r.svg, /<tspan font-size="10" dy="(3\.9|-5\.2)"( dx="(0\.78|1\.3)")?>/, src);
     assert.equal(r.svg.match(/[-]/u), null, "no private-use carrier code points leak into the SVG");
     assert.deepEqual(checkToolkitStyle(r.svg), []);
     assert.deepEqual(svgOracle(r.svg, 600, 400), []);
   }
   const r = ok(model([{ id: "p", type: "point", at: O, label: "V_{CC} = 5 V" }]));
-  assert.match(r.svg, />\s*V<tspan font-size="9" dy="3.6">CC<\/tspan><tspan dy="-3.6"> = 5 V<\/tspan>\s*<\/text>/);
+  assert.match(r.svg, />\s*<tspan font-style="italic">V<\/tspan><tspan font-size="10" dy="3\.9" dx="1\.3">CC<\/tspan><tspan dy="-3\.9"> = 5 V<\/tspan>\s*<\/text>/);
 });
 
 test("scripts: measurement scales script glyphs and the label box grows for the shift", () => {
@@ -40,19 +40,25 @@ test("scripts: measurement scales script glyphs and the label box grows for the 
   assert.ok(sup.y1 - sup.y0 > plain.y1 - plain.y0, "superscript box is taller (raised glyphs)");
 });
 
-test("scripts: part text, axis labels and tables take scripts; unsupported script characters are rejected", () => {
+test("scripts: part text, axis labels and tables take scripts, with any character in them", () => {
   const r = ok(model([{ id: "b", type: "roundedBox", at: O, w: 2.4, h: 1, text: "R_L = 1 k\\Omega" }]));
-  assert.match(r.svg, /R<tspan font-size="9" dy="3.6">L<\/tspan>/);
+  assert.match(r.svg, /<tspan font-style="italic">R<\/tspan><tspan font-size="10" dy="3\.9" dx="0\.78">L<\/tspan><tspan dy="-3\.9"> = 1 kΩ<\/tspan>/);
   assert.deepEqual(checkToolkitStyle(r.svg), []);
-  err(model([{ id: "p", type: "point", at: O, label: "F_{→}" }]), "E_TEXT_UNSUPPORTED");
-  err(model([{ id: "p", type: "point", at: O, label: "F_{}" }]), "E_TEXT_UNSUPPORTED");
+  const arrow = ok(model([{ id: "p", type: "point", at: O, label: "F_{→}" }]));
+  assert.match(arrow.svg, /font-style="italic">F<\/tspan><tspan x="[\d.]+" y="[\d.]+" font-size="10">→<\/tspan>/);
+  assert.deepEqual(checkToolkitStyle(arrow.svg), []);
+  const bare = ok(model([{ id: "p", type: "point", at: O, label: "F_{}" }]));
+  assert.equal(bare.report.labels[0]!.text, "F");
+  assert.match(bare.svg, /font-style="italic">\s*F\s*<\/text>/);
 });
 
 test("scripts: the style checker rejects off-contract tspans", () => {
   const r = ok(model([{ id: "p", type: "point", at: O, label: "F_N" }]));
-  assert.ok(checkToolkitStyle(r.svg.replace('font-size="9" dy', 'font-size="10" dy')).some(v => v.rule === "script"));
-  assert.ok(checkToolkitStyle(r.svg.replace('<tspan font-size="9"', '<tspan fill="#c0392b" font-size="9"')).some(v => v.rule === "script"));
-  assert.ok(checkToolkitStyle(r.svg.replace('dy="3.6"', 'dy="30"')).some(v => v.rule === "script"));
+  assert.ok(checkToolkitStyle(r.svg.replace('font-size="10" dy', 'font-size="11" dy')).some(v => v.rule === "script"));
+  assert.ok(checkToolkitStyle(r.svg.replace('<tspan font-size="10"', '<tspan fill="#c0392b" font-size="10"')).some(v => v.rule === "script"));
+  assert.ok(checkToolkitStyle(r.svg.replace('dx="1.3"', 'dx="5"')).some(v => v.rule === "script"));
+  assert.ok(checkToolkitStyle(r.svg.replace('dy="3.9"', 'dy="30"')).some(v => v.rule === "script"));
+  assert.ok(checkToolkitStyle(r.svg.replace('<tspan font-style="italic"', '<tspan font-style="oblique"')).some(v => v.rule === "script"));
   assert.ok(checkToolkitStyle(r.svg.replace("<tspan font-size", "<b>x</b><tspan font-size")).some(v => v.rule === "text"));
 });
 

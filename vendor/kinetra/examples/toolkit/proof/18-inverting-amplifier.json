@@ -19,7 +19,7 @@
     { "id": "w6", "type": "wire", "points": ["U1.inPlus", { "x": 2.7, "y": 0.24 }, "G.pin0"] },
     { "id": "jm", "type": "junction", "at": { "x": 2.95, "y": 0.96 }, "wires": ["w2", "w3"] },
     { "id": "jo", "type": "junction", "at": { "x": 5.8, "y": 0.6 }, "wires": ["w4", "w5"] },
-    { "id": "ci", "type": "currentArrow", "from": "vi", "to": "Ri.pin0", "t": 0.5, "label": "i_{in}" },
+    { "id": "ci", "type": "currentArrow", "from": "vi", "to": "Ri.pin0", "t": 0.62, "label": "i_{in}" },
     { "id": "cf", "type": "currentArrow", "from": "Rfb.pin1", "to": { "x": 5.8, "y": 2.4 }, "t": 0.45, "label": { "text": "i_f", "position": "above" } }
   ],
   "checks": [

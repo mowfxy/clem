@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "title": "Height of a tower from one angle",
+  "caption": "Measured 40 m from the foot, elevation 35°: h = 40 tan 35° + 1.6 m = 29.6 m",
+  "canvas": { "width": 760, "height": 520, "world": { "xMin": -6, "xMax": 52, "yMin": -5, "yMax": 34.7 } },
+  "vars": { "d": "40 m", "th": "35 deg", "e": "1.6 m", "h": "d*tan(th) + e" },
+  "elements": [
+    { "id": "g", "type": "ground", "from": { "x": -5, "y": 0 }, "to": { "x": 50, "y": 0 } },
+    { "id": "T1", "type": "rect", "at": { "x": 43, "y": "h/2 + 0.05 m" }, "w": 6, "h": "h", "fill": "surfaceFill", "stroke": "mechanismDark", "mayTouch": ["g", "t"] },
+    { "id": "t", "type": "triangle", "at": { "x": 0, "y": "e" }, "c": "d", "A": "th", "B": 90, "names": [], "angleText": { "A": "35°" }, "sideText": {  }, "mayTouch": ["g"] },
+    { "id": "d40", "type": "text", "text": "40 m", "at": { "x": 20, "y": -2.6 } },
+    { "id": "P", "type": "person", "at": { "x": -0.6, "y": 0.1 }, "h": 1.7, "mayTouch": ["g", "t"] },
+    { "id": "dh", "type": "dimension", "from": { "x": 46, "y": 0 }, "to": { "x": 46, "y": "h" }, "offset": -3, "text": "h", "mayTouch": ["T1", "g"] }
+  ],
+  "checks": [
+    { "id": "triangle_height", "type": "equal", "left": "t.height", "right": "d*tan(th)", "tol": "1e-9 m" },
+    { "id": "tower", "type": "equal", "left": "h", "right": "29.61 m", "tol": "0.01 m" },
+    { "id": "right_angle", "type": "equal", "left": "t.A + t.C", "right": "90 deg", "tol": "1e-9 deg" },
+    { "id": "eye_level", "type": "equal", "left": "P.eye.y", "right": "e", "tol": "0.15 m" }
+  ]
+}

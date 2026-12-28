@@ -39,10 +39,12 @@ export type DocumentWork = {
   editHelpers: EditHelpers;
   renderPages: (bytes: Uint8Array, pages: number[], name?: string, size?: number) => Promise<{ name: string; image: Uint8Array }[]>;
   window: { isDestroyed(): boolean };
+  /** Fills in figures named by their id in this conversation (desktop/chat-figures.ts), so the file keeps its own copy. */
+  resolveFigures?: <T>(spec: T) => T;
   /** Test seam: what builds the file. */
   makeFile?: typeof makeFileNow;
 };
-export function documentMaker({ request, user, blobs, work, library, pdfs, spaceOf, documents, madeNow, before, delivery, figuresSeen, fileWork, savePictures, cropIo, editHelpers, renderPages, window, makeFile = makeFileNow }: DocumentWork) {
+export function documentMaker({ request, user, blobs, work, library, pdfs, spaceOf, documents, madeNow, before, delivery, figuresSeen, fileWork, savePictures, cropIo, editHelpers, renderPages, window, resolveFigures = (spec) => spec, makeFile = makeFileNow }: DocumentWork) {
   // Planned sections each document made in this answer still lacks; for one made from a Markdown file, also those
   // still a stub, its worked examples whose numbers have no check (their lines), and that file's path. The answer
   // waits until they are written.
@@ -116,6 +118,7 @@ export function documentMaker({ request, user, blobs, work, library, pdfs, space
       const problem = handEditsProblem(JSON.parse((await blobs.readFile(user.id, "spec-" + revise))?.toString("utf8") || "{}"), spec);
       if (problem) throw Error(problem);
     }
+    spec = resolveFigures(spec);
     const { revise: _revise, change, action: _action, append, patch, noFigures, handEditsKept: _kept, handEdits: _edits, ...rest } = spec || {};
     let clean = rest;
     const key = partsKey[action];

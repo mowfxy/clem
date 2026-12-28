@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "title": "Principal stresses at a point",
+  "caption": "σ_x = 80, σ_y = −40, τ_{xy} = 30 MPa: σ_1 = 87.1, σ_2 = −47.1 MPa at θ_p = 13.3°, where the shear stress vanishes",
+  "canvas": { "width": 800, "height": 400, "world": { "xMin": -4.6, "xMax": 4.6, "yMin": -2.2, "yMax": 2.2 } },
+  "vars": { "sx": "80 MPa", "sy": "-40 MPa", "t": "30 MPa", "c": "(sx + sy)/2", "R": "sqrt(((sx - sy)/2)^2 + t^2)", "s1": "c + R", "s2": "c - R", "th": "0.5*atan2(2*t/(1 MPa), (sx - sy)/(1 MPa))", "tau": "-(sx - sy)/2*sin(2*th) + t*cos(2*th)" },
+  "elements": [
+    { "id": "E", "type": "stressElement", "at": { "x": -2.4, "y": 0 }, "size": 1.4, "sx": "sx", "sy": "sy", "txy": "t", "sxText": "80", "syText": "40", "txyText": "30" },
+    { "id": "Q", "type": "stressElement", "at": { "x": 2.4, "y": 0 }, "size": 1.4, "sx": "s1", "sy": "s2", "rotation": "th", "sxText": "87.1", "syText": "47.1" },
+    { "id": "h", "type": "segment", "from": { "ref": "Q.center" }, "to": { "ref": "Q.center", "dx": 1.9, "dy": 0 }, "dashed": true, "color": "guide", "width": 1, "mayTouch": ["Q"] },
+    { "id": "ar", "type": "arrow", "from": { "x": -0.35, "y": 0.9 }, "to": { "x": 0.35, "y": 0.9 }, "label": "rotate by θ_p" }
+  ],
+  "checks": [
+    { "id": "first_invariant", "type": "equal", "left": "Q.sx + Q.sy", "right": "E.sx + E.sy", "tol": "1e-6 MPa" },
+    { "id": "determinant", "type": "equal", "left": "Q.sx*Q.sy", "right": "E.sx*E.sy - E.txy^2", "tol": "1e-3 MPa^2" },
+    { "id": "no_shear_on_principal_planes", "type": "equal", "left": "tau", "right": "0 MPa", "tol": "1e-6 MPa" },
+    { "id": "largest", "type": "equal", "left": "s1", "right": "87.08 MPa", "tol": "0.01 MPa" }
+  ]
+}

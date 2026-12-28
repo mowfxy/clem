@@ -1,3 +1,4 @@
+import { plainWords } from "../core/figure-text";
 import { parseExpr } from "../vendor/kinetra/packages/core/src/math/expression";
 import { evaluate } from "../vendor/kinetra/packages/core/src/math/eval";
 import { integrate } from "../vendor/kinetra/packages/core/src/math/calculus";
@@ -29,7 +30,8 @@ import {
   type ComposeModel,
   type ToolkitIssue,
 } from "../vendor/kinetra/packages/core/src/toolkit/index";
-const issueText = (e: ToolkitIssue) =>
+/** One toolkit issue in words: its code, the parts it is about, what was measured and how to fix it. */
+export const issueText = (e: ToolkitIssue) =>
   `${e.code}${e.elements.length ? ` [${e.elements.join(", ")}]` : ""}: ${e.message}${e.measured ? ` (measured ${JSON.stringify(e.measured)})` : ""}${e.suggestion ? ` Fix: ${e.suggestion}` : ""}`;
 /**
  * A composed engineering or physics figure (beams, trusses, Mohr's circle, P–V cycles, Bode plots, block diagrams, state
@@ -38,7 +40,7 @@ const issueText = (e: ToolkitIssue) =>
  * every problem at once, each with the elements involved and a fix, so a figure, PDF or chat block goes back to the model.
  */
 export function compose(model: ComposeModel): string {
-  const r = composeModel(model);
+  const r = composeModel(plainWords(model));
   // Without its XML prolog, so it embeds in a page like every other Kinetra figure.
   if (r.ok) return r.svg.replace(/^<\?xml[^>]*>\s*/, "");
   throw Error(`The composition did not render (stage ${r.report.stage}): ${r.errors.map(issueText).join(" | ")}`);
@@ -98,7 +100,7 @@ export function solveCircuit(netlist: Netlist) {
     ...solved,
     summary: [
       ...Object.entries(solved.nodes).filter(([n]) => n !== solved.ground).map(([n, x]) => `node ${n}: ${v(x)}`),
-      ...solved.elements.map((e) => `${e.label} (${e.kind}, ${e.from}→${e.to}): ${v(e.voltage)}, ${a(e.current)}, ${w(e.power)} absorbed${e.conducting === undefined ? "" : e.conducting ? ", conducting" : ", off"}`),
+      ...solved.elements.map((e) => `${e.label} (${e.kind}, ${e.from}→${e.to}): ${v(e.voltage)}, ${a(e.current)}, ${w(e.power)} absorbed${e.conducting === undefined ? "" : e.conducting ? ", conducting" : ", off"}${(e as { region?: string }).region ? `, ${(e as { region?: string }).region}` : ""}`),
       ...Object.entries(solved.quantities).map(([name, x]) => `${name} = ${voltages.has(name) ? v(x) : a(x)}`),
     ],
   };

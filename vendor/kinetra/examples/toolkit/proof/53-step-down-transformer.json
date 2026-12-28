@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "title": "Step-down transformer feeding a load",
+  "caption": "Ideal, N_p : N_s = 10 : 1: 230 V becomes 23 V, the 4.6 Ω load takes 5 A and the supply 0.5 A (115 W each side)",
+  "canvas": { "width": 760, "height": 400, "world": { "xMin": -3.8, "xMax": 3.8, "yMin": -1.9, "yMax": 2.1 } },
+  "vars": { "Vp": "230 V", "n": "10", "R": "4.6 ohm", "Vs": "Vp/n", "Is": "Vs/R", "Ip": "Is/n" },
+  "elements": [
+    { "id": "V", "type": "acSource", "at": { "x": -2.7, "y": 0 }, "scale": 2, "rotation": -90, "label": "V_p = 230 V" },
+    { "id": "X", "type": "transformer", "at": { "x": 0, "y": 0 }, "scale": 2.4 },
+    { "id": "R", "type": "impedance", "at": { "x": 2.7, "y": 0 }, "scale": 2, "rotation": -90, "label": "R = 4.6 Ω" },
+    { "id": "w1", "type": "wire", "points": ["V.pin0", { "x": -2.7, "y": 0.96 }, "X.p1"] },
+    { "id": "w2", "type": "wire", "points": ["V.pin1", { "x": -2.7, "y": -0.96 }, "X.p2"] },
+    { "id": "w3", "type": "wire", "points": ["X.s1", { "x": 2.7, "y": 0.96 }, "R.pin0"] },
+    { "id": "w4", "type": "wire", "points": ["X.s2", { "x": 2.7, "y": -0.96 }, "R.pin1"] },
+    { "id": "ip", "type": "currentArrow", "from": { "x": -2.7, "y": 0.96 }, "to": "X.p1", "t": 0.5, "label": "I_p = 0.5 A" },
+    { "id": "is", "type": "currentArrow", "from": "X.s1", "to": { "x": 2.7, "y": 0.96 }, "t": 0.5, "label": "I_s = 5 A" },
+    { "id": "vs", "type": "text", "text": "V_s = 23 V", "at": { "x": 1.6, "y": 0 } },
+    { "id": "nn", "type": "text", "text": "10 : 1", "at": { "x": 0, "y": 1.4 } }
+  ],
+  "checks": [
+    { "id": "power_balance", "type": "equal", "left": "Vp*Ip", "right": "Vs*Is", "tol": "1e-9 W" },
+    { "id": "ampere_turns", "type": "equal", "left": "n*Ip", "right": "Is", "tol": "1e-12 A" },
+    { "id": "secondary_voltage", "type": "equal", "left": "Vs", "right": "23 V", "tol": "1e-9 V" },
+    { "id": "load_current", "type": "equal", "left": "Is", "right": "5 A", "tol": "1e-9 A" }
+  ]
+}

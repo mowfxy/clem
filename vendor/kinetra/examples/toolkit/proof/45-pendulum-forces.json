@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "title": "Forces on a pendulum bob at release",
+  "caption": "2 kg, 2 m, 30°: T = mg cos θ = 17.0 N, net force 9.8 N",
+  "canvas": { "width": 700, "height": 560, "world": { "xMin": -2, "xMax": 3, "yMin": -3.6, "yMax": 0.4 } },
+  "vars": { "m": "2 kg", "g": "9.81 m/s^2", "L": "2 m", "th": "30 deg", "W": "m*g", "Tn": "W*cos(th)", "Fr": "W*sin(th)", "v": "sqrt(2*g*L*(1 - cos(th)))" },
+  "scales": { "force": { "per": "16 N" } },
+  "elements": [
+    { "id": "P", "type": "pendulum", "at": { "x": 0, "y": 0 }, "length": "L", "angle": "th", "lengthText": "L" },
+    { "id": "w", "type": "force", "from": "P.bob", "angle": -90, "magnitude": "W", "label": "mg", "mayTouch": ["P"] },
+    { "id": "t", "type": "force", "from": "P.bob", "angle": "90 deg + th", "magnitude": "Tn", "color": "normal", "label": "T", "mayTouch": ["P", "w"] },
+    { "id": "r", "type": "force", "from": "P.bob", "angle": "180 deg + th", "magnitude": "Fr", "color": "rayAlt", "label": "mg sin θ", "mayTouch": ["P", "w", "t"] }
+  ],
+  "checks": [
+    { "id": "net_force_is_tangential", "type": "vectorSum", "vectors": ["w", "t"], "equals": { "x": "Fr*cos(180 deg + th)", "y": "Fr*sin(180 deg + th)" }, "tol": "1e-9 N" },
+    { "id": "energy", "type": "equal", "left": "0.5*m*v^2", "right": "m*g*P.height", "tol": "1e-9 J" },
+    { "id": "angle_drawn", "type": "equal", "left": "P.angle", "right": "th", "tol": "1e-12 deg" },
+    { "id": "speed", "type": "equal", "left": "v", "right": "2.293 m/s", "tol": "0.001 m/s" }
+  ]
+}

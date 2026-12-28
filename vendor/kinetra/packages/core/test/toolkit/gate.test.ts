@@ -132,7 +132,7 @@ test("toolkit labels: label inside a closed owner, or outside when the inside is
 test("toolkit style: composed SVG conforms to the style contract and rejects off-palette colours", () => {
   const r = ok(model([{ id: "b", type: "block", w: 2, h: 1, at: { x: 0, y: 0 }, label: "m" }], { title: "Body", caption: "One body" }));
   assert.deepEqual(checkToolkitStyle(r.svg, { title: "Body", caption: "One body" }), []);
-  assert.ok(r.svg.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" width="600" height="400">'));
+  assert.ok(r.svg.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="180 135 240 127" width="240" height="127">'));
   err(model([{ id: "b", type: "rect", w: 2, h: 1, fill: "#ff00ff", at: { x: 0, y: 0 } }]), "E_STYLE");
   err(model([{ id: "s", type: "segment", from: { x: 0, y: 0 }, to: { x: 1, y: 0 }, width: 5 }]), "E_STYLE");
   err(model([{ id: "t", type: "text", text: "hi", size: 30, at: { x: 0, y: 0 } }]), "E_STYLE");

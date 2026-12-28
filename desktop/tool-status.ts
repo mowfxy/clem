@@ -5,7 +5,7 @@
  */
 const KINETRA: Record<string, string> = {
   call: "Working it out with Kinetra…", pdf: "Typesetting the PDF…", docx: "Writing the Word document…", pptx: "Building the slides…",
-  xlsx: "Building the spreadsheet…", file: "Saving the file…", image: "Drawing the figure…", look: "Looking at the page…",
+  xlsx: "Building the spreadsheet…", file: "Saving the file…", image: "Drawing the figure…", figure: "Adjusting the figure…", look: "Looking at the page…",
   crop: "Cropping a figure…", regions: "Finding the figures…", editpdf: "Editing the PDF…", read: "Reading a file…",
   search: "Searching your files…", files: "Listing your files…", find: "Finding the file…", recipes: "Checking figure recipes…",
   batch: "Running several Kinetra requests…",

@@ -2,6 +2,7 @@ import { isRtl } from "../core/rtl.ts";
 import PptxGenJS from "pptxgenjs";
 import { kinetraCall } from "./kinetra-runtime.ts";
 import { figureRetries, withoutFigure, FIGURE_ATTEMPTS } from "./figure-retry.ts";
+import { drawingFaults } from "./figure-audit.ts";
 import type { DrawnFigure } from "./figure-review.ts";
 import { rasterizer, svgSize } from "./rasterize.ts";
 import { unsafeSvg } from "./svg-safety.ts";
@@ -190,6 +191,8 @@ export type DeckResult = { bytes: Uint8Array; slides: number; review: string[]; 
  *  and PowerPoint then refuses the whole file. A vertical tab or form feed (a line or page break) becomes a new line. */
 const xmlSafe = (v: any): any => typeof v === "string" ? v.replace(/[\x0b\x0c]/g, "\n").replace(/[\x00-\x08\x0e-\x1f￾￿]/g, "") : Array.isArray(v) ? v.map(xmlSafe) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, xmlSafe(x)])) : v;
 
+/** Figures whose faults were already reported once; sent again unchanged, they are drawn as they are. */
+const reported = new Set<string>();
 /** Decks whose figures keep failing are made with plain slides in their place after a few attempts (desktop/figure-retry.ts). */
 const deckFigures = figureRetries(FIGURE_ATTEMPTS, "deck");
 
@@ -215,6 +218,13 @@ export async function powerpointDeck(input: DeckSpec, { preview = false, leaveOu
       const svg = await kinetraCall(figure);
       if (typeof svg !== "string" || !svg.includes("<svg")) throw Error(`${figure.module}.${figure.fn} returned data, not a drawing`);
       if (unsafeSvg.test(svg)) throw Error("the figure contained unsupported content");
+      // Text that collides or content cut off goes back once with the reason, as in a document (desktop/pdf-document.ts).
+      const faults = preview && !(figure.module === "clem" && figure.fn === "compose") ? drawingFaults(svg, figure) : [], key = JSON.stringify(figure);
+      if (faults.length && !reported.has(key)) {
+        reported.add(key);
+        if (reported.size > 500) reported.delete(reported.values().next().value!);
+        throw Error(`its text collides or its content is cut off: ${faults.slice(0, 6).join(" ")} Shorten or move what is named, then send it again`);
+      }
       figures.set(i, svg);
     } catch (error) {
       figureFaults.push(`Slide ${i + 1} figure failed: ${String((error as Error)?.message || error)}.`);

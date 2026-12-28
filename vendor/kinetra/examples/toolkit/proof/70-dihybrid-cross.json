@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "title": "Dihybrid cross AaBb × AaBb",
+  "caption": "Independent assortment gives phenotypes 9 : 3 : 3 : 1; the shaded cell is aabb",
+  "canvas": { "width": 700, "height": 600, "world": { "xMin": -1.9, "xMax": 5.1, "yMin": -4.9, "yMax": 1.1 } },
+  "vars": { "pd": "3/4", "pr": "1/4" },
+  "elements": [
+    { "id": "P", "type": "punnettSquare", "at": { "x": 0, "y": 0 }, "parent1": "AaBb", "parent2": "AaBb", "cell": 1.05, "names": ["AaBb", "AaBb"] }
+  ],
+  "checks": [
+    { "id": "sixteen_cells", "type": "equal", "left": "P.cells", "right": "16", "tol": 1e-12 },
+    { "id": "both_dominant", "type": "equal", "left": "P.dominant/P.cells", "right": "pd^2", "tol": 1e-12 },
+    { "id": "both_recessive", "type": "equal", "left": "P.recessive/P.cells", "right": "pr^2", "tol": 1e-12 },
+    { "id": "ratio", "type": "equal", "left": "P.dominant", "right": "9*P.recessive", "tol": 1e-12 }
+  ]
+}

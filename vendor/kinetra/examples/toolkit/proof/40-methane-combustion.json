@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "title": "Combustion of methane",
+  "caption": "CH_4 + 2 O_2 → CO_2 + 2 H_2O; mean bond energies 413, 498, 805, 464 kJ/mol give ΔH ≈ −818 kJ/mol",
+  "canvas": { "width": 860, "height": 340, "world": { "xMin": -5.4, "xMax": 5.4, "yMin": -2, "yMax": 1.9 } },
+  "vars": { "CH": "413 kJ", "OO": "498 kJ", "CO": "805 kJ", "OH": "464 kJ", "broken": "4*CH + 2*OO", "formed": "2*CO + 4*OH", "dH": "broken - formed" },
+  "elements": [
+    { "id": "ch4", "type": "molecule", "preset": "methane", "at": { "x": -4.3, "y": 0 } },
+    { "id": "p1", "type": "text", "text": "+", "at": { "x": -3.15, "y": 0 }, "size": 13 },
+    { "id": "n1", "type": "text", "text": "2", "at": { "x": -2.75, "y": 0 }, "size": 13 },
+    { "id": "o2", "type": "molecule", "at": { "x": -1.75, "y": 0 }, "atoms": [{ "el": "O", "x": -0.5, "y": 0, "lonePairs": 2 }, { "el": "O", "x": 0.5, "y": 0, "lonePairs": 2 }], "bonds": [[0, 1, 2]], "bondLength": 0.8 },
+    { "id": "ar", "type": "arrow", "from": { "x": -0.85, "y": 0 }, "to": { "x": 0, "y": 0 } },
+    { "id": "co2", "type": "molecule", "preset": "carbonDioxide", "at": { "x": 1.4, "y": 0 } },
+    { "id": "p2", "type": "text", "text": "+", "at": { "x": 2.75, "y": 0 }, "size": 13 },
+    { "id": "n2", "type": "text", "text": "2", "at": { "x": 3.15, "y": 0 }, "size": 13 },
+    { "id": "h2o", "type": "molecule", "preset": "water", "at": { "x": 4.2, "y": 0.15 } },
+    { "id": "tb", "type": "table", "at": { "x": 0, "y": -1.45 }, "rows": [["bonds broken", "4 C–H + 2 O=O", "2648 kJ"], ["bonds formed", "2 C=O + 4 O–H", "3466 kJ"]] }
+  ],
+  "checks": [
+    { "id": "atoms_conserved", "type": "equal", "left": "ch4.atoms + 2*o2.atoms", "right": "co2.atoms + 2*h2o.atoms", "tol": 1e-12 },
+    { "id": "bonds_broken", "type": "equal", "left": "broken", "right": "2648 kJ", "tol": "1e-6 kJ" },
+    { "id": "bonds_formed", "type": "equal", "left": "formed", "right": "3466 kJ", "tol": "1e-6 kJ" },
+    { "id": "reaction_enthalpy", "type": "equal", "left": "dH", "right": "-818 kJ", "tol": "1e-6 kJ" }
+  ]
+}

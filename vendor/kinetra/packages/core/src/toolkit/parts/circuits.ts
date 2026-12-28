@@ -2,10 +2,10 @@
  * Circuit symbols. The seven kinds of the existing schematic renderer
  * (diagram/circuit_schematic.ts: resistor, capacitor, inductor,
  * voltage-source, current-source, switch, ground) are wrapped here with the
- * same geometry, stroke widths and pin offsets, so a toolkit circuit looks like
- * a template one; circuit_schematic.ts itself is unchanged. The other symbols
- * follow the same conventions: ink #222, bodies 1.4 px, plates 1.6 px, wires
- * 1.2 px, pins named pin0/pin1 plus role names (anode, plus, base, ...).
+ * same shapes, stroke widths and pin offsets, so a toolkit circuit looks like
+ * a template one. The other symbols
+ * follow the same conventions: ink #222, bodies 1.6 px, plates 2 px, wires
+ * 1.4 px, pins named pin0/pin1 plus role names (anode, plus, base, ...).
  * Junction dots are separate parts and are only accepted at real nodes.
  */
 import { fail } from "../errors.js";
@@ -15,12 +15,12 @@ import type { ComponentKind } from "../../diagram/circuit_schematic.js";
 import {
   ABOVE_FIRST, AROUND, DEG, P, add, addSample, angleProp, arcSamples, between, boolProp, circle, colorProp, definePart, dist, dot, enumProp, fittedText,
   fp, frameOf, head, idProp, lengthProp, lengthQ, lerp, line, listOf, listProp, mul, numProp, perp, pickOf, poly, propPath, ptsOf, px, shape, sizeProp, sub,
-  text, textProp, unit, v, vector, refElement, strokeWidthProp, boxPrims,
+  text, textProp, unit, upright, v, vector, refElement, strokeWidthProp, boxPrims,
 } from "./kit.js";
 import type { Frame, Geo, PartContext, PartInstance, Prim, Vec2 } from "./kit.js";
 import type { LabelPosition } from "../types.js";
 
-const INK = "#222", BODY = 1.4, PLATE = 1.6, WIRE = 1.2;
+const INK = "#222", BODY = 1.6, PLATE = 2, WIRE = 1.4;
 
 interface SymProps { rotation: number; scale: number; flip: boolean; span?: number; closed: boolean; cells: number; variant: string; textSize: number; text?: string }
 interface SymbolSpec {
@@ -95,19 +95,22 @@ export const TEMPLATE_PINS: Record<TemplateKind, [[number, number], [number, num
 };
 const pinsOf = (k: TemplateKind) => ({ pin0: TEMPLATE_PINS[k][0], pin1: TEMPLATE_PINS[k][1] });
 
+/** The template resistor: three full zig-zags, 0.6 long. */
+const ZIGZAG: [number, number][] = [[-0.3, 0], [-0.25, 0.0875], [-0.15, -0.0875], [-0.05, 0.0875], [0.05, -0.0875], [0.15, 0.0875], [0.25, -0.0875], [0.3, 0]];
 symbol("resistor", [], "Resistor (zig-zag), as in the template schematic: 0.6 wide, pins pin0/pin1 at ±0.3.", {
   pins: pinsOf("resistor"),
-  draw: Q => { const w = 0.6, h = 0.18; const xs = [-w / 2, -w / 2 + w * 0.1, -w / 2 + w * 0.3, -w / 2 + w * 0.5, -w / 2 + w * 0.7, -w / 2 + w * 0.9, w / 2]; const ys = [0, -h, h, -h, h, -h, 0]; return [poly(xs.map((x, k) => Q(x, ys[k]!)), INK, BODY)]; },
+  draw: Q => [poly(ZIGZAG.map(([x, y]) => Q(x, y)), INK, BODY)],
 });
-symbol("capacitor", [], "Capacitor: two plates 0.3 apart (template geometry); `variant: \"polarized\"` curves the minus plate and adds a + mark.", {
+symbol("capacitor", [], "Capacitor: two plates between pins at ±0.15; `variant: \"polarized\"` curves the minus plate and adds a + mark.", {
   pins: pinsOf("capacitor"), aliases: { plus: "pin0", minus: "pin1" },
   draw: (Q, p, f, ctx) => {
-    const out: Prim[] = [line(Q(-0.15, -0.15), Q(-0.15, 0.15), INK, PLATE)];
+    // Plates close together, as every textbook draws them, on short leads from the pins.
+    const g = 0.05, out: Prim[] = [line(Q(-0.15, 0), Q(-g, 0), INK, WIRE), line(Q(g, 0), Q(0.15, 0), INK, WIRE), line(Q(-g, -0.15), Q(-g, 0.15), INK, PLATE)];
     if (p.variant === "polarized") {
       // The minus plate curves away from the plus plate.
-      out.push(poly(Array.from({ length: 9 }, (_, k) => { const t = -0.15 + 0.3 * k / 8; return Q(0.15 + 0.05 * (t / 0.15) ** 2, t); }), INK, PLATE));
-      out.push(line(Q(-0.27, 0.12), Q(-0.21, 0.12), INK, 1.2), line(Q(-0.24, 0.09), Q(-0.24, 0.15), INK, 1.2));
-    } else out.push(line(Q(0.15, -0.15), Q(0.15, 0.15), INK, PLATE));
+      out.push(poly(Array.from({ length: 9 }, (_, k) => { const t = -0.15 + 0.3 * k / 8; return Q(g + 0.05 * (t / 0.15) ** 2, t); }), INK, PLATE));
+      out.push(line(Q(-0.17, 0.12), Q(-0.11, 0.12), INK, 1.4), line(Q(-0.14, 0.09), Q(-0.14, 0.15), INK, 1.4));
+    } else out.push(line(Q(g, -0.15), Q(g, 0.15), INK, PLATE));
     return out;
   },
 }, ["variant"], { variant: "\"polarized\" for an electrolytic capacitor" });
@@ -117,19 +120,19 @@ symbol("inductor", [], "Inductor: four half-turns between pins at ±0.36, as in 
 });
 symbol("voltageSource", ["dcSource", "voltage-source"], "Independent voltage source: circle r 0.18 with + (pin0 side) and − marks, as in the template schematic.", {
   pins: pinsOf("voltage-source"), aliases: { plus: "pin0", minus: "pin1" }, body: circleLocal(0.18),
-  draw: Q => { const r = 0.18; return [circleQ(Q, 0, 0, r), line(Q(-r * 0.7, 0), Q(-r * 0.2, 0), INK, 1.2), line(Q(-r * 0.45, -r * 0.25), Q(-r * 0.45, r * 0.25), INK, 1.2), line(Q(r * 0.2, 0), Q(r * 0.7, 0), INK, 1.2)]; },
+  draw: Q => { const r = 0.18; return [circleQ(Q, 0, 0, r), line(Q(-r * 0.7, 0), Q(-r * 0.2, 0), INK, 1.4), line(Q(-r * 0.45, -r * 0.25), Q(-r * 0.45, r * 0.25), INK, 1.4), line(Q(r * 0.2, 0), Q(r * 0.7, 0), INK, 1.4)]; },
 });
 symbol("currentSource", ["current-source"], "Independent current source: circle r 0.18 with an arrow from pin0 to pin1, as in the template schematic.", {
   pins: pinsOf("current-source"), body: circleLocal(0.18),
-  draw: Q => { const r = 0.18; return [circleQ(Q, 0, 0, r), line(Q(-r * 0.65, 0), Q(r * 0.6, 0), INK, BODY), poly([Q(r * 0.2, r * 0.3), Q(r * 0.6, 0), Q(r * 0.2, -r * 0.3)], INK, BODY)]; },
+  draw: Q => { const r = 0.18; return [circleQ(Q, 0, 0, r), line(Q(-r * 0.65, 0), Q(r * 0.3, 0), INK, BODY), shape([Q(r * 0.68, 0), Q(r * 0.12, r * 0.24), Q(r * 0.12, -r * 0.24)], INK, "none")]; },
 });
 symbol("switch", ["spst"], "Single-pole switch (template geometry): open by default, `closed: true` closes it.", {
   pins: pinsOf("switch"),
-  draw: (Q, p) => [line(Q(-0.2, 0), Q(0.16, p.closed ? 0 : 0.18), INK, BODY), line(Q(0.16, 0), Q(0.2, 0), INK, BODY)],
+  draw: (Q, p, f, ctx) => [line(Q(-0.14, 0), Q(0.14, p.closed ? 0 : 0.15), INK, BODY), line(Q(-0.2, 0), Q(-0.14, 0), INK, WIRE), line(Q(0.14, 0), Q(0.2, 0), INK, WIRE), circle(Q(-0.14, 0), px(ctx, 2.4), "#fff", INK, 1.4), circle(Q(0.14, 0), px(ctx, 2.4), "#fff", INK, 1.4)],
 }, ["closed"], { closed: "boolean (default false)" });
 symbol("circuitGround", ["groundSymbol", "earth"], "Ground symbol (template geometry): its single pin is at the origin (pin0 = pin1).", {
   pins: { pin0: [0, 0], pin1: [0, 0] }, spanPins: null,
-  draw: Q => [line(Q(0, 0), Q(0, -0.2), INK, BODY), line(Q(-0.15, -0.2), Q(0.15, -0.2), INK, PLATE), line(Q(-0.1, -0.27), Q(0.1, -0.27), INK, 1.2), line(Q(-0.05, -0.34), Q(0.05, -0.34), INK, 1.2)],
+  draw: Q => [line(Q(0, 0), Q(0, -0.2), INK, BODY), line(Q(-0.15, -0.2), Q(0.15, -0.2), INK, PLATE), line(Q(-0.1, -0.27), Q(0.1, -0.27), INK, 1.4), line(Q(-0.05, -0.34), Q(0.05, -0.34), INK, 1.4)],
 });
 
 function circleLocal(r: number): [number, number][] { return Array.from({ length: 48 }, (_, k) => [r * Math.cos(k * Math.PI / 24), r * Math.sin(k * Math.PI / 24)]); }
@@ -150,9 +153,9 @@ function batteryDraw(cells: number) {
     for (let k = 0; k < cells; k++) {
       const xl = x0 + 2 * k * gap, xs = xl + gap;
       out.push(line(Q(xl, -0.15), Q(xl, 0.15), INK, PLATE), line(Q(xs, -0.075), Q(xs, 0.075), INK, 2.5));
-      if (k < cells - 1) out.push(line(Q(xs, 0), Q(xs + gap, 0), INK, 0.8));
+      if (k < cells - 1) out.push(line(Q(xs, 0), Q(xs + gap, 0), INK, WIRE));
     }
-    out.push(line(Q(x0 - 0.1, 0.13), Q(x0 - 0.05, 0.13), INK, 1.2), line(Q(x0 - 0.075, 0.105), Q(x0 - 0.075, 0.155), INK, 1.2));
+    out.push(line(Q(x0 - 0.1, 0.13), Q(x0 - 0.05, 0.13), INK, 1.4), line(Q(x0 - 0.075, 0.105), Q(x0 - 0.075, 0.155), INK, 1.4));
     return out;
   };
 }
@@ -171,10 +174,10 @@ symbol("bulb", ["lamp"], "Lamp: a circle with a cross (IEC); pins at ±0.3.", {
 for (const [type, letter, desc] of [["ammeter", "A", "Ammeter"], ["voltmeter", "V", "Voltmeter"], ["ohmmeter", "Ω", "Ohmmeter"], ["galvanometer", "G", "Galvanometer"]] as const) {
   symbol(type, [], `${desc}: a circle with "${letter}"; pins at ±0.3. The letter must fit inside the circle at the current zoom (raise scale if the gate says it does not).`, {
     pins: { pin0: [-0.3, 0], pin1: [0.3, 0] }, aliases: { plus: "pin0", minus: "pin1" }, body: circleLocal(0.2),
-    draw: (Q, p, f, ctx, fits) => [...leads(Q, -0.2, 0.2), circleQ(Q, 0, 0, 0.2), fittedText(fits, Q(0, 0), p.text ?? letter, p.textSize, INK, circleLocal(0.2).map(([x, y]) => Q(x, y)))],
+    draw: (Q, p, f, ctx, fits) => [...leads(Q, -0.2, 0.2), circleQ(Q, 0, 0, 0.2), upright(fittedText(fits, Q(0, 0), p.text ?? letter, p.textSize, INK, circleLocal(0.2).map(([x, y]) => Q(x, y))))],
   }, ["textSize", "text"], { textSize: "11-13 (default 11)", text: "override the letter" });
 }
-const diodeBody = (Q: (x: number, y: number) => Vec2): Prim[] => [...leads(Q, -0.1, 0.1), shape([Q(-0.1, 0.11), Q(-0.1, -0.11), Q(0.1, 0)], INK, INK)];
+const diodeBody = (Q: (x: number, y: number) => Vec2): Prim[] => [...leads(Q, -0.1, 0.1), shape([Q(-0.1, 0.11), Q(-0.1, -0.11), Q(0.1, 0)], INK, INK, 1)];
 symbol("diode", [], "Diode: anode (pin0) to cathode (pin1); pins at ±0.3.", {
   pins: { pin0: [-0.3, 0], pin1: [0.3, 0] }, aliases: { anode: "pin0", cathode: "pin1" },
   draw: Q => [...diodeBody(Q), line(Q(0.1, -0.11), Q(0.1, 0.11), INK, PLATE)],
@@ -187,17 +190,17 @@ symbol("led", ["lightEmittingDiode"], "Light-emitting diode: a diode with two ou
   pins: { pin0: [-0.3, 0], pin1: [0.3, 0] }, aliases: { anode: "pin0", cathode: "pin1" },
   draw: (Q, p, f, ctx) => {
     const out: Prim[] = [...diodeBody(Q), line(Q(0.1, -0.11), Q(0.1, 0.11), INK, PLATE)];
-    for (const dx of [-0.03, 0.06]) { const a = Q(dx, 0.13), b = Q(dx + 0.1, 0.25); const u = unit(sub(b, a)); out.push(line(a, sub(b, mul(u, px(ctx, 3))), INK, 1), head(b, Math.atan2(u.y, u.x), INK)); }
+    for (const dx of [-0.03, 0.06]) { const a = Q(dx, 0.13), b = Q(dx + 0.1, 0.25); const u = unit(sub(b, a)); out.push(line(a, sub(b, mul(u, px(ctx, 4))), INK, 1.2), head(b, Math.atan2(u.y, u.x), INK, 7)); }
     return out;
   },
 });
 symbol("acSource", ["sineSource"], "AC voltage source: a circle with one sine period; pins at ±0.18 (use span for longer leads).", {
   pins: { pin0: [-0.18, 0], pin1: [0.18, 0] }, body: circleLocal(0.18),
-  draw: Q => [circleQ(Q, 0, 0, 0.18), poly(Array.from({ length: 25 }, (_, k) => { const t = -1 + 2 * k / 24; return Q(t * 0.11, 0.06 * Math.sin(Math.PI * t)); }), INK, 1.2)],
+  draw: Q => [circleQ(Q, 0, 0, 0.18), poly(Array.from({ length: 25 }, (_, k) => { const t = -1 + 2 * k / 24; return Q(t * 0.11, 0.06 * Math.sin(Math.PI * t)); }), INK, 1.4)],
 });
 symbol("potentiometer", ["rheostat"], "Potentiometer: a resistor with a wiper arrow from above; pins pin0, pin1 and wiper.", {
   pins: { pin0: [-0.3, 0], pin1: [0.3, 0], wiper: [0, 0.36] },
-  draw: (Q, p, f, ctx) => { const w = 0.6, h = 0.18; const xs = [-w / 2, -w / 2 + w * 0.1, -w / 2 + w * 0.3, -w / 2 + w * 0.5, -w / 2 + w * 0.7, -w / 2 + w * 0.9, w / 2]; const ys = [0, -h, h, -h, h, -h, 0]; const tip = Q(0, 0.2), tail = Q(0, 0.36); const u = unit(sub(tip, tail)); return [poly(xs.map((x, k) => Q(x, ys[k]!)), INK, BODY), line(tail, sub(tip, mul(u, px(ctx, 3))), INK, 1.2), head(tip, Math.atan2(u.y, u.x), INK)]; },
+  draw: (Q, p, f, ctx) => { const tip = Q(0, 0.1), tail = Q(0, 0.36); const u = unit(sub(tip, tail)); return [poly(ZIGZAG.map(([x, y]) => Q(x, y)), INK, BODY), line(tail, sub(tip, mul(u, px(ctx, 3))), INK, 1.4), head(tip, Math.atan2(u.y, u.x), INK)]; },
 });
 symbol("fuse", [], "Fuse: a small rectangle with the conductor through it; pins at ±0.3.", {
   pins: { pin0: [-0.3, 0], pin1: [0.3, 0] }, body: [[-0.18, -0.07], [0.18, -0.07], [0.18, 0.07], [-0.18, 0.07]],
@@ -205,11 +208,11 @@ symbol("fuse", [], "Fuse: a small rectangle with the conductor through it; pins 
 });
 symbol("spdtSwitch", ["changeoverSwitch", "spdt"], "Single-pole double-throw switch: common on the left (pin0), throws pin1 (upper) and pin2 (lower). `closed: true` selects the lower throw.", {
   pins: { pin0: [-0.3, 0], pin1: [0.3, 0.12], pin2: [0.3, -0.12] }, aliases: { common: "pin0", upper: "pin1", lower: "pin2" }, spanPins: null,
-  draw: (Q, p, f, ctx) => [line(Q(-0.3, 0), Q(-0.18, 0), INK, WIRE), line(Q(-0.18, 0), Q(0.16, p.closed ? -0.1 : 0.1), INK, BODY), line(Q(0.18, 0.12), Q(0.3, 0.12), INK, WIRE), line(Q(0.18, -0.12), Q(0.3, -0.12), INK, WIRE), circle(Q(-0.18, 0), px(ctx, 2.2), "#fff", INK), circle(Q(0.18, 0.12), px(ctx, 2.2), "#fff", INK), circle(Q(0.18, -0.12), px(ctx, 2.2), "#fff", INK)],
+  draw: (Q, p, f, ctx) => [line(Q(-0.3, 0), Q(-0.18, 0), INK, WIRE), line(Q(-0.18, 0), Q(0.16, p.closed ? -0.1 : 0.1), INK, BODY), line(Q(0.18, 0.12), Q(0.3, 0.12), INK, WIRE), line(Q(0.18, -0.12), Q(0.3, -0.12), INK, WIRE), circle(Q(-0.18, 0), px(ctx, 2.4), "#fff", INK, 1.4), circle(Q(0.18, 0.12), px(ctx, 2.4), "#fff", INK, 1.4), circle(Q(0.18, -0.12), px(ctx, 2.4), "#fff", INK, 1.4)],
 }, ["closed"], { closed: "boolean: lower throw (default upper)" });
 symbol("pushButton", ["pushSwitch"], "Normally-open push-button switch; `closed: true` draws it pressed. Pins at ±0.3.", {
   pins: { pin0: [-0.3, 0], pin1: [0.3, 0] },
-  draw: (Q, p, f, ctx) => { const y = p.closed ? 0.02 : 0.1; return [...leads(Q, -0.15, 0.15), circle(Q(-0.15, 0), px(ctx, 2.2), "#fff", INK), circle(Q(0.15, 0), px(ctx, 2.2), "#fff", INK), line(Q(-0.17, y), Q(0.17, y), INK, BODY), line(Q(0, y), Q(0, y + 0.14), INK, BODY), line(Q(-0.06, y + 0.14), Q(0.06, y + 0.14), INK, PLATE)]; },
+  draw: (Q, p, f, ctx) => { const y = p.closed ? 0.02 : 0.1; return [...leads(Q, -0.15, 0.15), circle(Q(-0.15, 0), px(ctx, 2.4), "#fff", INK, 1.4), circle(Q(0.15, 0), px(ctx, 2.4), "#fff", INK, 1.4), line(Q(-0.17, y), Q(0.17, y), INK, BODY), line(Q(0, y), Q(0, y + 0.14), INK, BODY), line(Q(-0.06, y + 0.14), Q(0.06, y + 0.14), INK, PLATE)]; },
 }, ["closed"], { closed: "pressed (default false)" });
 
 // Transistors and the op-amp: three or more pins off the x axis.
@@ -243,8 +246,8 @@ symbol("opamp", ["opAmp", "amplifier"], "Operational amplifier: a triangle point
   body: [[-0.3, 0.3], [-0.3, -0.3], [0.3, 0]],
   draw: (Q, p) => {
     const out: Prim[] = [shape([Q(-0.3, 0.3), Q(-0.3, -0.3), Q(0.3, 0)], "#fff", INK), line(Q(-0.45, 0.15), Q(-0.3, 0.15), INK, WIRE), line(Q(-0.45, -0.15), Q(-0.3, -0.15), INK, WIRE), line(Q(0.3, 0), Q(0.45, 0), INK, WIRE)];
-    out.push(line(Q(-0.25, 0.15), Q(-0.17, 0.15), INK, 1.2));
-    out.push(line(Q(-0.25, -0.15), Q(-0.17, -0.15), INK, 1.2), line(Q(-0.21, -0.19), Q(-0.21, -0.11), INK, 1.2));
+    out.push(line(Q(-0.25, 0.15), Q(-0.17, 0.15), INK, 1.4));
+    out.push(line(Q(-0.25, -0.15), Q(-0.17, -0.15), INK, 1.4), line(Q(-0.21, -0.19), Q(-0.21, -0.11), INK, 1.4));
     if (p.variant === "supply") out.push(line(Q(0, 0.15), Q(0, 0.32), INK, WIRE), line(Q(0, -0.15), Q(0, -0.32), INK, WIRE));
     return out;
   },
@@ -255,8 +258,8 @@ symbol("opamp", ["opAmp", "amplifier"], "Operational amplifier: a triangle point
 interface WireProps { color: string; width: number; orthogonal: "none" | "hv" | "vh"; path?: Vec2[] }
 definePart<WireProps>({
   type: "wire", aliases: ["conductor"], category: "circuits",
-  description: "Circuit wire through `points` (pins and corners), 1.2 px ink like the template. `orthogonal: \"hv\"` or `\"vh\"` inserts a corner between points that are not axis-aligned. Crossing wires are not connected; mark real nodes with a junction. It may touch the parts whose pins it names.",
-  options: { points: "pins and corner points", orthogonal: "none (default) | hv | vh", color: "palette colour", width: "px (default 1.2)" },
+  description: "Circuit wire through `points` (pins and corners), 1.4 px ink. `orthogonal: \"hv\"` or `\"vh\"` inserts a corner between points that are not axis-aligned. Crossing wires are not connected; mark real nodes with a junction. It may touch the parts whose pins it names.",
+  options: { points: "pins and corner points", orthogonal: "none (default) | hv | vh", color: "palette colour", width: "px (default 1.4)" },
   positioning: "points", pointProps: [{ name: "points", list: true }], touchRefs: ["points"],
   propKeys: ["points", "orthogonal", "width"],
   props: s => ({ color: colorProp(s, "color", INK), width: strokeWidthProp(s, "width", WIRE), orthogonal: enumProp(s, "orthogonal", ["none", "hv", "vh"] as const, "none") }),
@@ -313,7 +316,7 @@ definePart<JunctionProps>({
     for (const id of i.props.wires) { const w = get(id).inst; w.touches = [...new Set([...(w.touches ?? []), ...i.props.wires.filter(x => x !== id)])]; }
   },
   anchors: ["center"],
-  geometry: (i, ctx) => ({ prims: [circle(i.origin, px(ctx, 3), i.props.color, i.props.color)], anchors: { center: i.origin }, label: { at: i.origin, candidates: AROUND }, refs: { connections: { value: i.props.connections ?? 0, dim: DIMLESS } } }),
+  geometry: (i, ctx) => ({ prims: [circle(i.origin, px(ctx, 3), i.props.color, i.props.color, 1)], anchors: { center: i.origin }, label: { at: i.origin, candidates: AROUND }, refs: { connections: { value: i.props.connections ?? 0, dim: DIMLESS } } }),
 });
 
 // --- samples -------------------------------------------------------------------------------------------

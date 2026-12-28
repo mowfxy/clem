@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "title": "Four-bit ripple-carry adder: 6 + 7 = 13",
+  "caption": "A = 0110, B = 0111: each full adder passes its carry to the left; S = 1101",
+  "canvas": { "width": 900, "height": 380, "world": { "xMin": -6.4, "xMax": 6.4, "yMin": -2.5, "yMax": 2.7 } },
+  "vars": { "A": "6", "B": "7", "Sum": "8*1 + 4*1 + 2*0 + 1" },
+  "elements": [
+    { "id": "FA0", "type": "chip", "at": { "x": 4.2, "y": 0 }, "w": 1.6, "h": 1.4, "text": "FA_0", "top": ["A", "B"], "bottom": ["S"], "left": ["Co"], "right": ["Ci"], "lead": 0.35 },
+    { "id": "a0", "type": "text", "text": "0", "at": { "ref": "FA0.topPin(0)", "dx": 0, "dy": 0.2 } },
+    { "id": "b0", "type": "text", "text": "1", "at": { "ref": "FA0.topPin(1)", "dx": 0, "dy": 0.2 } },
+    { "id": "s0", "type": "text", "text": "S_0 = 1", "at": { "ref": "FA0.bottomPin(0)", "dx": 0, "dy": -0.22 } },
+    { "id": "FA1", "type": "chip", "at": { "x": 1.4000000000000004, "y": 0 }, "w": 1.6, "h": 1.4, "text": "FA_1", "top": ["A", "B"], "bottom": ["S"], "left": ["Co"], "right": ["Ci"], "lead": 0.35 },
+    { "id": "a1", "type": "text", "text": "1", "at": { "ref": "FA1.topPin(0)", "dx": 0, "dy": 0.2 } },
+    { "id": "b1", "type": "text", "text": "1", "at": { "ref": "FA1.topPin(1)", "dx": 0, "dy": 0.2 } },
+    { "id": "s1", "type": "text", "text": "S_1 = 0", "at": { "ref": "FA1.bottomPin(0)", "dx": 0, "dy": -0.22 } },
+    { "id": "c1", "type": "connector", "from": "FA0.leftPin(0)", "to": "FA1.rightPin(0)", "label": { "text": "0", "position": "above" } },
+    { "id": "FA2", "type": "chip", "at": { "x": -1.3999999999999995, "y": 0 }, "w": 1.6, "h": 1.4, "text": "FA_2", "top": ["A", "B"], "bottom": ["S"], "left": ["Co"], "right": ["Ci"], "lead": 0.35 },
+    { "id": "a2", "type": "text", "text": "1", "at": { "ref": "FA2.topPin(0)", "dx": 0, "dy": 0.2 } },
+    { "id": "b2", "type": "text", "text": "1", "at": { "ref": "FA2.topPin(1)", "dx": 0, "dy": 0.2 } },
+    { "id": "s2", "type": "text", "text": "S_2 = 1", "at": { "ref": "FA2.bottomPin(0)", "dx": 0, "dy": -0.22 } },
+    { "id": "c2", "type": "connector", "from": "FA1.leftPin(0)", "to": "FA2.rightPin(0)", "label": { "text": "1", "position": "above" } },
+    { "id": "FA3", "type": "chip", "at": { "x": -4.199999999999998, "y": 0 }, "w": 1.6, "h": 1.4, "text": "FA_3", "top": ["A", "B"], "bottom": ["S"], "left": ["Co"], "right": ["Ci"], "lead": 0.35 },
+    { "id": "a3", "type": "text", "text": "0", "at": { "ref": "FA3.topPin(0)", "dx": 0, "dy": 0.2 } },
+    { "id": "b3", "type": "text", "text": "0", "at": { "ref": "FA3.topPin(1)", "dx": 0, "dy": 0.2 } },
+    { "id": "s3", "type": "text", "text": "S_3 = 1", "at": { "ref": "FA3.bottomPin(0)", "dx": 0, "dy": -0.22 } },
+    { "id": "c3", "type": "connector", "from": "FA2.leftPin(0)", "to": "FA3.rightPin(0)", "label": { "text": "1", "position": "above" } },
+    { "id": "c0", "type": "text", "text": "0", "at": { "x": 5.6, "y": 0 } },
+    { "id": "c4", "type": "text", "text": "0", "at": { "x": -5.6, "y": 0 } }
+  ],
+  "checks": [
+    { "id": "sum", "type": "equal", "left": "Sum", "right": "A + B", "tol": 1e-12 },
+    { "id": "stages_evenly_spaced", "type": "equal", "left": "FA0.x - FA1.x", "right": "FA2.x - FA3.x", "tol": "1e-9 m" },
+    { "id": "no_overflow", "type": "less", "left": "A + B", "right": 16 }
+  ]
+}

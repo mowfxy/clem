@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "title": "Stopping distance of a car",
+  "caption": "20 m/s, reaction time 0.7 s, μ = 0.7: 14.0 m thinking + 29.1 m braking = 43.1 m",
+  "canvas": { "width": 920, "height": 300, "world": { "xMin": -7, "xMax": 51, "yMin": -8, "yMax": 8 } },
+  "vars": { "v0": "20 m/s", "tr": "0.7 s", "mu": "0.7", "g": "9.81 m/s^2", "s1": "v0*tr", "s2": "v0^2/(2*mu*g)", "s": "s1 + s2" },
+  "scales": { "velocity": { "per": "4 m/s" } },
+  "elements": [
+    { "id": "rd", "type": "ground", "from": { "x": -6, "y": 0 }, "to": { "x": 50, "y": 0 } },
+    { "id": "c1", "type": "vehicle", "at": { "x": -2.25, "y": 0.06 }, "w": 4.5, "mayTouch": ["rd"] },
+    { "id": "c2", "type": "vehicle", "at": { "x": "s - 2.25 m", "y": 0.06 }, "w": 4.5, "mayTouch": ["rd"] },
+    { "id": "v", "type": "arrow", "from": { "ref": "c1.top", "dx": 0, "dy": 1.2 }, "angle": 0, "magnitude": "v0", "color": "velocity", "label": "20 m/s" },
+    { "id": "st", "type": "text", "text": "at rest", "at": { "x": "s - 2.25 m", "y": 3.3 } },
+    { "id": "d1", "type": "dimension", "from": { "x": 0, "y": -1 }, "to": { "x": "s1", "y": -1 }, "offset": -2, "text": "14.0 m" },
+    { "id": "d2", "type": "dimension", "from": { "x": "s1", "y": -1 }, "to": { "x": "s", "y": -1 }, "offset": -2, "text": "29.1 m", "mayTouch": ["d1"] },
+    { "id": "n1", "type": "text", "text": "brakes on", "at": { "x": "s1", "y": 1.6 } },
+    { "id": "mk", "type": "segment", "from": { "x": "s1", "y": 0 }, "to": { "x": "s1", "y": 0.9 }, "mayTouch": ["rd"] }
+  ],
+  "checks": [
+    { "id": "work_energy", "type": "equal", "left": "mu*g*s2", "right": "v0^2/2", "tol": "1e-9 m^2/s^2" },
+    { "id": "cars_drawn_at_total_distance", "type": "equal", "left": "c2.front.x - c1.front.x", "right": "s", "tol": "1e-9 m" },
+    { "id": "total", "type": "equal", "left": "s", "right": "43.13 m", "tol": "0.01 m" }
+  ]
+}

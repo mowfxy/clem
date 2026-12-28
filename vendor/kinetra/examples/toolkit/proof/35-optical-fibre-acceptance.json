@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "title": "Acceptance angle of an optical fibre",
+  "caption": "n_1 = 1.50, n_2 = 1.40: NA = 0.539, acceptance half-angle 32.6°, critical angle 69.0°",
+  "canvas": { "width": 760, "height": 340, "world": { "xMin": -4.3, "xMax": 4.3, "yMin": -1.9, "yMax": 1.95 } },
+  "vars": { "n1": "1.5", "n2": "1.4", "NA": "sqrt(n1^2 - n2^2)", "thc": "asin(n2/n1)", "tha": "asin(NA)", "thr": "asin(sin(tha)/n1)" },
+  "elements": [
+    { "id": "F", "type": "opticalFibre", "at": { "x": 0.3, "y": 0 }, "L": 6.6, "core": 1.7, "cladding": 2.6, "n1": "n1", "n2": "n2", "ray": "thr" },
+    { "id": "tn", "type": "text", "text": "cladding, n_2", "at": { "x": 2.4, "y": 1.07 }, "mayTouch": ["F"] },
+    { "id": "tc", "type": "text", "text": "core, n_1", "at": { "x": -1.2, "y": -0.6 }, "mayTouch": ["F"] },
+    { "id": "nA", "type": "segment", "from": { "x": -4.2, "y": 0 }, "to": { "ref": "F.entry" }, "dashed": true, "color": "guide", "width": 1, "mayTouch": ["F"] },
+    { "id": "aA", "type": "angleArc", "vertex": "F.entry", "fromAngle": 180, "toAngle": "180 deg + tha", "r": 0.75, "text": "θ_a", "mayTouch": ["F", "nA"] },
+    { "id": "nB", "type": "segment", "from": { "ref": "F.bounce(0)", "dx": 0, "dy": 0.4 }, "to": { "ref": "F.bounce(0)", "dx": 0, "dy": -0.8 }, "dashed": true, "color": "guide", "width": 1, "mayTouch": ["F"] },
+    { "id": "aC", "type": "angleArc", "vertex": "F.bounce(0)", "fromAngle": "180 deg + thr", "toAngle": 270, "r": 0.5, "mayTouch": ["F", "nB"] },
+    { "id": "tcr", "type": "text", "text": "θ_c", "at": { "ref": "F.bounce(0)", "dx": -0.42, "dy": -0.62 }, "mayTouch": ["F"] }
+  ],
+  "checks": [
+    { "id": "numerical_aperture", "type": "equal", "left": "F.NA", "right": "NA", "tol": 1e-12 },
+    { "id": "acceptance", "type": "equal", "left": "F.acceptance", "right": "tha", "tol": "1e-9 deg" },
+    { "id": "entry_ray_at_limit", "type": "equal", "left": "F.entry", "right": "tha", "tol": "1e-9 deg" },
+    { "id": "meets_boundary_at_critical_angle", "type": "equal", "left": "90 deg - thr", "right": "F.critical", "tol": "1e-9 deg" },
+    { "id": "value", "type": "equal", "left": "tha", "right": "32.58 deg", "tol": "0.01 deg" }
+  ]
+}

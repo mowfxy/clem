@@ -5,7 +5,10 @@
 import { createArtifact, withRendering } from "../artifacts.js";
 import { el, line, renderSvg, text } from "./primitives.js";
 import type { SvgElement, Vec2 } from "./primitives.js";
-import { worldToView, sceneTransform, validateScene2D } from "./scene2d.js";
+import { placeLabels, worldToView, sceneTransform, validateScene2D } from "./scene2d.js";
+import type { InkSegment, LabelRequest } from "./scene2d.js";
+import { FRAME, TYPE, arrowHead, fitLine, frameOf, labelMarkup, textExtent, textSpan } from "./visual.js";
+import { finishText } from "../toolkit/formula.js";
 
 export interface ChargedRod {
   from: Vec2;
@@ -86,43 +89,49 @@ export function renderElectrostaticRods(m: ElectrostaticRodsModel): string {
   validateElectrostaticRods(m);
   const scene = { ...m, shapes: [] }, t = sceneTransform(scene);
   const pv = (p: Vec2) => worldToView(scene, p);
-  const out: SvgElement[] = [];
-  const scale = Math.min(t.sx, t.sy);
-  const serif = "Georgia, 'Times New Roman', serif";
+  const out: SvgElement[] = [], strokes: InkSegment[] = [], solids: Vec2[][] = [], labels: LabelRequest[] = [];
+  const scale = Math.min(t.sx, t.sy), size = Math.max(TYPE.label, 17 * scale), force = "#c0392b", thread = "#50616b";
   const rodDefs = `<linearGradient id="rod-rubber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8c9396"/><stop offset="0.24" stop-color="#e9edee"/><stop offset="0.46" stop-color="#f9faf9"/><stop offset="0.8" stop-color="#a4abad"/><stop offset="1" stop-color="#707b80"/></linearGradient>
 <linearGradient id="rod-glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#87c2d1"/><stop offset="0.22" stop-color="#eafaff"/><stop offset="0.48" stop-color="#f9ffff"/><stop offset="0.8" stop-color="#c6e9ef"/><stop offset="1" stop-color="#8abecb"/></linearGradient>
 <linearGradient id="rod-metal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6d8490"/><stop offset="0.4" stop-color="#f2f6f7"/><stop offset="1" stop-color="#82949d"/></linearGradient>
-<linearGradient id="support" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f1eb"/><stop offset="1" stop-color="#a9a398"/></linearGradient>`;
-  const svgLine = (a: Vec2, b: Vec2, color = "#6c706e", width = 1.8) => { const p = pv(a), q = pv(b); out.push(line(p.x, p.y, q.x, q.y, color, width * scale)); };
+<linearGradient id="support" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef2f3"/><stop offset="1" stop-color="#b9c4c9"/></linearGradient>`;
+  const stroke = (a: Vec2, b: Vec2, color: string, width: number) => { out.push(line(a.x, a.y, b.x, b.y, color, width)); strokes.push({ a, b, hw: width / 2 }); };
   const anchor = pv(m.suspension.anchor), fork = pv(m.suspension.fork);
   // Suspension lives behind the rod; collars are painted on its front later.
-  const beamWidth = (m.world.xMax - m.world.xMin) * 0.47 * scale;
-  out.push(el("rect", { x: anchor.x - beamWidth / 2, y: anchor.y - 22 * scale, width: beamWidth, height: 22 * scale, rx: 1.5 * scale, fill: "url(#support)" }));
-  out.push(line(anchor.x - beamWidth / 2, anchor.y, anchor.x + beamWidth / 2, anchor.y, "#8d8b81", 1.4 * scale));
-  out.push(line(anchor.x, anchor.y, fork.x, fork.y, "#737773", 1.8 * scale));
-  for (const f of m.suspension.attachments) svgLine(m.suspension.fork, point(m.suspended, f, m.suspended.radius));
+  const half = (m.world.xMax - m.world.xMin) * 0.16 * scale, deep = 16 * scale;
+  out.push(el("rect", { x: anchor.x - half, y: anchor.y - deep, width: 2 * half, height: deep, fill: "url(#support)" }));
+  solids.push([{ x: anchor.x - half, y: anchor.y - deep }, { x: anchor.x + half, y: anchor.y - deep }, { x: anchor.x + half, y: anchor.y }, { x: anchor.x - half, y: anchor.y }]);
+  stroke({ x: anchor.x - half, y: anchor.y }, { x: anchor.x + half, y: anchor.y }, "#222", 2);
+  stroke(anchor, fork, thread, 1.4);
+  for (const f of m.suspension.attachments) stroke(fork, pv(point(m.suspended, f, m.suspended.radius)), thread, 1.4);
 
   const drawRod = (r: ChargedRod, suspended: boolean) => {
     const a = pv(r.from), b = pv(r.to), length = Math.hypot(b.x - a.x, b.y - a.y), radius = r.radius * scale, cap = radius * 0.4;
-    const angle = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+    const angle = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI, glass = r.material === "glass";
     const children: SvgElement[] = [];
     const outline = `M 0 ${-radius} L ${length} ${-radius} A ${cap} ${radius} 0 0 1 ${length} ${radius} L 0 ${radius} A ${cap} ${radius} 0 0 1 0 ${-radius} Z`;
-    children.push(el("path", { d: outline, fill: `url(#rod-${r.material})`, stroke: r.material === "glass" ? "#84b8c6" : "#737c80", "stroke-width": 1.4 * scale }));
-    children.push(el("ellipse", { cx: 0, cy: 0, rx: cap, ry: radius, fill: r.material === "glass" ? "#daeff1" : "#c7cdce", stroke: r.material === "glass" ? "#95c2cc" : "#879194", "stroke-width": scale }));
-    children.push(line(cap * 1.5, -radius * 0.68, length - cap, -radius * 0.68, "#fff", 1.3 * scale));
-    const region = r.chargeRegion ?? [0.08, 0.92], count = r.chargeCount ?? 7;
+    children.push(el("path", { d: outline, fill: `url(#rod-${r.material})`, stroke: glass ? "#237f9b" : thread, "stroke-width": 1.6 }));
+    children.push(el("ellipse", { cx: 0, cy: 0, rx: cap, ry: radius, fill: glass ? "#daeff1" : "#c7cdce", stroke: glass ? "#237f9b" : thread, "stroke-width": 1.2 }));
+    // Charge signs are drawn, not typed, so they sit exactly on the rod's axis and clear of its end face and collars.
+    const [r0, r1] = r.chargeRegion ?? [0.08, 0.92], count = r.chargeCount ?? 7, k = 5 * scale, from = Math.max(r0 * length, cap + 2 * k), to = Math.max(from, Math.min(r1 * length, length - 1.6 * k));
+    const collars = suspended ? m.suspension.attachments.map(f => f * length + radius * 0.2) : [];
     for (let i = 0; i < count; i++) {
-      const x = length * (count === 1 ? (region[0] + region[1]) / 2 : region[0] + (region[1] - region[0]) * i / (count - 1));
-      children.push(text(x, 5 * scale, r.charge > 0 ? "+" : "−", r.material === "glass" ? "#538492" : "#39454a", 21 * scale, "middle", serif));
+      let x = count === 1 ? (from + to) / 2 : from + (to - from) * i / (count - 1);
+      const near = collars.find(c => Math.abs(c - x) < k * 1.9 + radius * 0.2);
+      if (near !== undefined) x = near + (x < near ? -1 : 1) * (k * 1.9 + radius * 0.2);
+      children.push(el("path", { d: `M ${x - k} 0 L ${x + k} 0${r.charge > 0 ? ` M ${x} ${-k} L ${x} ${k}` : ""}`, fill: "none", stroke: glass ? "#1f4f8b" : "#222", "stroke-width": 1.6, "stroke-linecap": "round" }));
     }
     if (suspended) for (const f of m.suspension.attachments) {
       const x = f * length;
-      children.push(el("path", { d: `M ${x} ${-radius} C ${x + radius * 0.55} ${-radius * 0.45} ${x + radius * 0.55} ${radius * 0.45} ${x} ${radius}`, stroke: "#666c6a", fill: "none", "stroke-width": 1.6 * scale }));
+      children.push(el("path", { d: `M ${x} ${-radius} C ${x + radius * 0.55} ${-radius * 0.45} ${x + radius * 0.55} ${radius * 0.45} ${x} ${radius}`, stroke: thread, fill: "none", "stroke-width": 1.4 }));
     }
     out.push(el("g", { "data-rod": suspended ? "suspended" : "nearby", transform: `translate(${a.x} ${a.y}) rotate(${angle})` }, children));
-    const label = suspended ? point(r, 0.79, r.radius + 22) : point(r, 1, 0);
-    const lp = pv(label);
-    out.push(text(lp.x + (suspended ? 0 : 34 * scale), lp.y, r.label, "#272d30", 26 * scale, suspended ? "middle" : "start", serif));
+    const c = Math.cos(angle * Math.PI / 180), n = Math.sin(angle * Math.PI / 180), at = (x: number, y: number) => ({ x: a.x + x * c - y * n, y: a.y + x * n + y * c });
+    const box = [at(-cap, -radius), at(length + cap, -radius), at(length + cap, radius), at(-cap, radius)];
+    solids.push(box);
+    box.forEach((p, i) => strokes.push({ a: p, b: box[(i + 1) % 4]!, hw: 0.8 }));
+    const lp = suspended ? at(length * 0.86, -radius) : at(length + cap, 0), name = labelMarkup(r.label), w = textExtent(name, size);
+    labels.push({ text: name, size, color: "#222", anchor: "middle", x: suspended ? lp.x : lp.x + 14 + w / 2, y: suspended ? lp.y - 12 : lp.y + size * 0.35, at: lp });
   };
   drawRod(m.suspended, true);
   drawRod(m.nearby, false);
@@ -140,26 +149,45 @@ export function renderElectrostaticRods(m: ElectrostaticRodsModel): string {
   for (const [i, p, v] of [[0, a, pair.onA], [1, b, pair.onB]] as const) {
     const start = pv(p), end = pv({ x: p.x + v.x, y: p.y + v.y });
     const dx = end.x - start.x, dy = end.y - start.y, len = Math.hypot(dx, dy), ux = dx / len, uy = dy / len;
-    out.push(el("line", { "data-force": i === 0 ? "on-suspended" : "on-nearby", x1: start.x, y1: start.y, x2: end.x, y2: end.y, stroke: "#19aac8", "stroke-width": 3 * scale }));
-    const h = Math.min(13 * scale, len * 0.4), half = h * 0.36;
-    out.push(el("path", { d: `M ${end.x} ${end.y} L ${end.x - ux * h - uy * half} ${end.y - uy * h + ux * half} L ${end.x - ux * h + uy * half} ${end.y - uy * h - ux * half} Z`, fill: "#19aac8" }));
-    out.push(text((start.x + end.x) / 2 - uy * 22 * scale, (start.y + end.y) / 2 + ux * 22 * scale, "F", "#2f444b", 24 * scale, "middle", serif, "bold"));
+    const h = arrowHead(len * 1.3).length, w = h * 0.36, tail = { x: end.x - ux * h, y: end.y - uy * h };
+    out.push(el("line", { "data-force": i === 0 ? "on-suspended" : "on-nearby", x1: start.x, y1: start.y, x2: end.x, y2: end.y, stroke: force, "stroke-width": 2.5, "stroke-dasharray": `${Math.max(0, len - h * 0.8)} ${len + 1}` }));
+    const head = [end, { x: tail.x - uy * w, y: tail.y + ux * w }, { x: tail.x + uy * w, y: tail.y - ux * w }];
+    out.push(el("path", { d: `M ${head.map(q => `${q.x} ${q.y}`).join(" L ")} Z`, fill: force }));
+    strokes.push({ a: start, b: end, hw: 1.25 }); solids.push(head);
+    labels.push({ text: "F", size, color: force, anchor: "middle", // Beside its own shaft, on opposite sides for the two forces, so facing arrows cannot swap names.
+      x: (start.x + end.x) / 2 - uy * (size * 0.4 + 9), y: (start.y + end.y) / 2 + ux * (size * 0.4 + 9) + size * 0.35, at: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }, also: [start, end] });
   }
   if (m.showRotationCue) {
-    const cx = (anchor.x + fork.x) / 2, cy = anchor.y + (fork.y - anchor.y) * 0.44;
-    const rx = 52 * scale, ry = 17 * scale;
-    // A double-ended curved cue denotes freedom to turn, not predicted torque.
-    out.push(el("path", { d: `M ${cx - rx * 0.75} ${cy - ry * 0.65} A ${rx} ${ry} 0 1 0 ${cx + rx * 0.75} ${cy - ry * 0.65}`, fill: "none", stroke: "#a9aeab", "stroke-width": 7 * scale }));
-    for (const side of [-1, 1]) {
-      const x = cx + side * rx * 0.75, y = cy - ry * 0.65;
-      out.push(el("path", { d: `M ${x} ${y - 8 * scale} L ${x + side * 11 * scale} ${y + 8 * scale} L ${x - side * 10 * scale} ${y + 5 * scale} Z`, fill: "#a9aeab" }));
+    // A double-ended curved cue round the thread denotes freedom to turn, not predicted torque.
+    const cx = (anchor.x + fork.x) / 2, cy = anchor.y + (fork.y - anchor.y) * 0.5, rx = 34 * scale, ry = 10 * scale, on = (d: number) => ({ x: cx + rx * Math.cos(d * Math.PI / 180), y: cy + ry * Math.sin(d * Math.PI / 180) });
+    const arc = Array.from({ length: 57 }, (_, k) => on(-35 + 250 * k / 56));
+    out.push(el("path", { d: arc.map((p, k) => `${k ? "L" : "M"} ${p.x} ${p.y}`).join(" "), fill: "none", stroke: "#66717a", "stroke-width": 1.6 }));
+    arc.slice(1).forEach((p, k) => strokes.push({ a: arc[k]!, b: p, hw: 0.8 }));
+    for (const [tip, from] of [[arc[0]!, arc[5]!], [arc[56]!, arc[51]!]] as const) {
+      const l = Math.hypot(tip.x - from.x, tip.y - from.y), ux = (tip.x - from.x) / l, uy = (tip.y - from.y) / l, end = { x: tip.x + ux * 6, y: tip.y + uy * 6 }, h = 10, w = 4;
+      const head = [end, { x: end.x - ux * h - uy * w, y: end.y - uy * h + ux * w }, { x: end.x - ux * h + uy * w, y: end.y - uy * h - ux * w }];
+      out.push(el("path", { d: `M ${head.map(q => `${q.x} ${q.y}`).join(" L ")} Z`, fill: "#66717a" }));
+      solids.push(head);
     }
-    out.push(text(cx + 76 * scale, cy + 5 * scale, "free to rotate", "#737b79", 15 * scale, "start", serif));
+    const right = on(0);
+    labels.push({ text: "free to rotate", size: Math.max(12, 14 * scale), color: "#555", anchor: "start", x: right.x + 16, y: cy + 5, at: right });
   }
-  if (m.title) out.push(text(m.width / 2, 34 * scale, m.title, "#27333a", 26 * scale, "middle", serif));
-  out.push(text(m.width / 2, m.height - 62 * scale, pair.interaction === "attraction" ? "Opposite charges attract" : "Like charges repel", "#354c56", 23 * scale, "middle", serif));
-  out.push(text(m.width / 2, m.height - 32 * scale, "Equal and opposite electric forces · qualitative diagram; suspension forces omitted", "#727c80", 13 * scale, "middle"));
-  return renderSvg(el("g", {}, out), { width: m.width, height: m.height, background: "#fff", defs: rodDefs });
+  const drawn = out.length;
+  placeLabels({ width: m.width, height: m.height, trim: true }, { labels, strokes, solids }, out);
+  // What the picture shows in one line, then the model's limits as the caption.
+  const ink = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  const take = (x: number, y: number) => { ink.x0 = Math.min(ink.x0, x); ink.x1 = Math.max(ink.x1, x); ink.y0 = Math.min(ink.y0, y); ink.y1 = Math.max(ink.y1, y); };
+  for (const q of strokes) { take(q.a.x, q.a.y); take(q.b.x, q.b.y); }
+  for (const p of solids.flat()) take(p.x, p.y);
+  for (const e of out.slice(drawn)) if (e.tag === "text") { const { w, above, below } = textSpan(String(e.children[0]), Number(e.attrs["font-size"])), x = Number(e.attrs.x), y = Number(e.attrs.y), l = e.attrs["text-anchor"] === "middle" ? x - w / 2 : e.attrs["text-anchor"] === "end" ? x - w : x; take(l, y - Math.max(size, above)); take(l + w, y + Math.max(size * 0.3, below)); }
+  const lead = ink.y1 + FRAME.gap + 8 + size;
+  ink.y1 = lead + 2;
+  const caption = "Equal and opposite electric forces · qualitative diagram; suspension forces omitted";
+  const title = m.title ? fitLine(labelMarkup(m.title), "title", m.width - 24) : undefined, view = frameOf(ink, m.width, m.height, title?.text, caption, true, { title: title?.size ?? TYPE.title, caption: TYPE.caption }), cx = view.x + view.w / 2;
+  if (title) out.push(text(cx, view.titleY, title.text, "#222", title.size, "middle", "Inter, system-ui, sans-serif", "600"));
+  out.push(text(cx, lead, pair.interaction === "attraction" ? "Opposite charges attract" : "Like charges repel", "#222", size, "middle"));
+  out.push(text(cx, view.captionY, caption, "#555", TYPE.caption, "middle"));
+  return finishText(renderSvg(el("g", {}, out), { viewBox: `${view.x} ${view.y} ${view.w} ${view.h}`, width: view.w, height: view.h, background: "#fff", defs: rodDefs }));
 }
 
 export function electrostaticRodsArtifact(m: ElectrostaticRodsModel, title = "Charged rods") {

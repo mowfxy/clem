@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "title": "Daniell cell",
+  "caption": "E°(Cu^{2+}/Cu) = +0.34 V, E°(Zn^{2+}/Zn) = −0.76 V: E° = 1.10 V, ΔG° = −nFE° = −212 kJ/mol",
+  "canvas": { "width": 700, "height": 480, "world": { "xMin": -3.5, "xMax": 3.5, "yMin": -0.7, "yMax": 4.1 } },
+  "vars": { "Ec": "0.34 V", "Ea": "-0.76 V", "E": "Ec - Ea", "n": "2", "F": "96485 C", "dG": "-n*F*E" },
+  "elements": [
+    { "id": "cell", "type": "electrochemicalCell", "at": { "x": 0, "y": 0 }, "w": 4.6, "h": 2.8, "leftElectrode": "Zn", "rightElectrode": "Cu", "leftSolution": "Zn^{2+}", "rightSolution": "Cu^{2+}", "bridge": "salt bridge" },
+    { "id": "V", "type": "voltmeter", "at": { "x": 0, "y": 3.5 }, "scale": 1.8 },
+    { "id": "w1", "type": "wire", "points": ["cell.anode", { "x": -1.771, "y": 3.5 }, "V.pin0"] },
+    { "id": "w2", "type": "wire", "points": ["V.pin1", { "x": 1.771, "y": 3.5 }, "cell.cathode"] },
+    { "id": "e1", "type": "currentArrow", "from": { "x": -1.7, "y": 3.5 }, "to": { "x": -0.6, "y": 3.5 }, "t": 0.55, "color": "rayAlt", "label": { "text": "e^-", "position": "above" } },
+    { "id": "e2", "type": "currentArrow", "from": { "x": 0.6, "y": 3.5 }, "to": { "x": 1.7, "y": 3.5 }, "t": 0.5, "color": "rayAlt", "label": { "text": "e^-", "position": "above" } },
+    { "id": "ta", "type": "text", "text": "anode (−): Zn → Zn^{2+} + 2e^-", "at": { "x": -1.75, "y": -0.35 } },
+    { "id": "tc", "type": "text", "text": "cathode (+): Cu^{2+} + 2e^- → Cu", "at": { "x": 1.75, "y": -0.35 } }
+  ],
+  "checks": [
+    { "id": "cell_voltage", "type": "equal", "left": "E", "right": "1.10 V", "tol": "1e-9 V" },
+    { "id": "free_energy", "type": "equal", "left": "dG", "right": "-212.27 kJ", "tol": "0.01 kJ" },
+    { "id": "spontaneous", "type": "less", "left": "dG", "right": "0 J" }
+  ]
+}

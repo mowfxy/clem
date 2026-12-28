@@ -49,8 +49,8 @@ Output is deterministic: the same model always gives the same bytes.
 {
   "version": 1,
   "canvas": { "width": 800, "height": 520, "world": { "xMin": -1, "xMax": 9, "yMin": -0.8, "yMax": 5.6 }, "worldUnit": "m" },
-  "title": "optional (Inter 14/600, y = 16)",
-  "caption": "optional (11 px #555, y = H - 8); label markup (T_H, x^2) allowed; arrow scales are appended",
+  "title": "optional (Inter 15/600, just above the drawing)",
+  "caption": "optional (12 px #555, just below the drawing); label markup (T_H, x^2) allowed; arrow scales are appended",
   "vars": { "theta": "30 deg", "m": "4 kg", "g": "9.81 m/s^2" },
   "scales": { "force": { "per": "20 N" } },          // 1 world unit of arrow = 20 N
   "elements": [ { "id": "block", "type": "block", "w": 1.4, "h": 0.9, "place": { "attach": "bottom", "to": "wedge.edge(1)" } } ],
@@ -60,7 +60,10 @@ Output is deterministic: the same model always gives the same bytes.
 
 World coordinates have +y up. Both axes use the same scale, and the world box
 is letterboxed into the canvas exactly as `Scene2D` does it.
-`report.canvas.pxPerWorldUnit` gives the resulting scale.
+`report.canvas.pxPerWorldUnit` gives the resulting scale. The finished SVG is
+trimmed to the drawing plus an even margin (see the
+[style contract](style-contract.md#document)), so it can be smaller than the
+canvas; its coordinates are still canvas pixels.
 
 Every element has `id` (`[A-Za-z_][A-Za-z0-9_-]*`, no dots) and `type`. It
 also accepts these common keys: `place`/`at`, `prefer`, `label`, `mayTouch`
@@ -75,6 +78,7 @@ A point can be written in any of these forms:
 - `"id.anchor"`
 - `"id.anchor(arg)"`, for example `"wheel.rim(30 deg)"`, `"path.at(2)"` or `"wedge.edge(1)"`
 - `{"ref": "block.top", "dx": 0.5, "dy": "10 cm"}`
+- `"canvas.center"`, `"canvas.topLeft"`, ... (points of the visible drawing area, unless an element has the id `canvas`)
 
 ### Relations (origin-placed parts)
 
@@ -89,12 +93,45 @@ Relations are intersected as loci: a point, a line or a circle.
 | `{alignedWith: P, axis: "x"\|"y"}` | line; `"x"` shares x (stacked vertically), `"y"` shares y |
 | `{distance: d, from: P}` | circle |
 | `{tangentTo: id, side?, mode?}` | round parts only. Against a round part, a circle with radius R+r (`external`, the default) or \|R−r\| (`internal`). Against a straight part, an offset line on `side` (`above`/`below`/`left`/`right`), with a check that the contact falls within the segment. |
-| `{leftOf\|rightOf\|above\|below: id, gap?, align?}` | bounding boxes; `align` is `center` (default), `start`, `end` or `none` |
+| `{leftOf\|rightOf\|above\|below: id, gap?, align?, measure?}` | bounding boxes; `align` is `center` (default), `start`, `end` or `none`. Gaps are measured between the bodies: outline widths, start arrows and other decorations do not count, but the tick labels of plots do. `measure: "box"` counts everything drawn, `"body"` leaves tick labels out too |
 | `{inside: id, margin?}` | a containment check after resolution (`E_CONSTRAINT_VIOLATED`) |
+
+Every relation except `tangentTo`, `distance` and `inside` also takes `dx`
+and `dy`, a shift applied after it: `{"rightOf": "a", "gap": 1, "dy": 0.2}`.
 
 `at` on the element is shorthand for `place: {at}`. Two discrete solutions
 need `prefer: "above"|"below"|"left"|"right"`. Errors name the relations
 involved (`place[i]`) and the residual in world units.
+
+### Rows, columns, grids and groups (`layout.ts`)
+
+A layout container is an element that draws nothing. It is placed like any
+other part (`at`, relations, canvas anchors) and positions its `items`. Its
+origin and its anchors (`center`, `top`, `left`, `topRight`, ...) belong to
+the box around the items' bodies, so `"at": "canvas.center"` centres it.
+
+| Type | Options | Items |
+| --- | --- | --- |
+| `row` | one of `gap` (default 0.5), `pitch` (centre to centre), `span` (total width, equal gaps); `align`: center, top, bottom, origin | left to right |
+| `column` | the same, with `span` a height; `align`: center, left, right, origin | top to bottom |
+| `gridLayout` | `columns`; `gap`, or `columnGap` and `rowGap`; `uniform`; `align` (top, center, bottom) and `justify` (left, center, right) within the cell | row by row; `null` leaves a cell empty |
+| `group` | none | keep their own placement and move as one piece |
+
+- Items of a `row`, `column` or `gridLayout` must not have `at` or `place`.
+  Gaps are measured as for `rightOf`; `measure` works here too.
+- Items of a `group` are placed relative to each other. Their raw coordinates
+  become local to the group. They may not be attached to a part outside it.
+  Without a placement the group leaves its items where they are.
+- Containers may be items of other containers. Parts attached to an item, and
+  connectors between items, follow it without being listed.
+- `<id>.x`, `.y`, `.w` and `.h` of a container are available to checks.
+
+```json
+{ "id": "A", "type": "roundedBox", "w": 1.4, "h": 0.8, "text": "A" },
+{ "id": "B", "type": "roundedBox", "w": 1.8, "h": 0.8, "text": "B" },
+{ "id": "main", "type": "row", "items": ["A", "B"], "gap": 1.2, "at": "canvas.center" },
+{ "id": "ab", "type": "connector", "from": "A.right", "to": "B.left" }
+```
 
 ### Values by formula (`expr.ts`)
 
@@ -157,16 +194,16 @@ Each result in `report.checks` has `expected`, `actual`, `residual`,
   - `v_{max}` becomes `vₘₐₓ`.
   - `x^2` becomes `x²`.
   - `\theta` becomes `θ`, and `\deg` becomes `°`.
-  - Unicode has no capital subscripts, so `formatLabelText("F_N")` raises `E_TEXT_UNSUPPORTED`. Since Agent 3, labels and part text use `formatLabelMarkup` instead and render every script as a real SVG `<tspan>` (see "Agent 3 additions").
+  - Unicode has no capital subscripts, so `formatLabelText("F_N")` raises `E_TEXT_UNSUPPORTED`. Labels and part text use the text module instead (see "Text and formulas") and refuse nothing.
 - **Collision shapes** are in view pixels (`geometry.ts`), with stroke widths included:
   - `stroke`: a thick polyline, used for lines, shafts, wires, outlines, arcs and curves.
   - `area`: a filled polygon, used for text boxes, arrowheads and filled bodies.
   - `disc`.
   - Distances are exact. Unfilled closed shapes register only their outline,
     so their contents do not collide with them.
-- **Text footprint.** A label's box is the union of the glyph box and the
-  opaque white backdrop that Scene2D draws (`len × size × 0.62`), so a backdrop
-  can never hide geometry.
+- **Text footprint.** A label's box is its measured text (`textMetrics`) with
+  1 px on each side. The opaque white backdrop Scene2D draws is the same box, so
+  a backdrop can never hide geometry.
 - **Clearance and bounds.** Geometry needs 0.5 px of clearance and text needs
   2 px. Text stays at least 2 px inside the canvas, so Scene2D never clamps it,
   and geometry must lie within the canvas.
@@ -213,7 +250,7 @@ Each result in `report.checks` has `expected`, `actual`, `residual`,
 | E_CIRCULAR | The cycle path is given |
 | E_CONSTRAINT_VIOLATED | An `inside` relation fails |
 | E_CHECK_FAILED | Expected vs actual |
-| E_TEXT_UNSUPPORTED | Label markup cannot be rendered |
+| E_TEXT_UNSUPPORTED | Only from `formatLabelText`: no Unicode script form exists. Labels never raise it. |
 | E_STYLE | Off-contract colour, stroke width or font size |
 | E_ARROW_TOO_SHORT | Under 12 px on screen |
 | E_COLLISION | An overlap without `mayTouch`; for a pinned label, the free positions are listed |
@@ -340,6 +377,34 @@ rules are in [rules.md](rules.md).
 | Units | `expr.ts` | eV, keV, MeV, nm, um/µm, pm. |
 | Plain text in reports | `labels.ts`, `compose.ts` | Error messages and `report.labels[].text` show visible text, not the script carriers. |
 
+## Text and formulas
+
+One module, `packages/core/src/toolkit/formula.ts`, sets every title, label,
+caption, axis name, legend entry and table cell, in the templates, plots and
+toolkit alike. It takes plain text and the LaTeX people and models write, with
+or without `$...$`: sub- and superscripts (both at once), Greek, operators and
+relations, function names, `\frac`, `\sqrt`, `\vec`, `\hat`, `\bar`, `\dot`,
+`\text`, `\mathrm`, `\mathbf`, `\left( \right)`, `\SI`, `\ce`, units and
+degrees. Variables are italic; units, words, function names and digits are
+upright. Nothing is refused: an unknown command becomes readable words, and no
+backslash, dollar sign or stray brace reaches the page. Money (`$5`), file
+paths and names such as `RESET_N` are left alone.
+
+| Function | Use |
+| --- | --- |
+| `typesetText(src)` | Source to formatted text, still a string. Formatted text passes through unchanged. (`formatLabelMarkup` is the same function; template code calls `labelMarkup`, which also reads `R1` as R with subscript 1.) |
+| `textMetrics(text, size)` | `{ w, above, below }` of formatted text around its first baseline, fractions, accents and lines included. Use it for placement and backdrops. |
+| `wrapText(text, size, width, maxLines?)` | Breaks it into even lines at good places. |
+| `fitLine(text, "title" or "caption", width)` (`visual.ts`) | Steps down one size, then breaks into lines. |
+| `finishText(svg)` | Last pass over the finished SVG: turns formatted text into tspans, bars and roots. Every renderer must end with it. |
+| `plainLabelText(text)` | One readable line, for reports and messages. |
+
+To set text in a renderer: format the source once, measure the formatted
+string, put it into a `<text>` element as it is (XML-escaped), and run
+`finishText` on the whole SVG. Text inside a box breaks into lines and then
+steps down to 11 px before `E_INVALID_VALUE` is raised; a label with no room on
+one line is tried on two or three.
+
 ## Visual audit additions
 
 Additive; no export, signature or error code changed. Tests:
@@ -352,6 +417,102 @@ Additive; no export, signature or error code changed. Tests:
 | Left-aligned legends | `parts/general.ts` | Legend entries share one left edge; the frame is sized for it. |
 | `under` anchor | `parts/mechanics.ts` (supports) | 10 px beyond the ground line, clear of the 7 px hatching. Reaction arrows should end there. |
 | `label.clearPx` | `PartDefinition.label`, `parts/kit.ts` (`Geo.label`), `compose.ts` | Extra gap between an open part's anchor and its label, for parts wider than a line there. `heatFlow` sets 3 px for its wave. |
-| Arrow tip clearance | `parts.ts` (`arrow` label hook) | An arrow's label sets `clearPx` 1.5, so the candidates beside the tip sit 3 + 1.5 + 1.8 px off it, clear of the 3.5 px arrowhead plus 2 px text clearance. Before, those candidates always hit the arrow's own head, and an arrow ending near the canvas edge fell back to a leader line. |
+| Arrow tip clearance | `parts.ts` (`arrow` label hook) | An arrow's label sets `clearPx` 1.5, so the candidates beside the tip sit 3 + 1.5 + 1.8 px off it, clear of the arrowhead's half width (up to 4 px) plus 2 px text clearance. Before, those candidates always hit the arrow's own head, and an arrow ending near the canvas edge fell back to a leader line. |
 | logicGate sample | `parts/logic.ts` | The IEC and ANSI gates sit side by side on one row with a clear gap inside the 4 x 3.4 sample cell. |
 | Script markup in examples | `examples/toolkit/**/*.json`, part samples | Labels, part text, axis units and table cells use markup (`n_1`, `m^3`, `\theta_p` written as `θ_p`) instead of Unicode sub/superscripts, which render smaller and unevenly. Titles stay Unicode. A test rejects Unicode scripts outside titles. |
+
+## Placement, edits and tidiness
+
+Additive; no export, signature or error code changed. Existing models resolve
+as before, except that orthogonal connectors avoid more parts (see Routing).
+Tests: `placement`, `layout`, `edit`, `tidiness` and `router.test.ts` in
+`packages/core/test/toolkit/`.
+
+### Placement map (`placement.ts`)
+
+`report.placement` says where everything landed. It is present on success and
+on every failure that got as far as resolving. If resolving itself fails, it
+lists the parts resolved so far, without free areas or warnings.
+
+```ts
+{
+  canvas: { width, height, pxPerWorldUnit, world: { xMin, xMax, yMin, yMax } },
+  parts: { [id]: { type, box, px, body?, anchors: { [name]: [x, y] }, path?, items? } },
+  labels: [{ of, text, px, position, leader }],
+  free: [box],        // largest empty areas, biggest first, at most 5
+  warnings: [{ code, elements, message, measured?, suggestion?, fix? }]
+}
+```
+
+- `box` (`{x0, y0, x1, y1}`) is everything the part paints, without stroke
+  widths, in world units with +y up. `px` is the same box in view pixels, y down.
+- `body` leaves out decorations. It is given only when it differs from `box`.
+- `anchors` lists the anchors that take no argument.
+- `path` holds the corners of a routed connector, `items` those of a container.
+- World numbers are rounded to about a twentieth of a pixel, pixels to 0.1.
+- `free` areas are clear of everything drawn by at least 3 px. Backgrounds and
+  grid lines do not count; the inside of a plot does.
+
+### Editing (`edit.ts`)
+
+`editModel(model, edits)` returns `{ok: true, model}` with a new model, or
+`{ok: false, errors}`. It never changes its input. Edits apply in order, and
+any failure means no model is returned. `path` in an error is `edits[k]`.
+
+| Edit | Effect |
+| --- | --- |
+| `{op: "move", id, dx?, dy?}` | Shifts the raw coordinates or offsets that place the part. Numbers are world units; `"10 cm"` works too. |
+| `{op: "move", id, to: point}` | Puts the part's origin at the point. A reference such as `"B.top"` attaches it there. |
+| `{op: "set", id, props}` | Merges properties; `null` removes one. Setting `at` replaces `place` and the reverse. |
+| `{op: "add", element, after?}` | Adds an element at the end, or after another one in drawing order. |
+| `{op: "remove", id}` | Removes it, with its mentions in `mayTouch`, `avoid` and `items`. Parts or checks that still need it are reported. |
+| `{op: "label", id, label}` | Sets the label. A string keeps the other label settings; `null` removes it. |
+| `{op: "canvas", props}` | Merges canvas settings; `world` may be partial. |
+| `{op: "vars", props}` | Merges variables; `null` removes one. |
+| `{op: "model", props}` | Sets `title`, `caption`, `scales`, `checks` or `description`; `null` removes one. |
+
+Whatever is attached to a moved part follows it. A part that a relation or a
+container holds cannot move; the `E_CONTRADICTORY` error quotes the relation
+and names the part to move instead. An explicit `dx`/`dy` on a relation or a
+reference is an adjustable offset, so such a part can move.
+
+### Tidiness warnings (`tidiness.ts`)
+
+Warnings report near-misses. They never block a render. `fix`, when present,
+is a list of edits for `editModel`.
+
+| Code | Reported when |
+| --- | --- |
+| `W_NOT_LEVEL`, `W_NOT_PLUMB` | A line is 0.4 to 6 px off horizontal or vertical, and under 7° |
+| `W_SMALL_JOG` | A routed connector steps by less than 8 px because its ports nearly line up |
+| `W_NEARLY_ALIGNED` | Neighbours differ by 0.75 to 5 px and no edge or centre lines up |
+| `W_UNEVEN_GAPS` | Three or more like parts in a line have gaps that differ by over 3 px but by less than a factor of 1.7 |
+| `W_OFF_CENTRE` | The drawing is more than 12% of the page off its centre |
+| `W_CANVAS_UNDERUSED` | It fills less than half of the page both ways |
+| `W_CRAMPED_LABEL` | A label has under 4.5 px on two sides |
+| `W_LABEL_NEARER_OTHER` | A label is nearer to another part than to its own |
+| `W_CROSSES_PART` | A connector or wire runs through a part, its own ends included |
+
+Not reported: lines given by an angle, computed with trigonometry or drawn
+along one part (inclines, rays), trusses, curves, plots and field lines.
+
+### Routing (`router.ts`)
+
+- An orthogonal connector avoids every part, the title and the caption. It is
+  resolved after all parts that do not depend on it. `avoid` is only needed
+  for a part that must be cleared at the full `margin`.
+- Not obstacles: backgrounds, frames that enclose an end, parts in `mayTouch`.
+- The route has the fewest bends and crossings, then the shortest length. It
+  prefers the middle of a channel. Equal models give equal routes.
+- Parallel connectors keep `margin` (at least 10 px) apart, or 28 px when one
+  has a label. Two that clash are routed again in the other order.
+- Where parts stand closer than `margin`, the clearance shrinks step by step.
+- `via` corners up to 6 px off an axis are squared up; larger slopes stay.
+
+### Label centring and drawing order
+
+- `above`, `below` and `center` labels are centred by their visible glyphs. If
+  that place is taken, a slight sideways shift is tried before the next step.
+- Elements are painted in resolution order, except joints (`draw_order.ts`): a
+  `hinge`, `junction`, `takeoff`, `pinSupport` or `rollerSupport` is painted
+  after the members it touches, wherever the model lists it.

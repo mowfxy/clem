@@ -1,4 +1,6 @@
 import { numeric, safeEval, type Compiled, type Vars } from './expr.ts';
+import { glyphsWidth } from './glyph-widths.ts';
+import { builtSize, figureText as runs, plainFigureText, runOffsets, SCRIPT_SIZE, setLabel, tidyFigureText } from './figure-text.ts';
 
 /**
  * Textbook illustrations: the drawings in a physics or engineering book (pulleys with spring scales, blocks on
@@ -67,38 +69,30 @@ const polar = (deg: number, r = 1): V => [Math.cos(deg * Math.PI / 180) * r, Mat
 const lerp = (a: V, b: V, f: number): V => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
 
 /* ── Text: textbook labels with subscripts, superscripts and Greek ── */
-const greek: Record<string, string> = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', Delta: 'Δ', epsilon: 'ε', theta: 'θ', lambda: 'λ', mu: 'μ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'φ', omega: 'ω', Omega: 'Ω', perp: '⊥', parallel: '∥', cdot: '·', times: '×', degree: '°', circ: '°', approx: '≈', infty: '∞', vec: '' };
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-type Run = { text: string; shift: number };
-function runs(raw: string): Run[] {
-  const s = raw.replace(/\\([A-Za-z]+)\s?/g, (m, w) => (w in greek ? greek[w] : m)).replace(/\$/g, '').slice(0, 120), out: Run[] = [];
-  let i = 0, cur = '';
-  const push = (text: string, shift: number) => { if (text) out.push({ text, shift }); };
-  while (i < s.length) {
-    const c = s[i];
-    if ((c === '_' || c === '^') && i + 1 < s.length) {
-      push(cur, 0); cur = '';
-      let body: string;
-      if (s[i + 1] === '{') { const end = s.indexOf('}', i + 2); body = end < 0 ? s.slice(i + 2) : s.slice(i + 2, end); i = end < 0 ? s.length : end + 1; } else { body = s[i + 1]; i += 2; }
-      push(body, c === '_' ? 1 : -1);
-    } else { cur += c; i++; }
-  }
-  push(cur, 0);
-  return out;
+const SERIF = "'Mowafy Serif','Mowafy Math',serif";
+const measure = (raw: string, size: number, bold = false): number => builtSize(raw, size)?.w ?? runs(raw).reduce((w, r) => w + glyphsWidth(r.text, size, SERIF, bold ? 700 : 400) * (r.shift ? SCRIPT_SIZE : 1), 0);
+/** Labels longer than this many pixels go on several lines, so a sentence of a label never runs off the figure. */
+const LINE_MAX = 230, LEAD = 1.18;
+function wrapLabel(raw: string, size: number, max = LINE_MAX) {
+  // A formula stays whole.
+  if (builtSize(raw, size)) return [raw];
+  const tidy = tidyFigureText(raw), text = tidy.length > 240 ? tidy.slice(0, 239).trimEnd() + '…' : tidy, out: string[] = [];
+  // A word too long for a line by itself is broken, unless it holds markup.
+  const words = text.split(/ +/).flatMap(w => /[_^]\{/.test(w) || measure(w, size) <= max ? [w] : w.match(new RegExp(`.{1,${Math.max(4, Math.floor(max / (size * 0.62)))}}`, 'gu')) ?? [w]);
+  for (const w of words) { const last = out.length - 1; if (last >= 0 && measure(out[last] + ' ' + w, size) <= max) out[last] += ' ' + w; else out.push(w); }
+  return out.length ? out : [''];
 }
-const glyphW = (ch: string) => /[il.,:;'|!]/.test(ch) ? 0.3 : /[mwMW]/.test(ch) ? 0.85 : /[A-Z0-9θ]/.test(ch) ? 0.64 : 0.52;
-const measure = (raw: string, size: number) => runs(raw).reduce((w, r) => w + [...r.text].reduce((a, ch) => a + glyphW(ch), 0) * size * (r.shift ? 0.7 : 1), 0);
-const SERIF = "'Mowafy Serif',serif";
+/** The height of a formula, which can be taller than a line; 0 for ordinary text. */
+const lineHeight = (raw: string, size: number) => { const b = builtSize(raw, size); return b ? b.above + b.below : 0; };
 type TextOpts = { size?: number; color?: string; anchor?: 'start' | 'middle' | 'end'; italic?: boolean; bold?: boolean; halo?: boolean | string };
 function richText(raw: string, x: number, y: number, o: TextOpts = {}) {
   const size = o.size ?? 19, rs = runs(raw);
-  const base = rs[0]?.text ?? '', italic = o.italic ?? /^[A-Za-zα-ωΔΩ]$/.test(base.trim());
-  let shift = 0, body = '';
-  for (const r of rs) {
-    const target = r.shift * size * 0.32, dy = target - shift; shift = target;
-    body += `<tspan${dy ? ` dy="${n(dy)}"` : ''}${r.shift ? ` font-size="${n(size * 0.7)}" font-style="${r.shift === 1 && italic ? 'normal' : 'inherit'}"` : ''}>${esc(r.text)}</tspan>`;
-  }
+  const base = rs[0]?.text ?? '', italic = o.italic ?? /^[A-Za-zα-ω][\u0300-\u036f\u20d0-\u20ff]?$/.test(base.trim());
+  const dy = runOffsets(rs, size), body = rs.map((r, k) => `<tspan${dy[k] ? ` dy="${n(dy[k])}"` : ''}${r.shift ? ` font-size="${n(size * SCRIPT_SIZE)}" font-style="${r.shift === 1 && italic ? 'normal' : 'inherit'}"` : ''}${r.bold && !o.bold ? ' font-weight="700" font-style="normal"' : ''}>${esc(r.text)}</tspan>`).join('');
   const halo = o.halo === false ? '' : ` stroke="${typeof o.halo === 'string' ? o.halo : PAPER}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"`;
+  const built = setLabel(raw, x, y, size, `font-family="${SERIF}"${o.bold ? ' font-weight="700"' : ''} fill="${o.color ?? INK}" text-anchor="${o.anchor ?? 'middle'}"${halo}`);
+  if (built) return built;
   return `<text x="${n(x)}" y="${n(y)}" font-family="${SERIF}" font-size="${n(size)}"${italic ? ' font-style="italic"' : ''}${o.bold ? ' font-weight="700"' : ''} fill="${o.color ?? INK}" text-anchor="${o.anchor ?? 'middle'}" dominant-baseline="central"${halo}>${body}</text>`;
 }
 const n = (v: number) => (Math.round(v * 100) / 100).toString();
@@ -183,7 +177,11 @@ type Ctx = {
 type Layer = 0 | 1 | 2 | 3 | 4 | 5;
 const layerOf: Record<string, Layer> = { ground: 0, ceiling: 0, wall: 0, surface: 0, incline: 0, table: 0, container: 0, rect: 0, polygon: 0, ellipse: 0, curve: 0, line: 0, fieldLines: 1, pulley: 2, wheel: 2, pivot: 2, rope: 3, spring: 3, block: 4, ball: 4, scale: 4, rod: 4, wire: 4, force: 5, dimension: 5, angle: 5, text: 5, point: 5, charge: 5, fbd: 5 };
 
-export type CompiledFigure = { render(values: Vars, t: number, opts?: { focus?: Set<string> | null; idPrefix?: string; background?: string }): string; usesTime: boolean; aspect: number };
+export type CompiledFigure = { render(values: Vars, t: number, opts?: { focus?: Set<string> | null; idPrefix?: string; background?: string }): string; usesTime: boolean; aspect: number; /** Where everything was put in the last render. */ places(): FigurePlaces };
+/** Where a drawn illustration put its items (world units, y up) and labels (view pixels); `x0`, `y1` are the world point at the view's top-left corner. */
+export type FigurePlaces = { view: [number, number]; scale: number; x0: number; y1: number; parts: Record<string, { type: string; box: { x0: number; y0: number; x1: number; y1: number }; anchors: Record<string, V> }>; labels: { of: string; text: string; px: { x0: number; y0: number; x1: number; y1: number }; leader: boolean }[] };
+/** What an item is called in the drawing and in the placement map: its id, or its type and place in the list. */
+export const partName = (it: { id?: string; type: string }, index: number) => it.id ?? `${it.type}-${index + 1}`;
 
 /** Validate and compile a figure. `allowed` are the slider names (t is always allowed). Throws an Error naming the item at fault. */
 export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Vars = {}): CompiledFigure {
@@ -198,6 +196,8 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
     return f;
   };
   const W0 = spec.width ?? 760;
+  /** Room added round the drawing (left, top, right, bottom px) for labels that would run off it; found once, at the starting values, so an animated figure keeps its frame. */
+  let room: [number, number, number, number] = [0, 0, 0, 0], spill: [number, number, number, number] = [0, 0, 0, 0], places: FigurePlaces;
 
   function render(values: Vars, t: number, opts: { focus?: Set<string> | null; idPrefix?: string; background?: string } = {}) {
     const vars: Vars = { ...defaults, ...values, t }, pre = opts.idPrefix ?? 'fg';
@@ -250,19 +250,28 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
     items.forEach((it, i) => { if (!geoms.has(i)) { current = i; geoms.set(i, layout(it, ctx)); } });
 
     // View: given, or fitted around everything that has a size.
-    const boxes = [...geoms.entries()].filter(([i]) => !(items[i].type === 'ground' || items[i].type === 'ceiling' || items[i].type === 'wall') || items[i].from).map(([, g]) => g.box);
+    // The room items keep round themselves is in world units, so a scene of atoms is fitted by its points alone.
+    const spots = [...geoms.values()].flatMap(g => Object.entries(g.anchors).filter(([k]) => k[0] !== '_').map(([, p]) => p)).filter(p => p[0] || p[1]);
+    const small = spots.length > 0 && Math.max(...spots.map(p => Math.abs(p[0])), ...spots.map(p => Math.abs(p[1]))) < 0.2;
+    // A ground, ceiling or wall with no given ends counts only where it lies, not how long it is by default.
+    const boxes = [...geoms.entries()].map(([i, g]): Geom['box'] => {
+      const it = items[i], c = g.circle, pts = Object.entries(g.anchors).filter(([k]) => k[0] !== '_').map(([, p]) => p);
+      const b: Geom['box'] = !small ? g.box : c ? [c.c[0] - c.r, c.c[1] - c.r, c.c[0] + c.r, c.c[1] + c.r] : it.type === 'fieldLines' ? g.box : [Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))];
+      if (!['ground', 'ceiling', 'wall'].includes(it.type) || it.from !== undefined || (it.x1 ?? it.left ?? it.y1 ?? it.bottom) !== undefined && (it.x2 ?? it.right ?? it.y2 ?? it.top) !== undefined) return b;
+      return it.type === 'wall' ? [b[0], Infinity, b[2], -Infinity] : [Infinity, b[1], -Infinity, b[3]];
+    });
     let x0 = Math.min(...boxes.map(b => b[0])), y0 = Math.min(...boxes.map(b => b[1])), x1 = Math.max(...boxes.map(b => b[2])), y1 = Math.max(...boxes.map(b => b[3]));
-    if (!Number.isFinite(x0)) { x0 = -1; y0 = -1; x1 = 1; y1 = 1; }
-    const mx = Math.max((x1 - x0) * 0.1, 0.3), my = Math.max((y1 - y0) * 0.1, 0.3);
+    if (!Number.isFinite(x0)) { x0 = -1; x1 = 1; } if (!Number.isFinite(y0)) { y0 = -1; y1 = 1; }
+    const least = small ? Math.max(x1 - x0, y1 - y0) * 0.08 : 0.3, mx = Math.max((x1 - x0) * 0.1, least), my = Math.max((y1 - y0) * 0.1, least);
     if (spec.view?.x) { current = -1; [x0, x1] = [ctx.N(spec.view.x[0], 'view.x'), ctx.N(spec.view.x[1], 'view.x')]; } else { x0 -= mx; x1 += mx; }
     if (spec.view?.y) { [y0, y1] = [ctx.N(spec.view.y[0], 'view.y'), ctx.N(spec.view.y[1], 'view.y')]; } else { y0 -= my; y1 += my; }
-    if (x1 - x0 < 1e-9) x1 = x0 + 1; if (y1 - y0 < 1e-9) y1 = y0 + 1;
+    if (!(x1 > x0)) x1 = x0 + 1; if (!(y1 > y0)) y1 = y0 + (x1 - x0) * 0.36;
     // Equal scale on both axes; a very tall or very flat scene widens the other axis instead of distorting.
     let ratio = (y1 - y0) / (x1 - x0);
     if (ratio > 1.1) { const want = (y1 - y0) / 1.1, c = (x0 + x1) / 2; x0 = c - want / 2; x1 = c + want / 2; ratio = 1.1; }
     if (ratio < 0.36) { const want = (x1 - x0) * 0.36, c = (y0 + y1) / 2; y0 = c - want / 2; y1 = c + want / 2; ratio = 0.36; }
-    const pad = 18, Wpx = W0, s = (Wpx - 2 * pad) / (x1 - x0), Hpx = Math.round((y1 - y0) * s + 2 * pad);
-    const X = (p: V): V => [pad + (p[0] - x0) * s, pad + (y1 - p[1]) * s];
+    const pad = 18, Wpx = W0, s = (Wpx - 2 * pad - room[0] - room[2]) / (x1 - x0), Hpx = Math.round((y1 - y0) * s + 2 * pad + room[1] + room[3]);
+    const X = (p: V): V => [pad + room[0] + (p[0] - x0) * s, pad + room[1] + (y1 - p[1]) * s];
     const view: [number, number, number, number] = [x0, y0, x1, y1];
 
     const layers: string[][] = [[], [], [], [], [], []], defs: string[] = [];
@@ -272,22 +281,49 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
     const path = (pts: V[], closed = false) => 'M' + pts.map(p => `${n(p[0])} ${n(p[1])}`).join('L') + (closed ? 'Z' : '');
     const pathW = (pts: V[], closed = false) => path(pts.map(X), closed);
 
-    type Lab = { text: string; at: V; cands: V[]; o: TextOpts; fixed?: boolean; layer: number };
-    const labels: Lab[] = [], obstacles: [number, number, number, number][] = [];
-    const pxBox = (b: [number, number, number, number]): [number, number, number, number] => { const a = X([b[0], b[3]]), c = X([b[2], b[1]]); return [a[0], a[1], c[0], c[1]]; };
+    /** `inside`: how many of the first spots lie within the item itself, whose own body they may cover. `fixed`: kept where it is put unless that hides it. */
+    type Lab = { text: string; at: V; cands: V[]; o: TextOpts; fixed?: boolean; inside?: number; item?: number; hold?: boolean };
+    const labels: Lab[] = [];
+    // What labels keep clear of, in pixels: bodies (filled outlines; a `face` such as an incline's may carry a label) and strokes with their half width; `soft` lines (field lines) may be crossed when nothing else is free.
+    const solids: { poly: V[]; item: number; face?: boolean }[] = [], strokes: { a: V; b: V; w: number; item: number; soft?: boolean }[] = [];
+    const placed: [number, number, number, number][] = [];
+    const lineObstacle = (pts: V[], w = 1.5, soft = false) => { for (let k = 1; k < pts.length; k++) strokes.push({ a: pts[k - 1], b: pts[k], w: w / 2 + 1.5, item: current, soft }); };
     const ring = (d: number): V[] => [[0, -d], [d, 0], [0, d], [-d, 0], [d * 0.8, -d * 0.8], [d * 0.8, d * 0.8], [-d * 0.8, d * 0.8], [-d * 0.8, -d * 0.8]];
-    const addLabel = (text: unknown, at: V, prefer: V[], o: TextOpts = {}, fixed = false) => { if (typeof text === 'string' && text.trim()) labels.push({ text: text.trim(), at: X(at), cands: prefer, o, fixed, layer: 5 }); };
+    // Where a label sits beside something, by its own size: `reachOf` is half its extent along a direction, `beside` the two
+    // spots across a line, `around` the four round a circle, `angleSpots` along an angle's bisector and just outside its corner.
+    const half = (text: unknown, size: number): V => { const rows = wrapLabel(typeof text === 'string' ? text : '', size); return [Math.max(...rows.map(r => measure(r, size))) / 2 + 2, (rows.length === 1 && lineHeight(rows[0], size) || rows.length * size * LEAD) / 2]; };
+    const reachOf = (d: V, text: unknown, size: number) => { const [w, h] = half(text, size), x = Math.abs(d[0]), y = Math.abs(d[1]); return Math.min(x > 1e-6 ? w / x : Infinity, y > 1e-6 ? h / y : Infinity); };
+    const beside = (along: V, text: unknown, size: number, gap: number): V[] => { const nn = left(unit(along)), [w, h] = half(text, size), k = Math.abs(nn[0]) * w + Math.abs(nn[1]) * h + gap; return [mul(nn, k), mul(nn, -k)]; };
+    const around = (r: number, text: unknown, size: number): Record<string, V> => { const [w, h] = half(text, size); return { below: [0, r + h + 4], left: [-r - w - 5, 0], right: [r + w + 5, 0], above: [0, -r - h - 4] }; };
+    const ringPx = (c: V, r: number): V[] => Array.from({ length: 20 }, (_, k) => add(c, [r * Math.cos(k * Math.PI / 10), r * Math.sin(k * Math.PI / 10)]));
+    const angleSpots = (mid: number, r: number, sweep: number, text: string): V[] => {
+      const u: V = [Math.cos(mid), -Math.sin(mid)], [w, h] = half(text, 19), first = r + 3 + reachOf(u, text, 19);
+      // Far enough out for the letters to fit between the two sides of a narrow angle.
+      const open = sweep < 170 ? Math.hypot(w, h) / Math.max(0.05, Math.sin(sweep * Math.PI / 360)) : 0;
+      return [first, Math.max(first, open), first + 10, first + 22, first + 36, r * 0.55].map(d => mul(u, d)).concat([mul(u, -(8 + reachOf(u, text, 19))), add(mul(u, -(8 + reachOf(u, text, 19))), [0, 14])]);
+    };
+    const addLabel = (text: unknown, at: V, prefer: V[], o: TextOpts = {}, inside = 0) => { if (typeof text !== 'string' || !text.trim()) return;
+      // A side asked for ("labelPosition") is tried first, for any item: past the item's own outline on that side.
+      const it = items[current], side = it && !['block', 'ball'].includes(it.type) ? ({ above: [0, 1], below: [0, -1], left: [-1, 0], right: [1, 0] } as Record<string, V>)[it.labelPosition] : undefined, b = geoms.get(current)?.box;
+      if (side && b && b.every(Number.isFinite)) {
+        const [w, h] = half(text, o.size ?? 19), mid: V = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], edge = X([mid[0] + side[0] * (b[2] - b[0]) / 2, mid[1] + side[1] * (b[3] - b[1]) / 2]);
+        prefer = [sub(add(edge, [side[0] * (w + 5), -side[1] * (h + 4)]), X(at)), ...prefer]; inside = 0;
+      }
+      labels.push({ text: text.trim(), at: X(at), cands: prefer, o, inside, item: current });
+    };
     const arrowHead = (tip: V, dirPx: V, size: number, color: string, opacity = 1) => {
       const u = unit(dirPx), nn = left(u), b = sub(tip, mul(u, size));
       return `<path d="${path([tip, add(b, mul(nn, size * 0.42)), sub(b, mul(u, -size * 0.12)), sub(b, mul(nn, size * 0.42))], true)}" fill="${color}"${opacity < 1 ? ` opacity="${opacity}"` : ''}/>`;
     };
     const arrowPx = (a: V, b: V, color: string, width: number, head: number, opts: { dash?: boolean; both?: boolean; opacity?: number } = {}) => {
       const d = sub(b, a), L = len(d); if (L < 2) return '';
+      lineObstacle([a, b], Math.max(width, 5));
       const u = unit(d), h = Math.min(head, L * 0.45), s1 = opts.both ? add(a, mul(u, h * 0.8)) : a, s2 = sub(b, mul(u, h * 0.8));
       return `<path d="${path([s1, s2])}" stroke="${color}" stroke-width="${width}" fill="none" stroke-linecap="butt"${opts.dash ? ' stroke-dasharray="7 5"' : ''}${opts.opacity !== undefined ? ` opacity="${opts.opacity}"` : ''}/>` + arrowHead(b, u, h, color, opts.opacity) + (opts.both ? arrowHead(a, mul(u, -1), h, color, opts.opacity) : '');
     };
     const hatch = (a: V, b: V, side: V, spacing = 9, depth = 9) => {
       const A = X(a), B = X(b), d = sub(B, A), L = len(d), u = unit(d), sd = unit([side[0], -side[1]]), slant = add(mul(sd, depth), mul(u, -depth * 0.7));
+      lineObstacle([A, B], 2.2); lineObstacle([add(A, mul(sd, depth * 0.6)), add(B, mul(sd, depth * 0.6))], depth);
       let out = `<path d="${path([A, B])}" stroke="${INK}" stroke-width="2.2" fill="none"/>`, h = '';
       for (let k = spacing / 2; k < L; k += spacing) { const p = add(A, mul(u, k)); h += `M${n(p[0])} ${n(p[1])}l${n(slant[0])} ${n(slant[1])}`; }
       return out + `<path d="${h}" stroke="${HATCH}" stroke-width="1.1" fill="none"/>`;
@@ -303,7 +339,8 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
         case 'ground': case 'ceiling': case 'wall': case 'surface': {
           const a = g.anchors.start, b = g.anchors.end, side = g.anchors._side;
           const fill = it.fill ? `<path d="${pathW([a, b, add(b, mul(side, 12 / s)), add(a, mul(side, 12 / s))], true)}" fill="${light(colorOf(it.fill === true ? 'gray' : it.fill, 'gray'), 0.6)}"/>` : '';
-          addLabel(it.label, lerp(a, b, 0.5), [[0, 14], [0, -14]], { size: 16, italic: false });
+          const away = mul(unit([side[0], -side[1]]), 24), lab = typeof it.label === 'string' ? wrapLabel(it.label, 16) : [''], reach = Math.abs(away[0]) > 12 ? Math.max(...lab.map(l => measure(l, 16))) / 2 : (lab.length - 1) * 9;
+          addLabel(it.label, lerp(a, b, 0.5), [1, -1].flatMap(k => [0, 0.25, -0.25].map(f => add(mul(away, k * (1 + reach / 24)), mul(sub(X(b), X(a)), f)))), { size: 16, italic: false });
           return [L, fill + hatch(a, b, side)];
         }
         case 'incline': case 'table': {
@@ -316,11 +353,13 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
             for (let k = 0; k <= 24; k++) { const a = (a0 + (a1 - a0) * k / 24) * Math.PI / 180; arc.push([A[0] + r * Math.cos(a), A[1] - r * Math.sin(a)]); }
             out += `<path d="${path(arc)}" stroke="${INK}" stroke-width="1.2" fill="none"/>`;
             const mid = ((a0 + a1) / 2) * Math.PI / 180, lab = typeof it.angleLabel === 'string' ? it.angleLabel : 'θ';
-            labels.push({ text: lab, at: [A[0] + (r + 12) * Math.cos(mid), A[1] - (r + 12) * Math.sin(mid)], cands: [[0, 0]], o: { size: 19 }, fixed: true, layer: 5 });
+            labels.push({ text: lab, at: A, cands: angleSpots(mid, r, ang, lab), o: { size: 19 }, inside: 8, item: current });
+            lineObstacle(arc, 1.2);
           }
           if (it.ground !== false && it.type === 'incline') { const xs = [g.anchors.bottom[0], g.anchors.corner[0]]; const ext = g.anchors._w[0] * 0.08; out += hatch([Math.min(...xs) - ext, g.anchors.bottom[1]], [Math.max(...xs) + ext, g.anchors.bottom[1]], [0, -1]); }
           if (it.type === 'table') { const bl = X(g.anchors.bottomLeft), br = X(g.anchors.bottomRight); out += `<path d="${path([[bl[0] - 14, bl[1]], [br[0] + 14, br[1]]])}" stroke="${INK}" stroke-width="2"/>`; }
-          addLabel(it.label, g.anchors.center, [[0, 0]], { size: 18 }, true);
+          solids.push({ poly: pts, item: current, face: true }); lineObstacle([...pts, pts[0]]);
+          addLabel(it.label, g.anchors.center, [[0, 0], [0, 16], [0, -16], [24, 0], [-24, 0]], { size: 18 }, 5);
           return [L, out];
         }
         case 'block': {
@@ -329,19 +368,23 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
           const pts = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)].map(X), base = col('orange');
           const out = `<path d="${path(pts, true)}" fill="${gradient([[0, light(base, 0.32)], [0.55, base], [1, dark(base, 0.12)]], X(corner(0, 1)), X(corner(0, -1)))}" stroke="${dark(base, 0.38)}" stroke-width="1.3" stroke-linejoin="round"/>` +
             `<path d="${path([X(corner(-0.94, 0.9)), X(corner(0.94, 0.9))])}" stroke="${light(base, 0.55)}" stroke-width="1.4" opacity="0.8"/>` + chargeGlyphs(it, g);
-          const where = it.labelPosition ?? (Math.min(w, h) * s > 34 ? 'inside' : 'left');
-          // Arrows drawn from the block's centre would cross a centred label, so it moves to the upper-left corner then.
-          const crowded = where === 'inside' && items.some((f, k) => (f.type === 'force' || f.type === 'fbd') && len(sub(geoms.get(k)!.anchors.tail ?? geoms.get(k)!.anchors.center, c)) < Math.min(w, h) / 2);
-          const spot = crowded ? add(c, add(mul(u, -w * 0.27), mul(nn, h * 0.24))) : c;
-          addLabel(it.label, spot, where === 'inside' ? [[0, 0]] : [[-(w * s / 2 + 16), 0], [w * s / 2 + 16, 0], [0, -(h * s / 2 + 14)], [0, h * s / 2 + 14]], { size: crowded ? 18 : 21 }, where === 'inside');
+          solids.push({ poly: pts, item: current }); lineObstacle([...pts, pts[0]]);
+          // Inside when it fits there (the corners when an arrow is drawn from the centre), beside the block otherwise.
+          const text = typeof it.label === 'string' ? it.label : '', lw = Math.min(LINE_MAX, measure(text, 21)), rows = wrapLabel(text, 21).length, fits = Math.min(w, h) * s > 34 && lw < w * s - 6 && rows * 25 < h * s;
+          const spot = (i: number, j: number) => { const v = sub(X(add(c, add(mul(u, i * w), mul(nn, j * h)))), X(c)); return v; };
+          const within: V[] = it.labelPosition === 'inside' || (it.labelPosition === undefined && fits) ? [[0, 0], spot(-0.27, 0.24), spot(0.27, 0.24), spot(-0.27, -0.24), spot(0.27, -0.24), spot(0, 0.28), spot(0, -0.28)] : [];
+          const reach = (Math.abs(u[0]) * w + Math.abs(u[1]) * h) * s / 2, rise = (Math.abs(u[1]) * w + Math.abs(u[0]) * h) * s / 2, up = rows * 12.4 + 4;
+          const beside: Record<string, V> = { left: [-(reach + lw / 2 + 7), 0], right: [reach + lw / 2 + 7, 0], above: [0, -(rise + up)], below: [0, rise + up] };
+          addLabel(it.label, c, [...within, ...(beside[it.labelPosition] ? [beside[it.labelPosition]] : []), ...Object.values(beside)], { size: 21 }, within.length);
           return [L, out];
         }
         case 'ball': {
           const { c, r } = g.circle!, C = X(c), R = r * s, base = col('orange');
           const out = `<circle cx="${n(C[0])}" cy="${n(C[1])}" r="${n(R)}" fill="${radial(C, R, base)}" stroke="${dark(base, 0.42)}" stroke-width="1.1"/>` + chargeGlyphs(it, g);
           const where = it.labelPosition ?? 'below';
-          const cand: Record<string, V> = { below: [0, R + 15], above: [0, -R - 15], left: [-R - 15, 0], right: [R + 15, 0], inside: [0, 0] };
-          addLabel(it.label, c, [cand[where] ?? cand.below, cand.below, cand.left, cand.right, cand.above], { size: 21 }, where === 'inside');
+          const cand = around(R, it.label, 21);
+          solids.push({ poly: ringPx(C, R), item: current });
+          addLabel(it.label, c, where === 'inside' ? [[0, 0], cand.below, cand.right, cand.left, cand.above] : [cand[where] ?? cand.below, cand.below, cand.left, cand.right, cand.above], { size: 21 }, where === 'inside' ? 1 : 0);
           return [L, out];
         }
         case 'pulley': case 'wheel': {
@@ -349,6 +392,7 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
           let out = '';
           if (it.type === 'pulley' && it.support !== undefined) {
             const S = X(ctx.P(it.support, 'support')), d = unit(sub(S, C)), nn = left(d), w = Math.max(4, R * 0.32);
+            lineObstacle([C, S], w);
             out += `<path d="${path([add(C, mul(nn, w * 0.55)), add(S, mul(nn, w * 0.4)), sub(S, mul(nn, w * 0.4)), sub(C, mul(nn, w * 0.55))], true)}" fill="${gradient([[0, '#d9dde1'], [0.5, '#a4abb2'], [1, '#6f767d']], add(C, mul(nn, w)), sub(C, mul(nn, w)))}" stroke="#555b61" stroke-width="0.9"/>` + `<circle cx="${n(S[0])}" cy="${n(S[1])}" r="${n(w * 0.45)}" fill="#6f767d"/>`;
           }
           if (it.type === 'pulley') {
@@ -363,12 +407,15 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
               `<circle cx="${n(C[0])}" cy="${n(C[1])}" r="${n(R - T)}" fill="${radial(C, R - T, '#c3c8cd')}" stroke="#6f767d" stroke-width="0.9"/>` +
               `<circle cx="${n(C[0])}" cy="${n(C[1])}" r="${n(Math.max(2, R * 0.16))}" fill="#7a8187" stroke="#4f555a" stroke-width="0.8"/>`;
           }
-          addLabel(it.label, c, [[0, -R - 14], [R + 16, 0], [-R - 16, 0], [0, R + 14]], { size: 18 });
+          const cand = around(R, it.label, 18); solids.push({ poly: ringPx(C, R), item: current });
+          addLabel(it.label, c, [cand.above, cand.right, cand.left, cand.below], { size: 18 });
           return [L, out];
         }
         case 'rope': {
           const pts = g.anchors._pts as unknown as V[];
-          addLabel(it.label, pts[Math.floor(pts.length / 2)], ring(14), { size: 18 });
+          lineObstacle(pts.map(X), 1.7);
+          const mid = X(polyAt(pts, 0.5));
+          addLabel(it.label, polyAt(pts, 0.5), [0.5, 0.25, 0.75, 0.12, 0.88].flatMap(f => beside(sub(X(polyAt(pts, f + 0.02)), X(polyAt(pts, f - 0.02))), it.label, 18, 6).map(v => add(v, sub(X(polyAt(pts, f)), mid)))), { size: 18 });
           return [L, `<path d="${pathW(pts)}" stroke="${col('#3b3530')}" stroke-width="${n(it.width ?? 1.7)}" fill="none" stroke-linejoin="round" stroke-linecap="round"/>`];
         }
         case 'spring': {
@@ -376,7 +423,8 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
           const pts: V[] = [a, add(a, mul(u, Lw * 0.12))];
           for (let k = 0; k < coils * 2; k++) pts.push(add(add(a, mul(u, Lw * (0.12 + 0.76 * (k + 0.5) / (coils * 2)))), mul(nn, (k % 2 ? -1 : 1) * w / 2)));
           pts.push(add(a, mul(u, Lw * 0.88)), b);
-          addLabel(it.label, lerp(a, b, 0.5), [mul(unit([nn[0], -nn[1]]), w * s / 2 + 16), mul(unit([nn[0], -nn[1]]), -(w * s / 2 + 16))], { size: 18 });
+          lineObstacle([X(a), X(b)], w * s);
+          addLabel(it.label, lerp(a, b, 0.5), beside(sub(X(b), X(a)), it.label, 18, w * s / 2 + 6), { size: 18 });
           return [L, `<path d="${pathW(pts)}" stroke="${col('#4a4f55')}" stroke-width="1.8" fill="none" stroke-linejoin="round"/>`];
         }
         case 'scale': {
@@ -392,8 +440,8 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
           out += `<path d="${ticks}" stroke="#2d3135" stroke-width="0.9"/><path d="${path([add(ptr, mul(nn, w * 0.5)), sub(ptr, mul(nn, w * 0.15))])}" stroke="${named.red}" stroke-width="1.8"/>`;
           const hk = add(A, mul(u, Lp * 0.86)), hr = Math.min(5, Lp * 0.04);
           out += `<path d="${path([s1, add(A, mul(u, Lp * 0.84))])}" stroke="#4f555a" stroke-width="2"/><path d="M${n(hk[0] - nn[0] * hr)} ${n(hk[1] - nn[1] * hr)}A${n(hr)} ${n(hr)} 0 1 1 ${n(hk[0] + u[0] * hr * 2)} ${n(hk[1] + u[1] * hr * 2)}" stroke="#4f555a" stroke-width="1.7" fill="none"/><path d="${path([add(hk, mul(u, hr * 2)), B])}" stroke="#3b3530" stroke-width="1.7"/>`;
-          const outward = mul(unit([nn[0], nn[1]]), w / 2 + 15);
-          addLabel(it.label, g.anchors.center, [outward, mul(outward, -1)], { size: 18 });
+          lineObstacle([A, B], w);
+          addLabel(it.label, g.anchors.center, beside(d, it.label, 18, w / 2 + 6), { size: 18 });
           return [L, out];
         }
         case 'rod': case 'wire': {
@@ -402,15 +450,17 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
           const fill = gradient([[0, light(base, 0.55)], [0.35, light(base, 0.15)], [0.7, base], [1, dark(base, 0.35)]], add(A, mul(nn, T / 2)), sub(A, mul(nn, T / 2)));
           const cap = (C: V, sgn: number) => it.ends === 'flat' ? '' : `<ellipse cx="${n(C[0])}" cy="${n(C[1])}" rx="${n(T * 0.18)}" ry="${n(T / 2)}" transform="rotate(${n(Math.atan2(u[1], u[0]) * 180 / Math.PI)} ${n(C[0])} ${n(C[1])})" fill="${sgn > 0 ? light(base, 0.25) : dark(base, 0.15)}" stroke="${dark(base, 0.45)}" stroke-width="0.8"/>`;
           const out = `<path d="${path(pts, true)}" fill="${fill}" stroke="${dark(base, 0.45)}" stroke-width="0.9" stroke-linejoin="round"/>` + cap(B, 1) + chargeGlyphs(it, g);
-          const out2 = mul([nn[0], nn[1]], T / 2 + 16);
-          addLabel(it.label, g.anchors.center, [out2, mul(out2, -1)], { size: 18, italic: false });
+          lineObstacle([A, B], T);
+          addLabel(it.label, g.anchors.center, beside(sub(B, A), it.label, 18, T / 2 + 6), { size: 18, italic: false });
           return [L, out];
         }
         case 'pivot': {
           const C = X(g.anchors.center), z = ctx.N(it.size, 'size', 0.5) * s;
-          if (it.style === 'pin') return [L, `<circle cx="${n(C[0])}" cy="${n(C[1])}" r="${n(Math.max(4, z * 0.3))}" fill="${radial(C, Math.max(4, z * 0.3), colorOf(it.color, 'steel'))}" stroke="#3d4247" stroke-width="1.2"/><circle cx="${n(C[0])}" cy="${n(C[1])}" r="1.8" fill="#2b2b2b"/>`];
+          solids.push({ poly: it.style === 'pin' ? ringPx(C, Math.max(4, z * 0.3)) : [C, [C[0] + z * 0.55, C[1] + z], [C[0] - z * 0.55, C[1] + z]], item: current });
+          if (it.style === 'pin') { addLabel(it.label, g.anchors.center, Object.values(around(Math.max(4, z * 0.3), it.label, 18)), { size: 18 }); return [L, `<circle cx="${n(C[0])}" cy="${n(C[1])}" r="${n(Math.max(4, z * 0.3))}" fill="${radial(C, Math.max(4, z * 0.3), colorOf(it.color, 'steel'))}" stroke="#3d4247" stroke-width="1.2"/><circle cx="${n(C[0])}" cy="${n(C[1])}" r="1.8" fill="#2b2b2b"/>`]; }
           const tri: V[] = [C, [C[0] + z * 0.55, C[1] + z], [C[0] - z * 0.55, C[1] + z]], base = colorOf(it.color, 'gray');
-          addLabel(it.label, g.anchors.center, [[0, z + 26], [z + 12, z / 2]], { size: 18 });
+          const lw = typeof it.label === 'string' ? Math.min(LINE_MAX, measure(it.label, 18)) : 0;
+          addLabel(it.label, g.anchors.center, [[0, z + 26], [z + lw / 2 + 8, z / 2], [-(z + lw / 2 + 8), z / 2]], { size: 18 });
           return [L, `<path d="${path(tri, true)}" fill="${gradient([[0, light(base, 0.4)], [1, dark(base, 0.15)]], C, [C[0], C[1] + z])}" stroke="${dark(base, 0.5)}" stroke-width="1.2" stroke-linejoin="round"/>` + hatch(g.anchors.baseL, g.anchors.baseR, [0, -1], 8, 7)];
         }
         case 'container': {
@@ -426,7 +476,8 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
           }
           const wall = [tl, bl, br, tr].map(X), th = 3.2;
           out += `<path d="${path(wall)}" stroke="${INK}" stroke-width="${th}" fill="none" stroke-linejoin="miter"/><path d="${path(wall.map((p, k) => [p[0] + (k < 2 ? -6 : 6), p[1] + (k === 1 || k === 2 ? 6 : 0)] as V))}" stroke="${INK}" stroke-width="1.2" fill="none"/>`;
-          addLabel(it.label, g.anchors.bottom, [[0, 22]], { size: 18 });
+          lineObstacle(wall, 9);
+          addLabel(it.label, g.anchors.bottom, [[0, 22], [0, 32]], { size: 18 });
           return [L, out];
         }
         case 'force': {
@@ -435,19 +486,23 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
           const u = unit(sub(B, A)), nn = left(u), off = 16;
           // The label goes at the arrow's free end: the tip, or the tail when the arrow ends at the point it acts on.
           const into = it.pointing === 'into' || it.head === 'at', end = into ? a : b, out = into ? mul(u, -1) : u;
-          addLabel(it.label, end, [mul(out, off), mul(nn, off), mul(nn, -off), add(mul(out, off), mul(nn, off)), add(mul(out, off), mul(nn, -off))], { size: 20, bold: it.vector !== false, italic: false, color: it.labelColor ? colorOf(it.labelColor, INK) : INK });
+          addLabel(it.label, end, [mul(out, off + reachOf(out, it.label, 20) - 9), ...beside(u, it.label, 20, 8), add(mul(out, off), mul(nn, off)), add(mul(out, off), mul(nn, -off)), ...beside(u, it.label, 20, 8).map(p => sub(p, mul(out, 26)))], { size: 20, bold: it.vector !== false, italic: false, color: it.labelColor ? colorOf(it.labelColor, INK) : INK });
           return [L, arrowPx(A, B, color, width, head, { dash: kind === 'dashed' })];
         }
         case 'dimension': {
           const a = ctx.P(it.from, 'from'), b = ctx.P(it.to, 'to'), d = sub(b, a), u = unit(d), off = ctx.N(it.offset, 'offset', 0), nn = left(u);
           const a2 = add(a, mul(nn, off)), b2 = add(b, mul(nn, off)), A = X(a), B = X(b), A2 = X(a2), B2 = X(b2), ext = unit(sub(A2, A)), e = off ? 6 : 0;
+          if (off) { lineObstacle([A, add(A2, mul(ext, e))], 0.9); lineObstacle([B, add(B2, mul(ext, e))], 0.9); }
           let out = off ? `<path d="${path([A, add(A2, mul(ext, e))])}M${n(B[0])} ${n(B[1])}L${n(B2[0] + ext[0] * e)} ${n(B2[1] + ext[1] * e)}" stroke="${INK}" stroke-width="0.9" stroke-dasharray="4 3" fill="none"/>` : '';
           out += arrowPx(A2, B2, INK, 1.3, 10, { both: true });
           const mid = lerp(A2, B2, 0.5), text = typeof it.label === 'string' ? it.label : '';
           if (text) {
             const w = measure(text, 18) + 12;
-            if (w < len(sub(B2, A2)) - 24) out += `<rect x="${n(mid[0] - w / 2)}" y="${n(mid[1] - 13)}" width="${n(w)}" height="26" fill="${opts.background ?? PAPER}"/>` + richText(text, mid[0], mid[1], { size: 18, halo: false });
-            else { const side = mul(unit(left(sub(B2, A2))), -16); labels.push({ text, at: add(mid, side), cands: [[0, 0], mul(side, -2)], o: { size: 18 }, layer: 5 }); }
+            // On the line in a gap of its own when it fits there; beside the line otherwise.
+            const flat = Math.abs(unit(sub(B2, A2))[0]), across = flat > 0.5 ? w : 26;
+            if (across < len(sub(B2, A2)) - 24 && w < 1.5 * LINE_MAX) placed.push([mid[0] - w / 2, mid[1] - 13, mid[0] + w / 2, mid[1] + 13]);
+            if (across < len(sub(B2, A2)) - 24 && w < 1.5 * LINE_MAX) out += `<rect x="${n(mid[0] - w / 2)}" y="${n(mid[1] - 13)}" width="${n(w)}" height="26" fill="${opts.background ?? PAPER}"/>` + richText(text, mid[0], mid[1], { size: 18, halo: false });
+            else labels.push({ text, at: mid, cands: beside(sub(B2, A2), text, 18, 7).reverse(), o: { size: 18 }, item: current });
           }
           return [L, out];
         }
@@ -459,7 +514,9 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
           let sweep = ((a1 - a0) % 360 + 360) % 360; if (sweep > 180 && it.reflex !== true) { [a0, a1] = [a1, a0]; sweep = 360 - sweep; }
           const arc: V[] = []; for (let k = 0; k <= 30; k++) { const a = (a0 + sweep * k / 30) * Math.PI / 180; arc.push([A[0] + r * Math.cos(a), A[1] - r * Math.sin(a)]); }
           const mid = (a0 + sweep / 2) * Math.PI / 180;
-          labels.push({ text: typeof it.label === 'string' ? it.label : 'θ', at: [A[0] + (r + 13) * Math.cos(mid), A[1] - (r + 13) * Math.sin(mid)], cands: [[0, 0]], o: { size: 19 }, fixed: true, layer: 5 });
+          lineObstacle(arc, 1.2);
+          const lab = typeof it.label === 'string' ? it.label : 'θ';
+          labels.push({ text: lab, at: A, cands: angleSpots(mid, r, sweep, lab), o: { size: 19 }, inside: 8, item: current });
           return [L, `<path d="${path(arc)}" stroke="${colorOf(it.color, INK)}" stroke-width="1.2" fill="none"/>`];
         }
         case 'line': case 'curve': case 'polygon': {
@@ -468,34 +525,43 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
           let out = `<path d="${path(pts, closed)}" fill="${fill}" stroke="${it.type === 'polygon' ? dark(colorOf(typeof it.fill === 'string' ? it.fill : it.color, 'gray'), 0.4) : color}" stroke-width="${n(ctx.N(it.width, 'width', it.type === 'polygon' ? 1.3 : 1.5))}"${it.dash ? ' stroke-dasharray="7 5"' : ''} stroke-linejoin="round"/>`;
           if (pts.length >= 2 && (it.arrow === 'end' || it.arrow === 'both')) out += arrowHead(pts[pts.length - 1], sub(pts[pts.length - 1], pts[pts.length - 2]), 10, color);
           if (pts.length >= 2 && (it.arrow === 'start' || it.arrow === 'both')) out += arrowHead(pts[0], sub(pts[0], pts[1]), 10, color);
-          const wp = g.anchors._pts as unknown as V[];
-          addLabel(it.label, it.type === 'polygon' ? g.anchors.center : wp[wp.length - 1], it.type === 'polygon' ? [[0, 0]] : ring(14), { size: 18 }, it.type === 'polygon');
+          const wp = g.anchors._pts as unknown as V[], end = pts[pts.length - 1];
+          lineObstacle(closed ? [...pts, pts[0]] : pts); if (it.type === 'polygon' && it.fill !== false) solids.push({ poly: pts, item: current, face: true });
+          const dir = unit(sub(end, pts[Math.max(0, pts.length - (it.type === 'curve' ? 8 : 2))]));
+          if (it.type === 'polygon') addLabel(it.label, g.anchors.center, [[0, 0], [0, 14], [0, -14], [20, 0], [-20, 0]], { size: 18 }, 5);
+          else addLabel(it.label, wp[wp.length - 1], [mul(dir, 8 + reachOf(dir, it.label, 18)), ...beside(dir, it.label, 18, 6), ...beside(dir, it.label, 18, 6).map(p => sub(p, mul(dir, 24)))], { size: 18 });
           return [L, out];
         }
         case 'rect': {
           const c = g.anchors.center, w = g.anchors._w[0], h = g.anchors._w[1], tl = X([c[0] - w / 2, c[1] + h / 2]), base = colorOf(typeof it.fill === 'string' ? it.fill : it.color, 'gray');
           const out = `<rect x="${n(tl[0])}" y="${n(tl[1])}" width="${n(w * s)}" height="${n(h * s)}" fill="${it.fill === false ? 'none' : gradient([[0, light(base, 0.45)], [1, light(base, 0.1)]], tl, [tl[0], tl[1] + h * s])}" stroke="${dark(base, 0.45)}" stroke-width="1.3"${it.dash ? ' stroke-dasharray="7 5"' : ''}/>` + chargeGlyphs(it, g);
-          addLabel(it.label, c, [[0, 0]], { size: 18, italic: false }, true);
+          const corners: V[] = [tl, [tl[0] + w * s, tl[1]], [tl[0] + w * s, tl[1] + h * s], [tl[0], tl[1] + h * s]];
+          lineObstacle([...corners, corners[0]]); if (it.fill !== false) solids.push({ poly: corners, item: current, face: true });
+          const lw = Math.min(LINE_MAX, measure(typeof it.label === 'string' ? it.label : '', 18)), fits = lw < w * s - 6 && h * s > 24;
+          addLabel(it.label, c, [...(fits ? [[0, 0], [0, -h * s * 0.28], [0, h * s * 0.28]] as V[] : []), [0, -h * s / 2 - 15], [0, h * s / 2 + 15], [w * s / 2 + lw / 2 + 8, 0], [-(w * s / 2 + lw / 2 + 8), 0]], { size: 18, italic: false }, fits ? 3 : 0);
           return [L, out];
         }
         case 'ellipse': {
           const C = X(g.anchors.center), rx = g.anchors._w[0] * s, ry = g.anchors._w[1] * s, color = col(INK);
           const out = `<ellipse cx="${n(C[0])}" cy="${n(C[1])}" rx="${n(rx)}" ry="${n(ry)}" fill="${it.fill ? light(colorOf(typeof it.fill === 'string' ? it.fill : it.color, 'gray'), 0.55) : 'none'}" stroke="${color}" stroke-width="${n(ctx.N(it.width, 'width', 1.5))}"${it.dash ? ' stroke-dasharray="7 5"' : ''}/>`;
-          addLabel(it.label, g.anchors.top, [[0, -14]], { size: 18 });
+          lineObstacle(Array.from({ length: 41 }, (_, k): V => [C[0] + rx * Math.cos(k * Math.PI / 20), C[1] + ry * Math.sin(k * Math.PI / 20)])); if (it.fill) solids.push({ poly: Array.from({ length: 24 }, (_, k): V => [C[0] + rx * Math.cos(k * Math.PI / 12), C[1] + ry * Math.sin(k * Math.PI / 12)]), item: current, face: true });
+          addLabel(it.label, g.anchors.top, [[0, -14], [0, 2 * ry + 14]], { size: 18 });
           return [L, out];
         }
         case 'text': {
-          labels.push({ text: String(it.text ?? it.label ?? '').slice(0, 120), at: X(g.anchors.center), cands: [[0, 0]], o: { size: ctx.N(it.size, 'size', 19), color: colorOf(it.color, INK), anchor: it.anchor === 'start' || it.anchor === 'end' ? it.anchor : 'middle', italic: it.italic, bold: it.bold }, fixed: true, layer: 5 });
+          labels.push({ text: String(it.text ?? it.label ?? '').trim(), at: X(g.anchors.center), hold: it.fixed === true, item: current, cands: [[0, 0]], o: { size: ctx.N(it.size, 'size', 19), color: colorOf(it.color, INK), anchor: it.anchor === 'start' || it.anchor === 'end' ? it.anchor : 'middle', italic: it.italic, bold: it.bold }, fixed: true });
           return [L, ''];
         }
         case 'point': {
           const C = X(g.anchors.center);
-          addLabel(it.label, g.anchors.center, ring(12), { size: 19 });
+          const near = around(4, it.label, 19); solids.push({ poly: ringPx(C, 5), item: current });
+          addLabel(it.label, g.anchors.center, [near.above, near.right, near.below, near.left, [near.right[0], -12], [near.left[0], -12], [near.right[0], 12], [near.left[0], 12]], { size: 19 });
           return [L, `<circle cx="${n(C[0])}" cy="${n(C[1])}" r="${n(ctx.N(it.size, 'size', 3.5))}" fill="${col(INK)}"/>`];
         }
         case 'charge': {
           const C = X(g.anchors.center), R = Math.max(7, g.circle!.r * s), q = g.source?.q ?? 1, color = q > 0 ? named.positive : named.negative;
-          addLabel(it.label, g.anchors.center, [[0, -R - 14], [R + 14, 0], [0, R + 14]], { size: 18 });
+          const near = around(R, it.label, 18); solids.push({ poly: ringPx(C, R), item: current });
+          addLabel(it.label, g.anchors.center, [near.above, near.right, near.below, near.left], { size: 18 });
           return [L, `<circle cx="${n(C[0])}" cy="${n(C[1])}" r="${n(R)}" fill="${light(color, 0.86)}" stroke="${color}" stroke-width="1.4"/>` + signGlyph(C, R * 0.5, q)];
         }
         case 'fieldLines': {
@@ -505,13 +571,14 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
           let out = '';
           for (const l of lines) {
             const pts = l.pts.map(X);
+            lineObstacle(pts.filter((_, k) => k % 6 === 0 || k === pts.length - 1), 1.1, true);
             out += `<path d="${path(pts)}" stroke="${color}" stroke-width="1.1" fill="none" opacity="0.85"/>`;
             if (it.arrows !== false && pts.length > 8) {
               const k = Math.max(2, Math.min(pts.length - 2, Math.floor(pts.length * (l.reversed ? 0.55 : 0.4)))), a = pts[k - 1], b = pts[k + 1];
               out += arrowHead(pts[k], l.reversed ? sub(a, b) : sub(b, a), 8, color);
             }
           }
-          return [L, out];
+          return [L, `<g data-bleed="1">${out}</g>`];
         }
         case 'fbd': {
           const c = g.anchors.center, C = X(c), sc = ctx.N(it.scale, 'scale', 1.2);
@@ -525,9 +592,9 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
             const tip = add(c, polar(dirs[k], sc * ctx.N(f.length, 'forces.length', 1))), T = add(X(tip), sub(C2, C));
             out += arrowPx(C2, T, colorOf(f.color, INK), 1.6, 10);
             const u = unit(sub(T, C2)), nn = left(u);
-            if (typeof f.label === 'string') labels.push({ text: f.label, at: T, cands: [mul(u, 15), add(mul(nn, shift < 0 ? 15 : -15), mul(u, -10)), mul(nn, 15), mul(nn, -15)], o: { size: 18, bold: true, italic: false }, layer: 5 });
+            if (typeof f.label === 'string') labels.push({ text: f.label, at: T, cands: [mul(u, 6 + reachOf(u, f.label, 18)), ...beside(u, f.label, 18, 7).map(p => sub(p, mul(u, 10)))], o: { size: 18, bold: true, italic: false }, item: current });
           }
-          if (it.label !== false) labels.push({ text: typeof it.label === 'string' ? it.label : 'Free-body diagram', at: [C[0], C[1] - sc * s * 1.25 - 18], cands: [[0, 0]], o: { size: 14, italic: false, color: '#444' }, fixed: true, layer: 5 });
+          if (it.label !== false) labels.push({ text: typeof it.label === 'string' ? it.label : 'Free-body diagram', at: [C[0], C[1] - sc * s * 1.25 - 18], cands: [[0, 0], [0, -18], [0, -34], [0, 2 * (sc * s * 1.25 + 18)]], o: { size: 14, italic: false, color: '#444' }, item: current });
           return [L, out];
         }
       }
@@ -555,33 +622,63 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
       const [L, svg] = draw(it, geoms.get(i)!);
       if (!svg) return;
       const dim = focus && !(it.id && focus.has(it.id)) ? ' opacity="0.22"' : '';
-      layers[L].push(dim ? `<g${dim}>${svg}</g>` : svg);
-      if (['block', 'ball', 'pulley', 'wheel', 'scale', 'rod', 'wire', 'incline', 'container'].includes(it.type)) obstacles.push(pxBox(geoms.get(i)!.box));
+      layers[L].push(`<g data-part="${partName(it, i)}"${dim}>${svg}</g>`);
     });
-    // Labels last: fixed ones where they belong, the rest at the first nearby spot that overlaps nothing already placed.
-    const placed: [number, number, number, number][] = [];
+    // Labels last: written-in text first, then each at the nearest spot that covers no other label, line or body.
     const overlap = (a: number[], b: number[]) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
-    const labelSvg: string[] = [], bg = opts.background ?? (typeof spec.background === 'string' ? colorOf(spec.background, PAPER) : PAPER);
-    for (const l of labels.sort((a, b) => Number(!!b.fixed) - Number(!!a.fixed))) {
-      const size = l.o.size ?? 19, w = measure(l.text, size) + 4, h = size * 1.15, anchor = l.o.anchor ?? 'middle';
-      const boxAt = (p: V): [number, number, number, number] => { const x = anchor === 'start' ? p[0] : anchor === 'end' ? p[0] - w : p[0] - w / 2; return [x, p[1] - h / 2, x + w, p[1] + h / 2]; };
-      let best = add(l.at, l.cands[0]), bestCost = Infinity;
-      if (!l.fixed) for (const [k, c] of [...l.cands, ...ring(26), ...ring(38)].entries()) {
-        const p = add(l.at, c), b = boxAt(p);
-        const cost = placed.reduce((a, q) => a + overlap(b, q) * 3, 0) + obstacles.reduce((a, q) => a + overlap(b, q), 0) + k * 4 + (b[0] < 0 || b[2] > Wpx || b[1] < 0 || b[3] > Hpx ? 5000 : 0);
-        if (cost < bestCost) { bestCost = cost; best = p; }
-        if (cost <= k * 4) break;
+    const cuts = (st: { a: V; b: V; w: number }, b: number[]) => {
+      let t0 = 0, t1 = 1; const dx = st.b[0] - st.a[0], dy = st.b[1] - st.a[1];
+      for (const [p, q] of [[-dx, st.a[0] - b[0] + st.w], [dx, b[2] + st.w - st.a[0]], [-dy, st.a[1] - b[1] + st.w], [dy, b[3] + st.w - st.a[1]]]) {
+        if (Math.abs(p) < 1e-9) { if (q < 0) return 0; continue; }
+        const f = q / p; if (p < 0) t0 = Math.max(t0, f); else t1 = Math.min(t1, f);
+        if (t0 > t1) return 0;
       }
-      placed.push(boxAt(best));
-      labelSvg.push(richText(l.text, best[0], best[1], { halo: bg, ...l.o }));
+      return (t1 - t0) * Math.hypot(dx, dy) + 1;
+    };
+    const within = (p: V, poly: V[]) => { let inside = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if (poly[i][1] > p[1] !== poly[j][1] > p[1] && p[0] < (poly[j][0] - poly[i][0]) * (p[1] - poly[i][1]) / (poly[j][1] - poly[i][1]) + poly[i][0]) inside = !inside; return inside; };
+    const labelSvg: string[] = [], bg = opts.background ?? (typeof spec.background === 'string' ? colorOf(spec.background, PAPER) : PAPER);
+    const spokes = (d: number): V[] => Array.from({ length: 16 }, (_, k) => [d * Math.sin(k * Math.PI / 8), -d * Math.cos(k * Math.PI / 8)]);
+    spill = [0, 0, 0, 0]; places = { view: [Wpx, Hpx], scale: s, x0: x0 - (pad + room[0]) / s, y1: y1 + (pad + room[1]) / s, parts: {}, labels: [] };
+    for (const l of labels.sort((a, b) => Number(!!b.fixed) - Number(!!a.fixed))) {
+      const size = l.o.size ?? 19, rows = wrapLabel(l.text, size, l.fixed ? 280 : LINE_MAX), w = Math.max(...rows.map(r => measure(r, size, !!l.o.bold))) + 4, h = rows.length === 1 && lineHeight(rows[0], size) || size * (1.05 + (rows.length - 1) * LEAD), anchor = l.o.anchor ?? 'middle';
+      const boxAt = (p: V): [number, number, number, number] => { const x = anchor === 'start' ? p[0] : anchor === 'end' ? p[0] - w : p[0] - w / 2; return [x, p[1] - h / 2, x + w, p[1] + h / 2]; };
+      const cost = (p: V, inside: boolean) => {
+        const b = boxAt(p), off = Math.max(0, -b[0], -b[1], b[2] - Wpx, b[3] - Hpx);
+        let c = off ? 260 + off * 4 : 0;
+        for (const q of placed) { const o = overlap([b[0] - 1, b[1], b[2] + 1, b[3]], q); if (o) c += 900 + o * 3; }
+        for (const st of strokes) { if (inside && st.item === l.item && !cutsText(st, b)) continue; const cut = cuts(st, b); if (cut) c += st.soft ? 3 + cut * 0.15 : 320 + cut * 4; }
+        for (const so of solids) { if (inside && so.item === l.item) continue; let n = 0; for (let i = 0; i < 5; i++) for (let j = 0; j < 3; j++) if (within([b[0] + (b[2] - b[0]) * i / 4, b[1] + (b[3] - b[1]) * j / 2], so.poly)) n++; if (n) c += l.fixed ? 0 : so.face ? 30 : 120 + n * 30; }
+        return c;
+      };
+      // An item's own outline still counts when the words would run over it.
+      const cutsText = (st: { a: V; b: V; w: number }, b: number[]) => cuts(st, [b[0] + 2, b[1] + 2, b[2] - 2, b[3] - 2]) > 0;
+      const near: V[] = l.hold ? [] : l.fixed ? [12, 20, 30].flatMap(spokes) : [...ring(26), ...ring(38), ...[54, 72, 92, 118].flatMap(spokes)].map(v => add(l.cands[0], mul(v, l.inside ? 1 : 0.8)));
+      let best = add(l.at, l.cands[0]), bestCost = Infinity;
+      for (const [k, c] of [...l.cands, ...near].entries()) {
+        const p = add(l.at, c), step = k < l.cands.length ? k * 6 : 30 + len(sub(c, l.cands[0])) * 1.4, total = cost(p, k < (l.inside ?? 0)) + step;
+        if (total < bestCost) { bestCost = total; best = p; }
+        if (total <= step) break;
+      }
+      const box = boxAt(best);
+      placed.push(box);
+      spill = [Math.max(spill[0], 6 - box[0]), Math.max(spill[1], 6 - box[1]), Math.max(spill[2], box[2] - Wpx + 6), Math.max(spill[3], box[3] - Hpx + 6)];
+      // A label that had to move away from what it names is joined to it by a thin line.
+      const far = !l.fixed && len(sub(best, l.at)) > Math.max(...l.cands.map(len)) + 34;
+      if (far) { const to: V = [Math.max(box[0], Math.min(box[2], l.at[0])), Math.max(box[1], Math.min(box[3], l.at[1]))]; labelSvg.push(`<path d="${path([l.at, to])}" stroke="#777" stroke-width="0.9" fill="none"/>`); }
+      const name = l.item === undefined ? '' : partName(items[l.item], l.item);
+      places.labels.push({ of: name, text: plainFigureText(rows.join(' ')), px: { x0: box[0], y0: box[1], x1: box[2], y1: box[3] }, leader: far });
+      labelSvg.push(`<g data-part="${name}">${rows.map((r, k) => richText(r, best[0], best[1] + (k - (rows.length - 1) / 2) * size * LEAD, { halo: bg, ...l.o })).join('')}</g>`);
     }
+    items.forEach((it, i) => { const g = geoms.get(i)!; if (g.box.every(Number.isFinite)) places.parts[partName(it, i)] = { type: it.type, box: { x0: g.box[0], y0: g.box[1], x1: g.box[2], y1: g.box[3] }, anchors: Object.fromEntries(Object.entries(g.anchors).filter(([k]) => k[0] !== '_')) }; });
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Wpx} ${Hpx}" width="${Wpx}" height="${Hpx}"><defs>${defs.join('')}</defs><rect width="${Wpx}" height="${Hpx}" fill="${bg}"/>${layers.map(l => l.join('')).join('')}${labelSvg.join('')}</svg>`;
   }
 
   // Validate once at the starting values, so a bad figure fails before it is shown and its names are known.
-  const first = render(defaults, 0);
+  let first = render(defaults, 0);
+  // Labels that reach past the frame get the room they need (the drawing shrinks a little to give it), within bounds.
+  for (let k = 0; k < 5 && spill.some(v => v > 0); k++) { room = room.map((v, i) => Math.min(W0 * 0.42, v + Math.max(0, spill[i]))) as typeof room; first = render(defaults, 0); }
   const m = /viewBox="0 0 (\d+) (\d+)"/.exec(first);
-  return { render, usesTime: names.has('t'), aspect: m ? +m[2] / +m[1] : 0.6 };
+  return { render, usesTime: names.has('t'), aspect: m ? +m[2] / +m[1] : 0.6, places: () => places };
 }
 
 /** Geometry of one item: where it is, its named anchors and its extent. */
@@ -634,7 +731,7 @@ function layout(it: Item, ctx: Ctx): Geom {
     }
     case 'rod': case 'wire': case 'spring': case 'scale': {
       const a = ctx.P(it.from, 'from'), b = ctx.P(it.to, 'to');
-      if (len(sub(b, a)) < 1e-9) throw Error('from and to are the same point');
+      if (!(len(sub(b, a)) > 0)) throw Error('from and to are the same point');
       const T = ctx.N(it.thickness, 'thickness', it.type === 'wire' ? len(sub(b, a)) * 0.025 : len(sub(b, a)) * 0.05), q = it.type === 'rod' || it.type === 'wire' ? chargeOf() : 0;
       return { anchors: { a, b, from: a, to: b, center: lerp(a, b, 0.5), _w: [T, 0] }, along: f => lerp(a, b, f), normal: () => left(unit(sub(b, a))), tangentDeg: () => Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, box: box([a, b], T / 2 + 0.05), source: q ? { kind: 'line', a, b, q, r: T / 2 } : undefined };
     }
@@ -665,7 +762,7 @@ function layout(it: Item, ctx: Ctx): Geom {
       const [a, b] = it.pointing === 'into' || it.head === 'at' ? [sub(tailAt, vec), tailAt] : [tailAt, add(tailAt, vec)];
       return { anchors: { tail: a, tip: b, center: lerp(a, b, 0.5) }, box: box([a, b], 0.2) };
     }
-    case 'dimension': { const a = ctx.P(it.from, 'from'), b = ctx.P(it.to, 'to'), off = ctx.N(it.offset, 'offset', 0), nn = left(unit(sub(b, a))); return { anchors: { center: lerp(a, b, 0.5) }, box: box([a, b, add(a, mul(nn, off)), add(b, mul(nn, off))], 0.2) }; }
+    case 'dimension': { const a = ctx.P(it.from, 'from'), b = ctx.P(it.to, 'to'), off = ctx.N(it.offset, 'offset', 0), nn = left(unit(sub(b, a))); const p = add(a, mul(nn, off)), q = add(b, mul(nn, off)); return { anchors: { center: lerp(a, b, 0.5), start: p, end: q }, box: box([a, b, p, q], 0.2) }; }
     case 'angle': { const c = ctx.P(it.at, 'at'), r = ctx.N(it.r, 'r', 0.6); return { anchors: { center: c }, box: box([c], r) }; }
     case 'line': case 'polygon': {
       const raw = Array.isArray(it.points) ? it.points : null;
@@ -758,9 +855,11 @@ function ropeLayout(it: Item, ctx: Ctx): Geom {
   return { anchors: { start: pts[0], end: pts[pts.length - 1], center: polyAt(pts, 0.5), _pts: pts as unknown as V }, along: f => polyAt(pts, f), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
 }
 
-/** Kinetra entry point for PDFs: {title?, items, view?, width?} → SVG on white paper. */
-export function renderIllustration(spec: unknown) {
-  // Ids come from the content, so the same figure always gives the same SVG and two figures in one page never clash.
+/** Ids come from the content, so the same figure always gives the same SVG and two figures in one page never clash. */
+export function placedIllustration(spec: unknown) {
   let h = 5381; for (const ch of JSON.stringify(spec)) h = (h * 33 + ch.charCodeAt(0)) >>> 0;
-  return compileFigure(spec).render({}, 0, { background: '#ffffff', idPrefix: 'k' + h.toString(36) });
+  const figure = compileFigure(spec), svg = figure.render({}, 0, { background: '#ffffff', idPrefix: 'k' + h.toString(36) });
+  return { svg, places: figure.places() };
 }
+/** Kinetra entry point for PDFs: {title?, items, view?, width?} → SVG on white paper. */
+export const renderIllustration = (spec: unknown) => placedIllustration(spec).svg;
