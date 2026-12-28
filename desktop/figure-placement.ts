@@ -8,7 +8,8 @@ import type { FigurePlaces } from "../core/illustration.ts";
  * drawing. `world` units are the ones the figure is written in, with +y up; a drawing without any has pixels only.
  */
 export type Placement = {
-  canvas: { width: number; height: number; pxPerWorldUnit?: number; world?: { xMin: number; xMax: number; yMin: number; yMax: number } };
+  /** `yDown`: the figure's own y runs down the page (a circuit's grid), not up. */
+  canvas: { yDown?: boolean; width: number; height: number; pxPerWorldUnit?: number; world?: { xMin: number; xMax: number; yMin: number; yMax: number } };
   parts: Record<string, { type?: string; box?: Rect; px?: Rect; anchors?: Record<string, [number, number]> }>;
   labels: { of: string; text: string; px: Rect; position?: string; leader?: unknown }[];
   free: Rect[];
@@ -63,6 +64,7 @@ export function placementOf(svg: string, places?: FigurePlaces, deep = false): P
 export function toWorld(p: Placement): ((r: Rect) => Rect) | null {
   const { pxPerWorldUnit: k, world, width, height } = p.canvas;
   if (!k || !world) return null;
+  if (p.canvas.yDown) { const at = Object.values(p.parts).find((q) => q.box && q.px), x = at ? at.box!.x0 - at.px!.x0 / k : world.xMin, y = at ? at.box!.y0 - at.px!.y0 / k : world.yMin; return (r) => ({ x0: x + r.x0 / k, y0: y + r.y0 / k, x1: x + r.x1 / k, y1: y + r.y1 / k }); }
   // A part known both ways gives the exact offset; otherwise the world is centred in the canvas, as Kinetra draws it.
   const known = Object.values(p.parts).find((q) => q.box && q.px && Math.abs(q.px.x1 - q.px.x0 - (q.box.x1 - q.box.x0) * k) < 1 && Math.abs(q.px.y1 - q.px.y0 - (q.box.y1 - q.box.y0) * k) < 1);
   const x0 = known ? known.box!.x0 - known.px!.x0 / k : world.xMin - (width / k - (world.xMax - world.xMin)) / 2, y1 = known ? known.box!.y1 + known.px!.y0 / k : world.yMax + (height / k - (world.yMax - world.yMin)) / 2;
@@ -84,7 +86,7 @@ export function mapText(p: Placement, { full = false, only }: { full?: boolean; 
   const parts = cut(chosen, PARTS, "parts"), labels = cut(only?.length ? p.labels.filter((l) => only.includes(l.of)) : p.labels, LABELS, "labels");
   const anchors = (a?: Record<string, [number, number]>) => (a && only?.length ? ` anchors ${Object.entries(a).slice(0, 24).map(([name, [x, y]]) => `${name} ${n(x)},${n(y)}`).join(" ")}` : "");
   return [
-    w && k ? `canvas x ${n(w.xMin)}..${n(w.xMax)}, y ${n(w.yMin)}..${n(w.yMax)} (+y up), ${+k.toPrecision(4)} px/unit` : `canvas ${Math.round(p.canvas.width)} × ${Math.round(p.canvas.height)} px (y down)`,
+    w && k ? `canvas x ${n(w.xMin)}..${n(w.xMax)}, y ${n(w.yMin)}..${n(w.yMax)} (+y ${p.canvas.yDown ? "down" : "up"}), ${+k.toPrecision(4)} px/unit` : `canvas ${Math.round(p.canvas.width)} × ${Math.round(p.canvas.height)} px (y down)`,
     parts.shown.length ? `parts x0,y0..x1,y1: ${parts.shown.map(([id, q]) => `${id}${q.type && !id.startsWith(q.type) ? ` (${q.type})` : ""} ${at(q.box, q.px)}${anchors(q.anchors)}`).join("; ")}${parts.more}` : "",
     labels.shown.length ? `labels: ${labels.shown.map((l) => `${l.of && l.of !== l.text ? l.of + " " : ""}"${l.text.length > 40 ? l.text.slice(0, 39) + "…" : l.text}"${l.position ? " " + l.position : ""} ${at(undefined, l.px)}${l.leader ? " with leader" : ""}`).join("; ")}${labels.more}` : "",
     p.free.length ? `free: ${p.free.slice(0, FREE_AREAS).map((r) => box(r)).join("; ")}` : "",

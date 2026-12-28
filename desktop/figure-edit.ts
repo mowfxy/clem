@@ -20,13 +20,15 @@ const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === "obj
 const LISTS = ["elements", "items", "nodes", "objects", "layers", "steps", "events", "branches", "sets", "series", "data"];
 /** Merges props onto an object; null takes a field away. */
 const merge = (o: Record<string, any>, props: Record<string, unknown>) => { for (const [k, v] of Object.entries(props)) { if (k === "__proto__" || k === "constructor") continue; if (v === null) delete o[k]; else o[k] = isObj(v) && isObj(o[k]) ? merge({ ...o[k] }, v) : v; } return o; };
-const names = (model: any) => LISTS.flatMap((l) => (Array.isArray(model?.[l]) ? model[l].map((e: any, i: number) => (isObj(e) && typeof e.id === "string" ? e.id : l === "items" && isObj(e) ? `${e.type}-${i + 1}` : `${l}[${i}]`)) : []));
+const names = (model: any) => LISTS.flatMap((l) => (Array.isArray(model?.[l]) ? model[l].map((e: any, i: number) => (isObj(e) && typeof e.id === "string" ? e.id : l === "elements" && typeof e?.label === "string" ? e.label : l === "items" && isObj(e) ? `${e.type}-${i + 1}` : `${l}[${i}]`)) : []));
 
 type Found = { list: any; key: number | string; value: any };
 /** The part an edit names: by id, by "type-3" (an illustration's third item), or by its path in the model. */
 function find(model: any, id: unknown): Found {
   if (typeof id !== "string" || !id) throw Error('needs the "id" of a part');
   for (const l of LISTS) if (Array.isArray(model[l])) { const i = model[l].findIndex((e: any) => isObj(e) && e.id === id); if (i >= 0) return { list: model[l], key: i, value: model[l][i] }; }
+  // A circuit's parts are known by their labels ("R_1").
+  if (Array.isArray(model.elements)) { const named = model.elements.flatMap((e: any, i: number) => (isObj(e) && e.id === undefined && e.label === id ? [i] : [])); if (named.length === 1) return { list: model.elements, key: named[0], value: model.elements[named[0]] }; }
   const nth = /^([A-Za-z]+)-(\d+)$/.exec(id);
   if (nth && Array.isArray(model.items) && model.items[Number(nth[2]) - 1]?.type === nth[1]) return { list: model.items, key: Number(nth[2]) - 1, value: model.items[Number(nth[2]) - 1] };
   const steps = id.match(/[A-Za-z_][\w-]*|\[\d+\]/g);
@@ -143,12 +145,18 @@ function edited(model: any, edits: FigureEdit[], ref: "ref" | "at") {
   return out;
 }
 
+const refusals = (errors: any[] = []) => errors.map((e) => (e?.message ? `${e.message}.${e.suggestion ? ` ${e.suggestion}` : ""}` : String(e))).join(" ") + " Nothing was changed.";
 /** A figure with edits applied to its model (its first argument). `kit` is Kinetra's own editModel, used for compositions once it exists. */
-export function editFigure(figure: FigureCall, edits: unknown, kit?: EditModel): FigureCall {
+export function editFigure(figure: FigureCall, edits: unknown, kit?: EditModel, circuitKit?: EditModel): FigureCall {
   const list = Array.isArray(edits) ? edits : isObj(edits) ? [edits] : [];
   if (!list.length) throw Error('"edits" must be a list such as [{"op":"move","id":"pump","dx":1}].');
   if (list.length > MAX_EDITS) throw Error(`At most ${MAX_EDITS} edits at a time.`);
   const [model, ...rest] = figure.args, composed = figure.module === "clem" && figure.fn === "compose";
+  if (figure.fn === "renderCircuit" && circuitKit) {
+    const done = circuitKit(structuredClone(model), list as FigureEdit[]);
+    if (done?.ok === false) throw Error(refusals(done.errors));
+    return { ...figure, args: [done?.netlist ?? done, ...rest] };
+  }
   if (!composed || !kit) return { ...figure, args: [edited(model, list as FigureEdit[], composed ? "ref" : "at"), ...rest] };
   // Kinetra puts a label object in place of the old one, so one that changes only its side takes the words along.
   const labels = new Map<string, any>((Array.isArray((model as any)?.elements) ? (model as any).elements : []).map((e: any) => [e?.id, e?.label]));
@@ -161,6 +169,6 @@ export function editFigure(figure: FigureCall, edits: unknown, kit?: EditModel):
   });
   const done = kit(structuredClone(model), whole);
   // Kinetra may answer with the model itself or with a result that holds it.
-  if (done?.ok === false || Array.isArray(done?.errors) && done.errors.length) throw Error((done.errors || []).map((e: any) => (e?.message ? `${e.message}.${e.suggestion ? ` ${e.suggestion}` : ""}` : String(e))).join(" ") + " Nothing was changed.");
+  if (done?.ok === false || Array.isArray(done?.errors) && done.errors.length) throw Error(refusals(done.errors));
   return { ...figure, args: [Array.isArray(done?.elements) ? done : done?.model ?? done, ...rest] };
 }

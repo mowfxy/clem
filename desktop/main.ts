@@ -2428,7 +2428,12 @@ void app.whenReady().then(async () => {
       let figure: any;
       try { figure = JSON.parse(request.figure); } catch { throw Error("This figure's specification is not valid JSON."); }
       if (typeof figure?.module !== "string" || typeof figure?.fn !== "string" || !Array.isArray(figure?.args)) throw Error('A Kinetra figure needs "module", "fn" and "args".');
-      const svg = await kinetraCall({ action: "call", module: figure.module, fn: figure.fn, args: figure.args });
+      const svg = await kinetraCall({ action: "call", module: figure.module, fn: figure.fn, args: figure.args }).catch(async (error) => {
+        // A composition whose layout alone fails is still drawn as well as it can be (desktop/figure-draw.ts bestAttempt).
+        const best = figure.fn === "compose" ? await kinetraCall({ action: "call", module: figure.module, fn: figure.fn, args: figure.args, place: true, best: true }).catch(() => null) : null;
+        if (best?.svg) return best.svg;
+        throw error;
+      });
       if (typeof svg !== "string" || !svg.includes("<svg")) throw Error(`${figure.module}.${figure.fn} returned data, not a drawing.`);
       if (unsafeSvg.test(svg)) throw Error("The drawing contains content Clem does not show.");
       return { svg };
@@ -2833,7 +2838,9 @@ void app.whenReady().then(async () => {
       // Figures the model has already been shown pictures of in this answer (desktop/figure-review.ts): each is sent once.
       const figuresSeen = new Set<string>();
       // This conversation's figures (desktop/chat-figures.ts): drawn with a picture and a map, changed part by part, checked before they show.
-      const figures = chatFigures<Picture>({ draw: (figure) => kinetraCall({ action: "call", ...figure }), raster: rasterizer, save: savePictures, messages: request.messages, seen: figuresSeen });
+      // The pictures this answer may copy from: the person's, then each page or crop it looks at.
+      const sourcePictures: Picture[] = [...pictures];
+      const figures = chatFigures<Picture>({ draw: (figure) => kinetraCall({ action: "call", ...figure }), raster: rasterizer, save: savePictures, messages: request.messages, seen: figuresSeen, sources: () => sourcePictures });
       const written = figures.stream((text) => { answered += text; send({ id: request.id, type: "delta", text }); });
       const before = new Map<string, { blob: string; at: number; summary: string; size: number }>();
       // The answer's own numbers (desktop/answer-review.ts): its checks recomputed, and a calculation's results verified.
@@ -3195,7 +3202,7 @@ void app.whenReady().then(async () => {
       // condensing, and nothing is learned from it (its prompt is a summary request, not their words).
       const folding = !!request.side && !!request.chat?.startsWith("fold-");
       const folded = folding ? usageGuard(user.id).begin("condense", usagePrint("fold", fresh), estimate(fresh)) : undefined;
-      const run = answerWith(user.id, request.id, request.model, reasoning, fresh, emit, request.plain ? { measure, images: pictures, pdfs, videos, instructions, ...(folding ? { source: "condense" as const } : {}) } : { measure, spill, images: pictures, pdfs, videos, pdf: makeOrRevise, instructions, tools: (tool) => (ONCE_FAMILY.test(String(tool?.action || "")) ? toolsOnce(tool) : (toolsOnce.changed(), tools(tool))), unfinished, review, workspace, finish: collectOutputs, keep });
+      const run = answerWith(user.id, request.id, request.model, reasoning, fresh, emit, request.plain ? { measure, images: pictures, pdfs, videos, instructions, ...(folding ? { source: "condense" as const } : {}) } : { measure, spill, images: pictures, pdfs, videos, pdf: makeOrRevise, instructions, tools: async (tool) => { const r: any = await (ONCE_FAMILY.test(String(tool?.action || "")) ? toolsOnce(tool) : (toolsOnce.changed(), tools(tool))); if (/^(?:look|crop|regions)$/.test(String(tool?.action)) && Array.isArray(r?.attachPictures)) sourcePictures.push(...r.attachPictures); return r; }, unfinished, review, workspace, finish: collectOutputs, keep });
       if (folded) void run.then(() => usageGuard(user.id).spend("condense", estimate(fresh, answered)), () => {}).finally(folded);
       usageTally.record(user.id, request.model, request.reasoning, pictures.length);
       void run.finally(() => Promise.all(imagePaths.map((path) => unlink(path).catch(() => {})))).catch(() => {});

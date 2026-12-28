@@ -245,6 +245,63 @@ test("every source of figures is checked before the person sees it, once, and th
   assert.equal(holds({ code: "text-overlap", elements: [], message: "" }, projectile), true);
 });
 
+const bridge = (more: any[] = []) => ({ module: "diagram/circuit_schematic", fn: "renderCircuit", args: [{ elements: [{ kind: "voltage-source", from: "0", to: "1", label: "V_s", value: 12, unit: "V" }, { kind: "resistor", from: "1", to: "2", label: "R_1", value: 4, unit: "Ω" }, { kind: "diode", from: "2", to: "0", label: "D_1" }, ...more] }] as any[] });
+test("a circuit copied from a picture goes back beside its source with what was drawn, a few times at most", async () => {
+  const { figures } = desk({ sources: () => ["source.png"] });
+  const first: any = await figures.run({ action: "call", ...bridge() });
+  assert.deepEqual(first.attachPictures, ["source.png", "fig-1.png"], "the source and the drawing, side by side");
+  for (const want of [/V_s: voltage-source 12 V, node 0 to node 1, \+ at 1/, /D_1: diode, node 2 to node 0, points 2 to 0/, /2 joins R_1, D_1/]) assert.match(first.asDrawn, want);
+  assert.match(first.compare, /first picture is the source, the last is fig-1.*part by part/);
+  // A part is corrected by its label; the source, already in view, is not sent again.
+  const next: any = await figures.run({ action: "figure", id: "fig-1", edits: [{ op: "set", id: "D_1", props: { from: "0", to: "2" } }] });
+  assert.match(next.asDrawn, /D_1: diode, node 0 to node 2/);
+  assert.deepEqual(next.attachPictures, ["fig-1.png"]);
+  let r: any;
+  for (const value of [5, 6]) r = await figures.run({ action: "figure", id: "fig-1", edits: [{ op: "set", id: "R_1", props: { value } }] });
+  assert.match(r.compare, /say exactly what in the answer, and never call it the same circuit/);
+  assert.equal(await figures.review('```kinetra\n{"figure":"fig-1"}\n```'), undefined);
+  // Written straight into the answer it was never compared: it goes back once with the facts, then shows.
+  const straight = "```kinetra\n" + JSON.stringify({ title: "C", ...bridge([{ kind: "resistor", from: "2", to: "0", label: "R_2", value: 1, unit: "Ω" }]) }) + "\n```";
+  assert.match((await figures.review(straight))!, /not compared with the picture.*R_2: resistor 1 Ω/);
+  assert.equal(await figures.review(straight), undefined);
+  // With no picture in the answer nothing is held; a follow-up is told to look at the picture again.
+  assert.equal(await desk().figures.review(straight), undefined);
+  const later: any = await desk({ messages: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }] }).figures.run({ action: "call", ...bridge() });
+  assert.match(later.compare, /no longer in view, look at that picture again/);
+});
+
+test("a layout that keeps failing ends in the best drawing there is, said plainly; a wrong figure is never drawn", async () => {
+  const crowded = plant();
+  crowded.args[0].elements[1].at = { x: 2.6, y: 1.6 };
+  crowded.args[0].elements.push({ id: "far", type: "block", at: { x: 9, y: 2 }, w: 1, h: 1, label: "Outside" });
+  const { figures } = desk();
+  let r: any = await figures.run({ action: "call", ...crowded });
+  assert.ok(r.error);
+  for (let i = 1; i < FIGURE_ATTEMPTS; i++) r = await figures.run({ action: "figure", id: "fig-1", edits: [{ op: "move", id: "pump", dx: 0.01 }] });
+  assert.equal(r.rendered, true);
+  assert.match(r.imperfect.join("; "), /overlap/);
+  assert.match(r.note, /say in one plain sentence what is imperfect/);
+  const shown = JSON.parse(/\n(\{.*\})\n/.exec(figures.expand('```kinetra\n{"figure":"fig-1"}\n```'))![1]);
+  assert.match(await draw(shown), /^<svg/, "what the chat keeps draws by itself");
+  // A law that does not hold is never drawn around.
+  const wrong = plant();
+  wrong.args[0].checks = [{ type: "equal", left: "1", right: "2" }];
+  const best = await draw({ ...wrong, place: true, best: true });
+  assert.ok(!best.svg && /E_CHECK_FAILED/.test(best.failed));
+});
+
+test("anything can be drawn: LaTeX in a composition, waveforms, free shapes and 3D scenes are all in reach", async () => {
+  const words = plant();
+  words.args[0].elements[1].label = "$P = \\frac{1}{2}\\rho v^2$";
+  words.args[0].title = "\\vec{F} on the pump";
+  assert.match(await draw(words), /ρ/);
+  const { kinetraRecipes } = await import("../../desktop/kinetra-recipes.ts");
+  assert.deepEqual(auditFigure(await draw(kinetraRecipes.find((r) => r.name === "timing diagram")!.figure)).map((w) => w.message), []);
+  assert.equal(await draw({ module: "math/probability", fn: "mean", args: [[1, 2, 3]] }), 2);
+  assert.match(await draw({ module: "diagram/scene2d", fn: "renderScene2D", args: [{ width: 300, height: 200, world: { xMin: 0, xMax: 3, yMin: 0, yMax: 2 }, shapes: [{ kind: "circle", center: { x: 1, y: 1 }, radius: 0.5 }] }] }), /<svg/);
+  assert.match(kinetraInstructions, /never answer that a figure is unavailable/);
+});
+
 test("correcting a figure is bounded: after a few faulty drawings the AI is told to stop, and the answer is let through", async () => {
   const { figures } = desk(), spec = (dy: number) => ({ module: "clem", fn: "illustration", args: [{ items: [{ type: "text", id: "t1", at: [0, 0], text: "Before the collision", fixed: true }, { type: "text", id: "t2", at: [0.2, dy], text: "Velocity is constant", fixed: true }, { type: "block", id: "m", x: 0, y: -2, w: 2, h: 1 }] }] });
   let r: any = await figures.run({ action: "call", ...spec(0.05) });

@@ -111,3 +111,9 @@ export const setRawMarkup = (svg: string) => svg.replace(/(<text\b[^>]*>)([^<]*)
   const raw = body.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
   return rawMarkup(raw) ? open + scripted(raw.trim(), Number.parseFloat(/font-size="([\d.]+)/.exec(open)?.[1] ?? '12')) + close : whole;
 });
+/** A model whose words carry LaTeX the toolkit does not read, with them resolved first. */
+export function plainWords<T>(v: T, key = ''): T {
+  if (typeof v === 'string') return (/^(?:label|text|title|caption|xLabel|yLabel|name)$/.test(key) && /\\(?!theta\b)[A-Za-z]|\$/.test(v) ? tidyFigureText(v).replace(/\u20d7/g, '') : v) as T;
+  if (Array.isArray(v)) return v.map((x) => plainWords(x, key)) as T;
+  return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'vars' || k === 'checks' ? x : plainWords(x, k)])) as T : v;
+}

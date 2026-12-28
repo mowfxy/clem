@@ -1,3 +1,4 @@
+import { plainWords } from "../core/figure-text";
 import { parseExpr } from "../vendor/kinetra/packages/core/src/math/expression";
 import { evaluate } from "../vendor/kinetra/packages/core/src/math/eval";
 import { integrate } from "../vendor/kinetra/packages/core/src/math/calculus";
@@ -39,7 +40,7 @@ export const issueText = (e: ToolkitIssue) =>
  * every problem at once, each with the elements involved and a fix, so a figure, PDF or chat block goes back to the model.
  */
 export function compose(model: ComposeModel): string {
-  const r = composeModel(model);
+  const r = composeModel(plainWords(model));
   // Without its XML prolog, so it embeds in a page like every other Kinetra figure.
   if (r.ok) return r.svg.replace(/^<\?xml[^>]*>\s*/, "");
   throw Error(`The composition did not render (stage ${r.report.stage}): ${r.errors.map(issueText).join(" | ")}`);

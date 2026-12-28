@@ -87,6 +87,12 @@ export const kinetraRecipes: KinetraRecipe[] = [
     notes: "Operators: juxtaposition or * for AND, + for OR, ! or ' for NOT, ^ for XOR. Simplify first with dld/simplify if the user asked for a minimal circuit. dld/kmap buildKMap counts the first variable as the lowest minterm bit, so for a textbook F(A,B,C) = Σm(…) pass variables reversed ([\"C\",\"B\",\"A\"]).",
   },
   {
+    name: "timing diagram",
+    use: "digital waveforms over time: a clock, inputs and outputs, flip-flop and counter behaviour",
+    figure: { module: "diagram/timing_render", fn: "renderTimingDiagram", args: [{ name: "D flip-flop", signals: ["CLK", "D", "Q"], duration: 8, annotations: [], transitions: [{ time: 1, signal: "CLK", to: 1 }, { time: 2, signal: "CLK", to: 0 }, { time: 3, signal: "CLK", to: 1 }, { time: 4, signal: "CLK", to: 0 }, { time: 5, signal: "CLK", to: 1 }, { time: 6, signal: "CLK", to: 0 }, { time: 7, signal: "CLK", to: 1 }, { time: 2.5, signal: "D", to: 1 }, { time: 6.5, signal: "D", to: 0 }, { time: 3, signal: "Q", to: 1 }, { time: 7, signal: "Q", to: 0 }] }, { width: 640, height: 260 }] },
+    notes: "Every signal starts at 0; each transition gives its time and new level (0 or 1). Q changes only at the active clock edge.",
+  },
+  {
     name: "domain in the plane",
     use: "the domain of f(x, y) or any region of the plane: shaded set, solid boundary that belongs to it, dashed boundary that does not",
     figure: { module: "clem", fn: "visual", args: [{ kind: "plot", title: "Domain of f(x, y) = √(x + y + 1) / (x − 1)", x: { min: -4, max: 4, label: "x" }, y: { min: -4, max: 4, label: "y" }, equal: true, layers: [{ type: "area", expr: "4", base: "-x-1", from: -4, to: 4, color: "blue" }, { type: "text", x: 2.3, y: 2.5, text: "D", size: 16, color: "blue" }, { type: "function", expr: "-x-1", color: "blue", label: "y = −x − 1" }, { type: "implicit", expr: "x-1", color: "coral", dash: true, label: "x = 1 excluded" }] }] },
@@ -263,6 +269,7 @@ export const recipeTopics: Record<string, RegExp> = {
   "vector field": topic(`vector field|electric field|magnetic field|\\bflows?\\b|flux|gradient|divergence|curl|potential|${ELECTROSTATICS}`),
   "circuit schematic": /circuit|resistor|resistance|capacitor|inductor|voltage|current|\bohms?\b|Ω|kirchhoff|kvl|kcl|nodal|mesh analysis|th[eé]venin|norton|diode|battery|power supply|op-?amp|\brlc?\b|\brc\b|transistor|ammeter|voltmeter|electronic|electric|schematic|netlist/i,
   "logic circuit": /logic|boolean|\bgates?\b|nand|\bnor\b|xor|k-?map|karnaugh|truth table|digital|flip-?flop|combinational|sum of products|minterm/i,
+  "timing diagram": /timing diagram|waveform|flip-?flop|latch|counter|shift register|clock (?:edge|cycle|pulse|signal)|sequential (?:logic|circuit)/i,
   "textbook figure: spring scale between two hanging masses": topic(`spring (?:scale|balance)|scale|pulley|hanging|${MECHANICS}`),
   "textbook figure: hanging pulley with a spring scale (Atwood)": topic(`pulley|atwood|spring (?:scale|balance)|hanging|${MECHANICS}`),
   "textbook figure: block on an incline held by a spring scale": topic(`incline|ramp|slope|spring (?:scale|balance)|${MECHANICS}`),

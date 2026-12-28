@@ -13,14 +13,17 @@ import { mapText, toWorld, type Placement } from "./figure-placement.ts";
  * the map go through the tool result, so every provider gets them, by the native tool or by the text protocol.
  */
 type Raster = { svg: (svg: string, options: { maxWidth?: number; maxHeight?: number; background?: string; pixelRatio?: number }) => Promise<{ png: Uint8Array }>; close: () => void };
-type Entry = FigureCall & { id: string; title: string; caption?: string; /** A ```visual block: shown as one, so its sliders keep working. */ visual?: boolean; good?: FigureCall; svg?: string; placement?: Placement; /** Drawings that still had faults. */ tries: number };
-type Draw = (request: FigureCall & { place: true; edits?: unknown }) => Promise<PlacedFigure>;
+type Entry = FigureCall & { id: string; title: string; caption?: string; /** A ```visual block: shown as one, so its sliders keep working. */ visual?: boolean; good?: FigureCall; svg?: string; placement?: Placement; /** Drawings that still had faults. */ tries: number; /** A circuit in plain facts, and how often it was sent to be compared with its source. */ readback?: string; compared?: number; /** What a best attempt could not do as asked. */ imperfect?: string[] };
+type Draw = (request: FigureCall & { place: true; edits?: unknown; best?: boolean }) => Promise<PlacedFigure>;
 
 /** Longest side of the picture the AI sees: labels stay readable, at a few hundred tokens. */
 export const PICTURE_PIXELS = 720;
 const PICTURE_BYTES = 1_500_000, PICTURE_WAIT = 15_000;
 /** Warnings listed with a drawing; the rest are counted. */
 const WARNINGS = 8;
+/** Comparisons of a copied circuit with its picture before the AI answers with what still differs. */
+const COMPARISONS = 4;
+const isCircuit = (f: FigureCall) => /^render(?:Circuit|Schematic)$/.test(f.fn);
 const FENCE = /^([ \t]*)```(kinetra|visual)[^\n]*\n([\s\S]*?)\n[ \t]*```/gm;
 const specOf = (f: FigureCall) => JSON.stringify([f.module, f.fn, f.args]);
 /** The key figure-review.ts knows a drawing by, so a figure seen here is not sent again when a file is made with it. */
@@ -43,20 +46,22 @@ export function ruled(svg: string, id: string, p?: Placement) {
 
 const within = <T,>(work: Promise<T>, ms: number) => { let timer: ReturnType<typeof setTimeout>; return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(Error("The picture took too long.")), ms); })]).finally(() => clearTimeout(timer)); };
 
-export function chatFigures<P>({ draw, raster, save, messages = [], seen = new Set<string>() }: {
+export function chatFigures<P>({ draw, raster, save, messages = [], seen = new Set<string>(), sources }: {
   draw: Draw;
   /** Opens the drawing window (desktop/rasterize.ts). Without it, or when it fails, the map goes alone. */
   raster?: () => Promise<Raster>;
   save?: (pictures: { name: string; data: string }[]) => Promise<P[]>;
   /** The conversation so far: the figures shown in its answers can be changed in this one. */
   messages?: { role: string; content: string }[];
+  /** The pictures this answer works from (the person's own, and pages or crops looked at since): a circuit copied from one is compared with it. */
+  sources?: () => P[];
   /** Drawings already pictured in this answer (shared with desktop/figure-review.ts). */
   seen?: Set<string>;
 }) {
   const entries = new Map<string, Entry>();
   /** Specifications sent back once for their faults: sent again as they are, they are shown. */
   const accepted = new Set<string>();
-  let last = 0, told = false;
+  let last = 0, told = false, shownSources = 0;
   const nextId = () => { while (entries.has(`fig-${++last}`)); return `fig-${last}`; };
   const parse = (body: string): (Partial<FigureCall> & { id?: unknown; title?: unknown; caption?: unknown; figure?: unknown }) | null => {
     let v: any; try { v = parseModelJson(body); } catch { return null; }
@@ -99,27 +104,51 @@ export function chatFigures<P>({ draw, raster, save, messages = [], seen = new S
     const show = `{"figure":"${e.id}","title":…,"caption":…}`;
     const note = told ? `Show it with ${show}.` : `Look at the picture and the map (ruled in the same units). Change parts by id with {"action":"figure","id":"${e.id}","edits":[{"op":"move","id":PART,"dx":1},{"op":"label","id":PART,"label":{"position":"below"}}]}; never send the model again. In the answer show it as a \`\`\`kinetra block holding only ${show}; in a file, as "figure":"${e.id}".`;
     told = true;
+    // A circuit is compared with the picture it copies, part by part: the pictures go once, side by side with the drawing.
+    let compare: string | undefined;
+    if (e.readback && !detail) {
+      const from = sources?.() ?? [];
+      if (from.length && pic.attachPictures) {
+        const fresh = from.slice(shownSources).slice(-2);
+        shownSources = from.length;
+        pic.attachPictures = [...fresh, ...pic.attachPictures];
+        e.compared = (e.compared ?? 0) + 1;
+        compare = e.compared >= COMPARISONS ? "This circuit has been compared several times. Show it now; if anything still differs from the source, say exactly what in the answer, and never call it the same circuit."
+          : `${fresh.length ? `The first ${fresh.length === 1 ? "picture is" : `${fresh.length} pictures are`} the source, the last is ${e.id}. ` : ""}If this copies a circuit from a picture, compare "asDrawn" with the source part by part before answering: every part and its kind, what each node joins, the order along each branch, polarities, arrow directions, values, labels, and the arrangement. Correct each difference with edits. If one remains, say what differs.`;
+      } else if (known.size || messages.length > 1) compare = "If this copies a picture that is no longer in view, look at that picture again (look, crop, or open the file) and compare part by part before answering; if anything differs, correct it or say what differs.";
+    }
     return {
       rendered: true, figure: e.id, ...(p ? { map: mapText(p, { full: detail, only }) } : {}),
       ...(warnings.length ? { warnings: [...warnings.slice(0, WARNINGS).map(warningText), ...(warnings.length > WARNINGS ? [`${warnings.length - WARNINGS} more`] : [])] } : {}),
       ...pic,
-      note: tired ? `This figure still has faults after ${e.tries} drawings. Stop correcting it: simplify it (fewer parts, shorter labels) or show it as it is.` : faulty ? `Fix the warnings with edits before showing it. ${note}` : warnings.length ? `The warnings are advice on tidiness: take the ones that help, in one request. ${note}` : note,
+      ...(e.readback ? { asDrawn: e.readback.slice(0, 6000) } : {}), ...(compare ? { compare } : {}),
+      ...(e.imperfect?.length ? { imperfect: e.imperfect } : {}),
+      note: e.imperfect?.length ? `The layout still failed after ${e.tries} attempts, so this is the best that could be drawn: ${e.imperfect.join("; ")}. Show it with ${show} and say in one plain sentence what is imperfect, or try a simpler layout.` : tired ? `This figure still has faults after ${e.tries} drawings. Stop correcting it: simplify it (fewer parts, shorter labels) or show it as it is.` : faulty ? `Fix the warnings with edits before showing it. ${note}` : warnings.length ? `The warnings are advice on tidiness: take the ones that help, in one request. ${note}` : note,
     };
   }
   const keep = (e: Entry, r: PlacedFigure) => {
     Object.assign(e, { module: r.figure.module, fn: r.figure.fn, args: r.figure.args });
-    if (r.svg) Object.assign(e, { good: r.figure, svg: r.svg, placement: r.placement });
+    if (r.svg) Object.assign(e, { good: r.figure, svg: r.svg, placement: r.placement, readback: r.readback, imperfect: r.imperfect });
     if (r.failed || r.placement?.warnings.some((w) => holds(w, e))) e.tries++;
   };
+  /** After the bounded attempts, the best drawing there is, when only the layout is at fault (desktop/figure-draw.ts bestAttempt). */
+  const settle = async (e: Entry, r: PlacedFigure): Promise<PlacedFigure> => {
+    if (!r.failed || e.tries < FIGURE_ATTEMPTS || e.fn !== "compose") return r;
+    const best = await draw({ module: e.module, fn: e.fn, args: e.args, place: true, best: true }).catch(() => r);
+    if (!best.svg) return r;
+    Object.assign(e, { good: best.figure, svg: best.svg, placement: best.placement, imperfect: best.imperfect });
+    return best;
+  };
   /** A drawing that failed keeps its model, so it is mended by edits too. */
-  const failed = (e: Entry, r: PlacedFigure) => ({ error: r.failed, figure: e.id, ...(r.placement ? { map: mapText(r.placement) } : {}), note: e.tries >= FIGURE_ATTEMPTS ? `It failed ${e.tries} times: draw a simpler figure instead.` : `Its model is kept as ${e.id}: correct only what is named, with {"action":"figure","id":"${e.id}","edits":[{"op":"move"|"set"|"add"|"remove"|"label"|"canvas"|"vars",…}]}.${e.good ? " Until then the answer shows the last version that drew." : ""}` });
+  const failed = (e: Entry, r: PlacedFigure) => ({ error: r.failed, figure: e.id, ...(r.placement ? { map: mapText(r.placement) } : {}), note: e.tries >= FIGURE_ATTEMPTS ? `It failed ${e.tries} times: draw a simpler figure from basic shapes instead (clem compose with rect, circle, polygon, polyline, arrow and text).` : `Its model is kept as ${e.id}: correct only what is named, with {"action":"figure","id":"${e.id}","edits":[{"op":"move"|"set"|"add"|"remove"|"label"|"canvas"|"vars",…}]}.${e.good ? " Until then the answer shows the last version that drew." : ""}` });
 
   async function run(tool: any): Promise<unknown> {
     if (tool.action === "call") {
-      const r = await draw({ module: tool.module, fn: tool.fn, args: tool.args, place: true });
+      let r = await draw({ module: tool.module, fn: tool.fn, args: tool.args, place: true });
       if (!r.svg && !r.failed) return r.value;
       const spec = specOf(r.figure), same = [...entries.values()].find((e) => specOf(e) === spec), e = same ?? register(r.figure, { title: words((r.figure.args[0] as any)?.title) });
       keep(e, r);
+      r = await settle(e, r);
       return r.failed ? failed(e, r) : report(e);
     }
     if (tool.id === undefined && tool.figure === undefined) return { figures: [...entries.values()].map((e) => ({ id: e.id, title: e.title || undefined, drawn: `${e.module} ${e.fn}` })) };
@@ -128,9 +157,10 @@ export function chatFigures<P>({ draw, raster, save, messages = [], seen = new S
     if (typeof tool.title === "string") e.title = tool.title;
     if (tool.show === "model") return { figure: id, module: e.module, fn: e.fn, args: e.args };
     if (tool.edits === undefined && e.svg) return report(e, { detail: true, only: Array.isArray(tool.parts) ? tool.parts.map(String) : undefined });
-    const r = await draw({ module: e.module, fn: e.fn, args: e.args, place: true, ...(tool.edits === undefined ? {} : { edits: tool.edits }) });
+    let r = await draw({ module: e.module, fn: e.fn, args: e.args, place: true, ...(tool.edits === undefined ? {} : { edits: tool.edits }) });
     if (!r.svg && !r.failed) return { error: `${e.module} ${e.fn} returned data, not a drawing.` };
     keep(e, r);
+    r = await settle(e, r);
     return r.failed ? failed(e, r) : report(e, { detail: tool.edits === undefined, only: Array.isArray(tool.parts) ? tool.parts.map(String) : undefined });
   }
 
@@ -199,11 +229,14 @@ export function chatFigures<P>({ draw, raster, save, messages = [], seen = new S
       else try { r = await draw({ ...call, place: true }); } catch (error) { r = { figure: call, failed: String((error as Error)?.message || error) }; }
       if (!r.svg && !r.failed) r.failed = "it returned data, not a drawing.";
       const faults = r.failed ? [] : (r.placement?.warnings || []).filter((w) => holds(w, call));
-      if (!r.failed && !faults.length) return;
+      // A circuit written straight into an answer that has a picture to copy was never compared with it.
+      const unseen = !r.failed && isCircuit(call) && !!sources?.().length && !e?.compared;
+      if (!r.failed && !faults.length && !unseen) return;
       accepted.add(spec);
       e ??= register(call, { title: words(v.title), caption: words(v.caption) || undefined, visual: kind === "visual" });
-      if (r.svg) Object.assign(e, { good: r.figure, svg: r.svg, placement: r.placement });
-      problems.push(`Figure ${at} (${e.id}, ${call.module} ${call.fn}): ${r.failed ? `did not draw: ${r.failed.slice(0, 1500)}` : faults.slice(0, 6).map(warningText).join(" ")}`);
+      if (r.svg) Object.assign(e, { good: r.figure, svg: r.svg, placement: r.placement, readback: r.readback });
+      if (unseen) problems.push(`Figure ${at} (${e.id}) is a circuit you have not compared with the picture it may copy. As drawn: ${(r.readback || "").slice(0, 3000)} Draw it with a call and compare it part by part with the source (if it copies none, send the same answer again).`);
+      if (r.failed || faults.length) problems.push(`Figure ${at} (${e.id}, ${call.module} ${call.fn}): ${r.failed ? `did not draw: ${r.failed.slice(0, 1500)}` : faults.slice(0, 6).map(warningText).join(" ")}`);
     }));
     if (!problems.length) return undefined;
     problems.sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]));
