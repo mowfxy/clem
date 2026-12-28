@@ -65,7 +65,8 @@ test("the worker's secret store: AES-256-GCM per secret, bound to its name, usel
 
 /** A real SSH server on 127.0.0.1 (ssh2's own), accepting one public key, answering exec and opening SFTP. */
 async function sshServer(allowed: string) {
-  const hostKey = ssh2.utils.generateKeyPairSync("ed25519").private;
+  // Not ssh2's own maker: about 4 in 1,000 of its keys cannot be read back (see generateKey).
+  const hostKey = generateKey("host").privateKey;
   const want = ssh2.utils.parseKey(allowed) as ssh2.ParsedKey;
   const server = new ssh2.Server({ hostKeys: [hostKey] }, (client) => {
     client.on("authentication", (ctx) => {
