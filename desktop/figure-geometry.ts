@@ -75,8 +75,15 @@ function subpaths(d: string): { pts: Pt[]; closed: boolean }[] {
 /** The lines of a <text> element: the baseline start of each run, joined into one line until a tspan sets x again. */
 function textLines(open: Record<string, string>, inner: string) {
   const size = Number.parseFloat(open["font-size"] ?? "12") || 12, num = (v: string | undefined, d = 0) => (v === undefined ? d : Number.parseFloat(v) || 0);
-  const lines: { x: number; y: number; w: number; size: number; text: string }[] = [];
+  const lines: { x: number; y: number; w: number; size: number; text: string; /** Its height, when x and y are already its top-left corner. */ h?: number }[] = [];
   let x = num(open.x), y = num(open.y) + num(open.dy);
+  // Kinetra's text module gives every run its own x and y: those runs are one label, whatever they stack.
+  const placed = [...inner.matchAll(/<tspan\b([^>]*)>([^<]*)<\/tspan>/g)].map((m) => ({ a: attrsOf(m[1]), text: plain(m[2]).trim() })).filter((r) => r.text);
+  if (placed.length && placed.every((r) => r.a.x !== undefined && r.a.y !== undefined)) {
+    const runs = placed.map((r) => { const s = num(r.a["font-size"], size), rx = num(r.a.x), ry = num(r.a.y); return { x0: rx, x1: rx + (num(r.a.textLength) || glyphsWidth(r.text, s, open["font-family"], r.a["font-weight"] ?? open["font-weight"])), y0: ry - s * 0.8, y1: ry + s * 0.3 }; });
+    const b = { x0: Math.min(...runs.map((r) => r.x0)), x1: Math.max(...runs.map((r) => r.x1)), y0: Math.min(...runs.map((r) => r.y0)), y1: Math.max(...runs.map((r) => r.y1)) };
+    return [{ x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0, size, text: placed.map((r) => r.text).join(" ") }];
+  }
   const add = (raw: string, a: Record<string, string> = {}) => {
     const text = plain(raw).replace(/\s+/g, " ").replace(lines.length && a.x === undefined ? /$^/ : /^ /, ""), s = num(a["font-size"], size);
     if (a.x !== undefined || !lines.length) { x = num(a.x, x); y = num(a.y, y) + num(a.dy); lines.push({ x, y, w: 0, size: s, text: "" }); }
@@ -105,7 +112,7 @@ export function readDrawing(svg: string): Drawing {
     if (close) { if (stack.length > 1) stack.pop(); continue; }
     const tag = /^<(\w+)/.exec(token)![1], head = /^<[^>]*>/.exec(token)![0], own = attrsOf(head), up = stack[stack.length - 1];
     const { transform, opacity, "data-part": named, "clip-path": clip, "data-bleed": bleed, id: _id, class: _class, ...style } = own;
-    const a = { ...up.a, ...style }, f: Frame = { m: transform ? mul(up.m, matrix(transform)) : up.m, a, opacity: up.opacity * Number(opacity ?? 1), part: named ?? up.part, free: up.free || !!clip || !!bleed };
+    const a = { ...up.a, ...style }, f: Frame = { m: transform ? mul(up.m, matrix(transform)) : up.m, a, opacity: up.opacity * Number(opacity ?? 1), part: named ?? up.part, free: up.free || !!clip || !!bleed || !!own["data-text"] };
     if (tag === "g") { if (!head.endsWith("/>")) stack.push({ ...f, a: Object.fromEntries(Object.entries(a).filter(([k]) => /^(?:fill|stroke|font|text-anchor)/.test(k))) }); continue; }
     order++;
     const part = f.part ? { part: f.part } : {}, n = (k: string) => Number.parseFloat(own[k]) || 0;
@@ -113,7 +120,7 @@ export function readDrawing(svg: string): Drawing {
       if (/\bglyph\b/.test(own.class || "")) continue;
       const anchor = a["text-anchor"] ?? "start", middle = /middle|central/.test(own["dominant-baseline"] ?? ""), halo = !!own["paint-order"] && Number.parseFloat(own["stroke-width"] ?? "0") >= 3;
       for (const l of textLines(a, token.slice(head.length, -"</text>".length))) {
-        const x = anchor === "middle" ? l.x - l.w / 2 : anchor === "end" ? l.x - l.w : l.x, h = l.size * 1.1, y = middle ? l.y - h / 2 : l.y - l.size * 0.8;
+        const x = l.h !== undefined ? l.x : anchor === "middle" ? l.x - l.w / 2 : anchor === "end" ? l.x - l.w : l.x, h = l.h ?? l.size * 1.1, y = l.h !== undefined ? l.y : middle ? l.y - h / 2 : l.y - l.size * 0.8;
         const quad = ([[x, y], [x + l.w, y], [x + l.w, y + h], [x, y + h]] as Pt[]).map((p) => on(f.m, p)), box = boxOf(quad);
         if (Number.isFinite(box.x0 + box.y0 + box.x1 + box.y1)) shapes.push({ kind: "text", text: l.text.trim(), size: l.size, quad, box, halo, order, ...part });
       }

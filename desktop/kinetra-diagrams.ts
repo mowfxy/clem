@@ -5,7 +5,7 @@
  */
 import { glyphsWidth } from "../core/glyph-widths.ts";
 import "../core/glyph-widths-sans.ts";
-import { figureText, runOffsets, SCRIPT_SIZE, tidyFigureText } from "../core/figure-text.ts";
+import { builtSize, figureText, runOffsets, SCRIPT_SIZE, setLabel, tidyFigureText } from "../core/figure-text.ts";
 const ACCENT = "#1f4e79", INK = "#1b1d21", MUTED = "#5c6169", LINE = "#8a9098", PAPER = "#ffffff";
 const FILLS = ["#e8f0f8", "#fbeee6", "#e9f4e6", "#fbf3e0", "#efe9f6", "#e4f3f2"];
 const STROKES = ["#1f4e79", "#b4532a", "#3f7a31", "#b7801a", "#6b4c9a", "#237b7b"];
@@ -14,7 +14,7 @@ const FONT = "'Mowafy Sans','Mowafy Math','Segoe UI',Calibri,Arial,sans-serif";
 
 const esc = (text: unknown) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const num = (n: number) => (Math.round(n * 10) / 10).toString();
-const textWidth = (text: string, size: number, weight = 400) => figureText(text).reduce((w, r) => w + glyphsWidth(r.text, size * (r.shift ? SCRIPT_SIZE : 1), FONT, weight), 0);
+const textWidth = (text: string, size: number, weight = 400): number => builtSize(text, size)?.w ?? figureText(text).reduce((w, r) => w + glyphsWidth(r.text, size * (r.shift ? SCRIPT_SIZE : 1), FONT, weight), 0);
 /** A label's markup resolved (core/figure-text.ts), and Greek letters spelled out as words: "rho^2 sin(phi) drho" reads
  *  "ρ² sin(φ) dρ". Powers that are numbers become the characters for them. */
 const SUPER: Record<string, string> = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "−": "⁻", n: "ⁿ" };
@@ -23,6 +23,8 @@ export const symbols = (text: string) => tidyFigureText(text.replace(/(^|[^\\A-Z
 /** Lines no wider than `max`: a word longer than a line is broken, and what does not fit in `lines` ends in "…". */
 function wrap(text: string, max: number, size: number, lines = 4, weight = 700) {
   const fits = (t: string) => textWidth(t, size, weight) <= max;
+  // A formula stays whole, when it fits.
+  if (builtSize(text, size) && fits(text)) return [text];
   const words = symbols(String(text ?? "")).replace(/[ \n\t\r]+/g, " ").trim().split(" ").flatMap((word) => {
     const parts: string[] = [];
     while (!fits(word) && [...word].length > 1 && !/[_^]\{|[\u0600-\u06ff]/.test(word)) {
@@ -39,8 +41,11 @@ function wrap(text: string, max: number, size: number, lines = 4, weight = 700) 
 }
 /** What an edit or the placement map calls a piece of a diagram: a node's id, or its place in the specification. */
 const part = (name: string, body: string) => `<g data-part="${esc(name)}">${body}</g>`;
-function textBlock(lines: string[], x: number, y: number, size: number, { weight = 400, color = INK, anchor = "middle" }: { weight?: number; color?: string; anchor?: string } = {}) {
+/** How tall lines set at `size` are, a formula at its own height. */
+const blockHeight = (lines: string[], size: number, lead = size * 1.25) => lines.reduce((h, l) => { const b = builtSize(l, size); return h + Math.max(lead, b ? b.above + b.below + 3 : 0); }, 0);
+function textBlock(lines: string[], x: number, y: number, size: number, { weight = 400, color = INK, anchor = "middle" }: { weight?: number; color?: string; anchor?: string } = {}): string {
   const lead = size * 1.25, top = y - ((lines.length - 1) * lead) / 2;
+  if (lines.some((l) => builtSize(l, size))) return lines.map((l, i) => setLabel(l, x, top + i * lead, size, `font-family="${FONT}" font-weight="${weight}" fill="${color}" text-anchor="${anchor}"`) ?? textBlock([l], x, top + i * lead, size, { weight, color, anchor })).join("");
   // Scripts are set lower or higher than their line; the next line starts from its own base again.
   let left = 0;
   const body = lines.map((l, i) => {
@@ -106,10 +111,10 @@ export function flowchart(spec: { title?: string; direction?: "down" | "right"; 
     const decision = n.shape === "decision";
     const lines = wrap(n.label, decision ? boxW * 0.62 : boxW - 22, size, decision ? 4 : 7);
     // A diamond is tall enough for its widest line to lie inside it at the height of its first and last lines.
-    const h = Math.max(decision ? 70 : 42, decision ? (lines.length * size * 1.25 + 4) / (1 - (Math.max(...lines.map((l) => textWidth(l, size))) + 6) / (boxW + 10)) : lines.length * size * 1.25 + 20);
+    const h = Math.max(decision ? 70 : 42, decision ? (blockHeight(lines, size) + 4) / (1 - (Math.max(...lines.map((l) => textWidth(l, size))) + 6) / (boxW + 10)) : blockHeight(lines, size) + 20);
     dims.set(n.id, { w: decision ? boxW + 10 : boxW, h, lines });
   }
-  const labelSize = (text: string) => { const lines = wrap(text, 110, 11, 3); return { lines, w: Math.max(...lines.map((l) => textWidth(l, 11, 700))) + 10, h: lines.length * 14 + 4 }; };
+  const labelSize = (text: string) => { const lines = wrap(text, 110, 11, 3); return { lines, w: Math.max(...lines.map((l) => textWidth(l, 11, 700))) + 10, h: blockHeight(lines, 11, 14) + 4 }; };
   // Across, the gap between steps holds the widest edge label, so a label never covers a box.
   const labelRoom = Math.max(0, ...edges.map((e) => (e.label ? labelSize(e.label).w + 24 : 0)));
   const labelRows = Math.max(0, ...edges.map((e) => (e.label ? labelSize(e.label).h : 0)));

@@ -87,6 +87,25 @@ test("labels an AI writes in LaTeX print as figures do, in every renderer, and m
   assert.ok((await draw(figures[3])).includes("mg cos θ"), "a graph with no key keeps the text put on it");
 });
 
+test("a text engine sets formulas whole when there is one, and nothing half-made ever leaves it", async () => {
+  const { useTextEngine, setLabel, builtSize } = await import("../../core/figure-text.ts");
+  const { flowchart } = await import("../../desktop/kinetra-diagrams.ts");
+  const { renderIllustration } = await import("../../core/illustration.ts");
+  const raw = "$\\frac{T_h - T_c}{T_h}$", private_ = /[\ue000-\uf8ff]/, asked: string[] = [];
+  assert.equal(builtSize(raw, 12), null, "without an engine Clem sets it on one line");
+  useTextEngine({ typesetText: (s) => { asked.push(s); return "\ue001" + s + "\ue002"; }, isStructured: (t) => private_.test(t), textMetrics: (_t, size) => ({ w: size * 3, above: size * 1.4, below: size * 0.8 }), finishText: (svg) => svg.replace(/>[^<]*[\ue000-\uf8ff][^<]*</, '><tspan x="1" y="2">FORMULA</tspan><') });
+  try {
+    for (const svg of [flowchart({ title: raw, nodes: [{ id: "a", label: raw }, { id: "b", label: "x_{max}" }], edges: [{ from: "a", to: "b", label: raw }] }), renderIllustration({ items: [{ type: "block", id: "m", x: 0, y: 0, w: 2, h: 1, label: raw }] })]) {
+      assert.match(svg, /FORMULA/);
+      assert.ok(!private_.test(svg));
+    }
+    assert.ok(asked.every((s) => s === raw), "ordinary labels stay Clem's own");
+    assert.equal(setLabel("x_{max}", 0, 0, 12, ""), null);
+  } finally { useTextEngine(null); }
+  // Runs that each carry their own place (a fraction's top and bottom) are one label to the check, and its bar is not a line through it.
+  assert.deepEqual(auditFigure(svgOf('<text x="20" y="40" font-size="12"><tspan x="20" y="34">a</tspan><tspan x="20" y="48">b</tspan></text><path d="M20 38H28" stroke="#000" data-text="1"/>')), []);
+});
+
 test("edits change parts by id or place, keep formulas, and apply all or none", () => {
   const model = plant().args[0] as any;
   const moved = editModel(model, [{ op: "move", id: "pump", dx: 1 }, { op: "label", id: "pump", label: { position: "below" } }, { op: "set", id: "tank", props: { h: 1.5, w: null } }, { op: "vars", props: { Q: "2 m" } }, { op: "canvas", props: { world: { xMax: 9 } } }]);
@@ -176,6 +195,8 @@ test("the picture is ruled in the figure's own units and keeps the drawing whole
   const placed = await draw({ ...plant(), place: true }), out = ruled(placed.svg, "fig-7", placed.placement);
   assert.match(out, /fig-7/);
   assert.match(out, /<svg x="[\d.]+" y="[\d.]+" width="800" height="500" viewBox="0 0 800 500"/);
+  const cropped = placed.svg.replace(/viewBox="[^"]*"/, 'viewBox="100 100 500 300"').replace(/width="\d+" height="\d+"/, 'width="500" height="300"');
+  assert.match(ruled(cropped, "fig-7", placed.placement), /width="800" height="500" viewBox="0 0 800 500"/, "a cropped drawing stands where it does on its canvas");
   for (const n of ["1", "4", "8"]) assert.ok(out.includes(`>${n}</text>`), "x tick " + n);
 });
 

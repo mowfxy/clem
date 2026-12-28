@@ -92,6 +92,27 @@ const lower: Record<string, string> = { '0': '₀', '1': '₁', '2': '₂', '3':
 export const plainFigureText = (raw: string) => figureText(raw).map(r => { const set = r.shift === 1 ? lower : upper; return r.shift && [...r.text].every(c => set[c]) ? [...r.text].map(c => set[c]).join('') : r.text; }).join('');
 /** Whether printed text still shows markup a reader should never see. */
 export const rawMarkup = (text: string) => /(?<![:\w\\])\\[A-Za-z]{2,}|\$[^$\s](?:[^$]*[^$\s])?\$|[_^]\{|(?:^|[^\p{L}\p{N}_])\p{L}[_^]\p{L}(?![\p{L}\p{N}_])|\p{N}\^[−-]?\p{N}/u.test(text);
+/**
+ * Kinetra's text module, once the vendored toolkit has it (desktop/figure-text-engine.ts turns it on): it draws stacked
+ * fractions, roots and accents. Clem asks it only for labels that need one of those, and finishes each as it is written:
+ * its half-made text holds private characters, so it never leaves `setLabel`. Without it they are set on one line.
+ */
+export type TextEngine = { typesetText(src: string): string; isStructured(text: string): boolean; textMetrics(text: string, size: number): { w: number; above: number; below: number }; finishText(svg: string): string };
+let engine: TextEngine | null = null;
+export const useTextEngine = (e: TextEngine | null) => { engine = e; };
+const needs = /\\(?:[dt]?frac|sqrt|vec|overrightarrow|hat|widehat|bar|overline|tilde|dot|ddot)(?![A-Za-z])/;
+const structure = (raw: string) => { if (!engine || !needs.test(raw)) return null; const t = engine.typesetText(raw); return engine.isStructured(t) ? t : null; };
+/** The size of a label only the engine can set, or null for one Clem sets itself. */
+export function builtSize(raw: string, size: number) { const t = structure(raw); return t === null ? null : engine!.textMetrics(t, size); }
+/** That label as finished SVG, centred on `y`; `attrs` are the text element's own (font, fill, anchor, outline). */
+export function setLabel(raw: string, x: number, y: number, size: number, attrs: string): string | null {
+  const t = structure(raw);
+  if (t === null) return null;
+  const { above, below } = engine!.textMetrics(t, size);
+  return engine!.finishText(`<text x="${n(x)}" y="${n(y + (above - below) / 2)}" font-size="${n(size)}" ${attrs}>${esc(t)}</text>`)
+    // Kinetra measures in its own face: in another, letters are fitted to that width rather than pushed onto each other.
+    .replace(/ textLength=/g, ' lengthAdjust="spacingAndGlyphs" textLength=');
+}
 /** The size of a script against its line, and how far it is shifted, in shares of the type size. */
 export const SCRIPT_SIZE = 0.7, SCRIPT_DROP = 0.24, SCRIPT_RISE = 0.36;
 /** The dy that sets each run where it belongs, following the one before it. */

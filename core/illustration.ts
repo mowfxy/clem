@@ -1,6 +1,6 @@
 import { numeric, safeEval, type Compiled, type Vars } from './expr.ts';
 import { glyphsWidth } from './glyph-widths.ts';
-import { figureText as runs, runOffsets, SCRIPT_SIZE, tidyFigureText } from './figure-text.ts';
+import { builtSize, figureText as runs, plainFigureText, runOffsets, SCRIPT_SIZE, setLabel, tidyFigureText } from './figure-text.ts';
 
 /**
  * Textbook illustrations: the drawings in a physics or engineering book (pulleys with spring scales, blocks on
@@ -71,22 +71,28 @@ const lerp = (a: V, b: V, f: number): V => [a[0] + (b[0] - a[0]) * f, a[1] + (b[
 /* ── Text: textbook labels with subscripts, superscripts and Greek ── */
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const SERIF = "'Mowafy Serif','Mowafy Math',serif";
-const measure = (raw: string, size: number, bold = false) => runs(raw).reduce((w, r) => w + glyphsWidth(r.text, size, SERIF, bold ? 700 : 400) * (r.shift ? SCRIPT_SIZE : 1), 0);
+const measure = (raw: string, size: number, bold = false): number => builtSize(raw, size)?.w ?? runs(raw).reduce((w, r) => w + glyphsWidth(r.text, size, SERIF, bold ? 700 : 400) * (r.shift ? SCRIPT_SIZE : 1), 0);
 /** Labels longer than this many pixels go on several lines, so a sentence of a label never runs off the figure. */
 const LINE_MAX = 230, LEAD = 1.18;
 function wrapLabel(raw: string, size: number, max = LINE_MAX) {
+  // A formula stays whole.
+  if (builtSize(raw, size)) return [raw];
   const tidy = tidyFigureText(raw), text = tidy.length > 240 ? tidy.slice(0, 239).trimEnd() + '…' : tidy, out: string[] = [];
   // A word too long for a line by itself is broken, unless it holds markup.
   const words = text.split(/ +/).flatMap(w => /[_^]\{/.test(w) || measure(w, size) <= max ? [w] : w.match(new RegExp(`.{1,${Math.max(4, Math.floor(max / (size * 0.62)))}}`, 'gu')) ?? [w]);
   for (const w of words) { const last = out.length - 1; if (last >= 0 && measure(out[last] + ' ' + w, size) <= max) out[last] += ' ' + w; else out.push(w); }
   return out.length ? out : [''];
 }
+/** The height of a formula, which can be taller than a line; 0 for ordinary text. */
+const lineHeight = (raw: string, size: number) => { const b = builtSize(raw, size); return b ? b.above + b.below : 0; };
 type TextOpts = { size?: number; color?: string; anchor?: 'start' | 'middle' | 'end'; italic?: boolean; bold?: boolean; halo?: boolean | string };
 function richText(raw: string, x: number, y: number, o: TextOpts = {}) {
   const size = o.size ?? 19, rs = runs(raw);
   const base = rs[0]?.text ?? '', italic = o.italic ?? /^[A-Za-zα-ω][\u0300-\u036f\u20d0-\u20ff]?$/.test(base.trim());
   const dy = runOffsets(rs, size), body = rs.map((r, k) => `<tspan${dy[k] ? ` dy="${n(dy[k])}"` : ''}${r.shift ? ` font-size="${n(size * SCRIPT_SIZE)}" font-style="${r.shift === 1 && italic ? 'normal' : 'inherit'}"` : ''}${r.bold && !o.bold ? ' font-weight="700" font-style="normal"' : ''}>${esc(r.text)}</tspan>`).join('');
   const halo = o.halo === false ? '' : ` stroke="${typeof o.halo === 'string' ? o.halo : PAPER}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"`;
+  const built = setLabel(raw, x, y, size, `font-family="${SERIF}"${o.bold ? ' font-weight="700"' : ''} fill="${o.color ?? INK}" text-anchor="${o.anchor ?? 'middle'}"${halo}`);
+  if (built) return built;
   return `<text x="${n(x)}" y="${n(y)}" font-family="${SERIF}" font-size="${n(size)}"${italic ? ' font-style="italic"' : ''}${o.bold ? ' font-weight="700"' : ''} fill="${o.color ?? INK}" text-anchor="${o.anchor ?? 'middle'}" dominant-baseline="central"${halo}>${body}</text>`;
 }
 const n = (v: number) => (Math.round(v * 100) / 100).toString();
@@ -285,7 +291,7 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
     const ring = (d: number): V[] => [[0, -d], [d, 0], [0, d], [-d, 0], [d * 0.8, -d * 0.8], [d * 0.8, d * 0.8], [-d * 0.8, d * 0.8], [-d * 0.8, -d * 0.8]];
     // Where a label sits beside something, by its own size: `reachOf` is half its extent along a direction, `beside` the two
     // spots across a line, `around` the four round a circle, `angleSpots` along an angle's bisector and just outside its corner.
-    const half = (text: unknown, size: number): V => { const rows = wrapLabel(typeof text === 'string' ? text : '', size); return [Math.max(...rows.map(r => measure(r, size))) / 2 + 2, rows.length * size * LEAD / 2]; };
+    const half = (text: unknown, size: number): V => { const rows = wrapLabel(typeof text === 'string' ? text : '', size); return [Math.max(...rows.map(r => measure(r, size))) / 2 + 2, (rows.length === 1 && lineHeight(rows[0], size) || rows.length * size * LEAD) / 2]; };
     const reachOf = (d: V, text: unknown, size: number) => { const [w, h] = half(text, size), x = Math.abs(d[0]), y = Math.abs(d[1]); return Math.min(x > 1e-6 ? w / x : Infinity, y > 1e-6 ? h / y : Infinity); };
     const beside = (along: V, text: unknown, size: number, gap: number): V[] => { const nn = left(unit(along)), [w, h] = half(text, size), k = Math.abs(nn[0]) * w + Math.abs(nn[1]) * h + gap; return [mul(nn, k), mul(nn, -k)]; };
     const around = (r: number, text: unknown, size: number): Record<string, V> => { const [w, h] = half(text, size); return { below: [0, r + h + 4], left: [-r - w - 5, 0], right: [r + w + 5, 0], above: [0, -r - h - 4] }; };
@@ -634,7 +640,7 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
     const spokes = (d: number): V[] => Array.from({ length: 16 }, (_, k) => [d * Math.sin(k * Math.PI / 8), -d * Math.cos(k * Math.PI / 8)]);
     spill = [0, 0, 0, 0]; places = { view: [Wpx, Hpx], scale: s, x0: x0 - (pad + room[0]) / s, y1: y1 + (pad + room[1]) / s, parts: {}, labels: [] };
     for (const l of labels.sort((a, b) => Number(!!b.fixed) - Number(!!a.fixed))) {
-      const size = l.o.size ?? 19, rows = wrapLabel(l.text, size, l.fixed ? 280 : LINE_MAX), w = Math.max(...rows.map(r => measure(r, size, !!l.o.bold))) + 4, h = size * (1.05 + (rows.length - 1) * LEAD), anchor = l.o.anchor ?? 'middle';
+      const size = l.o.size ?? 19, rows = wrapLabel(l.text, size, l.fixed ? 280 : LINE_MAX), w = Math.max(...rows.map(r => measure(r, size, !!l.o.bold))) + 4, h = rows.length === 1 && lineHeight(rows[0], size) || size * (1.05 + (rows.length - 1) * LEAD), anchor = l.o.anchor ?? 'middle';
       const boxAt = (p: V): [number, number, number, number] => { const x = anchor === 'start' ? p[0] : anchor === 'end' ? p[0] - w : p[0] - w / 2; return [x, p[1] - h / 2, x + w, p[1] + h / 2]; };
       const cost = (p: V, inside: boolean) => {
         const b = boxAt(p), off = Math.max(0, -b[0], -b[1], b[2] - Wpx, b[3] - Hpx);
@@ -660,7 +666,7 @@ export function compileFigure(raw: unknown, allowed: string[] = [], defaults: Va
       const far = !l.fixed && len(sub(best, l.at)) > Math.max(...l.cands.map(len)) + 34;
       if (far) { const to: V = [Math.max(box[0], Math.min(box[2], l.at[0])), Math.max(box[1], Math.min(box[3], l.at[1]))]; labelSvg.push(`<path d="${path([l.at, to])}" stroke="#777" stroke-width="0.9" fill="none"/>`); }
       const name = l.item === undefined ? '' : partName(items[l.item], l.item);
-      places.labels.push({ of: name, text: rows.join(' '), px: { x0: box[0], y0: box[1], x1: box[2], y1: box[3] }, leader: far });
+      places.labels.push({ of: name, text: plainFigureText(rows.join(' ')), px: { x0: box[0], y0: box[1], x1: box[2], y1: box[3] }, leader: far });
       labelSvg.push(`<g data-part="${name}">${rows.map((r, k) => richText(r, best[0], best[1] + (k - (rows.length - 1) / 2) * size * LEAD, { halo: bg, ...l.o })).join('')}</g>`);
     }
     items.forEach((it, i) => { const g = geoms.get(i)!; if (g.box.every(Number.isFinite)) places.parts[partName(it, i)] = { type: it.type, box: { x0: g.box[0], y0: g.box[1], x1: g.box[2], y1: g.box[3] }, anchors: Object.fromEntries(Object.entries(g.anchors).filter(([k]) => k[0] !== '_')) }; });

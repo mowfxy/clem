@@ -37,6 +37,7 @@ import * as adapters from "./kinetra-adapters";
 import { normalizeCall } from "./kinetra-call-shape";
 import { drawPlaced, withinFrame } from "./figure-draw";
 import { setRawMarkup } from "../core/figure-text";
+import "./figure-text-engine";
 import * as expression from "../vendor/kinetra/packages/core/src/math/expression";
 import * as symbolic from "../vendor/kinetra/packages/core/src/math/symbolic";
 import * as numeric from "../vendor/kinetra/packages/core/src/math/eval";
