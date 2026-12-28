@@ -1,6 +1,7 @@
 // One GUC sync: the light course list, the schedule and grades, and the pages of linked courses (every active course on
 // the first sync, for announcements). Unchanged pages are skipped; changes become rows, a snapshot and events.
 import { announcementEdits, bareText, diffSnapshots, newCourses, type AnnouncementEdit, type Seen } from "../../core/guc/diff.ts";
+import { gpaBehind } from "../../core/guc/gpa.ts";
 import { courseDeadlines, DEADLINE_VERSION, fileUpdate } from "../../core/guc/deadlines.ts";
 import { applyReader, courseTexts, fileText, isSeatingFile, mailTexts, readerPrompt, type CourseText } from "../../core/guc/deadline-ai.ts";
 import { DONE_DAYS, endsAt, materialFile, weekLabel } from "../../core/guc/hub.ts";
@@ -30,9 +31,9 @@ export async function previousSnapshot(db: Db, owner: string): Promise<Previous>
 }
 
 /** When each part was last read, and what else a pulse needs to know what is due, without loading the snapshot. */
-export async function pulseState(db: Db, owner: string): Promise<Pick<Seen, "lastRead" | "grades" | "evaluate" | "transcript">> {
-  const [row] = await db.query<{ last: Seen["lastRead"] | null; grades: boolean | null; evaluate: Seen["evaluate"] | null; transcript: Seen["transcript"] | null }>("select seen->'lastRead' as last, seen->'grades' as grades, seen->'evaluate' as evaluate, seen->'transcript' as transcript from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
-  return { lastRead: row?.last ?? undefined, grades: !!row?.grades, evaluate: row?.evaluate ?? undefined, transcript: row?.transcript ?? undefined };
+export async function pulseState(db: Db, owner: string): Promise<Pick<Seen, "lastRead" | "grades" | "evaluate" | "transcript" | "gpaBehind" | "transcriptAsked">> {
+  const [row] = await db.query<{ last: Seen["lastRead"] | null; grades: boolean | null; evaluate: Seen["evaluate"] | null; transcript: Seen["transcript"] | null; behind: Seen["gpaBehind"] | null; asked: boolean | null }>("select seen->'lastRead' as last, seen->'grades' as grades, seen->'evaluate' as evaluate, seen->'transcript' as transcript, seen->'gpaBehind' as behind, seen->'transcriptAsked' as asked from guc_snapshots where owner_id = $1 order by id desc limit 1", [owner]);
+  return { lastRead: row?.last ?? undefined, grades: !!row?.grades, evaluate: row?.evaluate ?? undefined, transcript: row?.transcript ?? undefined, gpaBehind: row?.behind ?? undefined, transcriptAsked: !!row?.asked };
 }
 
 export async function linkedCourses(db: Db, owner: string) {
@@ -57,6 +58,9 @@ export type Part = (typeof PARTS)[number];
 export const PACE: Record<Part, number> = { mail: 3, pages: 5, catalog: 20, grades: 15, exams: 30, attendance: 60, courses: 60, schedule: 180, transcript: 360 };
 /** Minutes until a transcript closed for the evaluations is asked for again. */
 export const BLOCKED_MIN = 30;
+/** Minutes until a transcript whose GPA doesn't count the newest grade yet is asked for again, day and night: GUC works
+ *  it out at night. */
+export const BEHIND_MIN = 30;
 /** The parts due at `now`, given when each was last read. */
 export function dueParts(lastRead: Record<string, number> | undefined, now: number, cairoHour: number): Part[] {
   const night = cairoHour >= 1 && cairoHour < 7 ? 4 : 1;
@@ -204,11 +208,16 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
     // year is posted back per sync (nextTranscriptYear), and while past years are unread the part stays due, so the
     // next pulse reads the next one.
     let transcriptMore = false;
+    // Asked for by the person ("refresh", Sync now), not a pulse: this year's page, the one new grades and the GPA are on.
+    // GUC shows the transcript only once a minute, so one it wouldn't show then is said, and read on the next pulse.
+    const asked = !o.parts && !o.initial;
+    if (asked && want("transcript") && seen.grades) seen.transcriptAsked = true;
     if (want("transcript")) await part("transcript", async () => {
+      const notShown = () => { if (asked) { missed.push("transcript"); warnings.push("transcript: unavailable"); } return undefined; };
       let page = await client.page(urls.transcript);
       const challenge = !page.unavailable && portalBounce(page.body, page.url);
       if (challenge) page = await client.page(challenge);
-      if (page.unavailable) return undefined;
+      if (page.unavailable) return notShown();
       // Closed until the student's evaluations are in: nothing here is about their grades, so nothing read before
       // changes. Asked again in BLOCKED_MIN, or at once when the evaluations are sent from Clem (Engine.transcriptNow).
       const closed = (html: string) => {
@@ -230,18 +239,21 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
         const grades = parseTranscript(page.body);
         // No years and no grades: not the transcript. What was read before stays, and the part stays due.
         if (!grades.length && next.grades.length) return undefined;
-        delete seen.evaluate;
+        delete seen.evaluate; delete seen.transcriptAsked;
         next.grades = grades; readGpa(page.body); return sameJson([next.grades, next.gpa]) !== before;
       }
       // Read by an older version: every year again, whatever it took for the oldest one.
       // The same after it was closed: a year that came empty then said nothing.
       const known = !seen.evaluate && seen.transcript?.read?.v === TRANSCRIPT_VERSION ? seen.transcript : undefined, readYears = known?.read?.years || [];
-      const pick = nextTranscriptYear(years.options, { at: Object.fromEntries(Object.entries(seen.transcript?.at || {}).filter(([y]) => readYears.includes(y))), end: known?.end }, now);
-      if (!pick) return false;
+      const pick = nextTranscriptYear(years.options, { at: Object.fromEntries(Object.entries(seen.transcript?.at || {}).filter(([y]) => readYears.includes(y))), end: known?.end }, now, !!seen.transcriptAsked || !!seen.gpaBehind);
+      if (!pick) { delete seen.transcriptAsked; return false; }
       const { year } = pick;
       if (year.text !== years.options.find((o) => o.selected)?.text) page = await client.page(page.url, {}, { method: "POST", form: { ...formFields(page.body), [years.field]: year.value, __EVENTTARGET: years.field, __EVENTARGUMENT: "" } });
-      if (page.unavailable || closed(page.body)) return undefined;
+      if (page.unavailable) return notShown();
+      if (closed(page.body)) return undefined;
       delete seen.evaluate;
+      const thisYear = Number(/20\d{2}/.exec(year.text)?.[0]) === studyYear(now), readBefore = !!seen.transcript?.at?.[year.text];
+      if (thisYear || !years.options.some((y) => Number(/20\d{2}/.exec(y.text)?.[0]) === studyYear(now))) delete seen.transcriptAsked;
       const grades = parseTranscript(page.body, year.text);
       const state: NonNullable<Seen["transcript"]> = { at: { ...seen.transcript?.at, [year.text]: Date.now() }, read: { v: TRANSCRIPT_VERSION, years: [...new Set([...readYears, year.text])] }, ...(known?.end ? { end: known.end } : {}) };
       transcriptMore = pick.more;
@@ -260,6 +272,10 @@ export async function syncGuc(o: { db: Db; owner: string; client: GucClient; ini
       readGpa(page.body, !next.grades.some((g) => (g.year || "") > year.text));
       // Grades read before years were tracked (no year) are replaced as the years come in.
       next.grades = [...next.grades.filter((g) => g.year && g.year !== year.text), ...wholeYear(next.grades.filter((g) => g.year === year.text), grades)];
+      if (thisYear) {
+        const behind = gpaBehind({ rows: prev.data.grades, official: prev.data.gpa?.cumulative, behind: prev.seen.gpaBehind }, { rows: next.grades, official: next.gpa?.cumulative }, now.getTime(), readBefore);
+        if (behind) seen.gpaBehind = behind; else delete seen.gpaBehind;
+      }
       return sameJson([next.grades, next.gpa]) !== before;
     }, () => { seen.grades = true; if (seen.transcript?.read?.v !== TRANSCRIPT_VERSION) seen.transcript = { at: {}, ...seen.transcript, read: { v: TRANSCRIPT_VERSION, years: [] } }; if (!transcriptMore) readAt("transcript"); });
     if (o.mail !== false && want("mail")) {

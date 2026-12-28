@@ -1,6 +1,7 @@
 // The GUC hub's shared shapes and pure helpers: the read API's results, the Sat–Thu week grid, deadline order and
 // relative times in Cairo, semester order and the hub's #/app/guc routes. No I/O, no cheerio: the window imports it.
 import { sameCode } from "./codes.ts";
+import type { GpaBehind } from "./gpa.ts";
 import type { GucAttendance, GucCoursework, GucDeadline, GucErrorKind, GucExam, GucGpa, GucMail, GucMidterm, GucSlot } from "./types.ts";
 
 export const TZ = "Africa/Cairo";
@@ -17,7 +18,7 @@ export type HubOverview = {
   /** Parts of GUC the last sync couldn't read ("schedule", "grades", "mail"…). */
   missed?: string[];
 };
-export type HubTerm = { midterms: (GucMidterm & { fresh?: boolean })[]; coursework: HubWork[]; exams: GucExam[]; /** The GPAs the transcript page prints (missing until it was read by this version). */ gpa?: GucGpa; /** The portal keeps the transcript closed until the evaluations are in: since when, and its words. */ evaluate?: { at: number; said: string }; /** Each course's attendance; `attendanceRead`: the portal's attendance page has been read at least once. */ attendance: GucAttendance[]; attendanceRead?: boolean };
+export type HubTerm = { midterms: (GucMidterm & { fresh?: boolean })[]; coursework: HubWork[]; exams: GucExam[]; /** The GPAs the transcript page prints (missing until it was read by this version). */ gpa?: GucGpa; /** GUC's cumulative GPA doesn't count the newest grade yet (gpa.ts). */ gpaBehind?: GpaBehind; /** The portal keeps the transcript closed until the evaluations are in: since when, and its words. */ evaluate?: { at: number; said: string }; /** Each course's attendance; `attendanceRead`: the portal's attendance page has been read at least once. */ attendance: GucAttendance[]; attendanceRead?: boolean };
 /** A course's coursework; `fresh` assessments have a mark the person hasn't seen yet. */
 export type HubWork = Omit<GucCoursework, "entries"> & { entries: (GucCoursework["entries"][number] & { fresh?: boolean })[] };
 export type HubMail = { items: GucMail[]; missed: boolean };

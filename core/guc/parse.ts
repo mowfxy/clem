@@ -402,16 +402,19 @@ export const studyYear = (now: Date) => now.getUTCMonth() >= 8 ? now.getUTCFullY
 type YearOption = { value: string; text: string };
 /** The transcript year to read next. GUC lets the transcript load only once a minute and shows one study year per load,
  *  so a sync reads one year: past years Clem hasn't read yet first (newest first, stopping at `end`, the first past
- *  year with no grades), then whichever of this year and last year was read longer ago, last year even past `end`: that
- *  is how a wrong `end` is found out. `more`: past years still unread. */
-export function nextTranscriptYear(options: YearOption[], state: { at: Record<string, number>; end?: string } | undefined, now: Date) {
+ *  year with no grades), then this year, and last year once a day, even past `end`: that is how a wrong `end` is found
+ *  out. `newest` (the person asked, or GUC's GPA is behind): this year whatever else waits, once it was read before; new
+ *  grades and the cumulative GPA are only ever on its page. `more`: past years still unread. */
+export function nextTranscriptYear(options: YearOption[], state: { at: Record<string, number>; end?: string } | undefined, now: Date, newest = false) {
   const start = (text: string) => Number(/20\d{2}/.exec(text)?.[0]);
   const current = studyYear(now), endAt = state?.end ? start(state.end) : -Infinity;
   const years = options.filter((o) => start(o.text) <= current && start(o.text) > current - 8).sort((a, b) => start(b.text) - start(a.text));
   const pending = years.filter((o) => start(o.text) < current && start(o.text) > endAt && !state?.at?.[o.text]);
+  const [first, last] = years, at = (o: YearOption) => state?.at?.[o.text] || 0;
+  if (newest && first && start(first.text) === current && at(first)) return { year: first, more: pending.length > 0 };
   if (pending.length) return { year: pending[0], more: pending.length > 1 };
-  const recent = years.slice(0, 2).sort((a, b) => (state?.at?.[a.text] || 0) - (state?.at?.[b.text] || 0))[0];
-  return recent ? { year: recent, more: false } : undefined;
+  if (!first) return undefined;
+  return { year: !newest && last && at(last) < at(first) && now.getTime() - at(last) >= 864e5 ? last : first, more: false };
 }
 
 /** Undoes Dean Edwards' p,a,c,k,e,r packing, which the transcript page uses to hide its `sTo('…')` redirect. */

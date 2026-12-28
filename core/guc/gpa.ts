@@ -48,6 +48,25 @@ export function cumulativeGpa(rows: GpaRow[], official?: number) {
   return best && { ...best, exact: official === undefined || fits(best) };
 }
 
+/** The portal's cumulative GPA doesn't count the newest final grade yet: GUC works it out again later, usually the night
+ *  after the grade comes out (owner, 2026-12-28). Since when, and what it comes to with that grade, when Clem's own sum
+ *  gave GUC's number exactly before it. */
+export type GpaBehind = { at: number; gpa?: number };
+/** GUC never took this long: past it the printed number is taken as it is. */
+const BEHIND_MS = 3 * 864e5;
+/** After this year's page was read: `was` and `now` are the grades and the printed GPA before and after. `known`: the
+ *  year was read before, so a grade that wasn't there has just come out. */
+export function gpaBehind(was: { rows: GpaRow[]; official?: number; behind?: GpaBehind }, now: { rows: GpaRow[]; official?: number }, at: number, known: boolean): GpaBehind | undefined {
+  if (!now.official) return undefined;
+  const sum = cumulativeGpa(now.rows, now.official);
+  if (!sum || sum.exact) return undefined;
+  const marks = (rows: GpaRow[]) => rows.filter(graded).map((r) => [r.semester, r.name, r.numeric].join("|"));
+  const had = new Set(marks(was.rows)), out = known && marks(now.rows).some((m) => !had.has(m));
+  const sure = (!!was.official && !!cumulativeGpa(was.rows, was.official)?.exact) || was.behind?.gpa !== undefined;
+  if (out && (sure || now.official === was.official)) return { at, ...(sure ? { gpa: sum.average } : {}) };
+  return was.behind && at - was.behind.at < BEHIND_MS && (sure || now.official === was.official) ? { at: was.behind.at, ...(sure ? { gpa: sum.average } : {}) } : undefined;
+}
+
 const LETTERS = GUC_SCALE.map((s) => s.letter) as [Letter, ...Letter[]];
 const letter = z.string().transform((s) => s.trim().toUpperCase().replace("−", "-")).pipe(z.enum(LETTERS));
 /** What the person expects in one course (by course key). "planner": whatever their grade planner leads to, as it changes. */

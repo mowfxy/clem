@@ -350,14 +350,16 @@ function termMarks(term: Pick<HubTerm, "midterms" | "coursework">, course?: Reso
   return [...courses.values()].map((c) => `${c.title}:\n` + c.lines.map((l) => "- " + l).join("\n")).join("\n");
 }
 /** `courses`: the student's CMS courses, so a transcript row, which has no code, is found under its subject's name. */
-export function gradesText(list: HubGrade[], course?: Resolved, term?: Pick<HubTerm, "midterms" | "coursework" | "gpa">, courses: HubCourse[] = []) {
+export function gradesText(list: HubGrade[], course?: Resolved, term?: Pick<HubTerm, "midterms" | "coursework" | "gpa" | "gpaBehind">, courses: HubCourse[] = []) {
   const marks = term ? termMarks(term, course) : "";
   const now = marks && `This term's marks${course ? " for " + label(course) : ""}, from the portal${pageOf("grades", course, [...term!.midterms, ...term!.coursework].map((x) => x.code))}:\n${marks}`;
   const key = course && courses.find((c) => c.key === course.courseKey);
   const mine = course ? list.filter((g) => (g.code ? codeKey(g.code) === codeKey(course.code) : key ? gradeCourses(g, [key]).length > 0 : false)) : list;
   if (!mine.length) return now ? now + (course ? "\n- Final grade: not out yet" : "") : `No grades${course ? " for " + label(course) : ""} yet.`;
   const gpa = course ? undefined : term?.gpa, avg = course ? undefined : cumulativeGpa(list, gpa?.cumulative);
-  const overall = gpa?.cumulative ? `GPA on the transcript: ${gpaText(gpa.cumulative)}` : avg ? `GPA worked out from these grades: ${gpaText(avg.average)} over ${avg.hours} counted hours (GUC's way: lower is better, English courses count half their hours, German level n counts 2n and replaces the levels before it)` : "";
+  const behind = gpa?.cumulative ? term?.gpaBehind : undefined;
+  const overall = behind ? `GPA: ${behind.gpa !== undefined ? `${gpaText(behind.gpa)} with every final grade above, worked out GUC's way (it gave GUC's own number exactly until the newest grade). ` : ""}The transcript still prints ${gpaText(gpa!.cumulative!)}, which does NOT count the newest final grade: GUC works the GPA out again later, usually the night after a grade comes out. Never give ${gpaText(gpa!.cumulative!)} as their GPA after that grade: ${behind.gpa !== undefined ? "give the worked-out one" : "say it isn't updated yet"}, and that GUC's page follows. Clem keeps checking by itself.`
+    : gpa?.cumulative ? `GPA on the transcript: ${gpaText(gpa.cumulative)}` : avg ? `GPA worked out from these grades: ${gpaText(avg.average)} over ${avg.hours} counted hours (GUC's way: lower is better, English courses count half their hours, German level n counts 2n and replaces the levels before it)` : "";
   // This semester's courses with no final grade yet, so "is my Math grade out?" has its answer here.
   const active = course ? [] : courses.filter((c) => c.active), out = new Set(list.flatMap((g) => gradeCourses(g, active).map((c) => c.key))), open = active.filter((c) => !out.has(c.key));
   return `${now ? now + "\n\n" : ""}Final grades (transcript)${course ? " for " + label(course) : ""} ${link("transcript")}:\n` + mine.slice(0, LIST).map((g) => `- ${g.semester} · ${[g.code, g.name].filter(Boolean).join(" ")}: ${g.letter || "—"}${g.numeric !== null ? ` (${g.numeric})` : ""}${g.hours ? ` · ${g.hours} h` : ""}${g.fresh ? " · new" : ""}`).join("\n") + more(mine.length - LIST, "grades", "name a subject")

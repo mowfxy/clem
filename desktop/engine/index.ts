@@ -34,7 +34,7 @@ import * as subjects from "./subjects.ts";
 import { addCorrection, dropItems, forgetRead, loadCorrections, putItem, storedItems, undoCorrection } from "./corrections.ts";
 import type { Correction } from "../../core/guc/corrections.ts";
 import type { GucDeadline } from "../../core/guc/types.ts";
-import { dueParts, previousSnapshot, pulseState, syncGuc, type Part } from "./guc-sync.ts";
+import { BEHIND_MIN, dueParts, previousSnapshot, pulseState, syncGuc, type Part } from "./guc-sync.ts";
 import { keptYears, mergeYears, type KeptYear } from "./transcript-kept.ts";
 import type { EngineHost } from "./host.ts";
 import { Jobs } from "./jobs.ts";
@@ -323,13 +323,20 @@ export class Engine {
     return this.sync(progress, true, client).catch(() => this.status());
   }
 
-  /** One sync at a time; a second call while one runs waits for it. Light syncs of one course queue behind it. */
-  sync(progress?: (p: GucProgress) => void, initial = false, client?: GucClient) {
+  /** The full sync under way, if any, and the one waiting for a pulse to end. */
+  private whole?: Promise<GucStatus>; private queued?: Promise<GucStatus>;
+  /** One sync at a time; a second call while one runs waits for it. Light syncs of one course queue behind it. A pulse
+   *  reads only some of GUC, so it is waited out and everything read after it: "refresh" never ends on what a pulse read. */
+  sync(progress?: (p: GucProgress) => void, initial = false, client?: GucClient): Promise<GucStatus> {
+    if (this.running && this.running !== this.whole) {
+      const after: Promise<GucStatus> = this.queued ||= Promise.allSettled([this.running]).then(() => { if (this.queued === after) this.queued = undefined; if (this.closing) return this.status(); return this.sync(progress, initial, client); });
+      return after;
+    }
     if (!this.running) this.busySince = this.clock();
     if (!this.running) {
       // Cleared only if it is still this run: one given up as stuck (pulse) must not clear the run that replaced it.
-      const job: Promise<GucStatus> = (this.light || Promise.resolve()).catch(() => {}).then(() => this.run(progress, initial, client)).finally(() => { if (this.running === job) this.running = undefined; });
-      this.running = job;
+      const job: Promise<GucStatus> = (this.light || Promise.resolve()).catch(() => {}).then(() => this.run(progress, initial, client)).finally(() => { if (this.running === job) this.running = undefined; if (this.whole === job) this.whole = undefined; });
+      this.running = this.whole = job;
     }
     return this.running;
   }
@@ -351,7 +358,7 @@ export class Engine {
     // STUCK_MS the next pulse goes ahead and says so in the log.
     if ((this.running || this.light) && this.clock() - this.busySince > STUCK_MS) {
       this.host.log("warn", `[guc] a sync has been running for ${Math.round((this.clock() - this.busySince) / 60_000)} min: going on without it`);
-      this.running = undefined; this.light = undefined;
+      this.running = undefined; this.light = undefined; this.whole = undefined; this.queued = undefined;
     }
     if (this.running || this.light) return null;
     this.busySince = this.clock();
@@ -359,6 +366,8 @@ export class Engine {
     const parts = dueParts(seen.lastRead, now, Number(cairo(now).time.slice(0, 2)));
     // This version reads more of the transcript than the one that read it last: now, not when its turn comes.
     if (!parts.includes("transcript") && seen.grades && !seen.evaluate && seen.transcript?.read?.v !== TRANSCRIPT_VERSION) parts.push("transcript");
+    // GUC's GPA doesn't count the newest grade yet, or the person asked and GUC wouldn't show it: not in six hours.
+    if (!parts.includes("transcript") && !seen.evaluate && (seen.transcriptAsked || (seen.gpaBehind && now - (seen.lastRead?.transcript || 0) >= BEHIND_MIN * 60_000 - 20_000))) parts.push("transcript");
     if (!parts.length) return null;
     // The transcript goes by itself, after the rest is saved: when grades come out GUC's queue can hold it for minutes, and
     // the mail, the marks and the course pages don't wait for it.
