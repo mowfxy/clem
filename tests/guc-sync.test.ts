@@ -345,7 +345,9 @@ test("past grades an older version lost come back on the next pulse, quietly; a 
     for (let i = 0; i < 5; i++) await engine.sync();
     assert.equal((await engine.grades()).length, 0);
     state.blank = false;
-    for (let i = 0; i < 2; i++) await engine.sync();
+    // Once a day, by the pulse: a refresh reads this year.
+    await engine.db.query("update guc_snapshots set seen = jsonb_set(jsonb_set(seen, '{transcript,at,2025-2026}', '1'), '{lastRead,transcript}', '0')");
+    await engine.pulse();
     assert.equal((await engine.grades()).length, 4);
     assert.equal(await events(), 0);
   } finally { await engine.close(); }

@@ -98,7 +98,11 @@ test("the transcript is read a study year at a time: unread past years first, ne
   assert.equal(nextTranscriptYear(options, { at: { "2025-2026": 1 } }, now)?.year.text, "2024-2025");
   const all = { at: { "2025-2026": 1, "2024-2025": 1, "2023-2024": 1 }, end: "2023-2024" };
   assert.deepEqual(nextTranscriptYear(options, all, now), { year: options[2], more: false }, "past years done: this year");
-  assert.equal(nextTranscriptYear(options, { ...all, at: { ...all.at, "2026-2027": 5 } }, now)?.year.text, "2025-2026", "then whichever of the newest two is older");
+  assert.equal(nextTranscriptYear(options, { ...all, at: { ...all.at, "2026-2027": 5 } }, now)?.year.text, "2025-2026", "then last year, once a day");
+  const read = { ...all, at: { ...all.at, "2025-2026": now.getTime() - 3_600_000, "2026-2027": now.getTime() - 1_800_000 } };
+  assert.equal(nextTranscriptYear(options, read, now)?.year.text, "2026-2027", "last year was read today: this year again");
+  assert.equal(nextTranscriptYear(options, { ...all, at: { ...all.at, "2026-2027": 5 } }, now, true)?.year.text, "2026-2027", "asked for: always this year, whose page has the GPA");
+  assert.deepEqual(nextTranscriptYear(options, { at: { "2026-2027": 5 } }, now, true), { year: options[2], more: true }, "even with past years unread, which are read after it");
   assert.equal(nextTranscriptYear(options, { at: { "2025-2026": 1, "2026-2027": 5 }, end: "2025-2026" }, now)?.year.text, "2025-2026", "last year is looked at again even when it was taken for one before the start");
   assert.equal(nextTranscriptYear(options, undefined, new Date(Date.UTC(2027, 2, 1)))?.year.text, "2025-2026", "March is still the 2026-2027 study year");
   assert.equal(pageState("<div class='dialog'>Your request to refresh the transcript page has been temporarily paused due to server overload.</div>"), "unavailable", "the once-a-minute limit is not a broken page");

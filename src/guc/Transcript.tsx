@@ -37,7 +37,8 @@ export function Transcript({ onConnect, onCourse, onEvaluate, actions }: { onCon
   const closed = term?.evaluate && <p className="ev-lead gt-closed">GUC keeps your transcript closed until you evaluate your courses. {semesters.size ? "Your saved grades stay here. " : ""}<button type="button" className="gt-link ev-again" onClick={onEvaluate}>Evaluate them</button></p>;
   if (!semesters.size) return closed ? <div className="gt">{closed}</div> : <EmptyState scene="checklist" line="Nothing on your transcript yet. Final grades show here once the portal posts them." />;
   const list = [...semesters.values()].sort((a, b) => semesterOrder(b.label) - semesterOrder(a.label) || b.label.localeCompare(a.label));
-  const official = gpa?.cumulative, total = cumulativeGpa(rows, official), gpaOf = (label: string) => Object.entries(gpa?.semesters || {}).find(([k]) => k.trim().toLowerCase() === label.trim().toLowerCase())?.[1];
+  // GUC counts a new grade in the GPA a night later: until then the one worked out with it stands (core/guc/gpa.ts).
+  const behind = gpa?.cumulative ? term?.gpaBehind : undefined, official = behind?.gpa ?? gpa?.cumulative, total = cumulativeGpa(rows, official), gpaOf = (label: string) => Object.entries(gpa?.semesters || {}).find(([k]) => k.trim().toLowerCase() === label.trim().toLowerCase())?.[1];
   const waiting = list.flatMap((s) => s.rows).filter((r) => r.now), ifs = gpaWithIfs(rows, waiting.map((r) => r.now!), official);
   const guessed = waiting.filter((r) => r.now!.grade?.from === "planner" && r.now!.planner?.open).map((r) => r.code || r.name);
   const standing = () => [
@@ -48,7 +49,8 @@ export function Transcript({ onConnect, onCourse, onEvaluate, actions }: { onCon
   return <div className="gt">
     {(official || total || ifs) && <div className="gt-totals">{(official || total) && <header className="gt-total">
       <strong>{gpaText(official ?? total!.average)}</strong>
-      {official ? <p><b>Your GPA</b><span>As your transcript on the portal says it. Lower is better: 0.7 is an A+.</span></p>
+      {behind ? <p><b>Your GPA</b><span>{behind.gpa !== undefined ? `With your newest grade. GUC still shows ${gpaText(gpa!.cumulative!)} and usually updates it that night.` : "Without your newest grade yet: GUC usually updates it that night."} Lower is better: 0.7 is an A+.</span></p>
+        : official ? <p><b>Your GPA</b><span>As your transcript on the portal says it. Lower is better: 0.7 is an A+.</span></p>
         : <p><b>Your GPA so far, over {total!.hours} counted hours</b><span>Worked out GUC's way until the portal's own is read: English counts half its hours, and only your latest German counts. Lower is better: 0.7 is an A+.</span></p>}
     </header>}
     {ifs && <header className="gt-total is-if" aria-label="GPA with your ifs">
