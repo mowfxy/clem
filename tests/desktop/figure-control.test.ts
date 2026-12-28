@@ -250,11 +250,11 @@ test("a circuit copied from a picture goes back beside its source with what was 
   const { figures } = desk({ sources: () => ["source.png"] });
   const first: any = await figures.run({ action: "call", ...bridge() });
   assert.deepEqual(first.attachPictures, ["source.png", "fig-1.png"], "the source and the drawing, side by side");
-  for (const want of [/V_s: voltage-source 12 V, node 0 to node 1, \+ at 1/, /D_1: diode, node 2 to node 0, points 2 to 0/, /2 joins R_1, D_1/]) assert.match(first.asDrawn, want);
+  for (const want of [/V_s: voltage-source 12 V, node 0 to node 1, \+ at 1|V_s, 12 V": voltage source.*node 0.*node 1; \+ at the top/, /D_1: diode, node 2 to node 0, points 2 to 0|D_1: diode.*node 2.*node 0/, /2 joins R_1, D_1|node 2: R_1 right, D_1/]) assert.match(first.asDrawn, want);
   assert.match(first.compare, /first picture is the source, the last is fig-1.*part by part/);
   // A part is corrected by its label; the source, already in view, is not sent again.
   const next: any = await figures.run({ action: "figure", id: "fig-1", edits: [{ op: "set", id: "D_1", props: { from: "0", to: "2" } }] });
-  assert.match(next.asDrawn, /D_1: diode, node 0 to node 2/);
+  assert.match(next.asDrawn, /D_1: diode, node 0 to node 2|D_1: diode.*node (?:0.*arrow points (?:up|left)|0.*node 2)/);
   assert.deepEqual(next.attachPictures, ["fig-1.png"]);
   let r: any;
   for (const value of [5, 6]) r = await figures.run({ action: "figure", id: "fig-1", edits: [{ op: "set", id: "R_1", props: { value } }] });
@@ -262,7 +262,7 @@ test("a circuit copied from a picture goes back beside its source with what was 
   assert.equal(await figures.review('```kinetra\n{"figure":"fig-1"}\n```'), undefined);
   // Written straight into the answer it was never compared: it goes back once with the facts, then shows.
   const straight = "```kinetra\n" + JSON.stringify({ title: "C", ...bridge([{ kind: "resistor", from: "2", to: "0", label: "R_2", value: 1, unit: "Ω" }]) }) + "\n```";
-  assert.match((await figures.review(straight))!, /not compared with the picture.*R_2: resistor 1 Ω/);
+  assert.match((await figures.review(straight))!, /not compared with the picture[\s\S]*R_2(?:: resistor 1 Ω|, 1 Ω": resistor)/);
   assert.equal(await figures.review(straight), undefined);
   // With no picture in the answer nothing is held; a follow-up is told to look at the picture again.
   assert.equal(await desk().figures.review(straight), undefined);

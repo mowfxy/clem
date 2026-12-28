@@ -11,7 +11,7 @@ export type Placement = {
   /** `yDown`: the figure's own y runs down the page (a circuit's grid), not up. */
   canvas: { yDown?: boolean; width: number; height: number; pxPerWorldUnit?: number; world?: { xMin: number; xMax: number; yMin: number; yMax: number } };
   parts: Record<string, { type?: string; box?: Rect; px?: Rect; anchors?: Record<string, [number, number]> }>;
-  labels: { of: string; text: string; px: Rect; position?: string; leader?: unknown }[];
+  labels: { of: string; text: string; px: Rect; position?: string | [number, number]; leader?: unknown }[];
   free: Rect[];
   warnings: FigureWarning[];
 };
@@ -88,7 +88,7 @@ export function mapText(p: Placement, { full = false, only }: { full?: boolean; 
   return [
     w && k ? `canvas x ${n(w.xMin)}..${n(w.xMax)}, y ${n(w.yMin)}..${n(w.yMax)} (+y ${p.canvas.yDown ? "down" : "up"}), ${+k.toPrecision(4)} px/unit` : `canvas ${Math.round(p.canvas.width)} × ${Math.round(p.canvas.height)} px (y down)`,
     parts.shown.length ? `parts x0,y0..x1,y1: ${parts.shown.map(([id, q]) => `${id}${q.type && !id.startsWith(q.type) ? ` (${q.type})` : ""} ${at(q.box, q.px)}${anchors(q.anchors)}`).join("; ")}${parts.more}` : "",
-    labels.shown.length ? `labels: ${labels.shown.map((l) => `${l.of && l.of !== l.text ? l.of + " " : ""}"${l.text.length > 40 ? l.text.slice(0, 39) + "…" : l.text}"${l.position ? " " + l.position : ""} ${at(undefined, l.px)}${l.leader ? " with leader" : ""}`).join("; ")}${labels.more}` : "",
+    labels.shown.length ? `labels: ${labels.shown.map((l) => ({ ...l, text: l.text.replace(/\s+/g, " ") })).map((l) => `${l.of && l.of !== l.text ? l.of + " " : ""}"${l.text.length > 40 ? l.text.slice(0, 39) + "…" : l.text}"${typeof l.position === "string" && l.position ? " " + l.position : ""} ${at(undefined, l.px)}${l.leader ? " with leader" : ""}`).join("; ")}${labels.more}` : "",
     p.free.length ? `free: ${p.free.slice(0, FREE_AREAS).map((r) => box(r)).join("; ")}` : "",
   ].filter(Boolean).join("\n");
 }
