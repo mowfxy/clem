@@ -5,9 +5,9 @@ const out='.deploy/site';fs.mkdirSync(out,{recursive:true});
 // Clear copied sources first so files deleted locally do not linger in the deployment.
 for(const dir of ['src','core','public']){fs.rmSync(path.join(out,dir),{recursive:true,force:true});fs.cpSync(dir,path.join(out,dir),{recursive:true});}
 // What the site's sources and vite.config.ts import from the other folders (desktop types and shared code, the server's
-// email layout for the admin portal's demo, the theme scripts), found by following the imports, so a new one cannot be
+// email layout for the admin portal's demo, the theme scripts, Kinetra's 3D graphs), found by following the imports, so a new one cannot be
 // forgotten here. Types count too: the deployed build runs tsc. An import that leads nowhere stops the deploy.
-const CODE=['.ts','.tsx','.mts','.mjs','.js'],OUTSIDE=['desktop','server','scripts'];
+const CODE=['.ts','.tsx','.mts','.mjs','.js'],OUTSIDE=['desktop','server','scripts','vendor'];
 for(const dir of OUTSIDE)fs.rmSync(path.join(out,dir),{recursive:true,force:true});
 const isFile=(p)=>fs.existsSync(p)&&fs.statSync(p).isFile();
 const queue=['vite.config.ts',...['src','core'].flatMap((dir)=>fs.readdirSync(dir,{recursive:true}).filter((f)=>CODE.includes(path.extname(f))).map((f)=>path.join(dir,f)))],seen=new Set(queue);

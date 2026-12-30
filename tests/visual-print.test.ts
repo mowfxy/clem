@@ -21,7 +21,7 @@ test("every kind of chat visual prints on white paper in ink, never in the app's
     for (const dark of [palette.bg, palette.ink, palette.panel]) assert.ok(!svg.toLowerCase().includes(dark), `${kind} still uses ${dark}`);
   }
   // A chart prints fully grown, not as the first frame of its animation (bars of zero height).
-  const bars = printVisualSvg(visuals.chart).match(/<path d="[^"]+Z" fill="#1f4e79"/g) || [];
+  const bars = printVisualSvg(visuals.chart).match(/<path d="[^"]+Z" fill="#2d70b3"/g) || [];
   assert.equal(bars.length, 2);
   // One curve needs no key on paper; two colours print their key in the corner.
   assert.doesNotMatch(printVisualSvg(visuals.plot), /y = ax²/);
@@ -57,4 +57,12 @@ test('a diagram edge that would run through another node bows around it instead 
   // Two edges between the same nodes in opposite directions part to either side.
   const twins = routeEdges(new Map([['a', box(100)], ['b', box(400)]]), [{ from: 'a', to: 'b' }, { from: 'b', to: 'a' }]);
   assert.ok(Math.sign(twins[0].at(0.5)[1] - 220) === -Math.sign(twins[1].at(0.5)[1] - 220));
+});
+
+test('a level curve in many pieces is drawn whole: no piece’s background edge lies over another piece', () => {
+  // The lines of x² − y² = 0 pass exactly through grid points, so they come out in many short pieces.
+  const svg = printVisualSvg({ kind: 'plot', title: 'Level curves', x: { min: -3, max: 3 }, y: { min: -3, max: 3 }, equal: true, layers: [{ type: 'implicit', expr: 'x^2 - y^2' }] });
+  const widths = [...svg.matchAll(/<path [^>]*stroke-width="(6\.2|2\.6)"/g)].map(m => m[1]);
+  assert.ok(widths.includes('2.6') && widths.includes('6.2'));
+  assert.ok(widths.lastIndexOf('6.2') < widths.indexOf('2.6'), 'every edge comes before every line');
 });

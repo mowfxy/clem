@@ -96,8 +96,10 @@
 
 
 @media(prefers-reduced-motion:reduce){.visual-engine.v2{animation:none}}
-.v2 .scene-tick{font-size:12px;color:var(--v-faint);font-variant-numeric:tabular-nums}
-.v2 .scene-axis{font-size:13px;color:var(--v-soft,#a3a3a0);font-style:italic}
+.v2 .scene-tick{font-size:12px;color:var(--v-soft);font-variant-numeric:tabular-nums}
+.v2 .scene-axis{font-size:14px;font-weight:600;color:var(--v-ink)}
+:root[data-theme=light] .v2 .scene-axis{color:#20253a}:root[data-theme=light] .v2 .scene-tick{color:#585d69}
+:root[data-theme=light] .v2 .scene-label{background:#fffffff0;border-color:#d9d3c6}
 .v2 .visual-3d canvas{display:block;touch-action:none;cursor:grab}.v2 .visual-3d canvas:active{cursor:grabbing}
 .v2 .visual-hint-3d{position:absolute;left:12px;bottom:10px;font-size:12px;color:var(--v-faint);pointer-events:none;opacity:.85}
 /* Textbook figures: printed on paper inside the visual's frame, the same drawing as in PDFs. */

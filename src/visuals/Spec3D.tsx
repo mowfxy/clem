@@ -7,15 +7,17 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { recordCanvas } from './record';
-import { cameraPosition, tickLabel, worldFrame, type Bounds, type Compiled3D, type Prim, type Vec } from '../../core/visual-3d';
+import type { Compiled3D, Prim, Vec } from '../../core/visual-3d';
+import { axisBox, graphEye, graphFrame, heightRamp } from '../../vendor/kinetra/packages/core/src/graph/surface.ts';
+import { paperInk } from './pen';
 import type { Vars } from '../../core/expr';
 
 /** What the surrounding visual tells the 3D view each frame. `dirty` is set whenever values, time or step change. */
 export type Clock = { values: Vars; t: number; step?: number; dirty: boolean };
 export type Scene3DHandle = { capture(): Promise<Blob | null>; resetView(): void; zoomBy(factor: number): void; record(seconds: number, turntable: boolean): Promise<{ blob: Blob; ext: string }> };
 
-const BG = '#161615', PAPER_BG = '#f4f1ea';
-const ramp = ['#3d4f9a', '#8197e2', '#b49ddb', '#d87968', '#d9b36c'].map(c => new THREE.Color(c));
+const BG = '#161615', PAPER_BG = '#fbf9f4';
+const ramp = heightRamp.map(c => new THREE.Color(c));
 function heat(f: number, out: THREE.Color) { const x = Math.max(0, Math.min(0.9999, f)) * (ramp.length - 1), i = Math.floor(x); return out.copy(ramp[i]).lerp(ramp[i + 1], x - i); }
 
 const unitSphere = new THREE.SphereGeometry(1, 36, 24), unitBox = new THREE.BoxGeometry(1, 1, 1), unitCyl = new THREE.CylinderGeometry(1, 1, 1, 36), unitCone = new THREE.ConeGeometry(1, 1, 36);
@@ -31,7 +33,7 @@ const sigOf = (p: Prim) => p.k === 'mesh' ? `mesh${p.rows}x${p.cols}${p.wire}${p
 /** Orbitable Three.js view of a model-authored 3D scene. Drag to orbit, scroll or pinch to zoom, right-drag to pan. */
 export default function Spec3D({ scene, clock, handle, onError, label, light = false }: { light?: boolean; scene: Compiled3D; clock: MutableRefObject<Clock>; handle: MutableRefObject<Scene3DHandle | null>; onError: (message: string) => void; label: string }) {
   const host = useRef<HTMLDivElement>(null);
-  // The backdrop follows the colour theme; the models keep their own colours.
+  // The backdrop, the box round the graph and every drawing colour follow the colour theme.
   const backdrop = useRef<THREE.Scene | null>(null), lightRef = useRef(light);
   lightRef.current = light;
   useEffect(() => { if (backdrop.current) { backdrop.current.background = new THREE.Color(light ? PAPER_BG : BG); clock.current.dirty = true; } }, [light]);
@@ -42,15 +44,16 @@ export default function Spec3D({ scene, clock, handle, onError, label, light = f
     try { renderer = new THREE.WebGLRenderer({ antialias: true }); } catch { onError('3D is unavailable on this device, so a still drawing of the scene is shown.'); return; }
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.localClippingEnabled = true;
     element.appendChild(renderer.domElement);
     const labels = new CSS2DRenderer(); labels.domElement.className = 'scene-labels'; element.appendChild(labels.domElement);
 
     const three = new THREE.Scene(); three.background = new THREE.Color(lightRef.current ? PAPER_BG : BG); backdrop.current = three;
     // Reflections for metal, glass and plastic: a soft studio room, only on objects given a material.
     const pmrem = new THREE.PMREMGenerator(renderer), env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    three.add(new THREE.HemisphereLight(0xf4f2ec, 0x2a2a27, 1.15));
-    const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(9, 16, 11); three.add(key);
-    const rim = new THREE.DirectionalLight(0x9fb0ff, 0.55); rim.position.set(-12, 6, -10); three.add(rim);
+    three.add(new THREE.HemisphereLight(0xffffff, 0x8b8fa8, 1.7));
+    const key = new THREE.DirectionalLight(0xffffff, 1.9); three.add(key);
+    const rim = new THREE.DirectionalLight(0x9fb0ff, 0.35); rim.position.set(-12, 6, -10); three.add(rim);
     // Data is laid out z-up (as in maths); the group turns it into Three's y-up world.
     const world = new THREE.Group(); world.rotation.x = -Math.PI / 2; three.add(world);
     const axes = new THREE.Group(); world.add(axes);
@@ -60,12 +63,25 @@ export default function Spec3D({ scene, clock, handle, onError, label, light = f
     controls.enableDamping = true; controls.dampingFactor = 0.09; controls.autoRotate = scene.autoRotate; controls.autoRotateSpeed = 1.2;
     const resolution = new THREE.Vector2(1, 1), lineMaterials = new Set<LineMaterial>();
 
-    let frame = worldFrame(scene.bounds(clock.current.values, clock.current.t), scene.equal), boundsKey = '';
+    let frame = graphFrame(scene.bounds(clock.current.values, clock.current.t), scene.equal), boundsKey = '';
     const W3 = (p: Vec) => new THREE.Vector3(...frame.toWorld(p));
+    // A surface ends where it leaves the box's height, cut clean along the floor or the top.
+    const cuts = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Plane(new THREE.Vector3(0, -1, 0), 0)];
     const radius = (r: number) => r * (scene.equal ? frame.scale[0] : (frame.scale[0] + frame.scale[1] + frame.scale[2]) / 3);
     const resetView = () => {
-      const ext = Math.hypot(...frame.half) || 5, d = ext * 2.9 / scene.camera.zoom, p = cameraPosition(scene.camera, d);
+      const ext = Math.hypot(...frame.half) || 5, d = ext * 2.9 / scene.camera.zoom, p = graphEye(scene.camera, d);
       camera.position.set(p[0], p[2], -p[1]); controls.target.set(0, 0, 0); camera.near = d / 200; camera.far = d * 20; camera.updateProjectionMatrix(); controls.update();
+      if (!scene.axes) return;
+      // The box, with room for its numbers, is centred in the frame and fills it.
+      const [hx, hy, hz] = frame.half, corners = [-1, 1].flatMap(i => [-1, 1].flatMap(j => [-1, 1].map(k => new THREE.Vector3(i * (hx + 1.1), k * hz, j * (hy + 1.1))))), side = new THREE.Vector3(), rise = new THREE.Vector3(), back = new THREE.Vector3();
+      for (let n = 0; n < 8; n++) {
+        camera.updateMatrixWorld(); camera.matrixWorld.extractBasis(side, rise, back);
+        const seen = corners.map(c => c.clone().project(camera)), xs = seen.map(c => c.x), ys = seen.map(c => c.y), l = Math.min(...xs), r = Math.max(...xs), lo = Math.min(...ys), hi = Math.max(...ys);
+        const far = camera.position.distanceTo(controls.target), reach = far * Math.tan(camera.fov * Math.PI / 360), grow = Math.max((r - l) / 1.86, (hi - lo) / 1.84) / Math.min(1, scene.camera.zoom);
+        const move = side.clone().multiplyScalar((l + r) / 2 * reach * camera.aspect).addScaledVector(rise, (lo + hi) / 2 * reach);
+        controls.target.add(move); camera.position.add(move).addScaledVector(back, far * (grow - 1));
+      }
+      controls.update();
     };
 
     const looks: Record<string, THREE.MeshPhysicalMaterialParameters> = {
@@ -97,27 +113,40 @@ export default function Spec3D({ scene, clock, handle, onError, label, light = f
           for (let i = 0; i < p.rows - 1; i++) for (let j = 0; j < p.cols - 1; j++) { const a = i * p.cols + j, b = a + 1, c = a + p.cols, d = c + 1; idx.push(a, b, d, a, d, c); }
           g.setIndex(idx); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
           if (p.colormap) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-          const group = new THREE.Group();
-          const surface = new THREE.Mesh(g, material(p, { side: THREE.DoubleSide, vertexColors: p.colormap, color: p.colormap ? '#ffffff' : p.color, depthWrite: true }));
-          // A light grid drawn on the surface shows its shape the way a hand-drawn mesh would.
-          const every = Math.max(1, Math.round(p.rows / 14)), lines: number[] = [];
+          const group = new THREE.Group(), clippingPlanes = p.clip ? cuts : [];
+          const surface = new THREE.Mesh(g, material(p, { side: THREE.DoubleSide, vertexColors: p.colormap, color: p.colormap ? '#ffffff' : p.color, depthWrite: true, roughness: 0.55, metalness: 0, clippingPlanes, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+          // A fine mesh drawn on the surface shows how it bends, the way a hand-drawn one would.
+          const every = Math.max(1, Math.round((p.rows - 1) / (p.wire ? 20 : 12))), lines: number[] = [];
           for (let i = 0; i < p.rows; i += every) for (let j = 0; j < p.cols - 1; j++) lines.push(i * p.cols + j, i * p.cols + j + 1);
           for (let j = 0; j < p.cols; j += every) for (let i = 0; i < p.rows - 1; i++) lines.push(i * p.cols + j, (i + 1) * p.cols + j);
           const lg = new THREE.BufferGeometry(); lg.setAttribute('position', g.getAttribute('position')); lg.setIndex(lines);
-          const wire = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: p.wire ? p.color : '#0f0f0e', transparent: true, opacity: (p.wire ? 0.95 : 0.28) * p.dim }));
+          const inkOf = (m: { wire: boolean; dim: number }) => (m.wire ? 0.55 : 0.3) * m.dim;
+          const wire = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: '#10142c', transparent: true, opacity: inkOf(p), clippingPlanes }));
           // See-through surfaces first lay down depth alone, so only their nearest layer blends and no triangles pop.
-          const prepass = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, side: THREE.DoubleSide, transparent: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-          prepass.renderOrder = -1; surface.renderOrder = 0;
-          if (!p.wire) group.add(prepass, surface);
-          group.add(wire);
+          const prepass = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, side: THREE.DoubleSide, transparent: true, clippingPlanes, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+          prepass.renderOrder = -1; surface.renderOrder = 0; wire.renderOrder = 1;
+          group.add(prepass, surface, wire);
           const color = new THREE.Color();
-          return { sig: `mesh${p.rows}x${p.cols}${p.wire}${p.colormap}`, obj: group, update(q) {
+          let holes = false;
+          return { sig: '', obj: group, update(q) {
             const m = q as Extract<Prim, { k: 'mesh' }>, attr = g.getAttribute('position') as THREE.BufferAttribute, arr = attr.array as Float32Array;
             let lo = Infinity, hi = -Infinity;
-            for (let i = 0; i < n; i++) { const w = frame.toWorld([m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]]); arr[i * 3] = w[0]; arr[i * 3 + 1] = w[1]; arr[i * 3 + 2] = w[2]; lo = Math.min(lo, w[2]); hi = Math.max(hi, w[2]); }
-            attr.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere();
+            const gone = new Uint8Array(n), hz = frame.half[2];
+            for (let i = 0; i < n; i++) {
+              const w = frame.toWorld([m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]]);
+              if (!w.every(Number.isFinite)) { gone[i] = 1; arr[i * 3] = arr[i * 3 + 1] = arr[i * 3 + 2] = 0; continue; }
+              arr[i * 3] = w[0]; arr[i * 3 + 1] = w[1]; arr[i * 3 + 2] = w[2];
+              const h = m.clip ? Math.max(-hz, Math.min(hz, w[2])) : w[2]; lo = Math.min(lo, h); hi = Math.max(hi, h);
+            }
+            // Where the surface has no value it has no triangles either.
+            if (holes || gone.includes(1)) {
+              holes = gone.includes(1);
+              const keep = (from: number[], per: number) => { const out: number[] = []; for (let i = 0; i < from.length; i += per) { const part = from.slice(i, i + per); if (!part.some(k => gone[k])) out.push(...part); } return out; };
+              g.setIndex(keep(idx, 3)); lg.setIndex(keep(lines, 2));
+            }
+            attr.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere(); lg.boundingSphere = g.boundingSphere;
             if (m.colormap) { const ca = g.getAttribute('color') as THREE.BufferAttribute, span = hi - lo || 1; for (let i = 0; i < n; i++) { heat((arr[i * 3 + 2] - lo) / span, color); ca.setXYZ(i, color.r, color.g, color.b); } ca.needsUpdate = true; }
-            const o = m.opacity * m.dim; (surface.material as THREE.MeshStandardMaterial).opacity = o; (surface.material as THREE.MeshStandardMaterial).transparent = o < 1; (wire.material as THREE.LineBasicMaterial).opacity = (m.wire ? 0.95 : 0.28) * m.dim;
+            const o = m.opacity * m.dim; (surface.material as THREE.MeshStandardMaterial).opacity = o; (surface.material as THREE.MeshStandardMaterial).transparent = o < 1; (wire.material as THREE.LineBasicMaterial).opacity = inkOf(m);
           } };
         }
         case 'line': {
@@ -186,7 +215,7 @@ export default function Spec3D({ scene, clock, handle, onError, label, light = f
       }
     }
 
-    let slots: Slot[] = [];
+    let slots: Slot[] = [], drawnLight = lightRef.current;
     const clear = (group: THREE.Group) => {
       group.traverse(o => {
         const m = o as THREE.Mesh;
@@ -197,26 +226,25 @@ export default function Spec3D({ scene, clock, handle, onError, label, light = f
       });
       group.clear();
     };
-    const drawAxes = (b: Bounds) => {
-      clear(axes);
+    // The box round the graph: its walls and numbers move to the far sides as the view turns.
+    let boxKey = '';
+    const drawAxes = () => {
       if (!scene.axes) return;
-      const [hx, hy, hz] = frame.half, faint = new THREE.LineBasicMaterial({ color: '#2c2c2a' }), strong = new THREE.LineBasicMaterial({ color: '#4a4a45' }), seg: number[] = [];
-      for (let i = 0; i <= 8; i++) { const fx = -hx + 2 * hx * i / 8, fy = -hy + 2 * hy * i / 8; seg.push(fx, -hy, -hz, fx, hy, -hz, -hx, fy, -hz, hx, fy, -hz); }
-      const grid = new THREE.BufferGeometry(); grid.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3)); axes.add(new THREE.LineSegments(grid, faint));
-      const edges = new THREE.BufferGeometry(); edges.setAttribute('position', new THREE.Float32BufferAttribute([-hx, -hy, -hz, hx, -hy, -hz, -hx, -hy, -hz, -hx, hy, -hz, -hx, -hy, -hz, -hx, -hy, hz, -hx, hy, -hz, -hx, hy, hz, -hx, hy, hz, hx, hy, hz, hx, hy, -hz, hx, hy, hz], 3)); axes.add(new THREE.LineSegments(edges, strong));
-      const add = (text: string, x: number, y: number, z: number, cls = 'scene-tick') => { const o = tag(text, '', 11, cls); o.position.set(x, y, z); axes.add(o); };
-      for (const f of [0, 0.5, 1]) {
-        add(tickLabel(b.x[0] + (b.x[1] - b.x[0]) * f), -hx + 2 * hx * f, -hy - 0.75, -hz);
-        add(tickLabel(b.y[0] + (b.y[1] - b.y[0]) * f), hx + 0.75, -hy + 2 * hy * f, -hz);
-        add(tickLabel(b.z[0] + (b.z[1] - b.z[0]) * f), -hx - 0.8, -hy, -hz + 2 * hz * f);
-      }
-      add(scene.labels.x || 'x', 0, -hy - 1.35, -hz, 'scene-axis'); add(scene.labels.y || 'y', hx + 1.35, 0, -hz, 'scene-axis'); add(scene.labels.z || 'z', -hx - 0.9, -hy - 0.9, 0, 'scene-axis');
+      const from = camera.position.clone().sub(controls.target).normalize(), box = axisBox(scene.bounds(clock.current.values, clock.current.t), scene.equal, [from.x, -from.z, from.y], scene.labels), key = box.key + boundsKey + lightRef.current;
+      if (key === boxKey) return;
+      boxKey = key; clear(axes);
+      const { grid, edges, marks } = box.build(), paper = lightRef.current;
+      const lines = (list: [Vec, Vec][], color: string) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(list.flat(2), 3)); axes.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color }))); };
+      lines(grid, paper ? '#e2ddd1' : '#2b2b29'); lines(edges, paper ? '#a9a498' : '#6b6a64');
+      for (const m of marks) { const far = m.kind === 'tick' ? 0.75 : 1.9, o = tag(m.text, '', m.kind === 'tick' ? 12 : 14, m.kind === 'tick' ? 'scene-tick' : 'scene-axis'); o.position.set(m.p[0] + m.out[0] * far, m.p[1] + m.out[1] * far, m.p[2] + m.out[2] * far); axes.add(o); }
     };
 
     const sync = () => {
       const c = clock.current, b = scene.bounds(c.values, c.t), bk = JSON.stringify(b);
-      if (bk !== boundsKey) { const first = !boundsKey; boundsKey = bk; frame = worldFrame(b, scene.equal); drawAxes(b); if (first) resetView(); }
-      const prims = scene.primitives(c.values, c.t, c.step);
+      if (bk !== boundsKey) { const first = !boundsKey; boundsKey = bk; frame = graphFrame(b, scene.equal); cuts[0].constant = cuts[1].constant = frame.half[2] * 1.001; if (first) resetView(); }
+      // Changing the colour theme redraws everything in its colours.
+      if (drawnLight !== lightRef.current) { drawnLight = lightRef.current; clear(content); slots = []; }
+      const prims = scene.primitives(c.values, c.t, c.step).map(p => (drawnLight && p.k !== 'mesh' ? { ...p, color: paperInk(p.color) } : p));
       if (prims.length !== slots.length || prims.some((p, i) => slots[i].sig !== sigOf(p))) {
         clear(content); slots = prims.map(p => ({ ...build(p), sig: sigOf(p) })); for (const s of slots) content.add(s.obj);
       }
@@ -224,6 +252,8 @@ export default function Spec3D({ scene, clock, handle, onError, label, light = f
     };
 
     const resize = () => { const w = element.clientWidth, h = element.clientHeight || w * 0.55; renderer.setSize(w, h); labels.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); resolution.set(w, h); lineMaterials.forEach(m => m.resolution.copy(resolution)); needs = true; };
+    // The main light stays over the viewer's left shoulder, so a surface is never seen from its dark side.
+    const frameView = () => { drawAxes(); key.position.set(-5, 9, 8).applyQuaternion(camera.quaternion).add(new THREE.Vector3(0, 6, 0)); };
     let raf = 0, needs = true, visible = true, film: HTMLCanvasElement | null = null;
     controls.addEventListener('change', () => { needs = true; });
     const observer = new ResizeObserver(resize); observer.observe(element); resize();
@@ -242,6 +272,7 @@ export default function Spec3D({ scene, clock, handle, onError, label, light = f
       if (film) needs = true;
       if (!needs) return;
       needs = false;
+      frameView();
       renderer.render(three, camera); labels.render(three, camera);
       if (film) paint(film);
     };
@@ -259,7 +290,7 @@ export default function Spec3D({ scene, clock, handle, onError, label, light = f
       resetView: () => { resetView(); needs = true; },
       // The PNG is the WebGL frame with every label painted on, so exports read like the live view.
       capture: () => new Promise(resolve => {
-        renderer.render(three, camera);
+        frameView(); renderer.render(three, camera); labels.render(three, camera);
         const out = document.createElement('canvas'); out.width = renderer.domElement.width; out.height = renderer.domElement.height;
         paint(out);
         out.toBlob(resolve, 'image/png');
@@ -282,8 +313,8 @@ export default function Spec3D({ scene, clock, handle, onError, label, light = f
           if (v.z > 1) return;
           const x = (v.x + 1) / 2 * src.width, y = (1 - v.y) / 2 * src.height, text = o.element.textContent, size = parseFloat(o.element.style.fontSize || '12') * scale;
           ctx.font = `${size}px 'Mowafy Sans',system-ui,sans-serif`;
-          if (o.element.className === 'scene-label') { const w = ctx.measureText(text).width + 12 * scale; ctx.fillStyle = '#161615dd'; ctx.fillRect(x - w / 2, y - size * 0.85, w, size * 1.7); }
-          ctx.fillStyle = o.element.style.color || (o.element.className === 'scene-label' ? '#f0efeb' : '#8f8e89'); ctx.fillText(text, x, y);
+          if (o.element.className === 'scene-label') { const w = ctx.measureText(text).width + 12 * scale; ctx.fillStyle = lightRef.current ? '#fffffff0' : '#161615dd'; ctx.fillRect(x - w / 2, y - size * 0.85, w, size * 1.7); }
+          ctx.fillStyle = o.element.style.color || getComputedStyle(o.element).color; ctx.fillText(text, x, y);
         });
     }
     return () => {

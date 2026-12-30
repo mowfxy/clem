@@ -12,6 +12,10 @@ export interface Pen {
   textScale?: number;
   /** True for a copy with no key button (exports): a plot then draws its key into the picture. */
   keyed?: boolean;
+  /** True for a thumbnail, which a 3D surface draws with fewer pieces. */
+  coarse?: boolean;
+  /** The colour this pen really draws a palette colour in. */
+  ink?(color: string): string;
   path(points: P[], style: Style, closed?: boolean): void;
   circle(x: number, y: number, r: number, style: Style): void;
   text(x: number, y: number, value: string, style?: TextStyle): void;
@@ -58,7 +62,7 @@ export class CanvasPen implements Pen {
   textScale = 1;
   keyed = false;
   /** `fonts` replaces the app's faces, for an exported image (files use standard fonts, see core/print-fonts). */
-  constructor(private ctx: CanvasRenderingContext2D, private fonts?: { sans: string; serif: string }, private ink: Ink = darkInk) {}
+  constructor(private ctx: CanvasRenderingContext2D, private fonts?: { sans: string; serif: string }, readonly ink: Ink = darkInk) {}
   private apply(s: Style) {
     const c = this.ctx;
     c.globalAlpha = s.alpha ?? 1;
@@ -117,9 +121,10 @@ export class SvgPen implements Pen {
   readonly h = H;
   private parts: string[] = [];
   keyed = false;
-  constructor(private ink: Ink = darkInk) {}
+  coarse = false;
+  constructor(readonly ink: Ink = darkInk) {}
   private attrs(s: Style) {
-    return `fill="${s.fill ? this.ink(s.fill) : 'none'}"${s.stroke ? ` stroke="${this.ink(s.stroke)}" stroke-width="${s.width ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"` : ''}${s.dash ? ` stroke-dasharray="${s.dash.join(' ')}"` : ''}${s.alpha !== undefined && s.alpha < 1 ? ` opacity="${s.alpha.toFixed(3)}"` : ''}`;
+    return `fill="${s.fill ? this.ink(s.fill) : 'none'}"${s.stroke ? ` stroke="${this.ink(s.stroke)}" stroke-width="${s.width ?? 1.5}"${(s.width ?? 1.5) < 1 ? '' : ' stroke-linecap="round" stroke-linejoin="round"'}` : ''}${s.dash ? ` stroke-dasharray="${s.dash.join(' ')}"` : ''}${s.alpha !== undefined && s.alpha < 1 ? ` opacity="${s.alpha.toFixed(3)}"` : ''}`;
   }
   path(points: P[], s: Style, closed = false) {
     if (points.length < 2) return;

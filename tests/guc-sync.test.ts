@@ -245,7 +245,7 @@ test("a post that gains a table row is one Updated announcement; posts keep thei
 test("the new announcement reader takes over silently: whole posts, read state and first-seen carried over, no events", async () => {
   const pages = site(), guc = fakeGuc(pages), h = host();
   pages[urls.course(1201, 64)] = withBox(box("math"));
-  const engine = await Engine.open("owner-switch", h, { http: guc.http, sleep: noWait, memory: true, jobs: false });
+  const engine = await Engine.open("owner-switch", h, { http: guc.http, sleep: noWait, memory: true, jobs: false, clock: FIXED });
   h.speaker = engine.organizer;
   try {
     await engine.connect("student.name", "secret");
