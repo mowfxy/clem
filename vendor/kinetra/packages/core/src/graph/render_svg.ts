@@ -8,6 +8,7 @@
 
 import type { PlotSpec } from "./spec.js";
 import { sampleMulti, samplePlot } from "./sample.js";
+import { renderSurfaceSvg } from "./render_surface.js";
 import { fitLine, labelMarkup, niceTicks, textExtent, textSpan, tickText } from "../diagram/visual.js";
 import { finishText, isStructured, textMetrics, wrapText } from "../toolkit/formula.js";
 
@@ -28,6 +29,12 @@ const DEFAULT_PALETTE = ["#1f4f8b", "#c0392b", "#2a8a6a", "#7a4a9c", "#c77700", 
 const DASHES = ["", "8 4", "2.5 3.5", "10 3 2.5 3", "5 3", "", "8 4"];
 
 export function renderPlotSvg(spec: PlotSpec, opts: RenderOptions = {}): string {
+  if (spec.type === "surface3d" && spec.surface) {
+    const { xExpr, yExpr, zExpr, xVar, yVar, xRange, yRange } = spec.surface, plain = (e: typeof xExpr, name: string) => e.type === "var" && e.name === name;
+    // Over plain x and y it is a graph of heights, which ends in a clean edge where it leaves the box.
+    const surface = { z: zExpr, vars: [xVar, yVar] as [string, string], ranges: [xRange, yRange] as [[number, number], [number, number]], ...(plain(xExpr, xVar) && plain(yExpr, yVar) ? {} : { x: xExpr, y: yExpr }) };
+    return renderSurfaceSvg({ title: spec.title, surfaces: [surface], xLabel: spec.xAxis.label, yLabel: spec.yAxis.label }, { width: opts.width ?? spec.size?.width, height: opts.height ?? spec.size?.height, background: opts.background, fontFamily: opts.fontFamily });
+  }
   const width = opts.width ?? spec.size?.width ?? 640;
   const height = opts.height ?? spec.size?.height ?? 400;
   const showAxes = opts.showAxes ?? true;

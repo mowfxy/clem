@@ -34,6 +34,8 @@ export * from "./math/complex.js";
 export * from "./math/probability.js";
 export * from "./graph/spec.js";
 export * from "./graph/render_svg.js";
+export * from "./graph/surface.js";
+export * from "./graph/render_surface.js";
 export * from "./graph/sample.js";
 export * from "./diagram/primitives.js";
 export * from "./diagram/scene2d.js";

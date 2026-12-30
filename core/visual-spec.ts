@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { parseModelJson } from './model-json.ts';
 import { compile, numeric, safeEval, type Compiled, type Vars } from './expr.ts';
-import { camera3dSchema, compile3d, drawProjected, object3dSchema, type Compiled3D } from './visual-3d.ts';
+import { camera3dSchema, compile3d, object3dSchema, type Compiled3D } from './visual-3d.ts';
+import { drawProjected } from './draw-3d.ts';
 import { compileFigure, figureIdPattern, figureItemTypes, type CompiledFigure } from './illustration.ts';
 const figureItemSchema = z.object({ type: z.enum(figureItemTypes), id: z.string().regex(figureIdPattern, 'ids start with a letter and use letters, digits, _ or -').optional() }).passthrough();
 const figureSpan = z.tuple([z.union([z.number(), z.string().max(200)]), z.union([z.number(), z.string().max(200)])]);
@@ -15,7 +16,8 @@ const figureViewSchema = z.object({ x: figureSpan.optional(), y: figureSpan.opti
 export type P = [number, number];
 export type Style = { stroke?: string; fill?: string; width?: number; dash?: number[]; alpha?: number };
 export type TextStyle = { size?: number; color?: string; align?: 'start' | 'middle' | 'end'; serif?: boolean; weight?: number; alpha?: number; ui?: boolean };
-export interface Pen { readonly w: number; readonly h: number; textScale?: number; keyed?: boolean; path(points: P[], style: Style, closed?: boolean): void; circle(x: number, y: number, r: number, style: Style): void; text(x: number, y: number, value: string, style?: TextStyle): void }
+/** `ink` is the colour a pen really draws a palette colour in, for drawings that shade it; `coarse` marks a thumbnail. */
+export interface Pen { readonly w: number; readonly h: number; textScale?: number; keyed?: boolean; coarse?: boolean; ink?(color: string): string; path(points: P[], style: Style, closed?: boolean): void; circle(x: number, y: number, r: number, style: Style): void; text(x: number, y: number, value: string, style?: TextStyle): void }
 export const W = 800, H = 440;
 export const palette = { bg: '#161615', panel: '#1d1d1b', grid: '#242422', axis: '#4a4a45', ink: '#f0efeb', soft: '#a3a3a0', faint: '#6f6e68', blue: '#8197e2', coral: '#d87968', green: '#8fbf98', amber: '#d9b36c', violet: '#b49ddb', hot: '#262624', shadow: '#0a0a09' };
 const tones = ['ink', 'blue', 'coral', 'green', 'amber', 'violet', 'soft'] as const;
@@ -24,6 +26,8 @@ const tone = (value: unknown, fallback: Tone = 'ink') => palette[(tones as reado
 /** Plots use brighter, graphing-calculator colours for curves and regions, so a curve reads at a glance; ink and soft stay. */
 export const vivid = { blue: '#5b9cf5', coral: '#f2735f', green: '#4fbf73', amber: '#f5a14a', violet: '#a98af5' } as const;
 const vividTone = (value: unknown, fallback: Tone = 'ink') => { const name = (tones as readonly string[]).includes(value as string) ? value as Tone : fallback; return name in vivid ? vivid[name as keyof typeof vivid] : palette[name]; };
+/** Colours for contour levels, low (0) to high (1): cool to warm, each clear as a thin line on dark and on paper. */
+const levelTone = (f: number) => [vivid.violet, vivid.blue, vivid.green, vivid.amber, vivid.coral][Math.round(Math.max(0, Math.min(1, f)) * 4)];
 const series = ['blue', 'coral', 'green', 'amber', 'violet'] as const;
 
 /* ── Schema ── */
@@ -345,7 +349,7 @@ export function compileVisual(raw: unknown): CompiledVisual {
       const sx = W / (x1 - x0), sy = H / (y1 - y0);
       const X = (x: number) => b.l + (x - x0) * sx, Y = (y: number) => b.b - (y - y0) * sy;
       const inside = (y: number) => y > b.t - 400 && y < b.b + 400;
-      // Grid: faint major lines with a fainter minor grid between them; axes in a firmer grey; numbers along the axes.
+      // Grid: faint lines at the numbered values only; axes in a firmer grey; numbers along the axes.
       const stepX = niceStep(x1 - x0, 10), stepY = niceStep(y1 - y0, 6), dX = Math.max(0, -Math.floor(Math.log10(stepX))), dY = Math.max(0, -Math.floor(Math.log10(stepY)));
       // An axis off the plot pins its numbers to the nearest edge.
       const ax = Math.min(Math.max(X(0), b.l), b.r), ay = Math.min(Math.max(Y(0), b.t), b.b);
@@ -355,18 +359,21 @@ export function compileVisual(raw: unknown): CompiledVisual {
       const ticks = (lo: number, hi: number, step: number) => { const out: number[] = []; for (let i = 0, x = Math.ceil(lo / step) * step; i < 100 && x <= hi + step * 1e-6; i++, x += step) out.push(x); return out; };
       const xTicks = ticks(x0, x1, stepX), yTicks = ticks(y0, y1, stepY);
       if (spec.grid !== false) {
-        for (const x of ticks(x0, x1, stepX / 5)) pen.path([[X(x), b.t], [X(x), b.b]], { stroke: palette.ink, width: 1, alpha: 0.035 });
-        for (const y of ticks(y0, y1, stepY / 5)) pen.path([[b.l, Y(y)], [b.r, Y(y)]], { stroke: palette.ink, width: 1, alpha: 0.035 });
-        for (const x of xTicks) pen.path([[X(x), b.t], [X(x), b.b]], { stroke: palette.ink, width: 1, alpha: 0.08 });
-        for (const y of yTicks) pen.path([[b.l, Y(y)], [b.r, Y(y)]], { stroke: palette.ink, width: 1, alpha: 0.08 });
+        for (const x of xTicks) pen.path([[X(x), b.t], [X(x), b.b]], { stroke: palette.ink, width: 1, alpha: 0.09 });
+        for (const y of yTicks) pen.path([[b.l, Y(y)], [b.r, Y(y)]], { stroke: palette.ink, width: 1, alpha: 0.09 });
       }
-      if (X(0) >= b.l && X(0) <= b.r) pen.path([[ax, b.t], [ax, b.b]], { stroke: palette.soft, width: 1.5, alpha: 0.7 });
-      if (Y(0) >= b.t && Y(0) <= b.b) pen.path([[b.l, ay], [b.r, ay]], { stroke: palette.soft, width: 1.5, alpha: 0.7 });
+      if (X(0) >= b.l && X(0) <= b.r) pen.path([[ax, b.t], [ax, b.b]], { stroke: palette.soft, width: 1.4, alpha: 0.85 });
+      if (Y(0) >= b.t && Y(0) <= b.b) pen.path([[b.l, ay], [b.r, ay]], { stroke: palette.soft, width: 1.4, alpha: 0.85 });
       // Numbers sit just below the x axis and just left of the y axis, plain, drawn over the curves.
       const tick = fs(12), tickStyle = { size: tick, color: palette.soft, ui: true } as const;
       // Drawn after the curves (see the end of draw), so a curve never runs over the digits.
       const nx = Math.min(ay + 5 + tick, b.b - 6), numbers: (() => void)[] = [], plotPen = pen;
-      const number = (x: number, y: number, label: string, align: 'start' | 'middle' | 'end') => { numbers.push(() => plotPen.text(x, y, label, { ...tickStyle, align })); };
+      const number = (x: number, y: number, label: string, align: 'start' | 'middle' | 'end') => { 
+          // The grid stops short of a number; curves run on beneath it, unbroken.
+          const w = textWidth(label, tick) * 0.92 + 5, at = align === 'middle' ? x - w / 2 : align === 'end' ? x - w + 2.5 : x - 2.5;
+          plotPen.path(roundRect(at, y - tick * 0.88, w, tick * 1.1, 3), { fill: palette.bg, alpha: 0.9 }, true);
+          numbers.push(() => plotPen.text(x, y, label, { ...tickStyle, align }));
+        };
       for (const x of xTicks) if (!(Math.abs(x) < stepX * 1e-6 || X(x) < b.l + 12 || X(x) > b.r - 12)) number(X(x), nx, minus(fmt(x, dX)), 'middle');
       const left = ax - 7 < b.l + 30, nyx = left ? ax + 6 : ax - 6;
       for (const y of yTicks) if (!(Math.abs(y) < stepY * 1e-6 || Y(y) < b.t + 12 || Y(y) > b.b - 12)) number(nyx, Y(y) + tick * 0.36, minus(fmt(y, dY)), left ? 'start' : 'end');
@@ -375,6 +382,10 @@ export function compileVisual(raw: unknown): CompiledVisual {
       const name = fs(13);
       if (spec.x?.label) pen.text(b.r - 10, Math.max(ay - 8, b.t + name + 6), spec.x.label, { size: name, weight: 500, color: palette.soft, align: 'end', ui: true });
       if (spec.y?.label) pen.text(Math.min(ax + 8, b.r - textWidth(spec.y.label, name) - 10), b.t + name + 6, spec.y.label, { size: name, weight: 500, color: palette.soft, ui: true });
+      // Every curve sits on a slim edge of background, so where two cross it is clear which passes over.
+      // A curve in several pieces gets all its edges first, so no piece's edge cuts into the piece beside it.
+      const curves = (parts: P[][], style: Style) => { if (!style.dash) for (const pts of parts) pen.path(pts, { stroke: palette.bg, width: (style.width ?? 2.6) + 3.6, alpha: 0.9 }); for (const pts of parts) pen.path(pts, style); };
+      const curve = (pts: P[], style: Style) => curves([pts], style);
       const clipY = (y: number) => Math.max(b.t - 2, Math.min(b.b + 2, y));
       let legend = 0;
       // Nothing is written on the plot itself: every named curve, region, point and note goes into the key, which the
@@ -391,7 +402,7 @@ export function compileVisual(raw: unknown): CompiledVisual {
           const a = Math.max(x0, fl.from ? widen(safeEval(fl.from, v)) : x0), z1 = Math.min(x1, fl.to ? widen(safeEval(fl.to, v)) : x1);
           let run: P[] = [], last: P | null = null;
           const ends: P[] = [];
-          const flush = () => { if (run.length > 1) pen.path(run, { stroke: col, width: fl.l.width ?? 2.6, dash: fl.l.dash ? [9, 7] : undefined }); run = []; };
+          const flush = () => { if (run.length > 1) curve(run, { stroke: col, width: fl.l.width ?? 2.6, dash: fl.l.dash ? [9, 7] : undefined }); run = []; };
           // A curve that leaves the plot stops at the frame (cut where it crosses), never runs along it.
           let prev: P | null = null;
           const within = (y: number) => y >= b.t && y <= b.b;
@@ -417,7 +428,7 @@ export function compileVisual(raw: unknown): CompiledVisual {
             const s = a + (z1 - a) * i / 400, x = safeEval(pl.fx, { ...v, s }), y = safeEval(pl.fy, { ...v, s });
             if (Number.isFinite(x) && Number.isFinite(y) && inside(Y(y))) pts.push([X(x), clipY(Y(y))]);
           }
-          pen.path(pts, { stroke: col, width: l.width ?? 2.6, dash: l.dash ? [9, 7] : undefined });
+          curve(pts, { stroke: col, width: l.width ?? 2.6, dash: l.dash ? [9, 7] : undefined });
           if (pts.length) tag(l.label, col, l.dash ? 'dash' : 'line');
         } else if (l.type === 'area') {
           const al = item as { f: Compiled; from: Compiled; to: Compiled; base: Compiled | null };
@@ -429,7 +440,7 @@ export function compileVisual(raw: unknown): CompiledVisual {
               if (Number.isFinite(y) && Number.isFinite(y2)) { top.push([X(x), clipY(Y(y))]); bottom.unshift([X(x), clipY(Y(y2))]); }
             }
             // A translucent wash of the region's colour; the grid still shows through it.
-            pen.path([...top, ...bottom], { fill: tone(l.color, 'blue'), alpha: 0.2 }, true);
+            pen.path([...top, ...bottom], { fill: tone(l.color, 'blue'), alpha: 0.26 }, true);
             tag(l.label, tone(l.color, 'blue'), 'area');
           }
         } else if (l.type === 'point') {
@@ -466,7 +477,7 @@ export function compileVisual(raw: unknown): CompiledVisual {
             const th = a + (z1 - a) * i / 720, r = safeEval(pl.r, { ...v, theta: th, s: th }), x = r * Math.cos(th), y = r * Math.sin(th);
             if (Number.isFinite(x) && Number.isFinite(y) && inside(Y(y))) pts.push([X(x), clipY(Y(y))]);
           }
-          pen.path(pts, { stroke: col, width: l.width ?? 2.2, dash: l.dash ? [5, 6] : undefined });
+          curve(pts, { stroke: col, width: l.width ?? 2.6, dash: l.dash ? [9, 7] : undefined });
           if (pts.length) tag(l.label, col, l.dash ? 'dash' : 'line');
         } else if (l.type === 'field') {
           // Arrows on a grid; length and brightness follow the magnitude, so strong and weak regions read at a glance.
@@ -479,7 +490,7 @@ export function compileVisual(raw: unknown): CompiledVisual {
             if (Number.isFinite(m) && m > 1e-12) { cells.push([px, py, dx * sx / m, -dy * sy / m, m]); most = Math.max(most, m); }
           }
           const cc = tone(l.color, 'blue'), size = Math.min(cw, ch) * 0.82;
-          for (const [px, py, ux, uy, m] of cells) { const k = 0.35 + 0.65 * Math.min(1, m / most), len = size * k; arrow(pen, px - ux * len / 2, py - uy * len / 2, px + ux * len / 2, py + uy * len / 2, { stroke: cc, width: 1.4, alpha: 0.35 + 0.65 * k }, 6.5); }
+          for (const [px, py, ux, uy, m] of cells) { const k = 0.35 + 0.65 * Math.min(1, m / most), len = size * k; arrow(pen, px - ux * len / 2, py - uy * len / 2, px + ux * len / 2, py + uy * len / 2, { stroke: cc, width: 1.4, alpha: 0.2 + 0.5 * k }, 6.5); }
           if (l.label) pen.text(b.r - 6, b.t + 14, l.label, { size: 12, color: cc, align: 'end' });
         } else if (l.type === 'implicit') {
           // Marching squares: every level of f(x, y) becomes a contour line.
@@ -487,10 +498,12 @@ export function compileVisual(raw: unknown): CompiledVisual {
           const il = item as { f: Compiled; levels: Compiled[] }, nx = 160, ny = Math.max(40, Math.round(nx * (b.b - b.t) / (b.r - b.l))), grid = new Float64Array((nx + 1) * (ny + 1));
           for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) grid[j * (nx + 1) + i] = safeEval(il.f, { ...v, x: x0 + (x1 - x0) * i / nx, y: y0 + (y1 - y0) * j / ny });
           const px = (i: number) => b.l + (b.r - b.l) * i / nx, py = (j: number) => b.b - (b.b - b.t) * j / ny;
-          il.levels.forEach((lv, li) => {
-            const level = safeEval(lv, v);
+          // Several levels run from low to high through the same colours as the height of a 3D surface.
+          const order = il.levels.map(lv => safeEval(lv, v)), sorted = [...new Set(order.filter(Number.isFinite))].sort((p, q) => p - q);
+          il.levels.forEach((_, li) => {
+            const level = order[li];
             if (!Number.isFinite(level)) return;
-            const cc = il.levels.length > 1 ? tone(l.color, series[li % series.length] as Tone) : col;
+            const cc = il.levels.length > 1 ? (l.color ? tone(l.color) : levelTone(sorted.indexOf(level) / Math.max(1, sorted.length - 1))) : col;
             const segs: [P, P][] = [];
             for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
               const a = grid[j * (nx + 1) + i] - level, b2 = grid[j * (nx + 1) + i + 1] - level, c2 = grid[(j + 1) * (nx + 1) + i + 1] - level, d = grid[(j + 1) * (nx + 1) + i] - level;
@@ -509,6 +522,7 @@ export function compileVisual(raw: unknown): CompiledVisual {
             const key = (p: P) => `${Math.round(p[0] * 20)},${Math.round(p[1] * 20)}`, ends = new Map<string, number[]>(), used = new Uint8Array(segs.length);
             segs.forEach(([p, q], k) => { for (const e of [key(p), key(q)]) { const list = ends.get(e); if (list) list.push(k); else ends.set(e, [k]); } });
             const next = (at: P) => (ends.get(key(at)) || []).find(k => !used[k]);
+            const lines: P[][] = [];
             for (let s0 = 0; s0 < segs.length; s0++) {
               if (used[s0]) continue;
               used[s0] = 1;
@@ -520,8 +534,9 @@ export function compileVisual(raw: unknown): CompiledVisual {
                   if (forward) line.push(far); else line.unshift(far);
                 }
               }
-              pen.path(line, { stroke: cc, width: 2.6, dash: l.dash ? [9, 7] : undefined });
+              lines.push(line);
             }
+            curves(lines, { stroke: cc, width: 2.6, dash: l.dash ? [9, 7] : undefined });
             if (l.label) tag(il.levels.length > 1 ? `${l.label} = ${fmt(level, Math.abs(level) < 10 ? 2 : 0).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '').replace(/^-/, '−')}` : l.label, cc, l.dash ? 'dash' : 'line');
           });
         } else if (l.type === 'points') {
@@ -610,6 +625,7 @@ export function compileVisual(raw: unknown): CompiledVisual {
     const chart = spec.chart;
     if (!chart) throw Error('A chart needs labels and series.');
     const values = chart.series.map(s => ({ ...s, fns: chart.labels.map((_, i) => (s.values[i] !== undefined ? c(s.values[i]) : null)) }));
+    const chartTone = vividTone;
     draw = (pen, vals, t) => {
       const v = { ...vals, t }, grow = Math.min(1, t / 0.7), ease = 1 - Math.pow(1 - grow, 3);
       const data = values.map(s => s.fns.map(f => (f ? safeEval(f, v) : NaN)));
@@ -622,7 +638,7 @@ export function compileVisual(raw: unknown): CompiledVisual {
           const sweep = Math.PI * 2 * x / sum * ease, pts: P[] = [], steps2 = Math.max(2, Math.ceil(sweep / 0.04));
           for (let k = 0; k <= steps2; k++) { const q = a + sweep * k / steps2; pts.push([cx + R * Math.cos(q), cy + R * Math.sin(q)]); }
           for (let k = steps2; k >= 0; k--) { const q = a + sweep * k / steps2; pts.push([cx + r0 * Math.cos(q), cy + r0 * Math.sin(q)]); }
-          if (sweep > 0.001) pen.path(pts, { fill: palette[colors[i % colors.length]], alpha: i < colors.length ? 0.92 : 0.6, stroke: palette.bg, width: 2 }, true);
+          if (sweep > 0.001) pen.path(pts, { fill: chartTone(colors[i % colors.length]), alpha: i < colors.length ? 0.92 : 0.6, stroke: palette.bg, width: 2 }, true);
           a += sweep;
         });
         pen.text(cx, cy - 2, fmt(sum, sum < 10 && sum !== Math.round(sum) ? 2 : 0) + (chart.unit ? ' ' + chart.unit : ''), { size: 20, color: palette.ink, align: 'middle', weight: 500 });
@@ -630,7 +646,7 @@ export function compileVisual(raw: unknown): CompiledVisual {
         const rowH = Math.min(30, (H - 60) / Math.max(1, vals.length)), top = cy - rowH * vals.length / 2 + rowH / 2;
         vals.forEach((x, i) => {
           const y = top + rowH * i, lx = W * 0.62;
-          pen.circle(lx, y - 4, 5, { fill: palette[colors[i % colors.length]] });
+          pen.circle(lx, y - 4, 5, { fill: chartTone(colors[i % colors.length]) });
           pen.text(lx + 14, y, chart.labels[i] ?? '', { size: 12.5, color: palette.ink });
           pen.text(W - 30, y, `${fmt(x, x < 10 && x !== Math.round(x) ? 2 : 0)}  ·  ${(x / sum * 100).toFixed(x / sum < 0.1 ? 1 : 0)}%`, { size: 12, color: palette.soft, align: 'end' });
         });
@@ -642,29 +658,29 @@ export function compileVisual(raw: unknown): CompiledVisual {
       const step = niceStep(hi - lo, 5); lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
       const b = { l: 70, r: W - 24, t: chart.series.length > 1 ? 44 : 28, b: H - 58 }, Y = (y: number) => b.b - (y - lo) / (hi - lo) * (b.b - b.t);
       const d = Math.max(0, -Math.floor(Math.log10(step)));
-      for (let y = lo; y <= hi + step * 1e-6; y += step) { pen.path([[b.l, Y(y)], [b.r, Y(y)]], { stroke: palette.grid, width: 1 }); pen.text(b.l - 10, Y(y) + 4, fmt(y, d), { size: 10.5, color: palette.faint, align: 'end' }); }
+      for (let y = lo; y <= hi + step * 1e-6; y += step) { pen.path([[b.l, Y(y)], [b.r, Y(y)]], { stroke: palette.grid, width: 1 }); pen.text(b.l - 10, Y(y) + 4, fmt(y, d), { size: 12, color: palette.soft, align: 'end' }); }
       pen.path([[b.l, Y(0)], [b.r, Y(0)]], { stroke: palette.axis, width: 1.4 });
       const n = chart.labels.length, slot = (b.r - b.l) / n;
-      chart.labels.forEach((label, i) => pen.text(b.l + slot * (i + 0.5), b.b + 20, label.length > Math.max(4, slot / 6.2) ? label.slice(0, Math.max(3, Math.floor(slot / 6.2) - 1)) + '…' : label, { size: 11, color: palette.soft, align: 'middle' }));
-      if (chart.yLabel) pen.text(b.l - 10, b.t - 14, chart.yLabel + (chart.unit ? ` (${chart.unit})` : ''), { size: 11, color: palette.faint });
-      if (chart.xLabel) pen.text(b.r, b.b + 44, chart.xLabel, { size: 11, color: palette.faint, align: 'end' });
-      if (chart.series.length > 1) { let lx = b.r; for (let s = chart.series.length - 1; s >= 0; s--) { const name = chart.series[s].name, w = textWidth(name, 11.5) + 22; lx -= w; pen.circle(lx + 5, 17, 4.5, { fill: tone(chart.series[s].color, series[s % series.length]) }); pen.text(lx + 14, 21, name, { size: 11.5, color: palette.soft }); } }
+      chart.labels.forEach((label, i) => pen.text(b.l + slot * (i + 0.5), b.b + 20, label.length > Math.max(4, slot / 6.2) ? label.slice(0, Math.max(3, Math.floor(slot / 6.2) - 1)) + '…' : label, { size: 12.5, color: palette.ink, align: 'middle' }));
+      if (chart.yLabel) pen.text(b.l - 10, b.t - 14, chart.yLabel + (chart.unit ? ` (${chart.unit})` : ''), { size: 12, color: palette.soft });
+      if (chart.xLabel) pen.text(b.r, b.b + 44, chart.xLabel, { size: 12, color: palette.soft, align: 'end' });
+      if (chart.series.length > 1) { let lx = b.r; for (let s = chart.series.length - 1; s >= 0; s--) { const name = chart.series[s].name, w = textWidth(name, 12.5) + 26; lx -= w; pen.circle(lx + 5, 17, 4.5, { fill: chartTone(chart.series[s].color, series[s % series.length]) }); pen.text(lx + 14, 21, name, { size: 12.5, color: palette.ink }); } }
       if (chart.type === 'bar') {
         const group = slot * 0.72, bw = group / chart.series.length;
         data.forEach((row, s) => row.forEach((y, i) => {
           if (!Number.isFinite(y)) return;
           const x = b.l + slot * i + (slot - group) / 2 + bw * s, top = Y(0 + (y - 0) * ease), base = Y(0);
-          pen.path(roundRect(x + 2, Math.min(top, base), Math.max(1, bw - 4), Math.max(1, Math.abs(base - top)), Math.min(5, (bw - 4) / 2)), { fill: tone(chart.series[s].color, series[s % series.length]), alpha: 0.9 }, true);
-          if (chart.series.length === 1 && n <= 12 && grow === 1) pen.text(x + bw / 2, Math.min(top, base) - 7, fmt(y, Math.abs(y) < 10 && y !== Math.round(y) ? 2 : 0), { size: 11, color: palette.soft, align: 'middle' });
+          pen.path(roundRect(x + 2, Math.min(top, base), Math.max(1, bw - 4), Math.max(1, Math.abs(base - top)), Math.min(5, (bw - 4) / 2)), { fill: chartTone(chart.series[s].color, series[s % series.length]) }, true);
+          if (n * chart.series.length <= 12 && grow === 1) pen.text(x + bw / 2, Math.min(top, base) - 7, fmt(y, Math.abs(y) < 10 && y !== Math.round(y) ? 2 : 0), { size: 12, color: palette.ink, align: 'middle' });
         }));
       } else {
         data.forEach((row, s) => {
-          const col = tone(chart.series[s].color, series[s % series.length]), pts: P[] = [];
+          const col = chartTone(chart.series[s].color, series[s % series.length]), pts: P[] = [];
           row.forEach((y, i) => { if (Number.isFinite(y)) pts.push([b.l + slot * (i + 0.5), Y(y)]); });
           const shown = Math.max(2, Math.ceil(pts.length * ease));
-          if (chart.type === 'area' && pts.length > 1) { const run = pts.slice(0, shown); pen.path([...run, [run[run.length - 1][0], Y(0)], [run[0][0], Y(0)]], { fill: col, alpha: 0.16 }, true); }
-          pen.path(pts.slice(0, shown), { stroke: col, width: 2.2 });
-          pts.slice(0, shown).forEach(p => pen.circle(p[0], p[1], 3.4, { fill: col }));
+          if (chart.type === 'area' && pts.length > 1) { const run = pts.slice(0, shown); pen.path([...run, [run[run.length - 1][0], Y(0)], [run[0][0], Y(0)]], { fill: col, alpha: chart.series.length > 1 ? 0.1 : 0.2 }, true); }
+          pen.path(pts.slice(0, shown), { stroke: col, width: 2.6 });
+          pts.slice(0, shown).forEach(p => { pen.circle(p[0], p[1], 5.4, { fill: palette.bg }); pen.circle(p[0], p[1], 3.8, { fill: col }); });
         });
       }
     };

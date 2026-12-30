@@ -244,4 +244,4 @@ function ModelFrame({ open, title, handle, close, children }: {
 }
 
 /** Static SVG of a spec, for thumbnails. */
-export function specSvg(visual: CompiledVisual, values = defaultValues(visual)) { if (visual.figure) return visual.figure.render(values, 0, { idPrefix: 't' + Math.random().toString(36).slice(2, 7) }); const pen = new SvgPen(); visual.draw(pen, values, 1, undefined); return pen.toString(visual.spec.title); }
+export function specSvg(visual: CompiledVisual, values = defaultValues(visual)) { if (visual.figure) return visual.figure.render(values, 0, { idPrefix: 't' + Math.random().toString(36).slice(2, 7) }); const pen = new SvgPen(); pen.coarse = true; visual.draw(pen, values, 1, undefined); return pen.toString(visual.spec.title); }

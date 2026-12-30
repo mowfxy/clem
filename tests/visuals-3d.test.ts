@@ -94,3 +94,39 @@ test('chats get a one-line summary from a hidden marker, with a readable fallbac
   assert.equal(chatPreview({ messages: [{ role: 'user', content: 'What is **$\\frac{a}{b}$**?' }, { role: 'assistant', content: 'Long answer' }, { role: 'user', content: 'And [links](http://x)?' }] as never }), 'What is a/b? · then And links?');
   assert.equal(plainText('## Title\n- item `code`'), 'Title item code');
 });
+
+class FillPen extends CountPen {
+  fills: string[] = []; dashed = 0; ys: number[] = [];
+  override path(points: [number, number][], style?: { fill?: string; dash?: number[] }) { super.path(points); if (style?.fill) this.fills.push(style.fill); if (style?.dash) this.dashed++; for (const p of points) this.ys.push(p[1]); }
+}
+const surface = (expr: string, extra: object = {}, objects: object[] = []) => compileVisual({ kind: '3d', title: 'S', x: { min: -2, max: 2 }, y: { min: -2, max: 2 }, ...extra, objects: [{ type: 'surface', expr }, ...objects] });
+
+test('a still 3D graph is a solid shaded surface that hides what is behind it', () => {
+  // Every point of the ring lies on the dome's foot, whose far half the dome stands in front of.
+  const v = surface('1 - x^2 - y^2', { z: { min: 0, max: 1.2 } }, [{ type: 'curve', x: 'cos(s)', y: 'sin(s)', z: 0, from: 0, to: '2*pi' }]);
+  const pen = new FillPen(); v.draw(pen, {}, 0);
+  assert.equal(pen.bad, 0);
+  assert.ok(pen.fills.length > 300 && new Set(pen.fills).size > 40, 'filled in many shades, not wires');
+  assert.ok(pen.dashed >= 1, 'the hidden half of the ring is dashed');
+  const alone = new FillPen(); compileVisual({ kind: '3d', title: 'C', x: { min: -2, max: 2 }, y: { min: -2, max: 2 }, z: { min: 0, max: 1 }, objects: [{ type: 'curve', x: 'cos(s)', y: 'sin(s)', z: 0, from: 0, to: '2*pi' }] }).draw(alone, {}, 0);
+  assert.equal(alone.dashed, 0, 'nothing is dashed without a surface');
+});
+
+test('a surface ends where it stops existing, on a true rim', () => {
+  const v = surface('sqrt(1 - x^2 - y^2)'), mesh = v.scene3d!.primitives({}, 0).find(p => p.k === 'mesh')!;
+  assert.ok(mesh.k === 'mesh');
+  let gone = 0, rim = 0;
+  for (let i = 0; i < mesh.pos.length; i += 3) {
+    const [x, y, z] = mesh.pos.slice(i, i + 3), r = Math.hypot(x, y);
+    if (Number.isNaN(z)) { gone++; assert.ok(r > 1); continue; }
+    assert.ok(r <= 1.0001 && Math.abs(z - Math.sqrt(Math.max(0, 1 - r * r))) < 0.02, 'every drawn point is on the hemisphere');
+    if (r > 0.9999) rim++;
+  }
+  assert.ok(gone > 100 && rim > 20);
+  const pen = new FillPen(); v.draw(pen, {}, 0); assert.equal(pen.bad, 0);
+});
+
+test('open heights are measured in full, and a pole does not flatten the graph', () => {
+  assert.ok(surface('5*(x^2 + y^2)').scene3d!.bounds({}, 0).z[1] >= 40);
+  assert.ok(surface('1/(x^2 + y^2)').scene3d!.bounds({}, 0).z[1] < 30);
+});

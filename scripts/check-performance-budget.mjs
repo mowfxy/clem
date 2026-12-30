@@ -23,7 +23,9 @@ import {gzipSync} from 'node:zlib';
 // older workspace, starts the AI while the person types and sends Cc and Bcc (about 4 KB, needed on the first screen).
 // total 1_975_000 → 1_977_000 for figures that never overlap or print LaTeX: placing every label clear of lines and setting
 // its maths (about 7 KB, in the visuals' own chunk; App itself is 37 KB smaller, as that chunk now loads with the first visual).
-const BUDGET = {initial: 145_000, largestLazy: 660_000, total: 1_977_000};
+// 1_977_000 → 1_983_000 in 0.4.5 for solid 3D graphs: lit, height-coloured surfaces, their numbered box and hidden lines, live
+// and as stills (about 4.6 KB, in the visuals' own lazy chunks).
+const BUDGET = {initial: 145_000, largestLazy: 660_000, total: 1_983_000};
 const manifestPath = path.join('dist', '.vite', 'manifest.json');
 if (!fs.existsSync(manifestPath)) throw Error(`No build manifest at ${manifestPath}. Run the build first (npm run build).`);
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));

@@ -1,17 +1,18 @@
 import { z } from 'zod';
 import { safeEval, type Compiled, type Vars } from './expr.ts';
-import type { P, Pen, Style } from './visual-spec.ts';
+import { sampleSurface, surfaceHeights } from '../vendor/kinetra/packages/core/src/graph/surface.ts';
 
 /** Model-authored 3D scenes. Like the 2D visuals, a spec only *describes* objects: every coordinate is a checked
  *  expression, compiled once and evaluated per frame into plain primitives in data coordinates. The Three.js view
- *  (src/visuals/Spec3D.tsx) and the projected drawing used for SVG, PDF and thumbnails both draw those primitives. */
+ *  (src/visuals/Spec3D.tsx) and the still drawing used for SVG, PDF and thumbnails (core/draw-3d.ts) both draw those primitives. */
 
 export type Vec = [number, number, number];
 type Base = { color: string; opacity: number; dim: number; mat?: Material };
 export const materials = ['metal', 'copper', 'gold', 'glass', 'plastic', 'rubber', 'wood', 'matte'] as const;
 export type Material = typeof materials[number];
 export type Prim =
-  | Base & { k: 'mesh'; rows: number; cols: number; pos: Float32Array; colormap: boolean; wire: boolean }
+  /** `wire` asks for a stronger mesh on the surface; `clip` ends it at the z range. Points where it has no value are NaN. */
+  | Base & { k: 'mesh'; rows: number; cols: number; pos: Float32Array; colormap: boolean; wire: boolean; clip: boolean }
   | Base & { k: 'line'; pts: Vec[]; width: number; dash: boolean }
   | Base & { k: 'point'; p: Vec; size: number }
   | Base & { k: 'arrow'; from: Vec; to: Vec }
@@ -152,8 +153,8 @@ export function compile3d(spec: Spec3D, c: C, tone: (value: unknown, fallback: s
   const ax = (a: Axis) => (a ? [c(a.min), c(a.max)] as const : null);
   const axX = ax(spec.x), axY = ax(spec.y), axZ = ax(spec.z);
   const palette = ['blue', 'coral', 'green', 'amber', 'violet'];
-  let auto = 0;
-  // Surfaces thin out when something is drawn on them, so points, slopes and slices beneath stay visible.
+  let auto = 0, measuring = false;
+  // Surfaces thin out a little when something is drawn on them; what lies behind one also shows through it faintly.
   const marked = objects.some(o => ['point', 'vector', 'curve', 'segment', 'field'].includes(o.type));
   // Charged objects, evaluated per frame, are the sources a fieldLines object traces.
   const charges: ((v: Vars) => Source3 | null)[] = [];
@@ -169,7 +170,7 @@ export function compile3d(spec: Spec3D, c: C, tone: (value: unknown, fallback: s
     const col = mat && !o.color ? materialColor[mat] : tone(o.color, shaded ? palette[auto++ % palette.length] : o.type === 'point' || o.type === 'vector' ? 'coral' : 'soft');
     // Solids given a material or a charge are real objects, so they are opaque unless asked otherwise.
     const solid = !!mat || ('q' in o && o.q !== undefined);
-    const op = 'opacity' in o && o.opacity !== undefined ? o.opacity : o.type === 'surface' || o.type === 'parametricSurface' ? (marked ? 0.62 : 0.92) : (o.type === 'box' || o.type === 'cylinder' || o.type === 'cone' || o.type === 'polygon') && !solid ? 0.55 : 1;
+    const op = 'opacity' in o && o.opacity !== undefined ? o.opacity : o.type === 'surface' || o.type === 'parametricSurface' ? (marked ? 0.9 : 1) : (o.type === 'box' || o.type === 'cylinder' || o.type === 'cone' || o.type === 'polygon') && !solid ? 0.55 : 1;
     const base = (dim: number): Base => ({ color: col, opacity: op, dim, mat });
     const qf = 'q' in o && o.q !== undefined ? c(o.q) : null, signs = !('signs' in o) || o.signs !== false;
     const id = 'id' in o ? o.id : undefined, label = 'label' in o ? o.label : undefined;
@@ -179,13 +180,11 @@ export function compile3d(spec: Spec3D, c: C, tone: (value: unknown, fallback: s
         if (!xr || !yr) throw Error('A surface needs x and y ranges (on the surface or the axes).');
         const n = o.resolution ?? 48;
         return { id, base, label, build: (v, b, out, bs) => {
-          const x0 = E(xr[0], v), x1 = E(xr[1], v), y0 = E(yr[0], v), y1 = E(yr[1], v), pos = new Float32Array((n + 1) * (n + 1) * 3);
-          const zlo = b.z[0] - (b.z[1] - b.z[0]) * 0.02, zhi = b.z[1] + (b.z[1] - b.z[0]) * 0.02;
-          for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
-            const x = x0 + (x1 - x0) * j / n, y = y0 + (y1 - y0) * i / n, zz = E(f, { ...v, x, y }), k = (i * (n + 1) + j) * 3;
-            pos[k] = x; pos[k + 1] = y; pos[k + 2] = Number.isFinite(zz) ? Math.max(zlo, Math.min(zhi, zz)) : zlo;
-          }
-          out.push({ ...bs, k: 'mesh', rows: n + 1, cols: n + 1, pos, colormap: o.colormap ?? !o.color, wire: !!o.wireframe });
+          const span = b.z[1] - b.z[0], zlo = b.z[0] - span, zhi = b.z[1] + span;
+          const pos = sampleSurface((x, y) => E(f, { ...v, x, y }), [E(xr[0], v), E(xr[1], v)], [E(yr[0], v), E(yr[1], v)], n);
+          // While the scene is being measured the true heights are kept; drawn, a pole is held just past the range.
+          if (!measuring) for (let k = 2; k < pos.length; k += 3) if (!Number.isNaN(pos[k])) pos[k] = Math.max(zlo, Math.min(zhi, pos[k]));
+          out.push({ ...bs, k: 'mesh', rows: n + 1, cols: n + 1, pos, colormap: o.colormap ?? !o.color, wire: !!o.wireframe, clip: true });
           if (label) out.push({ ...bs, k: 'text', p: [pos[pos.length - 3], pos[pos.length - 2], pos[pos.length - 1]], text: label, size: 12, opacity: 1 });
         } };
       }
@@ -197,7 +196,7 @@ export function compile3d(spec: Spec3D, c: C, tone: (value: unknown, fallback: s
             const vars = { ...v, u: u0 + (u1 - u0) * j / n, v: v0 + (v1 - v0) * i / n }, k = (i * (n + 1) + j) * 3;
             pos[k] = E(fx, vars) || 0; pos[k + 1] = E(fy, vars) || 0; pos[k + 2] = E(fz, vars) || 0;
           }
-          out.push({ ...bs, k: 'mesh', rows: n + 1, cols: n + 1, pos, colormap: o.colormap ?? false, wire: !!o.wireframe });
+          out.push({ ...bs, k: 'mesh', rows: n + 1, cols: n + 1, pos, colormap: o.colormap ?? false, wire: !!o.wireframe, clip: false });
           if (label) out.push({ ...bs, k: 'text', p: [pos[0], pos[1], pos[2]], text: label, size: 12, opacity: 1 });
         } };
       }
@@ -350,11 +349,17 @@ export function compile3d(spec: Spec3D, c: C, tone: (value: unknown, fallback: s
     const start = fromAxes({ ...defaults, t: 0 }), guess: Bounds = { x: start.x ?? [-5, 5], y: start.y ?? [-5, 5], z: start.z ?? [-5, 5] };
     if (start.x && start.y && start.z) return guess;
     const out: Prim[] = [];
+    measuring = true;
     for (const b of builds) if (b.measure !== false) try { b.build({ ...defaults, t: 0 }, guess, out, b.base(1)); } catch { /* skip */ }
+    measuring = false;
     const lo: Vec = [Infinity, Infinity, Infinity], hi: Vec = [-Infinity, -Infinity, -Infinity];
     const add = (p: Vec, pad = 0) => { for (let i = 0; i < 3; i++) if (Number.isFinite(p[i])) { lo[i] = Math.min(lo[i], p[i] - pad); hi[i] = Math.max(hi[i], p[i] + pad); } };
     for (const p of out) {
-      if (p.k === 'mesh') for (let i = 0; i < p.pos.length; i += 3) add([p.pos[i], p.pos[i + 1], p.pos[i + 2]]);
+      if (p.k === 'mesh') {
+        // A surface with a pole (1/x) runs off to infinity: its box holds the middle of its heights, not the spike.
+        const [low, high] = surfaceHeights(p.pos) ?? [-Infinity, Infinity];
+        for (let i = 0; i < p.pos.length; i += 3) add([p.pos[i], p.pos[i + 1], Math.max(low, Math.min(high, p.pos[i + 2]))]);
+      }
       else if (p.k === 'line' || p.k === 'poly') p.pts.forEach(q => add(q));
       else if (p.k === 'point' || p.k === 'text' || p.k === 'glyph') add(p.p);
       else if (p.k === 'arrow') { add(p.from); add(p.to); }
@@ -391,88 +396,4 @@ export function compile3d(spec: Spec3D, c: C, tone: (value: unknown, fallback: s
       return out;
     },
   };
-}
-
-/* ── Shared frame: data coordinates → a z-up world about ten units wide ── */
-export function worldFrame(b: Bounds, equal: boolean) {
-  const span = [b.x[1] - b.x[0], b.y[1] - b.y[0], b.z[1] - b.z[0]].map(s => s || 1), mid = [(b.x[0] + b.x[1]) / 2, (b.y[0] + b.y[1]) / 2, (b.z[0] + b.z[1]) / 2];
-  const big = Math.max(...span), scale: Vec = equal ? [10 / big, 10 / big, 10 / big] : [10 / span[0], 10 / span[1], 7 / span[2]];
-  return { scale, toWorld: (p: Vec): Vec => [(p[0] - mid[0]) * scale[0], (p[1] - mid[1]) * scale[1], (p[2] - mid[2]) * scale[2]], half: [span[0] * scale[0] / 2, span[1] * scale[1] / 2, span[2] * scale[2] / 2] as Vec };
-}
-
-/** Where the camera starts, in the z-up world, `distance` from the centre. */
-export function cameraPosition(camera: Compiled3D['camera'], distance: number): Vec {
-  const az = camera.azimuth * Math.PI / 180, el = camera.elevation * Math.PI / 180;
-  return [distance * Math.cos(el) * Math.sin(az), -distance * Math.cos(el) * Math.cos(az), distance * Math.sin(el)];
-}
-
-const fmt = (v: number) => { const a = Math.abs(v); return a >= 1e4 || (a > 0 && a < 1e-2) ? v.toExponential(1) : String(+v.toFixed(a < 10 ? 2 : 1)); };
-export const tickLabel = fmt;
-
-/** The 3D scene as a still, projected drawing: for SVG and PDF export, thumbnails and devices without WebGL. */
-export function drawProjected(pen: Pen, scene: Compiled3D, values: Vars, t: number, step: number | undefined, palette: { grid: string; axis: string; faint: string; soft: string; bg: string }) {
-  const b = scene.bounds(values, t), frame = worldFrame(b, scene.equal), prims = scene.primitives(values, t, step);
-  const az = scene.camera.azimuth * Math.PI / 180, el = scene.camera.elevation * Math.PI / 180;
-  const ext = Math.hypot(...frame.half) || 1, s = Math.min(pen.w, pen.h) * 0.46 / ext * scene.camera.zoom;
-  const cx = pen.w / 2, cy = pen.h / 2 + 8;
-  const project = (p: Vec): [number, number, number] => {
-    const w = frame.toWorld(p), x1 = w[0] * Math.cos(az) + w[1] * Math.sin(az), y1 = -w[0] * Math.sin(az) + w[1] * Math.cos(az);
-    // The camera sits at (0, −D·cos el, D·sin el) in the azimuth-rotated frame (see cameraPosition).
-    const depth = y1 * Math.cos(el) - w[2] * Math.sin(el), up = y1 * Math.sin(el) + w[2] * Math.cos(el);
-    return [cx + x1 * s, cy - up * s, depth];
-  };
-  const P2 = (p: Vec): P => { const q = project(p); return [q[0], q[1]]; };
-  const st = (p: Base, extra: Style = {}): Style => ({ stroke: p.color, width: 1.6, alpha: p.opacity * p.dim, ...extra });
-
-  if (scene.axes) {
-    const [x0, x1] = b.x, [y0, y1] = b.y, [z0, z1] = b.z;
-    for (let i = 0; i <= 4; i++) {
-      const fx = x0 + (x1 - x0) * i / 4, fy = y0 + (y1 - y0) * i / 4;
-      pen.path([P2([fx, y0, z0]), P2([fx, y1, z0])], { stroke: palette.grid, width: 1 });
-      pen.path([P2([x0, fy, z0]), P2([x1, fy, z0])], { stroke: palette.grid, width: 1 });
-    }
-    pen.path([P2([x0, y0, z0]), P2([x1, y0, z0])], { stroke: palette.axis, width: 1.4 });
-    pen.path([P2([x0, y0, z0]), P2([x0, y1, z0])], { stroke: palette.axis, width: 1.4 });
-    pen.path([P2([x0, y0, z0]), P2([x0, y0, z1])], { stroke: palette.axis, width: 1.4 });
-    const tag = (p: Vec, text: string) => { const q = P2(p); pen.text(q[0], q[1], text, { size: 11, color: palette.faint, align: 'middle' }); };
-    tag([x1, y0, z0], `${scene.labels.x || 'x'} ${fmt(x1)}`); tag([x0, y1, z0], `${scene.labels.y || 'y'} ${fmt(y1)}`); tag([x0, y0, z1], `${scene.labels.z || 'z'} ${fmt(z1)}`);
-  }
-  // Painter's order: farther primitives first.
-  const depthOf = (p: Prim) => p.k === 'mesh' ? project([p.pos[Math.floor(p.pos.length / 6) * 3], p.pos[Math.floor(p.pos.length / 6) * 3 + 1], p.pos[Math.floor(p.pos.length / 6) * 3 + 2]])[2]
-    : p.k === 'line' || p.k === 'poly' ? project(p.pts[Math.floor(p.pts.length / 2)] || [0, 0, 0])[2] : p.k === 'arrow' ? project(p.from)[2] : p.k === 'sphere' || p.k === 'box' ? project(p.c)[2] : p.k === 'cyl' ? project([(p.a[0] + p.b[0]) / 2, (p.a[1] + p.b[1]) / 2, (p.a[2] + p.b[2]) / 2])[2] : p.k === 'glyph' ? project(p.p)[2] - 1e-3 : project(p.p)[2];
-  const order = prims.map((p, i) => ({ p, i, d: p.k === 'text' ? -Infinity : depthOf(p) })).sort((a, b2) => b2.d - a.d || a.i - b2.i);
-  for (const { p } of order) {
-    if (p.k === 'mesh') {
-      const step2 = Math.max(1, Math.round(p.rows / 16));
-      for (let i = 0; i < p.rows; i += step2) { const row: P[] = []; for (let j = 0; j < p.cols; j++) { const k = (i * p.cols + j) * 3; row.push(P2([p.pos[k], p.pos[k + 1], p.pos[k + 2]])); } pen.path(row, st(p, { width: 1, alpha: 0.75 * p.dim })); }
-      for (let j = 0; j < p.cols; j += step2) { const col: P[] = []; for (let i = 0; i < p.rows; i++) { const k = (i * p.cols + j) * 3; col.push(P2([p.pos[k], p.pos[k + 1], p.pos[k + 2]])); } pen.path(col, st(p, { width: 1, alpha: 0.75 * p.dim })); }
-    } else if (p.k === 'line') pen.path(p.pts.map(P2), st(p, { width: p.width, dash: p.dash ? [5, 6] : undefined }));
-    else if (p.k === 'poly') { const pts = p.pts.map(P2); pen.path(pts, { fill: p.color, alpha: 0.2 * p.dim }, true); pen.path(pts, st(p), true); }
-    else if (p.k === 'point') { const q = P2(p.p); pen.circle(q[0], q[1], p.size * 2.1, { fill: p.color, alpha: 0.14 * p.dim }); pen.circle(q[0], q[1], p.size, { fill: p.color, alpha: p.dim }); }
-    else if (p.k === 'arrow') {
-      const a = P2(p.from), z2 = P2(p.to), len = Math.hypot(z2[0] - a[0], z2[1] - a[1]);
-      if (len >= 1) { const ux = (z2[0] - a[0]) / len, uy = (z2[1] - a[1]) / len, h = Math.min(9, len * 0.5); pen.path([a, [z2[0] - ux * h * 0.7, z2[1] - uy * h * 0.7]], st(p, { width: 2 })); pen.path([z2, [z2[0] - ux * h - uy * h * 0.5, z2[1] - uy * h + ux * h * 0.5], [z2[0] - ux * h + uy * h * 0.5, z2[1] - uy * h - ux * h * 0.5]], { fill: p.color, alpha: p.opacity * p.dim }, true); }
-    } else if (p.k === 'sphere') {
-      const q = P2(p.c), r = Math.max(2, p.r * Math.max(...frame.scale) * s * (scene.equal ? 1 : 0.8));
-      pen.circle(q[0], q[1], r, { fill: p.color, alpha: 0.85 * p.opacity * p.dim }); pen.circle(q[0] - r * 0.3, q[1] - r * 0.3, r * 0.35, { fill: '#ffffff', alpha: 0.18 * p.dim });
-    } else if (p.k === 'box') {
-      const [x, y, zc] = p.c, [w, d, h] = p.s.map(v => v / 2), cn = (i: number, j: number, k: number): P => P2([x + i * w, y + j * d, zc + k * h]);
-      for (const [a1, a2] of [[[-1, -1, -1], [1, -1, -1]], [[1, -1, -1], [1, 1, -1]], [[1, 1, -1], [-1, 1, -1]], [[-1, 1, -1], [-1, -1, -1]], [[-1, -1, 1], [1, -1, 1]], [[1, -1, 1], [1, 1, 1]], [[1, 1, 1], [-1, 1, 1]], [[-1, 1, 1], [-1, -1, 1]], [[-1, -1, -1], [-1, -1, 1]], [[1, -1, -1], [1, -1, 1]], [[1, 1, -1], [1, 1, 1]], [[-1, 1, -1], [-1, 1, 1]]] as const) pen.path([cn(a1[0], a1[1], a1[2]), cn(a2[0], a2[1], a2[2])], st(p, { alpha: p.dim }));
-      pen.path([cn(-1, -1, 1), cn(1, -1, 1), cn(1, 1, 1), cn(-1, 1, 1)], { fill: p.color, alpha: 0.18 * p.dim }, true);
-    } else if (p.k === 'cyl') {
-      const d: Vec = [p.b[0] - p.a[0], p.b[1] - p.a[1], p.b[2] - p.a[2]], len = Math.hypot(...d) || 1, u = d.map(x => x / len) as Vec;
-      const e1n: Vec = Math.abs(u[2]) < 0.9 ? [-u[1], u[0], 0] : [0, -u[2], u[1]], e1l = Math.hypot(...e1n) || 1, e1 = e1n.map(x => x / e1l) as Vec, e2: Vec = [u[1] * e1[2] - u[2] * e1[1], u[2] * e1[0] - u[0] * e1[2], u[0] * e1[1] - u[1] * e1[0]];
-      const ring = (c0: Vec, r: number) => Array.from({ length: 25 }, (_, i) => { const a = Math.PI * 2 * i / 24; return P2([c0[0] + r * (Math.cos(a) * e1[0] + Math.sin(a) * e2[0]), c0[1] + r * (Math.cos(a) * e1[1] + Math.sin(a) * e2[1]), c0[2] + r * (Math.cos(a) * e1[2] + Math.sin(a) * e2[2])]); });
-      if (p.r < 0.12 && !p.cone) pen.path([P2(p.a), P2(p.b)], st(p, { width: 3, alpha: p.dim }));
-      else { const bottom = ring(p.a, p.r), top = p.cone ? [P2(p.b)] : ring(p.b, p.r); pen.path(bottom, st(p, { alpha: p.dim }), true); if (!p.cone) pen.path(top, { fill: p.color, alpha: 0.2 * p.dim }, true); for (const i of [0, 6, 12, 18]) pen.path([bottom[i], top[p.cone ? 0 : i]], st(p, { alpha: p.dim })); }
-    } else if (p.k === 'text') { const q = P2(p.p); pen.text(q[0] + 6, q[1] - 6, p.text, { size: p.size, color: p.color, alpha: p.dim }); }
-    else if (p.k === 'glyph') {
-      // Only signs on the side facing the camera are printed.
-      const e = 1e-3, near = project([p.p[0] + p.n[0] * e, p.p[1] + p.n[1] * e, p.p[2] + p.n[2] * e])[2] < project(p.p)[2];
-      if (!near) continue;
-      const q = P2(p.p), a = P2([p.p[0] + p.t[0] * p.size, p.p[1] + p.t[1] * p.size, p.p[2] + p.t[2] * p.size]), dx = a[0] - q[0], dy = a[1] - q[1], k = Math.max(3, Math.hypot(dx, dy)) / (Math.hypot(dx, dy) || 1);
-      pen.path([[q[0] - dx * k, q[1] - dy * k], [q[0] + dx * k, q[1] + dy * k]], { stroke: p.color, width: 1.8, alpha: p.dim });
-      if (p.sign > 0) pen.path([[q[0] + dy * k, q[1] - dx * k], [q[0] - dy * k, q[1] + dx * k]], { stroke: p.color, width: 1.8, alpha: p.dim });
-    }
-  }
 }

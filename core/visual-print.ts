@@ -25,6 +25,7 @@ class PrintPen implements Pen {
   readonly h = H;
   /** Paper has no key button, so a plot draws its key onto the page. */
   readonly keyed = true;
+  ink(color: string) { return ink(color)!; }
   parts: string[] = [];
   /** What was drawn, so the printed page can be cropped to it: [left, top, right, bottom]. */
   box = [Infinity, Infinity, -Infinity, -Infinity];
@@ -34,7 +35,7 @@ class PrintPen implements Pen {
   }
   private attrs(s: Style) {
     const stroke = ink(s.stroke);
-    return `fill="${ink(s.fill) ?? 'none'}"${stroke ? ` stroke="${stroke}" stroke-width="${s.width ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"` : ''}${s.dash?.length ? ` stroke-dasharray="${s.dash.join(' ')}"` : ''}${s.alpha !== undefined && s.alpha < 1 ? ` opacity="${s.alpha.toFixed(3)}"` : ''}`;
+    return `fill="${ink(s.fill) ?? 'none'}"${stroke ? ` stroke="${stroke}" stroke-width="${s.width ?? 1.5}"${(s.width ?? 1.5) < 1 ? '' : ' stroke-linecap="round" stroke-linejoin="round"'}` : ''}${s.dash?.length ? ` stroke-dasharray="${s.dash.join(' ')}"` : ''}${s.alpha !== undefined && s.alpha < 1 ? ` opacity="${s.alpha.toFixed(3)}"` : ''}`;
   }
   path(points: P[], s: Style, closed = false) {
     if (points.length < 2) return;
